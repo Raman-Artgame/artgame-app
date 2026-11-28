@@ -34,7 +34,8 @@ SCALE = [
          "большой опыт", "опыт хороший", "хорошее портфолио", "портфолио хорошее", "тест очень хорошо")),
     (5, ("отлично", "отличн", "классн", "супер", "будет толк", "всегда готов")),
 ]
-RISK = ("не выход", "не вышл", "после не выход", "игнор", "не пришл", "не удалось выйти", "пропал", "не отвеча", "уехал")
+RISK = ("не выход", "не вышл", "после не выход", "игнор", "не пришл", "не удалось выйти", "пропал", "не отвеча", "уехал",
+        "перестал выход", "перестала выход", "слился", "не приход")
 OK = ("стабильно", "всегда готов", "выходит стабильно", "надёжн", "надежн")
 NO_GO = {"Не приглашать"}
 
@@ -66,6 +67,37 @@ def _quote(text: str, words: list[str]) -> str:
     a = max(0, low.rfind(".", 0, pos) + 1, low.rfind(";", 0, pos) + 1)
     q = text[a:a + 140].strip(" .;")
     return q + ("…" if a + 140 < len(text) else "")
+
+
+# «Выходил к нам» по словам комментария (HEAD 28.11 «как поймём, кто выходил?»). Сначала вычёркиваем отрицания
+# («не выходила», «не пришла», «не удалось выйти»), потом ищем факты выхода. Пробное тестовое задание дома — не выход.
+NOT_WORKED = r"не\s+(выход\w*|вышл\w*|вышел|пришл\w*|пришел|приход\w*|приехал\w*|удал\w*\s+выйти|смогл\w*)"
+WORKED = (r"был[аи]?\s+суппорт\w*", r"работал[аи]?\s+с\s+(нами|димой)", r"с\s+нами\s+работал\w*", r"с\s+нами\s+несколько\s+дней",
+          r"начала?\s+работать\s+с\s+нами", r"теперь\s+сотрудник", r"\bвыходил[аи]?\b", r"\bвыходит\b", r"\bвышел\b", r"\bвышла\b",
+          r"\bпришл[аи]\b", r"\bпришел\b", r"стажировал\w*", r"пробн\w*\s+(день|смен\w*)", r"был[аи]?\s+1\s+раз", r"1\s+день,\s+после",
+          r"на\s+мечети\s+был[аи]?", r"перестал[аи]?\s+выходить", r"после\s+него\s+много\s+переделывать", r"больше\s+не\s+работаем",
+          r"^работал[аи]?\s*[:,]")
+
+
+def worked(comment: str | None, status: str | None) -> tuple[bool, str | None]:
+    """(выходил ли, на чём основано): статус «В команде»/«Работаем» или фраза комментария."""
+    t = (comment or "").lower().replace("ё", "е")
+    clean = re.sub(NOT_WORKED, " ", t)
+    for part in re.split(r"[.;]\s*", clean):
+        for w in WORKED:
+            if re.search(w, part.strip()):
+                return True, _quote(comment or "", [m.group(0) for m in [re.search(w, t)] if m] or [part.strip()[:20]])
+    if status in ("В команде", "Работаем"):
+        return True, f"статус «{status}»"
+    return False, None
+
+
+def why_not(comment: str | None, status: str | None) -> str | None:
+    """Почему «Не актуален» / «Не приглашать»: первая фраза комментария — её видно прямо на карточке."""
+    if status not in ("Не актуален", "Не приглашать") or not (comment or "").strip():
+        return None
+    first = re.split(r"(?<=[^.]{6})[.;]\s", comment.strip(), maxsplit=1)[0].strip(" .;«»")
+    return first[:90] + ("…" if len(first) > 90 else "")
 
 
 def reliability(comment: str | None) -> str | None:
@@ -111,7 +143,8 @@ def sync(conn) -> dict:
         key = r["phone"] or r["name"].lower()
         stars, quote = score(r.get("comment"), r.get("status"))
         rel = reliability(r.get("comment"))
-        vals = {k: (r.get(k) or None) if k not in ("name", "phone", "kind") else r.get(k, "") for k in COLS}
+        wk, wnote = worked(r.get("comment"), r.get("status"))
+        vals = {k: (r.get(k) or None) if k not in ("name", "phone", "kind") else r.get(k, "") for k in COLS} | {"worked": wk, "worked_note": wnote}
         old = conn.execute("SELECT id, rating_src FROM talent WHERE sheet=%s AND key=%s", (r["sheet"], key)).fetchone()
         if old:
             sets = dict(vals)
@@ -136,8 +169,19 @@ def sync(conn) -> dict:
     return n
 
 
+def backfill(conn) -> int:
+    """«Выходил» по уже перенесённому комментарию — без таблицы (после миграции 110 и для строк, которых перенос ещё не считал)."""
+    n = 0
+    for r in conn.execute("SELECT id, comment, status FROM talent WHERE worked IS NULL").fetchall():
+        wk, note = worked(r["comment"], r["status"])
+        conn.execute("UPDATE talent SET worked=%s, worked_note=%s WHERE id=%s", (wk, note, r["id"]))
+        n += 1
+    return n
+
+
 def daily(conn) -> dict | None:
     """Из таймера: раз в сутки."""
+    backfill(conn)
     last = conn.execute("SELECT at FROM talent_sync WHERE id=1").fetchone()
     if last and last["at"] and last["at"] > datetime.now(timezone.utc) - timedelta(hours=24):
         return None
@@ -149,13 +193,33 @@ def _row(r: dict) -> dict:
     for k in ("created_at", "updated_at", "seen_at"):
         r.pop(k, None)
     r["dir"] = DIR_OF.get(r["sheet"], r["sheet"])
-    r["worked"] = bool(r.get("person_id")) or r.get("status") in ("В команде", "Работаем")
+    if r.get("person_id"):
+        r["worked"], r["worked_note"] = True, r.get("worked_note") or "есть в приложении"
+    elif r.get("worked") is None:
+        r["worked"], r["worked_note"] = worked(r.get("comment"), r.get("status"))
+    r["worked"] = bool(r["worked"])
+    r["why"] = why_not(r.get("comment"), r.get("status"))
     return r
+
+
+def _photos(conn, rows: list[dict]) -> None:
+    """Фото работ из анкеты (если человек заполнял анкету в приложении) — на карточку Базы, до 3."""
+    cids = [r["candidate_id"] for r in rows if r.get("candidate_id")]
+    if not cids:
+        return
+    from .hr import _thumb_url
+    by: dict = {}
+    for f in conn.execute("""SELECT id, cand_id FROM candidate_files WHERE cand_id = ANY(%s) AND kind='photo' AND drive_id<>''
+                             ORDER BY id""", (cids,)).fetchall():
+        if len(by.setdefault(f["cand_id"], [])) < 3:
+            by[f["cand_id"]].append(_thumb_url(f["id"]))
+    for r in rows:
+        r["photos"] = by.get(r.get("candidate_id"), [])
 
 
 @router.get("")
 def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", status: str = "", min: int = 0,
-           worked: bool = False, risk: bool = True, limit: int = 300, p: dict = Depends(current_person)):
+           worked: bool = False, risk: bool = True, view: str = "", limit: int = 300, p: dict = Depends(current_person)):
     """Поиск по базе: имя / телефон / слова комментария, направление, город, статус, рейтинг от, «работали с нами».
     Люди — только HEAD; подрядчики — HEAD и кураторы ГИП (HEAD 28.11 «каталог подрядчиков… кураторам виден целиком»)."""
     if kind not in ("person", "contractor"):
@@ -178,9 +242,11 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
     if min:
         w.append("rating >= %s"); a.append(min)
     if worked:
-        w.append("(person_id IS NOT NULL OR status IN ('В команде', 'Работаем'))")
+        w.append("(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде', 'Работаем')))")
     if not risk:
         w.append("coalesce(reliable,'') <> 'risk'")
+    if view in VIEWS:
+        w.append(VIEWS[view])
     with db.pool.connection() as conn:
         rows = conn.execute(f"""SELECT * FROM talent WHERE {' AND '.join(w)}
                                 ORDER BY (status = 'Не приглашать'), rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
@@ -193,9 +259,28 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
     for x in facets:
         if x["city"]:
             cities[x["city"]] = cities.get(x["city"], 0) + x["n"]
-    return {"items": [_row(r) for r in rows], "total": total, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
+        items = [_row(r) for r in rows]
+        _photos(conn, items)
+        sm = conn.execute(f"""SELECT count(*) AS total, {', '.join(f"count(*) FILTER (WHERE {v}) AS {k}" for k, v in VIEWS.items())}
+                              FROM talent WHERE kind=%s""", (kind,)).fetchone()
+    by_status: dict = {}
+    by_sheet: dict = {}
+    for x in facets:
+        if x["status"]:
+            by_status[x["status"]] = by_status.get(x["status"], 0) + x["n"]
+        k = x["sheet"] if kind == "person" else x["category"]
+        if k:
+            by_sheet[k] = by_sheet.get(k, 0) + x["n"]
+    return {"items": items, "total": total, "summary": dict(sm), "by_status": by_status, "by_sheet": by_sheet, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
             "cities": [c for c, _ in sorted(cities.items(), key=lambda x: -x[1])][:12],
             "synced_at": last and last["at"] and last["at"].isoformat()}
+
+
+# плитки сверху «Базы» — они же фильтры (HEAD 28.11 «сделай красиво»)
+VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде','Работаем')))",
+         "strong": "(rating >= 4 AND coalesce(status,'') <> 'Не приглашать')",
+         "call": "(status IN ('Пригласить','Резерв') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
+         "no": "(status IN ('Не приглашать','Не актуален') OR reliable='risk')"}
 
 
 def is_curator(conn, p: dict) -> bool:

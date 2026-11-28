@@ -18,16 +18,18 @@ function Stars({ n, big }) {
     {[1, 2, 3, 4, 5].map(i => <i key={i} className={n >= i ? 'on' : ''}>★</i>)}</span>
 }
 
+const STATUSES = ['В команде', 'Работаем', 'Пригласить', 'Резерв', 'Новый', 'Не актуален', 'Не приглашать']
+const STC = { 'В команде': 'ok', Работаем: 'ok', Пригласить: 'go', Резерв: 'mid', Новый: 'mid', 'Не актуален': 'off', 'Не приглашать': 'no' }
 const DIRK = { Художники: 'art', Продажи: 'mop', 'Помощник принтера': 'print', Видеографы: 'video', Дизайнеры: 'design' }
 export function TalentBase({ kind = 'person', head = true, Invite }) {
   const [b, setB] = useState(null)
   const [q, setQ] = useState('')
-  const [f, setF] = useState({ sheet: '', city: '', min: 0, worked: false, risk: true })
+  const [f, setF] = useState({ sheet: '', city: '', status: '', view: '', min: 0, worked: false, risk: true })
   const [open, setOpen] = useState(null)
   const [busy, setBusy] = useState('')
   const t = useRef(0)
   const load = (qq = q, ff = f) => {
-    const s = new URLSearchParams({ kind, q: qq, sheet: ff.sheet, city: ff.city, min: ff.min, worked: ff.worked, risk: ff.risk })
+    const s = new URLSearchParams({ kind, q: qq, sheet: ff.sheet, city: ff.city, status: ff.status, view: ff.view, min: ff.min, worked: ff.worked, risk: ff.risk })
     return api('/hr/base?' + s).then(setB, e => setB({ items: [], total: 0, sheets: [], cities: [], err: e.message }))
   }
   useEffect(() => { load() }, [kind])
@@ -40,26 +42,32 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
   const co = kind === 'contractor'
   if (!b) return <div className="card muted">Загрузка базы…</div>
   const items = b.items
+  const sm = b.summary || {}
+  const by = b.by_sheet || {}, bs = b.by_status || {}
+  const tiles = co ? [['', 'Всего', sm.total], ['worked', 'Работаем', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['no', 'Не звать', sm.no]]
+    : [['', 'Всего', sm.total], ['worked', 'Выходили', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['call', 'Можно звать', sm.call], ['no', 'Не звать', sm.no]]
   return <div className="tb">
-    <div className="card tbhead">
+    <div className="card tbhead tbhero">
       <div className="tbtop">
-        <div><h2>{co ? 'Подрядчики' : 'База людей'}</h2>
-          <p className="muted small">{b.total} {co ? 'в каталоге' : 'человек'} · из таблицы {when(b.synced_at)}</p></div>
-        {head && <button className="ghost mini" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Переношу…' : 'Обновить из таблицы'}</button>}
+        <div><span className="kick">HR · {co ? 'каталог' : 'резерв'}</span><h2>{co ? 'Подрядчики' : 'База людей'}</h2>
+          <p className="muted small">из таблицы «База кандидатов» · обновлено {when(b.synced_at)}</p></div>
+        {head && <button className="ghost mini" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Переношу…' : '↻ Обновить из таблицы'}</button>}
       </div>
+      <div className="tbtiles">{tiles.map(([k, t, n]) => <button key={k || 'all'} className={'tbtile v-' + (k || 'all') + (f.view === k ? ' on' : '')}
+        onClick={() => set({ view: k })}><b>{n ?? '—'}</b><span>{t}</span></button>)}</div>
       <input className="tbsearch" type="search" value={q} onChange={e => type(e.target.value)}
         placeholder={co ? 'Поиск: печать, трафарет, имя, телефон…' : 'Поиск: имя, телефон, слово из комментария…'} />
       {err && <p className="hrerr">{err}</p>}
       {b.err && <p className="hrerr">{b.err}</p>}
-      <div className="tbchips">{[['', 'Все'], ...b.sheets.map(s => [s, co ? s : s])].map(([k, v]) =>
-        <button key={k || 'all'} className={f.sheet === k ? 'on' : ''} onClick={() => set({ sheet: k })}>{v}</button>)}</div>
+      <div className="tbchips">{[['', 'Все направления'], ...b.sheets.map(x => [x, x])].map(([k, v]) =>
+        <button key={k || 'all'} className={f.sheet === k ? 'on' : ''} onClick={() => set({ sheet: k })}>{v}{k && by[k] ? <small> {by[k]}</small> : null}</button>)}</div>
+      {!co && Object.keys(bs).length > 1 && <div className="tbchips">{[['', 'Любой статус'], ...STATUSES.filter(x => bs[x]).map(x => [x, x])].map(([k, v]) =>
+        <button key={k || 'alls'} className={(f.status === k ? 'on ' : '') + 'st-' + (STC[k] || 'all')} onClick={() => set({ status: k })}>
+          {k && <i className="tbdot" />}{v}{k ? <small> {bs[k]}</small> : null}</button>)}</div>}
       {b.cities.length > 1 && <div className="tbchips">{[['', 'Все города'], ...b.cities.map(c => [c, c])].map(([k, v]) =>
         <button key={k || 'allc'} className={f.city === k ? 'on' : ''} onClick={() => set({ city: k })}>{v}</button>)}</div>}
-      <div className="tbchips tbtoggles">
-        <button className={f.min === 4 ? 'on' : ''} onClick={() => set({ min: f.min === 4 ? 0 : 4 })}>★ 4 и выше</button>
-        <button className={f.worked ? 'on' : ''} onClick={() => set({ worked: !f.worked })}>{co ? 'Работаем' : 'Работали с нами'}</button>
-        <button className={!f.risk ? 'on' : ''} onClick={() => set({ risk: !f.risk })}>Без ненадёжных</button>
-      </div>
+      <p className="muted small tbfound">{f.view || f.sheet || f.status || f.city || q ? `Нашлось: ${items.length}` : `Показаны все: ${items.length}`}
+        {(f.view || f.sheet || f.status || f.city || q) && <a onClick={() => { setQ(''); const ff = { ...f, sheet: '', city: '', status: '', view: '' }; setF(ff); load('', ff) }}> · сбросить</a>}</p>
     </div>
     {!items.length && <div className="card muted">{b.total ? 'Никого не нашлось — убери фильтр или измени слово.' : head ? 'База пустая. Нажми «Обновить из таблицы».' : 'Каталог пока пустой.'}</div>}
     <div className="tbgrid">{items.map(r => <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
@@ -77,18 +85,23 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
   const d = DIRC[r.dir] || 'co'
   return <div className={'tbrow' + (open ? ' open' : '') + (no ? ' no' : '')}>
     <button className="tbmain" onClick={toggle}>
-      <span className={'tbava d-' + d}>{(r.name || '?').trim()[0]?.toUpperCase()}</span>
+      <span className={'tbava d-' + d + (r.photos?.length ? ' ph' : '')}>{r.photos?.length ? <img src={r.photos[0]} alt="" loading="lazy" /> : (r.name || '?').trim()[0]?.toUpperCase()}
+        {r.worked && !co && <i className="tbavaok" title="выходил к нам">✓</i>}</span>
       <span className="tbbody">
         <span className="tbname"><b>{r.name}</b>{r.person_id ? <i className="tbteam">в приложении</i> : r.candidate_id ? <i className="tbinv">приглашён</i> :
           r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}</span>
-        <span className="tbmeta">{co ? r.category || 'Подрядчик' : r.dir}{r.city ? ` · ${r.city}` : ''}{r.status ? ` · ${r.status}` : ''}</span>
+        <span className="tbmeta">{co ? r.category || 'Подрядчик' : r.dir}{r.city ? ` · ${r.city}` : ''}{!co && r.age ? ` · ${/\d$/.test(r.age) ? r.age + ' лет' : r.age}` : ''}{r.last_contact && r.last_contact !== '—' ? ` · ${r.last_contact}` : ''}</span>
         {co && r.service && <span className="tbmeta tbsvc">{r.service}</span>}
-        <span className="tbscore"><Stars n={r.rating} />{r.rating ? <em>{SRC[r.rating_src]}</em> : <em>без оценки</em>}
+        <span className="tbscore">{r.status && <i className={'tbst st-' + (STC[r.status] || 'mid')}><i className="tbdot" />{r.status}</i>}
+          <Stars n={r.rating} />{!r.rating && <em>без оценки</em>}
           {r.reliable === 'risk' && <i className="tbrisk">ненадёжный</i>}{r.reliable === 'ok' && <i className="tbok">надёжный</i>}
           {co && r.rating_2gis && <i className="tb2gis">2ГИС {r.rating_2gis}</i>}</span>
-        {r.rating_quote && r.rating_src === 'comment' && !open && <span className="tbquote">«{r.rating_quote}»</span>}
+        {r.why ? <span className="tbwhy"><b>Почему:</b> {r.why}</span>
+          : r.rating_quote && r.rating_src === 'comment' && !open && <span className="tbquote">«{r.rating_quote}»</span>}
+        {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
+    {r.photos?.length > 1 && <div className="tbphotos">{r.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
     {open && <div className="tbmore">
       {co && r.price && <p className="tbline"><span>Цена</span><b>{r.price}</b></p>}
       {r.age && <p className="tbline"><span>Возраст</span><b>{r.age}</b></p>}
