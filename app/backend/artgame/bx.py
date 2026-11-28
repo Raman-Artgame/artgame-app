@@ -41,7 +41,8 @@ LIST_SELECT = ["ID", "TITLE", "STAGE_ID", "CATEGORY_ID", "OPPORTUNITY", "ASSIGNE
                "UF_CRM_ARTGAME_PROJECT_CATEGORY", "UF_CRM_ARTGAME_PROJECT_SUBCATEGORY",   # категория в списке сделок (25.11)
                # доска «В работе» (HEAD 26.11): оплачено, долг, куратор ГИП, старт и сдача
                *[f"UF_CRM_ARTGAME_FIN03_PAY{n}_AMOUNT" for n in (1, 2, 3, 4)], "UF_CRM_ARTGAME_PROJECT_CURATOR",
-               "UF_CRM_ARTGAME_PROJECT_START_ACTUAL", "UF_CRM_ARTGAME_PROJECT_END_PLAN"]
+               "UF_CRM_ARTGAME_PROJECT_START_ACTUAL", "UF_CRM_ARTGAME_PROJECT_END_PLAN",
+               "UF_CRM_1753202415"]   # файл КП — для «Не заполнено» в рубрике «Отдел продаж» (HEAD 28.11)
 FUNNELS = {0: "Продажи", 13: "Дизайн"}
 WORK_STAGES = ("FINAL_INVOICE", "UC_AV00QK", "UC_BMKDS4")   # доска «В работе» в «Сделках»
 TTL, TTL_DICT, MAX_PAGES = 120, 3600, 10
@@ -320,6 +321,7 @@ def my_deals(p: dict, fresh: bool = False, manager: int | None = None) -> dict:
               "category": int(d.get("CATEGORY_ID") or 0), "sum": _num(d.get("OPPORTUNITY")),
               "area": _num(d.get(AREA)), "city": city_name(d.get(CITY)), "modified": d.get("DATE_MODIFY"),
               "created": d.get("DATE_CREATE"), "active": d.get("LAST_ACTIVITY_TIME") or d.get("DATE_MODIFY"),
+              "has_kp": bool(d.get("UF_CRM_1753202415")),
               "manager_id": int(d.get("ASSIGNED_BY_ID") or 0), "lead_id": int(d.get("LEAD_ID") or 0), "object": d.get(OBJECT) or "",
               "kind": kind(d, "category"), "subkind": kind(d, "subcategory"),
               "paid": 0.0, "debt": 0.0,
@@ -640,6 +642,17 @@ def _tasks(p: dict, fresh: bool):
     return (res.get("tasks") if isinstance(res, dict) else res) or []
 
 
+# Подсказки МОП к ситуации (HEAD 28.11, по разбору переписок авг–ноя: теряем на скорости и на «Как вам по стоимости?»).
+# Без цифр: ставки и минимум — только из калькулятора («Значения»).
+TIPS = {
+    "new": "Ответьте в первый час: ориентир за м² и минимальный заказ из калькулятора, 2–3 фото похожих работ, спросите размеры, город и к какому сроку.",
+    "chat": "Клиент ждёт — ответьте сейчас, хотя бы коротко: «да, делаем, пришлю расчёт до …». Молчание дольше дня — почти всегда потеря.",
+    "call": "Перезвоните. Не дозвонились — напишите в WhatsApp: «пропустили ваш звонок, удобно сейчас?»",
+    "kp": "Не пишите «как вам по стоимости?». Предложите шаг: «какой вариант ближе — лёгкий или средний? Сделаем 2 эскиза к …» или замер. На «дорого» — вариант проще: меньше площадь, проще рисунок, печать.",
+    "back": "Вы обещали вернуться — напишите сегодня. Не можете ответить по делу — скажите, когда ответите.",
+}
+
+
 def _today(p: dict, fresh: bool = False) -> dict:
     """Сделки, по которым пора действовать. Сроки — из «Значений» (mop.today.*), иначе по умолчанию.
     Сделки, лиды, звонки и задачи читаются из Битрикса параллельно; упал один источник — экран открывается
@@ -690,15 +703,16 @@ def _today(p: dict, fresh: bool = False) -> dict:
         if d["id"] in due:
             r = due[d["id"]]
             out["back"].append({**d, "due": r["due"].isoformat(), "note": r["note"]})
-            q["hot"].append(item("deal", d, "пора вернуться" + (f": {r['note']}" if r["note"] else "")))
+            q["hot"].append(item("deal", d, "пора вернуться" + (f": {r['note']}" if r["note"] else ""), due=r["due"].isoformat(),
+                                  tip=TIPS["back"]))
         elif sales and code == "NEW" and since_new <= kp_d and since_new * 24 >= new_h:
             out["new"].append(d)
-            q["hot"].append(item("deal", d, f"новая заявка без ответа {_ago(since_new)}", action="call"))
+            q["hot"].append(item("deal", d, f"новая заявка без ответа {_ago(since_new)}", action="call", since=d["created"], tip=TIPS["new"]))
         elif sales and code == "NEW" and since_new <= kp_d:
             q["today"].append(item("deal", d, "новая заявка", action="call"))
         elif sales and code == "PREPARATION" and age >= kp_d:
             out["kp"].append(d)
-            q["today"].append(item("deal", d, f"КП без ответа {int(age)} дн.", action="call"))
+            q["today"].append(item("deal", d, f"КП без ответа {int(age)} дн.", action="call", tip=TIPS["kp"]))
         elif code != "UC_VCP4VO" and age >= idle_d:
             out["idle"].append(d)
             q["later"].append(item("deal", d, ("дизайн: " if not sales else "") + f"без движения {int(age)} дн." +
@@ -754,9 +768,10 @@ def _today(p: dict, fresh: bool = False) -> dict:
         age = _days(l["created"] if l["new"] else l["modified"])
         if l["id"] in lead_due:
             n = lead_due[l["id"]]["note"]
-            q["hot"].append(item("lead", l, "перезвонить" + (f": {n}" if n else ""), action="call"))
+            q["hot"].append(item("lead", l, "перезвонить" + (f": {n}" if n else ""), action="call", due=lead_due[l["id"]]["due"].isoformat(),
+                                  tip=TIPS["back"]))
         elif l["new"] and age * 24 >= new_h:
-            q["hot"].append(item("lead", l, f"новый лид без ответа {_ago(age)}", action="call"))
+            q["hot"].append(item("lead", l, f"новый лид без ответа {_ago(age)}", action="call", since=l["created"], tip=TIPS["new"]))
         elif l["new"]:
             q["today"].append(item("lead", l, "новый лид", action="call"))
         elif age >= idle_d:
@@ -778,7 +793,8 @@ def _today(p: dict, fresh: bool = False) -> dict:
         seen.add((m["entity"], m["id"]))
         for b in q.values():
             b[:] = [x for x in b if (x["entity"], x["id"]) != (m["entity"], m["id"])]
-        q["hot"].insert(len(seen) - 1, item(m["entity"], src, f"пропущенный звонок {calls.hhmm(m['at'])} — перезвонить", action="call"))
+        q["hot"].insert(len(seen) - 1, item(m["entity"], src, f"пропущенный звонок {calls.hhmm(m['at'])} — перезвонить", action="call",
+                                                  since=m["at"], tip=TIPS["call"]))
     # клиент написал в WhatsApp и ждёт ответа дольше нормы — тоже наверх (chats.py; резюме чатов делает Битрикс)
     from datetime import datetime, timezone
     from . import chats
@@ -798,7 +814,8 @@ def _today(p: dict, fresh: bool = False) -> dict:
         seen.add((w["entity"], w["id"]))
         for b in q.values():
             b[:] = [x for x in b if (x["entity"], x["id"]) != (w["entity"], w["id"])]
-        q["hot"].insert(len(seen) - 1, item(w["entity"], src, f"клиент ждёт ответа в WhatsApp {chats.ago(w['since'])}", action="chat"))
+        q["hot"].insert(len(seen) - 1, item(w["entity"], src, f"клиент ждёт ответа в WhatsApp {chats.ago(w['since'])}", action="chat",
+                                                  since=w["since"].isoformat(), tip=TIPS["chat"]))
     out["limits"]["chat_minutes"] = chat_min
     # «Жду ответа» / «Перезвонить» с датой: до этого дня сделка/лид не горит — уходит в «Позже» с пометкой
     for key, r in waiting.items():

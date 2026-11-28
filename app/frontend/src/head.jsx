@@ -9,6 +9,7 @@ import { ProjectSpend } from './shiftmove.jsx'
 import { Spark, mln } from './charts.jsx'
 import { closeAsks, useClosing } from './closing.jsx'
 import { useWide } from './ui.jsx'
+import { SalesDesk } from './salesdesk.jsx'
 
 // Кабинет HEAD — «Пульт» (HEAD 08.11): сверху то, что ждёт решения, дальше деньги месяца, кто сегодня на объектах,
 // команда и последние действия. Отсюда же — «Смотреть как сотрудник».
@@ -185,9 +186,11 @@ export function Pulse({ me, pulse, go }) {
         {m.items.map(x => <div key={x.entity + x.id} className="small hintrow"><b>{x.entity === 'lead' ? (x.title || 'Лид ' + x.id) : `№ ${x.id} ${cleanTitle(x.title, x.id)}`}</b><div>{x.hint}</div></div>)}
       </details>)}
     </div>
+  // «Отдел продаж» (HEAD 28.11): свёрнутая рубрика сразу после «Ждёт вашего решения»
+  const deskC = <SalesDesk go={go} />
   if (wide) return <>{heroC}
-    <div className="desk"><div className="deskmain">{asksC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
-  return <>{heroC}{spendC}{asksC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
+    <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
+  return <>{heroC}{spendC}{asksC}{deskC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
   </>
 }
 

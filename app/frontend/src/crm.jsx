@@ -137,6 +137,7 @@ export function Today({ openDeal, openLead, openMonth }) {
     <div className="qmain" onClick={() => open(x)}>
       <div className="qt">{x.entity === 'task' ? x.title : x.entity === 'lead' ? <b>{x.name || x.title}</b> : <><b>№ {x.id}</b> {cleanTitle(x.title, x.id)}</>}</div>
       <div className="small why">{x.why}</div>
+      {x.tip && <div className="small muted qtip">💡 {x.tip}</div>}
       {(x.stage || x.sum) ? <div className="small muted">{[x.stage, x.sum ? money(x.sum) : ''].filter(Boolean).join(' · ')}</div> : null}
     </div>
     <div className="qbtns">

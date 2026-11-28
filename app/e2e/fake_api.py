@@ -135,6 +135,9 @@ DEALS["1700"] = {"ID": "1700", "TITLE": "1700 · ШКОЛА — ШЫМКЕНТ",
                  "ASSIGNED_BY_ID": "4693", "CONTACT_ID": "0", "COMPANY_ID": "0", "UF_CRM_6881101914D8D": None,
                  "DATE_MODIFY": (datetime.now(timezone.utc) - timedelta(days=2)).isoformat(), "UF_CRM_ARTGAME_AREA_M2": "120",
                  "UF_CRM_ARTGAME_NORM_SHIFTS": "12", "UF_CRM_ARTGAME_TERM_DAYS": "10", "UF_CRM_ARTGAME_COMPLEXITY": "901"}
+# «Отдел продаж» (HEAD 28.11): проигранная сделка месяца — ответили через 5 дней
+DEALS["1663"] = {"ID": "1663", "TITLE": "1663 · ГАРАЖ — КАРАГАНДА", "STAGE_ID": "LOSE", "CATEGORY_ID": "0", "OPPORTUNITY": "200000.00",
+                 "ASSIGNED_BY_ID": "4565", "MOVED_TIME": datetime.now(timezone.utc).isoformat()}
 BX_CALLS = []
 
 
@@ -234,6 +237,19 @@ def _hints(rows: list[dict] = Body(...)):
         json.dump([{**r, "date": r.get("date", day)} for r in rows], f, ensure_ascii=False)
     mophints._cache.update(path="", mtime=0.0, rows=[])
     return {"ok": True, "dir": d}
+
+
+@app.post("/api/_e2e/lost")
+def _lost(rows: list[dict] = Body(...)):
+    """Причины потерь от бота разбора переписки (prodazhi.cjs): LOST-REVIEW-ГГГГММДД.json в папке подсказок."""
+    import json
+    import os
+    import tempfile
+    from artgame import mophints
+    d = os.environ.setdefault("ARTGAME_HINTS_DIR", tempfile.mkdtemp(prefix="artgame-hints-"))
+    with open(os.path.join(d, "LOST-REVIEW-" + mophints._today().replace("-", "") + ".json"), "w", encoding="utf-8") as f:
+        json.dump(rows, f, ensure_ascii=False)
+    return {"ok": True}
 
 
 @app.post("/api/_e2e/consts")
