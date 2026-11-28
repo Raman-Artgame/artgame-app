@@ -28,6 +28,7 @@ const noScroll = async pg => assert.ok(await pg.evaluate(() => document.document
   await call(1000, '/register', { full_name: 'Раман Холопов' })
   const p = await call(7951, '/register', { full_name: 'Тимур Абенов' })
   await call(1000, `/people/${p.id}`, { role_code: 'mop', zones: [] })
+  sql(`UPDATE people SET bitrix_user_id=4693 WHERE id=${p.id}`)
   sql(`INSERT INTO objects (id, title, city, bitrix_stage) VALUES (1700, '1700 · ШКОЛА — ШЫМКЕНТ', 'Шымкент', 'UC_AV00QK') ON CONFLICT (id) DO NOTHING`)
   for (const [cat, city, name, ph, svc, gis, st, cm, r] of [
     ['Маляры и штукатуры', 'Шымкент', 'Elit Dom', '87010000384', 'ремонт под ключ, отделка помещений, фасады, декоративная штукатурка любой сложности', '4.8 (13 оценок, 8 отзывов)', 'Новый', 'строительная компания, хорошие отзывы; адрес: ул. Еримбетова, 304г, офис 500', 4],
@@ -67,6 +68,15 @@ const noScroll = async pg => assert.ok(await pg.evaluate(() => document.document
   await m.locator('.tbadd').screenshot({ path: `${shots}/3-dobavit.png` })
   await m.getByRole('button', { name: 'Добавить в каталог' }).click()
   await m.locator('.tbrow', { hasText: 'Леса Астана' }).locator('.tbinv', { hasText: 'не проверен' }).waitFor()
+
+  // МОП: «Лиды» → «Работа в ARTGAME» — готовый ответ со ссылкой на анкету (HEAD 28.11 «на основной номер много пишут»)
+  await m.locator('nav button', { hasText: 'Лиды' }).first().click()
+  await m.getByRole('button', { name: 'Работа в ARTGAME' }).click()
+  await m.getByRole('button', { name: 'Работа в ARTGAME' }).waitFor(); await m.locator('.jobreply button', { hasText: 'Печать' }).click()
+  assert.ok((await m.locator('.jobreply .hrpre').innerText()).includes('/?job=print&src=mop'))
+  await noScroll(m)
+  await m.mouse.move(0, 0); await m.waitForTimeout(500)
+  await m.screenshot({ path: `${shots}/5-mop-rabota.png` })
 
   // HEAD: в Пульте — строка, в «Подрядчиках» — «Подтвердить»
   const h = await open(b, 1000)

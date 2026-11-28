@@ -34,7 +34,8 @@ export function JobPage({ dir, src }) {
   const saved = mem(KEY) || {}
   const [kk, setKk] = useState(saved.lang === 'kk')
   const [form, setForm] = useState(undefined)
-  const [a, setA] = useState(saved.a || {})
+  const [a, setA] = useState(() => { const q = new URLSearchParams(location.search), x = { ...(saved.a || {}) }   // из «Базы»: имя и телефон уже подставлены (HEAD 28.11)
+    if (!x.full_name && q.get('n') && !/без имени|не указано/i.test(q.get('n'))) x.full_name = q.get('n'); if (!x.phone && q.get('ph')) x.phone = q.get('ph'); return x })
   const [i, setI] = useState(saved.i || 0)
   const [token, setToken] = useState(saved.token || '')
   const [pics, setPics] = useState([])

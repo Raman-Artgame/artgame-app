@@ -97,7 +97,7 @@
 @media (max-width: 560px) { .tbtiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tbtile b { font-size: 20px; } }   /* на телефоне плитки в три колонки, а не лентой за край (e2e perenosy) */
 .tbtile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 14px; background: var(--alt); border: 1px solid var(--line); color: var(--text); text-align: left; font-weight: 400; width: auto; min-width: 0; }
 .tbtile b { font-size: 24px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.tbtile span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tbtile span { font-size: 12px; color: var(--muted); line-height: 1.2; max-width: 100%; }
 .tbtile:hover { border-color: var(--muted); background: var(--alt); }
 .tbtile.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .tbtile.v-worked b, .tbtile.v-strong b { color: var(--ok); }
@@ -158,3 +158,22 @@
 .tbrev p { margin: 2px 0 0; font-size: 14px; }
 .tbback { width: auto; margin-bottom: 10px; }
 .pcobtn { width: auto; }
+
+/* Группы и «нужна анкета» (HEAD 28.11) */
+.tbgrp { grid-column: 1 / -1; margin: 10px 2px 0; font-size: 15px; }
+.tbask { font-style: normal; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--warnbg); color: var(--warn); }
+.tbask.done { background: var(--alt); color: var(--muted); }
+.tbaskbox { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 12px 70px; }
+.tbaskbox .btn { width: auto; }
+@media (max-width: 480px) { .tbaskbox { padding-left: 12px; } }
+.tbtile.v-need b { color: var(--warn); }
+.tbneedhint b { display: block; margin-bottom: 4px; } .tbneedhint p { margin: 0; }
+.jobreply { display: flex; flex-direction: column; gap: 8px; }
+.jobreply .tbchips { flex-wrap: wrap; overflow: visible; }
+.jobreply .hrpre { white-space: pre-wrap; background: var(--alt); border-radius: 12px; padding: 10px 12px; margin: 0; font-size: 14px; }
+.lhead .jobreply { margin: 10px 0; padding: 12px; border-radius: 14px; background: var(--alt); border: 1px solid var(--line); }
+.lhead .jobreply .hrpre { background: var(--surface); }
+.lhead .dealbtns { flex-wrap: wrap; }
+.jrchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.jobreply .jrchips button { width: auto; flex: none; padding: 7px 12px; border-radius: 99px; background: var(--surface); color: var(--text); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.jobreply .jrchips button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
