@@ -853,6 +853,7 @@ def review_list(p: dict = Depends(active)):
         for kind, t in TABLE.items():
             out[t] = conn.execute(
                 f"""SELECT x.*, o.title AS object_title, pe.full_name AS person_name, pe.role_code AS person_role,
+                           pe.guest_until IS NOT NULL AS person_guest,
                            coalesce(pe.acting_role, pe.role_code) AS eff_role,
                            cb.full_name AS cur_name, {DIRECT_SQL} AS direct, {HAS_CUR_SQL} AS has_cur
                     FROM {t} x JOIN objects o ON o.id=x.object_id JOIN people pe ON pe.id=x.person_id LEFT JOIN people cb ON cb.id=x.cur_by

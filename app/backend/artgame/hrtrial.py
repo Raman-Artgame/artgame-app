@@ -96,7 +96,10 @@ def mine(p: dict = Depends(active)):
                                AND (trial_state='wait' OR (coalesce(trial_state, 'ok')='ok' AND trial_on <= %s))
                                ORDER BY trial_state='wait' DESC, trial_on""",
                             (p["id"], date.today() + timedelta(days=1))).fetchall()
-        return {"items": [_out(conn, c) for c in rows]}
+        gst = conn.execute("""SELECT * FROM candidates WHERE trial_by=%s AND stage='guest' AND guest_asked_at IS NOT NULL
+                              AND guest_reviewed_at IS NULL ORDER BY guest_asked_at""", (p["id"],)).fetchall()
+        return {"items": [_out(conn, c) for c in rows] + [{**_out(conn, c), "state": "guest",
+                "shifts": guest_shifts(conn, c["person_id"], c["hired_at"]) if c["person_id"] else 0} for c in gst]}
 
 
 def _mine(conn, cid: int, p: dict) -> dict:
@@ -149,6 +152,33 @@ def confirm(cid: int, b: ConfirmIn, p: dict = Depends(active)):
     _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} подтвердил {c['trial_on']:%d.%m} в {b.time}"
                   + ("" if c["trial_sent_at"] else ". У кандидата нет Telegram — отправь приглашение в WhatsApp из карточки") + ".")
     return {"ok": True, "sent": bool(c["trial_sent_at"])}
+
+
+class GuestIn(BaseModel):
+    stars: int = Field(ge=1, le=5)
+    verdict: str
+    comment: str = Field(max_length=3000)
+
+
+@router.post("/{cid}/guest")
+def guest_review(cid: int, b: GuestIn, p: dict = Depends(active)):
+    """Куратор ГИП после гостевой недели: звёзды, итог и комментарий — рекомендация; решает HEAD."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.verdict not in VERDICT:
+        raise HTTPException(400, "Итог: брать, под вопросом или не брать")
+    text = " ".join(b.comment.split())
+    if len(text) < GUEST_COMMENT_MIN:
+        raise HTTPException(400, f"Комментарий подробнее: как работал неделю, брать ли (ещё {GUEST_COMMENT_MIN - len(text)} знаков)")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "guest" or c["guest_reviewed_at"]:
+            raise HTTPException(409, "Рекомендация уже есть")
+        conn.execute("""UPDATE candidates SET guest_stars=%s, guest_verdict=%s, guest_comment=%s, guest_reviewed_at=now(),
+                        guest_reviewed_by=%s, updated_at=now() WHERE id=%s""", (b.stars, b.verdict, text, p["id"], cid))
+        db.audit(conn, p["id"], "hr_guest_review", "candidates", cid, {"stars": b.stars, "verdict": b.verdict})
+    _tell_head(p, f"Гостевая неделя {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». Реши в Пульте.")
+    return {"ok": True}
 
 
 @router.post("/{cid}/noshow")
@@ -233,6 +263,40 @@ def for_candidate(conn, c: dict) -> dict:
     if s == "hired":
         return {"step": "hired", "phone": c["phone"]}
     return {"step": "base" if s in ("reserve", "rejected") else "got"}
+
+
+# ---------- гостевая неделя (HEAD 28.11): куратор рекомендует, HEAD решает, нет ответа 2 дня — продление ----------
+
+GUEST_COMMENT_MIN = 60
+
+
+def guest_shifts(conn, pid: int, since) -> int:
+    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= %s
+                           AND status IN ('submitted', 'approved')""", (pid, since)).fetchone()["n"]
+
+
+def guest_for_head(conn, c: dict) -> dict | None:
+    if c["stage"] != "guest":
+        return None
+    pe = c["person_id"] and conn.execute("SELECT guest_until, status FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+    who = lambda pid: pid and (conn.execute("SELECT full_name FROM people WHERE id=%s", (pid,)).fetchone() or {}).get("full_name")  # noqa: E731
+    return {"in_app": bool(pe), "until": pe and pe["guest_until"] and pe["guest_until"].isoformat(),
+            "shifts": guest_shifts(conn, c["person_id"], c["hired_at"]) if pe else 0, "asked": bool(c["guest_asked_at"]),
+            "extended": c["guest_extended"], "curator": who(c["trial_by"]),
+            "stars": c["guest_stars"], "verdict": c["guest_verdict"] and VERDICT[c["guest_verdict"]], "verdict_code": c["guest_verdict"],
+            "comment": c["guest_comment"], "at": c["guest_reviewed_at"], "reviewer": who(c["guest_reviewed_by"])}
+
+
+def extend_guest(conn, c: dict) -> None:
+    conn.execute("UPDATE candidates SET guest_asked_at=NULL, guest_reviewed_at=NULL, guest_extended=guest_extended+1 WHERE id=%s", (c["id"],))
+    if c["person_id"]:
+        conn.execute("UPDATE people SET guest_until=greatest(coalesce(guest_until, current_date), current_date) + 7 WHERE id=%s",
+                     (c["person_id"],))
+
+
+def guest_wait(conn) -> int:
+    """Пульт: гостевая неделя закончилась — решение HEAD."""
+    return conn.execute("SELECT count(*) AS n FROM candidates WHERE stage='guest' AND guest_asked_at IS NOT NULL").fetchone()["n"]
 
 
 def pick_days() -> list[str]:

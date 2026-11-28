@@ -94,6 +94,12 @@ def on_step(conn, c: dict, old: dict) -> None:
     elif s in ("reserve", "rejected") and old["stage"] != s and not c["self_refused"]:
         sent = send(c, f"{first(c)}, спасибо за анкету и потраченное время. Сейчас позвать в команду не можем, "
                        "но анкета осталась у нас: когда появится место, напишем.")
+    elif s == "guest" and old["stage"] != s:
+        sent = send(c, f"{first(c)}, приглашаем на гостевую неделю в ARTGAME!\nНажмите «Открыть ARTGAME» ниже или кнопку «ARTGAME» внизу "
+                       f"чата, введите имя и этот номер — {c['phone']}. Сначала правила и ТБ, потом смены. Смены оплачиваются "
+                       "по понедельникам. Через неделю решим, продолжаем ли вместе.", app=True)
+    elif s == "hired" and old["stage"] == "guest":
+        sent = send(c, f"{first(c)}, поздравляем — вы в команде ARTGAME! Теперь открыт ваш герой, ранги и всё по роли.", app=True)
     elif s == "hired" and old["stage"] != s:
         sent = send(c, f"{first(c)}, вы в команде ARTGAME!\nНажмите «Открыть ARTGAME» ниже или кнопку «ARTGAME» внизу чата, "
                        f"введите имя и этот номер — {c['phone']}. Приложение покажет правила, ТБ и первые шаги.", app=True)
@@ -153,4 +159,21 @@ def tick(conn, now: datetime | None = None) -> dict:
                                   "Карточка вверху приложения.")
             conn.execute("UPDATE candidates SET trial_nag_at=now() WHERE id=%s", (c["id"],))
             n["nag"] += 1
+    # гостевая неделя: 7 дней или 3 смены — куратору «рекомендация», HEAD «решение»; нет решения 2 дня — продление
+    from .hrtrial import extend_guest, guest_shifts
+    for c in conn.execute("""SELECT c.*, pe.guest_until, g.tg_id AS gip_tg FROM candidates c JOIN people pe ON pe.id=c.person_id
+                             LEFT JOIN people g ON g.id=c.trial_by
+                             WHERE c.stage='guest' AND c.guest_asked_at IS NULL AND pe.status='active'""").fetchall():
+        k = guest_shifts(conn, c["person_id"], c["hired_at"])
+        if (c["guest_until"] and c["guest_until"] <= today) or k >= 3:
+            to_staff(c["gip_tg"], f"Гостевая неделя {c['full_name']}: {k} смен. Дай рекомендацию — звёзды и комментарий, "
+                                  "брать ли. Карточка вверху приложения.")
+            to_staff(settings.head_tg_id, f"Гостевая неделя {c['full_name']}: {k} смен. Решение — в Пульте: принять, продлить или отказ.")
+            conn.execute("UPDATE candidates SET guest_asked_at=now() WHERE id=%s", (c["id"],))
+            n["guest"] = n.get("guest", 0) + 1
+    for c in conn.execute("""SELECT * FROM candidates WHERE stage='guest' AND guest_asked_at < %s""",
+                          (now - timedelta(days=2),)).fetchall():
+        extend_guest(conn, c)
+        to_staff(settings.head_tg_id, f"Гостевая неделя {c['full_name']}: решения не было 2 дня — продлил ещё на неделю.")
+        n["extended"] = n.get("extended", 0) + 1
     return n

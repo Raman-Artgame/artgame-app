@@ -154,7 +154,7 @@ async function tab(p, name) {
   await h.getByRole('button', { name: 'Принять в команду' }).click()
   assert.ok(await h.locator('.hrform .segf button.on', { hasText: 'Саппорт' }).isVisible(), 'старт — Саппорт')
   await h.screenshot({ path: `${shots}/hr-10-prinyat.png` })
-  await h.locator('.hrform').getByRole('button', { name: 'Принять', exact: true }).click()
+  await h.locator('.hrform').getByRole('button', { name: 'Сразу в команду', exact: true }).click()
   await h.getByText(/Ждём, когда войдёт/).waitFor()
   const rows = await (await fetch(API + '/_e2e/hr_rows')).json()
   assert.ok(rows.some(r => r[0] === 'base' && r[2] === 'Садыкова Айгерим' && r[3] === 'В команде'), 'база кандидатов: В команде')

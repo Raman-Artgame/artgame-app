@@ -1639,3 +1639,4 @@ mark.gap { background: var(--warnbg); color: var(--warn); border-radius: 4px; pa
 .kphead small { flex-basis: 100%; color: var(--warn); font-weight: 600; font-size: 12px; }
 .kphone .kc { padding: 12px 14px; }
 
+.tag.guesttag { border-color: var(--warn); color: var(--warn); }

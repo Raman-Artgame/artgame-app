@@ -51,6 +51,8 @@ def pulse(p: dict = Depends(require_head)):
                     FROM candidates""")
         from .hrtrial import late_count
         hr["trial_late"] = late_count(conn)   # пробный день прошёл, куратор не оценил (HEAD 28.11)
+        from .hrtrial import guest_wait
+        hr["guest_wait"] = guest_wait(conn)   # гостевая неделя закончилась — решение HEAD (HEAD 28.11)
         from .dm import _head_unread   # «Чат» (HEAD 11.11): «Руководство» + мои личные; обращения — всем HEAD
         u = _head_unread(conn, p["id"])
         dm = {"unread": u["group"] + u["mine"], "people": u["people"]}   # «Диалог с HEAD» (09.11): непрочитанные от сотрудников
@@ -74,5 +76,5 @@ def pulse(p: dict = Depends(require_head)):
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
     return {"pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
-            "catalogs": catalogs, "design_wait": design_wait, "media": media, "posts": posts, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"]}, "feedback": feedback, "dm": dm,
+            "catalogs": catalogs, "design_wait": design_wait, "media": media, "posts": posts, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"]}, "feedback": feedback, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
