@@ -255,6 +255,7 @@ async function tab(p, name) {
   await fits(g, 'форма оценки'); await g.screenshot({ path: `${shots}/trial-2-forma.png`, fullPage: true })
   await g.getByRole('button', { name: 'Отправить оценку HEAD' }).click()
   await g.locator('nav').waitFor()
+  await g.locator('.trcard').first().waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
   assert.equal(await g.locator('.trcard').count(), 0, 'оценено — карточка ушла')
   const h3 = await open(b, 1000)
   await h3.evaluate(() => sessionStorage.setItem('artgame.team.v', 'hr'))

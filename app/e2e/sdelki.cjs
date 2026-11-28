@@ -344,13 +344,9 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await p.screenshot({ path: `${shots}/mop-project-card.png`, fullPage: true })
   await p.getByRole('button', { name: '← Проекты' }).click()
 
-  // «Учёба»: рабочее место только с учебником, тестом и правилами игры
+  // «Учёба» (HEAD 28.11): новый учебник МОП в приложении, не место из кабинета
   await tab(p, 'Учёба')
-  await p.waitForFunction(() => { const w = document.querySelector('iframe.placeframe')?.contentWindow; const t = w && w.document.querySelector('#tabs .tab[data-v=calc]'); return t && w.location.hash === '#ucheb' && w.getComputedStyle(t).display === 'none' }, null, { timeout: 20000 })
-  const study = await mopFrame(p).evaluate(() => ({ calc: getComputedStyle(document.querySelector('#tabs .tab[data-v=calc]')).display, ucheb: getComputedStyle(document.querySelector('#tabs .tab[data-v=m]')).display, mode: location.search }))
-  assert.deepStrictEqual(study, { calc: 'none', ucheb: 'block', mode: '?mode=study&hide=test%2Cjob&home=ucheb&dark=1' })
-  await mopFrame(p).evaluate(() => { location.hash = '#calc' })
-  await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#ucheb', null, { timeout: 5000 })
+  await p.locator('.stu-hero').first().waitFor()
   await p.screenshot({ path: `${shots}/mop-study.png` })
   // «Расчёт» в меню МОП (HEAD 26.11): тот же блок без сделки — расчёт, КП, документы, скрипты; учебник туда не пускает
   await tab(p, 'Расчёт')
