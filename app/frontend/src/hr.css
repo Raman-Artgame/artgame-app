@@ -77,3 +77,7 @@
 .hrwinq { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 .hrmovebtn { margin: 8px 0 0; }
 .hrmove { margin-top: 10px; }
+/* пробная: Telegram / WhatsApp / копировать текст (HEAD 28.11 «я в тг общаюсь») */
+.hrsend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.hrsend > span { display: contents; }
+.hrsend a.btn.mini:first-child, .hrsend > span:first-child a { background: var(--accent); color: #fff; border-color: var(--accent); }

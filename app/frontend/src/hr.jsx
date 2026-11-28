@@ -54,14 +54,14 @@ const hello = c => `Здравствуйте, ${c.full_name.split(' ').slice(-1)
 // не подставляет — копируем текст этапа в буфер, остаётся вставить. Номер скрыт в Telegram — «Выбрать чат» (share).
 // ник из анкеты (поле «Telegram»): «@lev_k», «t.me/lev_k», «lev_k» → lev_k; не похоже на ник — null
 const tgNick = v => { const m = String(v || '').trim().replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, '').replace(/^@/, '').match(/^[A-Za-z][A-Za-z0-9_]{4,31}$/); return m ? m[0] : null }
-function TgBtn({ c }) {
+function TgBtn({ c, text: given, label }) {
   const [msg, setMsg] = useState('')
   const nick = tgNick(c.answers?.tg)   // HEAD 28.11: сначала ник из анкеты, потом номер, потом «выбрать чат»
-  const text = waText(c), link = waLink(c)
+  const text = given || waText(c), link = (text.match(/https:\/\/\S+$/) || [''])[0]
   const copy = () => { try { navigator.clipboard?.writeText(text).then(() => setMsg('Текст скопирован — вставь в чат'), () => setMsg('')) } catch { /* */ }
     setTimeout(() => setMsg(''), 8000) }
   return <>
-    <a className="btn ghost mini" href={nick ? `https://t.me/${nick}` : `https://t.me/+7${c.phone.slice(1)}`} target="_blank" rel="noreferrer" onClick={copy}>{nick ? `Telegram @${nick}` : 'Telegram'}</a>
+    <a className="btn ghost mini" href={nick ? `https://t.me/${nick}` : `https://t.me/+7${c.phone.slice(1)}`} target="_blank" rel="noreferrer" onClick={copy}>{label || (nick ? `Telegram @${nick}` : 'Telegram')}{label && nick ? ` @${nick}` : ''}</a>
     {msg && <span className="small ok hrtgmsg">{msg}. Не открылся чат — <a href={`https://t.me/share/url?url=${encodeURIComponent(link || 'https://t.me/artgame_team_bot')}&text=${encodeURIComponent(text.replace(link, '').trim())}`}
       target="_blank" rel="noreferrer">выбрать чат</a></span>}</>
 }
@@ -286,9 +286,12 @@ function TrialBlock({ c, save, reload }) {
         {v.moves ? <span className="muted"> · переносов: {v.moves}</span> : null}</p>
       {v.other && <p className="small hrprior">Ни один день не подошёл. Кандидат пишет: «{v.other}». Поставь новое окно.</p>}
       <p className={'small ' + (t.cand_bot ? 'ok' : 'muted')}>{t.cand_bot ? '✓ Кандидат в Telegram: бот сам пишет ему на каждом шаге и напоминает накануне.' :
-        'Кандидат не подключил Telegram — отправь ему это сообщение в WhatsApp. Там же ссылка, где он выбирает день и может подключить бот.'}</p>
+        'Кандидат ещё не подключил бот — отправь ему это сообщение в Telegram или WhatsApp. В нём ссылка, где он выбирает день, и ссылка на бот: после «Старт» дальше всё придёт само.'}</p>
       {(!t.cand_bot || (v.state === 'ok' && !sentAt)) && <><p className="small hrpre">{trialText(c, v)}</p>
-        <a className={'btn mini' + (sentAt ? ' ghost' : '')} href={wa(c, trialText(c, v))} target="_blank" rel="noreferrer" onClick={mark}>{sentAt ? 'Отправить ещё раз в WhatsApp' : 'Отправить кандидату в WhatsApp'}</a>
+        <div className="hrsend">
+          <span onClick={mark}><TgBtn c={c} text={trialText(c, v)} label={sentAt ? 'Ещё раз в Telegram' : 'Отправить в Telegram'} /></span>
+          <a className={'btn mini' + (sentAt ? ' ghost' : ' ghost')} href={wa(c, trialText(c, v))} target="_blank" rel="noreferrer" onClick={mark}>{sentAt ? 'Ещё раз в WhatsApp' : 'Отправить в WhatsApp'}</a>
+          <span onClick={mark}><Copy text={trialText(c, v)} label="Скопировать текст" /></span></div>
         {v.state === 'ok' && <p className={'small ' + (sentAt ? 'ok' : 'hrerr')}>{sentAt ? `✓ Приглашение отправлено ${new Date(sentAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Кандидат ещё не знает время и адрес'}</p>}</>}
       {t.cand_bot && v.state === 'ok' && <p className={'small ' + (sentAt ? 'ok' : 'hrerr')}>{sentAt ? '✓ Приглашение ушло в Telegram' : 'Приглашение в Telegram не ушло — отправь в WhatsApp'}</p>}</div>}
     {c.stage === 'trial' && (mv ? <MoveForm c={c} done={() => { setMv(false); reload() }} /> :
