@@ -1,0 +1,304 @@
+"""Единая база людей и подрядчиков — раздел «HR → База» (HEAD 28.11 «полноценный отдел HR… резерв с удобным поиском»).
+
+Источник — таблица «БАЗА КАНДИДАТОВ И ПОДРЯДЧИКОВ»: листы направлений (ИМЯ · ТЕЛЕФОН · ГОРОД · СТАТУС · КОММЕНТАРИЙ ·
+ПОРТФОЛИО · ВОЗРАСТ · ПОСЛЕДНИЙ КОНТАКТ) и «Подрядчики» (КАТЕГОРИЯ · ГОРОД · НАЗВАНИЕ · ТЕЛЕФОН · ЧТО ДЕЛАЕТ · ЦЕНА ·
+РЕЙТИНГ 2ГИС · СТАТУС · КОММЕНТАРИЙ · ССЫЛКА). Перенос — раз в сутки (таймер sync_objects) и по кнопке HEAD; таблица
+остаётся (Диск — для выгрузки), в приложении — поиск, рейтинг и связь с командой и кандидатами.
+
+Рейтинг 1–5 (HEAD 28.11 «на основе комментариев… оценочную систему рейтинга»): стартовый — по словам в комментарии
+(rating_src='comment', в rating_quote — на чём основан); HEAD правит руками ('head') — перенос его не трогает; после
+проектов — средняя оценок кураторов ('curator'). Надёжность — отдельно: «не выходила», «игнорит» → risk; «стабильно» → ok.
+"""
+import re
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from . import db, hr_sheets
+from .deps import current_person, require_head
+
+router = APIRouter(prefix="/api/hr/base")
+
+PEOPLE_SHEETS = ("Художники", "Продажи", "Помощник принтера", "Видеографы", "Дизайнеры")
+CONTRACTORS = "Подрядчики"
+DIR_OF = {"Художники": "Художники", "Продажи": "Продажи", "Помощник принтера": "Печать", "Видеографы": "Видео",
+          "Дизайнеры": "Дизайн", "Подрядчики": "Подрядчики"}
+
+# слова комментария → оценка; более длинные фразы проверяются раньше («очень слабый» раньше «слабый»)
+SCALE = [
+    (1, ("очень очень плохо", "очень плохо", "очень плохие", "плохие работы", "плохо", "неочень", "не художник", "слабые работы на а3")),
+    (2, ("очень слабый", "очень слабая", "слабый", "слабая", "слабые", "косяк", "прокачивать", "медленн", "новичок", "опыта нет")),
+    (3, ("средний+", "средний", "средняя", "норм", "нормально", "под вопросом")),
+    (4, ("хорош", "аккуратн", "проф ", "проф.", "профессион", "можно звать", "можно позвать", "можно привлекать", "надо звать",
+         "большой опыт", "опыт хороший", "хорошее портфолио", "портфолио хорошее", "тест очень хорошо")),
+    (5, ("отлично", "отличн", "классн", "супер", "будет толк", "всегда готов")),
+]
+RISK = ("не выход", "не вышл", "после не выход", "игнор", "не пришл", "не удалось выйти", "пропал", "не отвеча", "уехал")
+OK = ("стабильно", "всегда готов", "выходит стабильно", "надёжн", "надежн")
+NO_GO = {"Не приглашать"}
+
+
+def score(comment: str | None, status: str | None) -> tuple[int | None, str | None]:
+    """Оценка по комментарию и фраза, на которой она основана. Нет сигналов — (None, None)."""
+    t = " " + (comment or "").lower().replace("ё", "е") + " "
+    hits: list[tuple[int, str]] = []
+    used = t
+    for stars, words in sorted(SCALE, key=lambda x: -max(len(w) for w in x[1])):
+        for w in sorted(words, key=len, reverse=True):
+            w2 = w.replace("ё", "е")
+            if w2 in used:
+                hits.append((stars, w))
+                used = used.replace(w2, " ")
+    if not hits:
+        return (1, "статус «Не приглашать»") if status in NO_GO else (None, None)
+    avg = sum(s for s, _ in hits) / len(hits)
+    r = max(1, min(5, int(avg + 0.5)))
+    if status in NO_GO:
+        r = min(r, 1 if avg < 2.5 else 2)
+    return r, _quote(comment or "", [w for _, w in hits])
+
+
+def _quote(text: str, words: list[str]) -> str:
+    """Короткая цитата вокруг первого найденного слова — HEAD видит, откуда оценка."""
+    low = text.lower()
+    pos = min((low.find(w) for w in words if low.find(w) >= 0), default=0)
+    a = max(0, low.rfind(".", 0, pos) + 1, low.rfind(";", 0, pos) + 1)
+    q = text[a:a + 140].strip(" .;")
+    return q + ("…" if a + 140 < len(text) else "")
+
+
+def reliability(comment: str | None) -> str | None:
+    t = (comment or "").lower()
+    if any(w in t for w in RISK):
+        return "risk"
+    if any(w in t for w in OK):
+        return "ok"
+    return None
+
+
+def _rows() -> list[dict]:
+    """Все строки базы из таблицы (без пустых)."""
+    sheets = [*PEOPLE_SHEETS, CONTRACTORS]
+    vals = hr_sheets.batch_get(hr_sheets.BASE_ID, [f"{hr_sheets._q(s)}!A2:J" for s in sheets])
+    out = []
+    for s, rows in zip(sheets, vals):
+        for r in rows:
+            r = [str(x).strip() for x in r] + [""] * (10 - len(r))
+            if s == CONTRACTORS:
+                if not r[2]:
+                    continue
+                out.append({"kind": "contractor", "sheet": s, "category": r[0], "city": r[1], "name": r[2], "phone": hr_sheets.phone(r[3]),
+                            "service": r[4], "price": r[5], "rating_2gis": r[6], "status": r[7], "comment": r[8], "portfolio": r[9]})
+            else:
+                if not r[0] and not r[1]:
+                    continue
+                out.append({"kind": "person", "sheet": s, "name": r[0] or "без имени", "phone": hr_sheets.phone(r[1]), "city": r[2],
+                            "status": r[3], "comment": r[4], "portfolio": r[5], "age": r[6], "last_contact": r[7]})
+    return out
+
+
+ROWS = _rows   # тесты подменяют
+
+COLS = ("kind", "name", "phone", "city", "status", "comment", "portfolio", "age", "last_contact", "category", "service", "price", "rating_2gis")
+
+
+def sync(conn) -> dict:
+    """Перенос/обновление из таблицы. Ручную оценку HEAD и оценки кураторов не трогает."""
+    rows = ROWS()
+    n = {"rows": len(rows), "new": 0}
+    for r in rows:
+        key = r["phone"] or r["name"].lower()
+        stars, quote = score(r.get("comment"), r.get("status"))
+        rel = reliability(r.get("comment"))
+        vals = {k: (r.get(k) or None) if k not in ("name", "phone", "kind") else r.get(k, "") for k in COLS}
+        old = conn.execute("SELECT id, rating_src FROM talent WHERE sheet=%s AND key=%s", (r["sheet"], key)).fetchone()
+        if old:
+            sets = dict(vals)
+            if old["rating_src"] in (None, "comment"):
+                sets |= {"rating": stars, "rating_src": "comment" if stars else None, "rating_quote": quote, "reliable": rel}
+            conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, seen_at=now(), updated_at=now() WHERE id=%s",
+                         (*sets.values(), old["id"]))
+        else:
+            ins = {**vals, "sheet": r["sheet"], "key": key, "rating": stars, "rating_src": "comment" if stars else None,
+                   "rating_quote": quote, "reliable": rel}
+            conn.execute(f"INSERT INTO talent ({', '.join(ins)}) VALUES ({', '.join(['%s'] * len(ins))})", tuple(ins.values()))
+            n["new"] += 1
+    # связь с командой и кандидатами по телефону
+    for p in conn.execute("SELECT id, phone FROM people WHERE phone IS NOT NULL").fetchall():
+        ph = hr_sheets.phone(p["phone"])
+        if ph:
+            conn.execute("UPDATE talent SET person_id=%s WHERE phone=%s AND person_id IS NULL", (p["id"], ph))
+    conn.execute("""UPDATE talent t SET candidate_id=c.id FROM candidates c
+                    WHERE t.phone<>'' AND c.phone=t.phone AND t.candidate_id IS NULL""")
+    conn.execute("""INSERT INTO talent_sync (id, at, rows, note) VALUES (1, now(), %s, %s)
+                    ON CONFLICT (id) DO UPDATE SET at=excluded.at, rows=excluded.rows, note=excluded.note""", (n["rows"], ""))
+    return n
+
+
+def daily(conn) -> dict | None:
+    """Из таймера: раз в сутки."""
+    last = conn.execute("SELECT at FROM talent_sync WHERE id=1").fetchone()
+    if last and last["at"] and last["at"] > datetime.now(timezone.utc) - timedelta(hours=24):
+        return None
+    return sync(conn)
+
+
+def _row(r: dict) -> dict:
+    r = dict(r)
+    for k in ("created_at", "updated_at", "seen_at"):
+        r.pop(k, None)
+    r["dir"] = DIR_OF.get(r["sheet"], r["sheet"])
+    r["worked"] = bool(r.get("person_id")) or r.get("status") in ("В команде", "Работаем")
+    return r
+
+
+@router.get("")
+def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", status: str = "", min: int = 0,
+           worked: bool = False, risk: bool = True, limit: int = 300, p: dict = Depends(current_person)):
+    """Поиск по базе: имя / телефон / слова комментария, направление, город, статус, рейтинг от, «работали с нами».
+    Люди — только HEAD; подрядчики — HEAD и кураторы ГИП (HEAD 28.11 «каталог подрядчиков… кураторам виден целиком»)."""
+    if kind not in ("person", "contractor"):
+        raise HTTPException(400, "kind: person или contractor")
+    with db.pool.connection() as conn:
+        _can(conn, p, kind)
+    w, a = ["kind=%s"], [kind]
+    if q.strip():
+        for word in q.lower().split()[:5]:
+            w.append("(lower(name) LIKE %s OR phone LIKE %s OR lower(coalesce(comment,'')) LIKE %s OR lower(coalesce(service,'')) LIKE %s"
+                     " OR lower(coalesce(category,'')) LIKE %s)")
+            like = f"%{word}%"
+            a += [like, f"%{re.sub(r'[^0-9]', '', word) or '~'}%", like, like, like]
+    if sheet:
+        w.append("(sheet=%s OR category=%s)"); a += [sheet, sheet]
+    if city:
+        w.append("city ILIKE %s"); a.append(city + "%")
+    if status:
+        w.append("status=%s"); a.append(status)
+    if min:
+        w.append("rating >= %s"); a.append(min)
+    if worked:
+        w.append("(person_id IS NOT NULL OR status IN ('В команде', 'Работаем'))")
+    if not risk:
+        w.append("coalesce(reliable,'') <> 'risk'")
+    with db.pool.connection() as conn:
+        rows = conn.execute(f"""SELECT * FROM talent WHERE {' AND '.join(w)}
+                                ORDER BY (status = 'Не приглашать'), rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
+                                LIMIT %s""", (*a, min_limit(limit))).fetchall()
+        facets = conn.execute("""SELECT sheet, category, city, status, count(*) AS n FROM talent WHERE kind=%s GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
+        last = conn.execute("SELECT at, rows FROM talent_sync WHERE id=1").fetchone()
+        total = conn.execute("SELECT count(*) AS n FROM talent WHERE kind=%s", (kind,)).fetchone()["n"]
+    agg = lambda k: sorted({}.fromkeys(x[k] for x in facets if x[k]))  # noqa: E731
+    cities: dict = {}
+    for x in facets:
+        if x["city"]:
+            cities[x["city"]] = cities.get(x["city"], 0) + x["n"]
+    return {"items": [_row(r) for r in rows], "total": total, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
+            "cities": [c for c, _ in sorted(cities.items(), key=lambda x: -x[1])][:12],
+            "synced_at": last and last["at"] and last["at"].isoformat()}
+
+
+def is_curator(conn, p: dict) -> bool:
+    return bool(conn.execute("SELECT 1 FROM objects WHERE %s IN (gip_person_id, gip2_person_id) LIMIT 1", (p["id"],)).fetchone())
+
+
+def _can(conn, p: dict, kind: str) -> None:
+    head = p["role_code"] == "head" and p["status"] == "active"
+    if not head and not (kind == "contractor" and p["status"] == "active" and is_curator(conn, p)):
+        raise HTTPException(403, "База людей — только HEAD; подрядчики — HEAD и кураторы ГИП")
+
+
+def recount(conn, tid: int) -> None:
+    """Средняя оценок после проектов → рейтинг ('curator'). Ручную оценку HEAD не трогает."""
+    a = conn.execute("SELECT round(avg(stars))::int AS r, count(*) AS n FROM talent_ratings WHERE talent_id=%s", (tid,)).fetchone()
+    if a["n"]:
+        conn.execute("""UPDATE talent SET rating=%s, rating_src='curator', rating_quote=%s, updated_at=now()
+                        WHERE id=%s AND coalesce(rating_src,'') <> 'head'""", (a["r"], f"оценок после проектов: {a['n']}", tid))
+
+
+def min_limit(n: int) -> int:
+    return max(1, min(int(n or 300), 500))
+
+
+@router.post("/sync")
+def sync_now(p: dict = Depends(require_head)):
+    with db.pool.connection() as conn, conn.transaction():
+        try:
+            n = sync(conn)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Таблица не прочиталась: {e.__class__.__name__}")
+        db.audit(conn, p["id"], "talent_sync", "talent", None, n)
+    return n
+
+
+class EditIn(BaseModel):
+    rating: int | None = Field(default=None, ge=0, le=5)    # 0 — снять
+    reliable: str | None = None                             # ok | risk | '' — снять
+
+
+@router.post("/{tid}")
+def edit(tid: int, b: EditIn, p: dict = Depends(require_head)):
+    """HEAD правит оценку и надёжность руками — перенос из таблицы её больше не перезапишет."""
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT * FROM talent WHERE id=%s FOR UPDATE", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такой записи")
+        sets = {}
+        if b.rating is not None:
+            sets |= {"rating": b.rating or None, "rating_src": "head" if b.rating else None, "rating_quote": None}
+        if b.reliable is not None:
+            if b.reliable not in ("ok", "risk", ""):
+                raise HTTPException(400, "Надёжность: ok, risk или пусто")
+            sets["reliable"] = b.reliable or None
+        if not sets:
+            raise HTTPException(400, "Нечего менять")
+        conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, updated_at=now() WHERE id=%s", (*sets.values(), tid))
+        db.audit(conn, p["id"], "talent_edit", "talent", tid, {k: str(v) for k, v in sets.items()})
+        return _row(conn.execute("SELECT * FROM talent WHERE id=%s", (tid,)).fetchone())
+
+
+class RateIn(BaseModel):
+    stars: int = Field(ge=1, le=5)
+    comment: str = ""
+    object_id: int | None = None
+
+
+@router.post("/{tid}/rate")
+def rate(tid: int, b: RateIn, p: dict = Depends(current_person)):
+    """Оценка после проекта: куратор ГИП (подрядчику) или HEAD. 1–2 звезды — с комментарием."""
+    if b.stars <= 2 and len(b.comment.strip()) < 10:
+        raise HTTPException(400, "При 1–2 звёздах напиши, что было не так")
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT kind FROM talent WHERE id=%s", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такой записи")
+        _can(conn, p, t["kind"])
+        conn.execute("INSERT INTO talent_ratings (talent_id, stars, comment, object_id, by_id) VALUES (%s,%s,%s,%s,%s)",
+                     (tid, b.stars, b.comment.strip() or None, b.object_id, p["id"]))
+        recount(conn, tid)
+        db.audit(conn, p["id"], "talent_rate", "talent", tid, {"stars": b.stars})
+        return _row(conn.execute("SELECT * FROM talent WHERE id=%s", (tid,)).fetchone())
+
+
+# ---------- цифры найма (HEAD 28.11 «полноценный отдел HR»: откуда пришли → анкеты → пробная → приняты) ----------
+
+@router.get("/stats")
+def stats(days: int = 90, p: dict = Depends(require_head)):
+    days = max(7, min(int(days or 90), 730))
+    funnel = """count(*) AS forms,
+                count(*) FILTER (WHERE stage IN ('interview','trial','guest','hired') OR meet_on IS NOT NULL OR trial_object IS NOT NULL) AS talked,
+                count(*) FILTER (WHERE trial_object IS NOT NULL OR trial_on IS NOT NULL OR stage IN ('trial','guest','hired')) AS trial,
+                count(*) FILTER (WHERE stage IN ('guest','hired') OR hired_at IS NOT NULL) AS hired"""
+    since = "created_at >= now() - %s * interval '1 day' AND submitted_at IS NOT NULL"
+    with db.pool.connection() as conn:
+        tot = conn.execute(f"SELECT {funnel} FROM candidates WHERE {since}", (days,)).fetchone()
+        src = conn.execute(f"""SELECT coalesce(nullif(source,''),'—') AS k, {funnel} FROM candidates WHERE {since}
+                               GROUP BY 1 ORDER BY forms DESC""", (days,)).fetchall()
+        dirs = conn.execute(f"SELECT dir AS k, {funnel} FROM candidates WHERE {since} GROUP BY 1 ORDER BY forms DESC", (days,)).fetchall()
+        weeks = conn.execute("""SELECT to_char(date_trunc('week', created_at), 'YYYY-MM-DD') AS w, count(*) AS n FROM candidates
+                                WHERE submitted_at IS NOT NULL AND created_at >= now() - interval '8 weeks' GROUP BY 1 ORDER BY 1""").fetchall()
+        base = conn.execute("""SELECT count(*) FILTER (WHERE kind='person') AS people, count(*) FILTER (WHERE kind='contractor') AS contractors,
+                                      count(*) FILTER (WHERE kind='person' AND rating >= 4) AS strong,
+                                      count(*) FILTER (WHERE kind='person' AND reliable='risk') AS risk FROM talent""").fetchone()
+    return {"days": days, "total": dict(tot), "sources": [dict(x) for x in src], "dirs": [dict(x) for x in dirs],
+            "weeks": [dict(x) for x in weeks], "base": dict(base)}

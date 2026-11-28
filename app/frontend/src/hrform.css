@@ -70,3 +70,7 @@ body.hjpage { background: var(--bg); color: var(--text); }
 .hjtgstep { border-color: #229ed9; gap: 12px; margin-bottom: 12px; }
 .hjtgstep p { margin: 0; }
 .hjtgok { color: var(--ok); font-weight: 600; margin-bottom: 12px; padding: 14px 16px; }
+/* перенос пробной и «другие даты» (HEAD 28.11) */
+.hjlink { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; width: auto; }
+.hjother { display: flex; flex-direction: column; gap: 8px; }
+.hjother textarea { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 12px; background: var(--alt); color: var(--text); border: 1px solid var(--line); font: inherit; font-size: 15px; }

@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { Copy } from './ui.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
+import { TalentBase, HireStats } from './hrbase.jsx'
 
 // «Команда → Кандидаты» (HEAD 26.11 «отдел HR»): анкеты по ссылке-вакансии, шаги до «Принять», подсказка уровня по ответам.
 // Видит только HEAD. Строка в «Базе кандидатов» и «Сотрудниках» пишется сервером сама (hr_sheets.py).
@@ -69,10 +70,13 @@ export function TeamTabs({ children }) {
   const [n, setN] = useState(0)
   useEffect(() => { api('/hr/candidates').then(b => setN(b.new), () => {}) }, [])
   const pick = x => { setV(x); try { sessionStorage.setItem('artgame.team.v', x) } catch { /* */ } }
+  // HEAD 28.11 «полноценный отдел HR»: команда, кандидаты, база людей, подрядчики, цифры найма
+  const TABS = [['team', 'Команда'], ['hr', 'Кандидаты'], ['base', 'База'], ['co', 'Подрядчики'], ['stats', 'Цифры']]
   return <>
-    <div className="segf hrtabs"><button className={v === 'team' ? 'on' : ''} onClick={() => pick('team')}>Команда</button>
-      <button className={v === 'hr' ? 'on' : ''} onClick={() => pick('hr')}>Кандидаты{n ? <b className="hrn">{n}</b> : null}</button></div>
-    {v === 'hr' ? <Candidates onCount={setN} /> : children}
+    <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>
+      {t}{k === 'hr' && n ? <b className="hrn">{n}</b> : null}</button>)}</div>
+    {v === 'hr' ? <Candidates onCount={setN} /> : v === 'base' ? <TalentBase key="p" kind="person" /> : v === 'co' ? <TalentBase key="c" kind="contractor" /> :
+      v === 'stats' ? <HireStats /> : children}
   </>
 }
 
@@ -167,7 +171,7 @@ function CandCard({ id, back }) {
       <textarea rows={3} value={f.note} placeholder="Что увидел на разговоре: сильные стороны, сомнения" onChange={e => setF({ ...f, note: e.target.value })} />
       {f.note !== (c.note || '') && <button className="ghost" onClick={() => save({ note: f.note })}>Сохранить заметку</button>}
     </div>
-    <TrialBlock c={c} save={save} />
+    <TrialBlock c={c} save={save} reload={load} />
     <GuestBlock c={c} save={save} reload={() => save({})} setAct={setAct} />
     <div className="card hracts">
       <h3>Следующий шаг</h3>
@@ -182,13 +186,13 @@ function CandCard({ id, back }) {
       </div>
       {act === 'interview' && <div className="hrform"><label>Когда собеседование</label><input type="date" value={f.meet_on || ''} onChange={e => setF({ ...f, meet_on: e.target.value })} />
         <button disabled={!f.meet_on} onClick={() => save({ stage: 'interview', meet_on: f.meet_on })}>Назначить</button></div>}
-      {act === 'trial' && <div className="hrform"><p className="small muted">Пробная оплачивается, только если человека примем: начисление в ФОТ появится само, когда он войдёт в приложение. Не приняли — не оплачивается.</p><label>Дата пробной смены — пусто: кандидат выберет сам, куратор подтвердит</label><input type="date" value={f.trial_on || ''} onChange={e => setF({ ...f, trial_on: e.target.value })} />
+      {act === 'trial' && <div className="hrform"><p className="small muted">Пробная оплачивается, только если человека примем: начисление в ФОТ появится само, когда он войдёт в приложение. Не приняли — не оплачивается.</p><Window f={f} setF={setF} />
         <label>Проект — его куратор ГИП оценит пробный день</label><select value={f.trial_object || ''} onChange={e => setF({ ...f, trial_object: e.target.value })}>
           <option value="">Выбрать проект в работе…</option>{(c.objects || []).map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}{o.city ? ` · ${o.city}` : ''} · {o.gip ? `ГИП ${o.gip}` : 'без ГИП'}</option>)}</select>
         <label>Кто оценивает и встречает</label><select value={f.trial_by || ''} onChange={e => setF({ ...f, trial_by: e.target.value })}>
           <option value="">Куратор ГИП сделки</option>{(c.evaluators || []).map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select>
         <p className="small muted">Время, адрес и «что взять» указывает куратор ГИП, когда подтверждает день. Кандидат в Telegram получит всё от бота сам, без Telegram — кнопка WhatsApp в карточке.</p>
-        <button onClick={() => save({ stage: 'trial', ...(f.trial_on ? { trial_on: f.trial_on } : {}),
+        <button disabled={!!f.trial_from !== !!f.trial_to} onClick={() => save({ stage: 'trial', ...(f.trial_from && f.trial_to ? { trial_from: f.trial_from, trial_to: f.trial_to } : {}),
           ...(f.trial_object ? { trial_object: +f.trial_object } : {}), ...(f.trial_by ? { trial_by: +f.trial_by } : {}) })}>Назначить пробную</button></div>}
       {act === 'hired' && <div className="hrform"><label>С какой роли начинает</label>
         <div className="segf">{(c.roles || []).map(([k, t]) => <button key={k} className={f.hired_role === k ? 'on' : ''} onClick={() => setF({ ...f, hired_role: k })}>{t}</button>)}</div>
@@ -237,9 +241,36 @@ function GuestBlock({ c, save, setAct }) {
 }
 
 // Пробный день (HEAD 28.11): кто оценивает и оценка куратора целиком — звёзды, пункты, итог, комментарий.
-function TrialBlock({ c, save }) {
+// Окно дат пробной (HEAD 28.11 «диапазон ставить, а он ставит точную дату»): кандидат выбирает день из окна, куратор подтверждает.
+const iso = d => d.toISOString().slice(0, 10)
+const plus = n => iso(new Date(Date.now() + n * 864e5))
+function Window({ f, setF }) {
+  return <><label>Окно дат — кандидат выберет день из него, куратор подтвердит</label>
+    <div className="hrwin"><span>с</span><input type="date" min={plus(1)} value={f.trial_from || ''} onChange={e => setF({ ...f, trial_from: e.target.value, trial_to: f.trial_to && f.trial_to >= e.target.value ? f.trial_to : e.target.value })} />
+      <span>по</span><input type="date" min={f.trial_from || plus(1)} value={f.trial_to || ''} onChange={e => setF({ ...f, trial_to: e.target.value })} /></div>
+    <div className="hrwinq">{[['Ближайшая неделя', 1, 7], ['Следующая неделя', 8, 14], ['Две недели', 1, 14]].map(([t, a, b]) =>
+      <button key={t} className="ghost mini" onClick={() => setF({ ...f, trial_from: plus(a), trial_to: plus(b) })}>{t}</button>)}</div>
+    {!f.trial_from && <p className="small muted">Не выбрано — кандидат увидит любые дни на две недели вперёд.</p>}</>
+}
+
+function MoveForm({ c, done }) {
+  const [f, setF] = useState({ trial_object: c.trial_object || '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const go = () => { setBusy(true); setErr('')
+    api(`/hr/trials/${c.id}/move`, { method: 'POST', body: { date_from: f.trial_from, date_to: f.trial_to, ...(f.trial_object ? { trial_object: +f.trial_object } : {}) } })
+      .then(done, e => setErr(e.message)).finally(() => setBusy(false)) }
+  return <div className="hrform hrmove"><Window f={f} setF={setF} />
+    <label>Проект</label><select value={f.trial_object || ''} onChange={e => setF({ ...f, trial_object: e.target.value })}>
+      {(c.objects || []).map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}{o.city ? ` · ${o.city}` : ''}</option>)}</select>
+    <p className="small muted">Прежний день отменится. {c.bot ? 'Бот сам пришлёт кандидату дни кнопками, куратору — что день отменён.' : 'Кандидат не в Telegram — после переноса отправь ему сообщение в WhatsApp.'}</p>
+    {err && <p className="hrerr">{err}</p>}
+    <button disabled={busy || !f.trial_from || !f.trial_to} onClick={go}>{busy ? 'Переношу…' : 'Перенести пробную'}</button></div>
+}
+
+function TrialBlock({ c, save, reload }) {
   const t = c.trial
   const [sent, setSent] = useState(null)
+  const [mv, setMv] = useState(false)
   if (!t) return null
   const day = day2(c.trial_on)
   const v = t.invite || {}, sentAt = sent || v.sent_at
@@ -249,13 +280,18 @@ function TrialBlock({ c, save }) {
       <p className="small hrerr">Оценщик не назначен: у сделки нет куратора ГИП. Выбери, кто оценит.</p>}
     {t.by && !t.by_bot && <p className="small hrerr">{t.by_name} не вошёл в бот: уведомление ему не придёт. Позвони и скажи, что карточка — вверху приложения.</p>}
     {c.stage === 'trial' && <div className="hrinvite">
-      <p className="small"><b>{STATE[v.state]}</b>{v.state === 'ok' && v.place ? ` · ${v.place}` : ''}</p>
+      <p className="small"><b>{STATE[v.state]}</b>{v.state === 'ok' && v.place ? ` · ${v.place}` : ''}
+        {v.from && v.state === 'pick' ? ` · окно ${day2(v.from)}–${day2(v.to)}` : ''}{v.coming ? <span className="ok"> · ✓ кандидат ответил «Приду»</span> : null}
+        {v.moves ? <span className="muted"> · переносов: {v.moves}</span> : null}</p>
+      {v.other && <p className="small hrprior">Ни один день не подошёл. Кандидат пишет: «{v.other}». Поставь новое окно.</p>}
       <p className={'small ' + (t.cand_bot ? 'ok' : 'muted')}>{t.cand_bot ? '✓ Кандидат в Telegram: бот сам пишет ему на каждом шаге и напоминает накануне.' :
         'Кандидат не подключил Telegram — отправь ему это сообщение в WhatsApp. Там же ссылка, где он выбирает день и может подключить бот.'}</p>
       {(!t.cand_bot || (v.state === 'ok' && !sentAt)) && <><p className="small hrpre">{trialText(c, v)}</p>
         <a className={'btn mini' + (sentAt ? ' ghost' : '')} href={wa(c, trialText(c, v))} target="_blank" rel="noreferrer" onClick={mark}>{sentAt ? 'Отправить ещё раз в WhatsApp' : 'Отправить кандидату в WhatsApp'}</a>
         {v.state === 'ok' && <p className={'small ' + (sentAt ? 'ok' : 'hrerr')}>{sentAt ? `✓ Приглашение отправлено ${new Date(sentAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Кандидат ещё не знает время и адрес'}</p>}</>}
       {t.cand_bot && v.state === 'ok' && <p className={'small ' + (sentAt ? 'ok' : 'hrerr')}>{sentAt ? '✓ Приглашение ушло в Telegram' : 'Приглашение в Telegram не ушло — отправь в WhatsApp'}</p>}</div>}
+    {c.stage === 'trial' && (mv ? <MoveForm c={c} done={() => { setMv(false); reload() }} /> :
+      <button className="ghost mini hrmovebtn" onClick={() => setMv(true)}>Перенести пробную</button>)}
     {c.stage === 'trial' && <select value={t.by || ''} onChange={e => e.target.value && save({ trial_by: +e.target.value })}>
       <option value="">{t.by ? 'Сменить оценщика…' : 'Выбрать оценщика…'}</option>{(c.evaluators || []).map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select>}
   </div>

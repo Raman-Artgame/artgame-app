@@ -293,18 +293,29 @@ class DayIn(BaseModel):
 @router.post("/c/{token}/trial-day")
 def pick_day(token: str, b: DayIn):
     """Кандидат сам выбирает день пробной (HEAD 28.11) — куратор ГИП получает «подтверди». Выбрать заново можно до смены."""
-    from . import hrbot, hrtrial
-    if b.day.isoformat() not in hrtrial.pick_days():
-        raise HTTPException(400, "Выбери день из списка")
+    from . import hrtrial
+    with db.pool.connection() as conn, conn.transaction():
+        c = _by_token(conn, token, lock=True)
+        hrtrial.choose_day(conn, c, b.day)
+    return {"ok": True}
+
+
+class OtherIn(BaseModel):
+    text: str = Field(min_length=3, max_length=300)
+
+
+@router.post("/c/{token}/trial-other")
+def other_days(token: str, b: OtherIn):
+    """Ни один день из окна не подходит — кандидат пишет, когда может (HEAD 28.11). Куратору и HEAD — уведомление."""
+    from . import hrbot
     with db.pool.connection() as conn, conn.transaction():
         c = _by_token(conn, token, lock=True)
         if c["stage"] != "trial" or c["trial_reviewed_at"]:
             raise HTTPException(409, "Пробный день сейчас не назначается")
-        conn.execute("""UPDATE candidates SET trial_on=%s, trial_state='wait', trial_sent_at=NULL, trial_remind_at=NULL, updated_at=now()
-                        WHERE id=%s""", (b.day, c["id"]))
-        db.audit(conn, None, "hr_trial_pick", "candidates", c["id"], {"day": str(b.day)})
-        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (c["id"],)).fetchone()
-        hrbot.ask_gip(conn, c)
+        text = " ".join(b.text.split())
+        conn.execute("UPDATE candidates SET trial_other=%s, updated_at=now() WHERE id=%s", (text, c["id"]))
+        db.audit(conn, None, "hr_trial_other", "candidates", c["id"], {"text": text})
+        hrbot.other_days(conn, c, text)
     return {"ok": True}
 
 
@@ -429,6 +440,8 @@ class StepIn(BaseModel):
     self_refused: bool | None = None
     meet_on: date | None = None
     trial_on: date | None = None
+    trial_from: date | None = None       # окно дат пробной: кандидат выбирает день из него (HEAD 28.11)
+    trial_to: date | None = None
     trial_object: int | None = None
     trial_by: int | None = None          # оценщик пробного дня; не указан — куратор ГИП сделки (HEAD 28.11)
     trial_time: str | None = Field(default=None, pattern=r"^([01]?\d|2[0-3]):[0-5]\d$|^$")   # во сколько прийти
@@ -459,7 +472,9 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
                 raise HTTPException(400, "Коротко: почему")
             if b.stage != c["stage"]:
                 upd |= {"stage": b.stage, "stage_at": datetime.now(timezone.utc)}
-        for k in ("note", "reason", "self_refused", "meet_on", "trial_on", "trial_object", "trial_time", "trial_place", "trial_bring"):
+        if (b.trial_from is None) != (b.trial_to is None) or (b.trial_from and b.trial_to < b.trial_from):
+            raise HTTPException(400, "Окно пробной: укажи «с» и «по»")
+        for k in ("note", "reason", "self_refused", "meet_on", "trial_on", "trial_from", "trial_to", "trial_object", "trial_time", "trial_place", "trial_bring"):
             v = getattr(b, k)
             if v is not None:
                 upd[k] = (v.strip() or None) if isinstance(v, str) else v
