@@ -236,8 +236,17 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   assert.strictEqual(await side.locator('.botslot').count(), 0, 'есть подсказки ботов — заглушки нет')
   assert.match(await side.textContent(), /Показатели.*Сумма.*1\s310\s000.*Поступило.*Долг.*Аванс по расчёту655\s000.*Площадь60 м².*Срок работ4 раб\. дн\..*На стадии.*Последнее касание.*Подсказки/)
   assert.ok(!(await p.locator('.hero > .kv').isVisible()), 'цифры шапки не повторяются')
+  // HEAD 28.11 «на весь экран»: шапка во всю ширину с суммой и двумя главными действиями, шаги столбиком, лента под шагом
+  const top = p.locator('.dealtop')
+  assert.match(await top.textContent(), /№ 1601.*Встреча\/Отправка КП.*1\s310\s000.*Расчёт и КП.*Ответить клиенту/)
+  assert.strictEqual(await p.locator('.hero').getByRole('button', { name: 'Ответить клиенту' }).count(), 0, 'без дублей: «Ответить клиенту» — только в шапке')
+  assert.ok(await p.evaluate(() => { const s = document.querySelectorAll('.hero .steps > div'); return s[1].getBoundingClientRect().top > s[0].getBoundingClientRect().bottom - 1 }), 'шаги столбиком')
+  await p.locator('.feedshort h3', { hasText: 'Лента' }).waitFor()
+  await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(200)
   await p.screenshot({ path: `${shots}/mop-deal-side.png` })
-  await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(300)
+  await p.setViewportSize({ width: 1920, height: 1080 }); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0))
+  await p.screenshot({ path: `${shots}/mop-deal-1920.png` })
+  await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0))
   await p.screenshot({ path: `${shots}/mop-deal-side-1280.png` })
   await p.setViewportSize({ width: 390, height: 844 })
   await side.waitFor({ state: 'detached' })   // на телефоне бокового блока нет

@@ -501,11 +501,18 @@ export function DealCard({ id, back, place }) {
       reply(true, text); loadCalc(); load(true); setMsg(text); setTimeout(() => setMsg(''), 8000)
     }, e => reply(false, 'Не записалось: ' + e.message))
   }
+  const titleH = <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
+  const tags = <><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}</>
   return <>
+    {/* компьютер (HEAD 28.11 «красиво на весь экран»): шапка во всю ширину — название, стадия, сумма и два главных действия;
+        под ней три колонки: шаги | шаг и лента | показатели и подсказки. Телефон — как был. */}
+    {wide && <div className="dealtop">
+      <div className="dtl"><a className="back" onClick={back}>← к сделкам</a>{titleH}<div>{tags}</div></div>
+      <div className="dtsum"><span className="muted small">{d.kp_agreed ? 'согласовано клиентом' : 'сумма сделки'}</span><b>{d.kp_agreed ? '✓ ' : d.sum ? '≈ ' : ''}{money(d.sum)}</b></div>
+      <div className="dealbtns"><button onClick={() => setTools('calc')}>Расчёт и КП</button><button className="ghost" onClick={say}>Ответить клиенту</button></div>
+    </div>}
     <div className="hero">
-      <a className="back" onClick={back}>← к сделкам</a>
-      <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
-      <span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}
+      {!wide && <><a className="back" onClick={back}>← к сделкам</a>{titleH}{tags}</>}
       <DealPath dealId={d.id} stage={d.stage} reload={d} />
       <div className="kv">
         <div><span className="muted small">Сумма</span><b>{money(d.sum)}</b></div>
@@ -515,6 +522,7 @@ export function DealCard({ id, back, place }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
+      {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
       <div className="nextstep">{nextI >= 0 ? <><div><span className="small muted">Следующий шаг</span><b>{name(st[nextI][0])}</b></div>
@@ -524,7 +532,7 @@ export function DealCard({ id, back, place }) {
       <div className="dealbtns wrapbtns">
         <button className="ghost" onClick={() => setSheet({ kind: 'call' })}>Итог звонка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'wait' })}>Жду ответа</button>
-        <button className="ghost" onClick={say}>Ответить клиенту</button>
+        {!wide && <button className="ghost" onClick={say}>Ответить клиенту</button>}
         <button className={'ghost morebtn' + (moreActs ? ' on' : '')} aria-expanded={moreActs} onClick={() => setMoreActs(!moreActs)}>Ещё действия {moreActs ? '▴' : '▾'}</button>
       </div>
       {moreActs && <div className="dealbtns wrapbtns moreacts">
@@ -599,6 +607,7 @@ export function DealCard({ id, back, place }) {
     </>}
     {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={() => setSheet({ kind: 'prod' })} />}
     {cur === 'close' && <ClosePanel d={d} onDone={said} />}
+    {wide && cur !== 'hist' && <Feed items={d.feed} title="Лента: звонки и переписка" limit={6} more={() => setPanel('hist')} />}
     {cur === 'hist' && <>
       {d.comments && <div className="card"><h3>Комментарий сделки</h3><p className="small">{strip(d.comments)}</p></div>}
       <Feed items={d.feed} />

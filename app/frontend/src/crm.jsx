@@ -77,13 +77,15 @@ export function CallOutcome({ path, done, auto }) {
 
 const KIND = { comment: ['💬', 'комментарий'], call: ['📞', 'звонок'], chat: ['🟢', 'чат'], email: ['✉️', 'письмо'],
   task: ['✅', 'задача'], meeting: ['🤝', 'встреча'], activity: ['•', 'дело'] }
-export function Feed({ items }) {
-  return <div className="card"><h3>История</h3>
+export function Feed({ items, title = 'История', limit = 0, more }) {
+  const shown = limit ? items.slice(0, limit) : items
+  return <div className={'card' + (limit ? ' feedshort' : '')}><h3>{title}</h3>
     {!items.length && <p className="muted small">Пока пусто.</p>}
-    {items.map((f, i) => { const [ic, name] = KIND[f.kind] || KIND.activity
+    {shown.map((f, i) => { const [ic, name] = KIND[f.kind] || KIND.activity
       return <div key={i} className="feed"><span className="ic">{ic}</span><div>
         <div className="small muted">{name}{f.lead ? <span className="fromlead">из лида</span> : null}{f.dir === 'in' ? ' · входящий' : f.dir === 'out' ? ' · исходящий' : ''}{f.who ? ' · ' + f.who : ''} · {dt(f.at)}</div>
         <div>{strip(f.text).slice(0, 400) || '—'}</div></div></div> })}
+    {more && items.length > shown.length && <button className="ghost mini" onClick={more}>Вся история ({items.length})</button>}
   </div>
 }
 
