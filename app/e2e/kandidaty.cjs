@@ -132,7 +132,7 @@ async function tab(p, name) {
   }
   // ещё один, кто уже был в базе (Резерв)
   const r2 = await (await fetch(API + '/hr/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ dir: 'print', answers: { full_name: 'Кайратов Ерлан', phone: '87015550000', city: 'Караганда' } }) })).json()
+    body: JSON.stringify({ dir: 'print', answers: { full_name: 'Кайратов Ерлан', phone: '87015550000', city: 'Караганда', tg: '@erlan_k' } }) })).json()
   await fetch(API + `/hr/c/${r2.token}/done`, { method: 'POST' })
 
   // 2. HEAD: строка в Пульте → «Команда → Кандидаты»
@@ -216,7 +216,7 @@ async function tab(p, name) {
   // шапка карточки: WhatsApp и Telegram — текст этапа «Пробная», а не «удобно созвониться?» (HEAD 28.11)
   const waHref = decodeURIComponent(await hp.getByRole('link', { name: 'WhatsApp', exact: true }).getAttribute('href'))
   assert.ok(waHref.includes('пробный день') && waHref.includes('«Старт»') && waHref.includes('start=c_' + r2.token) && !waHref.includes('созвониться'), 'WhatsApp: текст пробной')
-  assert.equal(await hp.getByRole('link', { name: 'Telegram', exact: true }).getAttribute('href'), 'https://t.me/+77015550000', 'Telegram: чат по номеру')
+  assert.equal(await hp.getByRole('link', { name: 'Telegram @erlan_k', exact: true }).getAttribute('href'), 'https://t.me/erlan_k', 'Telegram: ник из анкеты')
   let sentBot = await (await fetch(API + '/_e2e/sent')).json()
   assert.ok(sentBot.some(x => x.text?.includes('Пробный день кандидата: Кайратов Ерлан')), 'куратору ГИП — сообщение в бот')
   // кандидат по своей ссылке выбирает день
