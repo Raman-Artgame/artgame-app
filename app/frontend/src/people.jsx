@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { startViewAs } from './head.jsx'
+import { DossierBtn } from './dossier.jsx'
 
 const MKT_JOB = { lead: 'руководитель отдела', smm: 'контент и публикации', stories: 'сторис и баннеры', target: 'таргет', video: 'съёмка' }
 const ROLE_ZONE = { support: 'mural', artist: 'mural', artist_pro: 'mural', lead_artist: 'mural', print_operator: 'print', print_master: 'print',
@@ -77,6 +78,7 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole }) {
       <span className="muted">{open ? '▴' : '›'}</span></div>
     {open && <div className="pedit">
       <NameEdit key={`${p.full_name}|${p.nickname || ""}`} p={p} save={save} />
+      {p.role_code !== 'head' && <div><DossierBtn q={{ person: p.id }} label="Досье: анкета, смены, оценки" /></div>}
 
       <div>{p.tg_username && <span className="muted small">@{p.tg_username} </span>}
         {p.profile_at ? <div className="small muted">{[[p.last_name, p.first_name, p.middle_name].filter(Boolean).join(' '),

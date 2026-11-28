@@ -1,0 +1,55 @@
+/* Досье человека (HEAD 28.11) */
+.ds { display: grid; gap: 14px; min-width: 0; }
+.ds section { display: grid; gap: 8px; min-width: 0; }
+.ds h4 { margin: 4px 0 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.dshead { display: flex; gap: 14px; align-items: center; min-width: 0; }
+.dshead > div { min-width: 0; display: grid; gap: 4px; }
+.dshead h3 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
+.dshead p { margin: 0; }
+.dsava { width: 64px; height: 64px; flex: none; border-radius: 20px; background: var(--alt); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center;
+  font-size: 26px; font-weight: 700; color: var(--accent2); overflow: hidden; }
+.dsava img { width: 100%; height: 100%; object-fit: cover; }
+.dsnow { justify-self: start; font-style: normal; font-size: 12.5px; padding: 4px 10px; border-radius: 99px; background: var(--alt); border: 1px solid var(--line); }
+.dsnow.t-ok { background: var(--okbg); color: var(--ok); border-color: transparent; }
+.dsnow.t-no { background: var(--hotbg); color: var(--hot); border-color: transparent; }
+.dsnow.t-go { color: #6AB7FF; }
+.dscontact { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dscontact b { margin-right: 4px; font-size: 15px; }
+.modal .mbody .dscontact .btn { width: auto; }
+.dstiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.dstiles > div { background: var(--alt); border: 1px solid var(--line2); border-radius: var(--r2); padding: 10px 10px 9px; display: grid; gap: 2px; min-width: 0; }
+.dstiles span { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dstiles b { font-size: 22px; line-height: 1.15; }
+.dstiles em { font-style: normal; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+@media (max-width: 420px) { .dstiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dsphotos { display: flex; gap: 6px; overflow-x: auto; }
+.dsphotos img { width: 84px; height: 84px; border-radius: 12px; object-fit: cover; flex: none; }
+.dsbase { background: var(--alt); border-radius: var(--r2); padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.dsbase p { margin: 0; }
+.dscomment { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.dswhy { color: var(--hot); font-size: 13px; }
+.dsrisk, .dsok { font-style: normal; font-size: 11px; margin-left: 8px; padding: 2px 7px; border-radius: 99px; }
+.dsrisk { background: var(--hotbg); color: var(--hot); } .dsok { background: var(--okbg); color: var(--ok); }
+.dsrow { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13.5px; padding: 8px 0; border-bottom: 1px solid var(--line2); min-width: 0; }
+.dsrow span { color: var(--muted); font-size: 12px; width: 62px; flex: none; }
+.dsrow b { min-width: 0; overflow-wrap: anywhere; }
+.dsrow i { font-style: normal; color: var(--muted); }
+.dsrow em { font-style: normal; color: var(--warn); font-size: 12.5px; }
+.dsrev { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line2); }
+.dsrev p { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.dsstars { letter-spacing: 1px; font-size: 14px; display: inline-flex; align-items: center; gap: 1px; }
+.dsstars i { font-style: normal; color: var(--line); } .dsstars i.on { color: var(--warn); }
+.dsstars b { margin-left: 6px; font-size: 12px; color: var(--muted); }
+.dstime { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.dstime li { display: grid; grid-template-columns: 26px 62px minmax(0, 1fr); gap: 8px; align-items: start; padding: 7px 0; position: relative; }
+.dstime li + li::before { content: ''; position: absolute; left: 12px; top: -7px; height: 14px; width: 1px; background: var(--line); }
+.dstime li > i { width: 26px; height: 26px; border-radius: 50%; background: var(--alt); border: 1px solid var(--line); display: flex; align-items: center; justify-content: center;
+  font-style: normal; font-size: 12px; color: var(--muted); }
+.dstime li > span { font-size: 12px; color: var(--muted); padding-top: 5px; }
+.dstime li > div { min-width: 0; padding-top: 3px; font-size: 13.5px; }
+.dstime li > div p { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.dstime li > div em { font-style: normal; color: var(--muted); font-size: 12px; }
+.dstime .k-hired > i, .dstime .k-app > i, .dstime .k-offer > i { color: var(--ok); border-color: var(--ok); }
+.dstime .k-no > i, .dstime .k-offerno > i { color: var(--hot); border-color: var(--hot); }
+.dstime .k-rate > i, .dstime .k-trial > i { color: var(--warn); border-color: var(--warn); }
+.dsbtn { white-space: nowrap; }

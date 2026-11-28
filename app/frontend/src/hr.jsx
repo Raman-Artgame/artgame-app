@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Copy } from './ui.jsx'
+import { DossierBtn } from './dossier.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
@@ -230,7 +231,7 @@ function CandCard({ id, back }) {
       <div className="hrrow hrcontact"><b>{c.phone.replace(/(\d)(\d{3})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4 $5')}</b>
         <a className="btn ghost mini" href={wa(c, waText(c))} target="_blank" rel="noreferrer">WhatsApp</a>
         {/* HEAD 28.11 «добавь кнопку телеграм»: тот же текст — Telegram откроет выбор чата, кандидата находишь по имени/номеру */}
-        <TgBtn c={c} /><Copy text={c.phone} label="Номер" />
+        <TgBtn c={c} /><Copy text={c.phone} label="Номер" /><DossierBtn q={{ cand: c.id }} />
         {/* HEAD 28.11 «только Telegram»: кто оставил анкету до кнопки бота — одна ссылка, дальше бот пишет сам */}
         {c.bot ? <span className="small ok">✓ в Telegram</span> : <Copy text={`https://t.me/artgame_team_bot?start=c_${c.token}`} label="Ссылка на бот" />}</div>
     </div>

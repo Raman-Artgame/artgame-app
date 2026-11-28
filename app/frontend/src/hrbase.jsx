@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import './hrbase.css'
+import { DossierBtn } from './dossier.jsx'
 
 // «Команда → База / Подрядчики / Цифры» (HEAD 28.11 «полноценный отдел HR с красивым дизайном»).
 // База — ~430 человек из «БАЗЫ КАНДИДАТОВ И ПОДРЯДЧИКОВ»: поиск, рейтинг из комментария (видно, на чём основан),
@@ -127,10 +128,11 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
       {r.phone && <p className="tbline"><span>Телефон</span><b>{fmt(r.phone)}</b></p>}
       {r.comment ? <p className="tbcomment">{r.comment}</p> : <p className="muted small">Комментария в базе нет.</p>}
       {r.portfolio && /^https?:/.test(r.portfolio) && <a className="tblink" href={r.portfolio} target="_blank" rel="noreferrer">{co ? 'Сайт / ссылка' : 'Портфолио'} ↗</a>}
-      {r.phone && <div className="tbact">
-        <a className="btn mini" href={`tel:+${p7(r.phone)}`}>Позвонить</a>
+      {(r.phone || (head && !co)) && <div className="tbact">
+        {head && !co && <DossierBtn q={{ talent: r.id }} />}
+        {r.phone && <>        <a className="btn mini" href={`tel:+${p7(r.phone)}`}>Позвонить</a>
         <a className="btn ghost mini" href={`https://wa.me/${p7(r.phone)}`} target="_blank" rel="noreferrer">WhatsApp</a>
-        <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer">Telegram</a></div>}
+        <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer">Telegram</a></>}</div>}
       {/* HEAD 28.11 «многие уже выходили — пригласим через «Пригласить сразу»?»: данные из базы, выбрать только роль */}
       {head && !co && Invite && !r.person_id && r.phone && r.status !== 'Уволен' && (inv ? <Invite start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
         done={() => { setInv(false); reload() }} /> :
