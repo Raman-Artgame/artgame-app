@@ -1640,7 +1640,6 @@ mark.gap { background: var(--warnbg); color: var(--warn); border-radius: 4px; pa
 .kphead small { flex-basis: 100%; color: var(--warn); font-weight: 600; font-size: 12px; }
 .kphone .kc { padding: 12px 14px; }
 
-<<<<<<< HEAD
 /* Отчёты таргетолога (HEAD 26.11) */
 .adrepfile { display: flex; gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; position: relative; cursor: pointer; }
 .adrepfile > span { font-size: 22px; } .adrepfile b { word-break: break-word; } .adrepfile .adrepdel { margin-left: auto; width: auto; flex: none; padding: 4px 10px; }
@@ -1758,6 +1757,4 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .toolsdeal .dealbtns { margin: 0; flex-wrap: wrap; }
 .toolsdeal .tdhint { flex: 1 1 260px; margin: 0 0 6px; }
 @media (min-width: 1100px) { .toolspage { height: 100dvh; } }
-=======
 .tag.guesttag { border-color: var(--warn); color: var(--warn); }
->>>>>>> 75770d45b4aa9b5ada1cfe920bf292e928889b4d
