@@ -7,6 +7,8 @@ ROWS = [
      "comment": "Отлично рисует, всегда готов выйти"},
     {"kind": "person", "sheet": "Художники", "name": "Артем", "phone": "87012223344", "city": "Алматы", "status": "Не приглашать",
      "comment": "Очень плохо, после не выходил"},
+    {"kind": "person", "sheet": "Художники", "name": "Рауан", "phone": "87782726944", "city": "Астана", "status": "Не актуален",
+     "comment": "Был суппортом, перестал выходить"},
     {"kind": "person", "sheet": "Продажи", "name": "Без комментария", "phone": "", "city": "Астана", "status": "Резерв", "comment": ""},
     {"kind": "contractor", "sheet": "Подрядчики", "category": "Печать", "city": "Астана", "name": "ПринтЛаб", "phone": "87013334455",
      "service": "Широкоформатная печать", "price": "от 3000/м²", "rating_2gis": "4.8", "status": "Работаем", "comment": "Хорошо, аккуратно"},
@@ -29,13 +31,19 @@ def test_talent_base(client, monkeypatch):
         c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (901, 'Кафе База', 'Астана', 'UC_AV00QK', %s)", (gip,))
 
     n = client.post("/api/hr/base/sync", headers=hdr(1000)).json()
-    assert n == {"rows": 4, "new": 4}
+    assert n == {"rows": 5, "new": 5}
     r = client.get("/api/hr/base", headers=hdr(1000)).json()
-    assert r["total"] == 3 and r["synced_at"]
+    assert r["total"] == 4 and r["synced_at"]
     by = {x["name"]: x for x in r["items"]}
     assert by["Кадырхан"]["rating"] == 5 and by["Кадырхан"]["reliable"] == "ok" and by["Кадырхан"]["worked"]   # телефон куратора — в команде
     assert by["Артем"]["rating"] == 1 and by["Артем"]["reliable"] == "risk"
     assert by["Без комментария"]["rating"] is None
+    # HEAD 28.11 «как поймём, кто выходил?»: из слов комментария, с причиной у «Не актуален»
+    assert by["Рауан"]["worked"] and by["Рауан"]["worked_note"] == "Был суппортом, перестал выходить" and by["Рауан"]["why"] == "Был суппортом, перестал выходить"
+    assert not by["Артем"]["worked"] and by["Артем"]["why"] == "Очень плохо, после не выходил"
+    assert r["summary"]["worked"] == 2 and r["summary"]["no"] == 2 and r["by_status"]["Не актуален"] == 1 and r["by_sheet"]["Художники"] == 3
+    assert {x["name"] for x in client.get("/api/hr/base?worked=true", headers=hdr(1000)).json()["items"]} == {"Кадырхан", "Рауан"}
+    assert {x["name"] for x in client.get("/api/hr/base?view=no", headers=hdr(1000)).json()["items"]} == {"Артем", "Рауан"}
     assert r["items"][-1]["name"] == "Артем"   # «Не приглашать» — в конце
     assert [x["name"] for x in client.get("/api/hr/base?q=отлично", headers=hdr(1000)).json()["items"]] == ["Кадырхан"]
     assert len(client.get("/api/hr/base?min=4&risk=false", headers=hdr(1000)).json()["items"]) == 1

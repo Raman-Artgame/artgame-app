@@ -42,6 +42,8 @@ const PEOPLE = [
   ['Продажи', 'Малика Сейт', '87015556677', 'Астана', 'Резерв', 'Средний опыт продаж', 3, 'head', null, null],
   ['Художники', 'Арслам Бек', '87016667788', 'Шымкент', 'Не актуален', 'Слабый, медленно', 2, 'comment', 'Слабый, медленно', null],
   ['Видеографы', 'Аля Омар', '87017778899', 'Астана', 'Пригласить', '', null, null, null, null],
+  ['Художники', 'Рауан Бектас', '87019990011', 'Астана', 'Не актуален', 'Был суппортом, перестал выходить', null, null, null, 'risk'],
+  ['Художники', 'Малика Тлеу', '87019990022', 'Астана', 'Резерв', 'Аккуратно, но медленно; в свободное время. 1 день, после не выходила', 3, 'comment', 'Аккуратно, но медленно', null],
   ['Художники', 'Артем Ли', '87018889900', 'Алматы', 'Не приглашать', 'Очень плохо, после пробной не вышел', 1, 'comment', 'Очень плохо, после пробной не вышел', 'risk'],
 ]
 const CO = [
@@ -62,6 +64,7 @@ const CO = [
   for (const r of CO) psql(`INSERT INTO talent (kind, sheet, category, city, name, phone, service, price, rating_2gis, status, comment, rating, rating_src, key)
     VALUES ('contractor', 'Подрядчики', ${r.slice(0, 9).map(q).join(', ')}, ${q(r[9])}, ${r[9] ? "'comment'" : 'NULL'}, ${q(r[3])}) ON CONFLICT DO NOTHING`)
   psql("UPDATE talent t SET person_id=p.id FROM people p WHERE p.phone=t.phone")
+  execSync(`cd ${BE} && ${PY} -c "import psycopg; from psycopg.rows import dict_row; from artgame import talent; c = psycopg.connect('${process.env.ARTGAME_DATABASE_URL}', row_factory=dict_row); talent.backfill(c); c.commit()"`)
   psql("INSERT INTO talent_sync (id, at, rows) VALUES (1, now(), 11) ON CONFLICT (id) DO UPDATE SET at=now()")
   // кандидаты для цифр и пробной
   const apply = async (name, phone, src) => { const r = await (await fetch(API + '/hr/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -80,22 +83,31 @@ const CO = [
   await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'base'))
   await tab(h, 'Команда')
   await h.locator('.tbrow').first().waitFor()
-  assert.strictEqual(await h.locator('.tbrow').count(), 8)
+  assert.strictEqual(await h.locator('.tbrow').count(), 10)
   assert.ok((await h.locator('.tbrow').first().innerText()).includes('Арсен'), 'сверху — 5 звёзд и в команде')
   assert.ok((await h.locator('.tbrow').last().innerText()).includes('Артем'), '«Не приглашать» — в конце')
   await fits(h, 'База')
   await h.screenshot({ path: `${shots}/1-baza.png` })
   await h.locator('.tbsearch').fill('аккуратн')
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 1)
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 2)
   await h.locator('.tbsearch').fill('')
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 8)
-  await h.locator('.tbtoggles button', { hasText: '★ 4 и выше' }).click()
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 10)
+  // «выходил» из комментария (HEAD 28.11 «как поймём, кто выходил?») и «почему» у «Не актуален»
+  const ra = await h.locator('.tbrow', { hasText: 'Рауан' }).innerText()
+  assert.ok(ra.includes('выходил') && ra.includes('Почему: Был суппортом, перестал выходить'), ra)
+  assert.ok((await h.locator('.tbrow', { hasText: 'Малика Тлеу' }).innerText()).includes('1 день, после не выходила'))
+  await h.locator('.tbtile.v-worked').click()
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 3)   // Арсен (В команде), Рауан, Малика — из комментария
+  await h.screenshot({ path: `${shots}/12-baza-vyhodili.png`, fullPage: true })
+  await h.locator('.tbtile.v-all').click()
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 10)
+  await h.locator('.tbtile.v-strong').click()
   await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 3)
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
   await h.locator('.tbedit').waitFor()
   await h.screenshot({ path: `${shots}/2-baza-kartochka.png` })
   await h.locator('.tbpick button').nth(3).click()
-  await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbscore em', { hasText: 'оценка HEAD' }).waitFor()
+  await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbedit .kick', { hasText: 'оценка HEAD' }).waitFor()
 
   // 1b. «Пригласить сразу» из Базы — данные уже заполнены (HEAD 28.11 «многие уже выходили»)
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
