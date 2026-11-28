@@ -1393,7 +1393,8 @@ button.gfold { display: flex !important; flex-direction: column; align-items: st
 .kw { font-size: 12px; color: var(--muted); margin-top: 5px; }
 .ks em { font-style: normal; color: var(--muted); font-weight: 700; margin-right: 4px; } .ks.fact em { color: var(--ok); }
 .ks small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0; } .ks.fact small { color: var(--ok); }
-.kest { margin-top: 4px; background: var(--hotbg); color: var(--hot); border: 1px dashed var(--hot); font-size: 13px; padding: 6px 10px; }
+.kest { margin-top: 4px; background: transparent; color: var(--muted); border: 1px dashed var(--line); font-size: 12px; font-weight: 600; padding: 5px 10px; }
+.kest:hover { color: var(--text); border-color: var(--muted); }   /* HEAD 28.11: без красного на каждой карточке */
 .kestf { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 4px; } .kestf p { grid-column: 1 / -1; margin: 0; }
 .kestf input { min-width: 0; } .kerr { color: var(--hot); }
 .kbsplit { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 0 10px; color: var(--muted); } .kbsplit .ok { color: var(--ok); } .kbsplit .warn { color: var(--warn); }
