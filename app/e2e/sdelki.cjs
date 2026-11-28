@@ -360,6 +360,22 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await mopFrame(p).evaluate(() => { location.hash = '#ucheb' })
   await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#calc', null, { timeout: 5000 })
   await p.screenshot({ path: `${shots}/mop-menu-raschet.png` })
+  // HEAD 28.11 «где договора и оформление КП?»: сверху «Для какой сделки» — выбрали сделку, расчёт открывается окном этой сделки
+  await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).waitFor({ state: 'attached' })
+  assert.ok(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'полоска выбора не добавляет прокрутку')
+  await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
+  assert.deepStrictEqual(await p.locator('.toolsdeal .dealbtns button').allTextContents(), ['Расчёт', 'КП', 'Договор и счёт'])
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(300)
+  await p.screenshot({ path: `${shots}/mop-menu-raschet-sdelka.png` })
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Договор и счёт' }).click()
+  await p.locator('.hero .steps .cur', { hasText: 'Договор' }).waitFor()   // «Договор» — шагом карточки сделки, с замком «что заполнить»
+  await tab(p, 'Расчёт')
+  await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
+  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Расчёт' }).click()
+  await p.locator('.toolsov .toolsbar', { hasText: '№ 1601' }).waitFor()   // расчёт — сразу окном этой сделки
+  await p.locator('.toolsov').getByRole('button', { name: '← В сделку' }).click()
+  await p.locator('.hero .steps').waitFor()
 
   // «Кабинет» (HEAD 28.11: один вместо «Месяц» + «Кабинет»): деньги и ступень в тёмной карточке, рекомендации без красного
   await tab(p, 'Кабинет')

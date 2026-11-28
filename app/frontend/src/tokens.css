@@ -1744,3 +1744,15 @@ mark.gap { background: var(--warnbg); color: var(--warn); border-radius: 4px; pa
   .paycols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 }
 @media (max-width: 700px) { .payrow { flex-wrap: wrap; } .payrow .qmain { flex-basis: 100%; } .payrow .paydebt { flex: 1; text-align: left; display: flex; gap: 6px; align-items: baseline; } }
+
+/* «Расчёт» из меню: для какой сделки (HEAD 28.11) — полоской над блоком, блок занимает остаток экрана */
+.toolspage { display: flex; flex-direction: column; height: calc(100dvh - 66px - env(safe-area-inset-bottom)); }
+body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset-bottom)); }
+.toolspage > .place { flex: 1; min-height: 0; height: auto; }
+.toolsdeal { flex: none; padding: 10px 14px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.toolsdeal .tdrow { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; }
+.toolsdeal .tdpick { flex: 1 1 300px; display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.toolsdeal .tdpick select { width: 100%; margin: 0; }
+.toolsdeal .dealbtns { margin: 0; flex-wrap: wrap; }
+.toolsdeal .tdhint { flex: 1 1 260px; margin: 0 0 6px; }
+@media (min-width: 1100px) { .toolspage { height: 100dvh; } }

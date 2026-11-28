@@ -5,7 +5,7 @@ import { Login } from './login.jsx'
 import { ExpenseForm, Mine, Review, ShiftForm } from './work.jsx'
 import { MyIssued, People } from './people.jsx'
 import { Places, usePlaces } from './places.jsx'
-import { DEAL_ROLES, Deals } from './deals.jsx'
+import { DEAL_ROLES, Deals, ToolsDeal } from './deals.jsx'
 import { Journal } from './journal.jsx'
 import { Month } from './dealcard.jsx'
 import { PayDesk } from './pays.jsx'
@@ -119,7 +119,9 @@ function Main({ me, onMe, web, logout }) {
   const [dealId, setDealId] = useState(null)
   const [leadId, setLeadId] = useState(null)
   const [reviewView, setReviewView] = useState(null)   // HEAD 28.11: строка Пульта открывает свой раздел «Проверки»
-  const openDeal = id => { setDealId(id); setTab('deals') }
+  const [dealTools, setDealTools] = useState(null)   // «Расчёт» из меню со сделкой (HEAD 28.11): карточка откроется сразу с окном расчёта
+  const openDeal = id => { setDealId(id); setDealTools(null); setTab('deals') }
+  const openDealTools = (id, v) => { setDealId(id); setDealTools(v || 'calc'); setTab('deals') }
   const openLead = id => { setLeadId(id); setTab('leads') }
   const openMonth = () => setTab(['mop', 'mop_vip'].includes(me.role_code) ? 'mine' : 'month')   // МОП: деньги месяца — в «Кабинете» (HEAD 28.11)
   const [finView, setFinView] = useState(null)   // «Оплатить сегодня» с Пульта — сразу в «Финансы → Деньги» (HEAD 12.11)
@@ -187,7 +189,8 @@ function Main({ me, onMe, web, logout }) {
   const team = MENTOR.has(role) && !me._view_as ? <TeamPath /> : null
   const folds = dcodes.map(r => <DutyFold key={r} code={r} d={DUTIES[r]} g={path && r === pathCode ? null : GROW[r]} me={me} />)
   if (tab === 'tools' && mopPlace) return <>
-    <Places key="tools" list={[mopPlace]} mode="tools" />
+    <div className="toolspage"><ToolsDeal open={openDealTools} />
+      <Places key="tools" list={[mopPlace]} mode="tools" /></div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
   </>
   if (tab === 'place' || tab === 'study') return <>
@@ -206,7 +209,7 @@ function Main({ me, onMe, web, logout }) {
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && !isHead && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
       {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
-        tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} /></TeamTabs> : tab === 'deals' ? <Deals key={dealId || 0} initial={dealId} place={mopPlace} /> :
+        tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
         tab === 'projects' ? <Projects openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'prod' ? <Production me={me} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :

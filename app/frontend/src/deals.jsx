@@ -90,7 +90,7 @@ export function reminders(t) {
   return m
 }
 
-export function Deals({ initial, place }) {
+export function Deals({ initial, place, tools }) {
   const [card, setCard] = useState(initial || null)
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
@@ -115,7 +115,7 @@ export function Deals({ initial, place }) {
   const load = fresh => { setBusy(true); setErr(''); if (fresh) loadToday(true).catch(() => {})
     return api(`/bx/deals${fresh ? '?fresh=1' : ''}`).then(setData, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false); api('/bx/stages').then(setStages, () => {}) }, [])
-  if (card) return <DealCard id={card} back={() => { setCard(null); setMoved({}); load(true) }} place={place} />
+  if (card) return <DealCard id={card} back={() => { setCard(null); setMoved({}); load(true) }} place={place} openTools={card === initial ? tools : null} />
   if (err) return <div className="card"><h2>Сделки</h2><p className="muted">{err}</p></div>
   if (!data) return <Skeleton n={4} />
   const s = q.trim().toLowerCase()
@@ -246,3 +246,24 @@ function FunnelList({ list, all, st, setSt, s, open }) {
     </div>
   </>
 }
+
+// «Расчёт» из меню (HEAD 28.11 «где договора и оформление КП?»): сверху — для какой сделки. Выбрали — открывается её карточка сразу
+// с окном «Расчёт · КП · Договор»: клиент, сумма и реквизиты подставлены, «Записать в сделку». Не выбрали — считаем для клиента, как раньше.
+const TOOL_VIEWS = [['calc', 'Расчёт'], ['kp', 'КП'], ['docs', 'Договор и счёт']]
+export function ToolsDeal({ open }) {
+  const [list, setList] = useState(null)
+  const [id, setId] = useState('')
+  useEffect(() => { api('/bx/deals').then(x => setList((x.deals || []).filter(d => d.category === 0 && d.stage !== 'WON')), () => setList([])) }, [])
+  return <div className="toolsdeal">
+    <div className="tdrow">
+      <label className="tdpick"><span className="small muted">Для какой сделки</span>
+        <select value={id} onChange={e => setId(e.target.value)} disabled={!list}>
+          <option value="">{list ? 'Без сделки — просто посчитать' : 'Загружаю сделки…'}</option>
+          {(list || []).map(d => <option key={d.id} value={d.id}>№ {d.id} · {cleanTitle(d.title, d.id)}{d.sum ? ' · ' + money(d.sum) : ''}</option>)}
+        </select></label>
+      {id ? <div className="dealbtns">{TOOL_VIEWS.map(([v, t], i) => <button key={v} className={i ? 'ghost' : ''} onClick={() => open(+id, v)}>{t}</button>)}</div>
+        : <p className="small muted tdhint">Выберите сделку — КП и договор соберутся с её клиентом и суммой, расчёт запишется в сделку.</p>}
+    </div>
+  </div>
+}
+

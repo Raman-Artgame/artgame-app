@@ -454,15 +454,16 @@ function DealSide({ d, calc }) {
   </aside>
 }
 
-export function DealCard({ id, back, place }) {
+export function DealCard({ id, back, place, openTools }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const [stages, setStages] = useState([])
   const [calc, setCalc] = useState(undefined)
-  const [panel, setPanel] = useState(null)
+  const [panel, setPanel] = useState(openTools && openTools !== 'calc' ? openTools : null)
   const [moreActs, setMoreActs] = useState(false)
   const [sheet, setSheet] = useState(null)   // {kind: call|stage|note|say, ...}
-  const [tools, setTools] = useState(null)   // блок «Расчёт и КП» окном: 'calc' | 'kp' | 'docs'
+  // из меню «Расчёт» (HEAD 28.11): «Расчёт» — сразу окном; «КП» и «Договор» — шагом карточки, там замок «что заполнить»
+  const [tools, setTools] = useState(openTools === 'calc' ? 'calc' : null)   // блок «Расчёт и КП» окном: 'calc' | 'kp' | 'docs'
   const [team, setTeam] = useState(null)     // для нормы смен: улица, сложная поверхность
   const [msg, setMsg] = useState('')
   const portal = usePortal()
