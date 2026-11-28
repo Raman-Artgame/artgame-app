@@ -95,3 +95,51 @@ def test_hiring_stats(client):
     assert s["total"] == {"forms": 4, "talked": 2, "trial": 2, "hired": 1}
     assert {x["k"]: x["hired"] for x in s["sources"]} == {"instagram": 0, "olx": 1}
     assert s["weeks"][-1]["n"] == 4 and s["base"]["people"] == 0
+
+
+def test_contractors_team(client, monkeypatch):
+    """HEAD 28.11: ребята ставят подрядчику оценку по проекту и сами добавляют контакты; HEAD подтверждает."""
+    monkeypatch.setattr(talent, "ROWS", lambda: [dict(r) for r in ROWS])
+    sent = []
+    from artgame import notify
+    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    client.post("/api/register", json={"full_name": "Тимур МОП"}, headers=hdr(2101))
+    client.post("/api/register", json={"full_name": "Данияр Художник"}, headers=hdr(2102))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='mop' WHERE tg_id=2101")
+        c.execute("UPDATE people SET status='active', role_code='artist' WHERE tg_id=2102")
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (902, 'Кафе Подряд', 'Астана', 'UC_AV00QK')")
+    client.post("/api/hr/base/sync", headers=hdr(1000))
+    assert client.get("/api/hr/base/co/meta", headers=hdr(2102)).json()["ok"] is False
+    assert client.get("/api/hr/base?kind=contractor", headers=hdr(2102)).status_code == 403
+    m = client.get("/api/hr/base/co/meta", headers=hdr(2101)).json()
+    assert m["ok"] and "Печать" in m["categories"] and [902, "Кафе Подряд"] in m["objects"]
+    assert client.get("/api/hr/base?kind=person", headers=hdr(2101)).status_code == 403   # люди — только HEAD
+
+    # добавить: телефон уже есть → подсказка; новый → «Не проверен», HEAD получает сообщение
+    dup = client.post("/api/hr/base/co", json={"name": "Принт", "category": "Печать", "phone": "8 701 333 44 55"}, headers=hdr(2101))
+    assert dup.status_code == 409 and "ПринтЛаб" in dup.json()["detail"]
+    assert client.post("/api/hr/base/co", json={"name": "Без связи", "category": "Печать"}, headers=hdr(2101)).status_code == 400
+    n = client.post("/api/hr/base/co", json={"name": "Леса Астана", "category": "Леса, вышки, автовышки", "city": "Астана",
+                                             "phone": "+7 702 555 66 77", "service": "аренда лесов", "comment": "Привозят за 2 часа"}, headers=hdr(2101)).json()
+    assert n["status"] == "Не проверен" and n["unverified"] and "добавил(а) Тимур МОП" in n["comment"]
+    assert any(tg == 1000 and "Леса Астана" in t for tg, t in sent)
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["co_new"] == 1
+    assert client.post(f"/api/hr/base/co/{n['id']}/verify", headers=hdr(2101)).status_code == 403
+
+    # оценки: по проекту, одна от человека на проект, рейтинг — среднее; видно, кто
+    pl = next(x for x in client.get("/api/hr/base?kind=contractor", headers=hdr(2101)).json()["items"] if x["name"] == "ПринтЛаб")
+    assert client.post(f"/api/hr/base/{pl['id']}/rate", json={"stars": 2, "comment": "коротко"}, headers=hdr(2101)).status_code == 400
+    client.post(f"/api/hr/base/{pl['id']}/rate", json={"stars": 3, "comment": "", "object_id": 902}, headers=hdr(2101))
+    r = client.post(f"/api/hr/base/{pl['id']}/rate", json={"stars": 5, "comment": "Отлично напечатали", "object_id": 902}, headers=hdr(2101)).json()
+    assert r["rating"] == 5 and r["rating_src"] == "curator"   # вторая оценка того же человека по тому же проекту заменила первую
+    r = client.post(f"/api/hr/base/{pl['id']}/rate", json={"stars": 4, "comment": "", "object_id": 902}, headers=hdr(1000)).json()
+    assert r["rating"] == 5 and "среднее 4.5" in r["rating_quote"]
+    rv = client.get(f"/api/hr/base/{pl['id']}/reviews", headers=hdr(2101)).json()["items"]
+    assert len(rv) == 2 and {x["who"] for x in rv} == {"Тимур МОП", "HEAD"} and rv[-1]["object"] == "№ 902 Кафе Подряд"
+
+    # HEAD подтверждает одной кнопкой
+    v = client.post(f"/api/hr/base/co/{n['id']}/verify", headers=hdr(1000)).json()
+    assert v["status"] == "Новый" and not v["unverified"]
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["co_new"] == 0

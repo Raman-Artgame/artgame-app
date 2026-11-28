@@ -204,6 +204,8 @@ def _row(r: dict) -> dict:
     if r.get("status") == "Работал раньше" and not r.get("head_status"):
         r["why"] = None
     r.pop("head_status_at", None)
+    r["unverified"] = bool(r.get("added_by") and not r.get("verified_at"))
+    r.pop("verified_at", None)
     return r
 
 
@@ -300,25 +302,37 @@ HEAD_ST = {"fired": "Уволен", "past": "Работал раньше", "team
 VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде','Работаем')) OR st IN ('Уволен','Работал раньше'))",
          "strong": "(rating >= 4 AND coalesce(st,'') NOT IN ('Не приглашать','Уволен'))",
          "call": "(st IN ('Пригласить','Резерв','Работал раньше') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
-         "no": "(st IN ('Не приглашать','Не актуален','Уволен') OR reliable='risk')"}
+         "no": "(st IN ('Не приглашать','Не актуален','Уволен') OR reliable='risk')",
+         "unverified": "(added_by IS NOT NULL AND verified_at IS NULL)"}
 
 
 def is_curator(conn, p: dict) -> bool:
     return bool(conn.execute("SELECT 1 FROM objects WHERE %s IN (gip_person_id, gip2_person_id) LIMIT 1", (p["id"],)).fetchone())
 
 
+# каталог подрядчиков видят, оценивают и пополняют (HEAD 28.11): кураторы ГИП, Главные, Про, МОП; цены и договоры — HEAD
+CO_ROLES = {"lead_artist", "artist_pro", "mop", "mop_vip", "print_master"}
+
+
+def can_co(conn, p: dict) -> bool:
+    if p["status"] != "active":
+        return False
+    roles = {p["role_code"], *(p.get("extra_roles") or [])}
+    return p["role_code"] == "head" or bool(roles & CO_ROLES) or is_curator(conn, p)
+
+
 def _can(conn, p: dict, kind: str) -> None:
     head = p["role_code"] == "head" and p["status"] == "active"
-    if not head and not (kind == "contractor" and p["status"] == "active" and is_curator(conn, p)):
-        raise HTTPException(403, "База людей — только HEAD; подрядчики — HEAD и кураторы ГИП")
+    if not head and not (kind == "contractor" and can_co(conn, p)):
+        raise HTTPException(403, "База людей — только HEAD; подрядчики — HEAD, кураторы ГИП, Главные, Про и МОП")
 
 
 def recount(conn, tid: int) -> None:
     """Средняя оценок после проектов → рейтинг ('curator'). Ручную оценку HEAD не трогает."""
-    a = conn.execute("SELECT round(avg(stars))::int AS r, count(*) AS n FROM talent_ratings WHERE talent_id=%s", (tid,)).fetchone()
+    a = conn.execute("SELECT round(avg(stars))::int AS r, round(avg(stars), 1) AS avg, count(*) AS n FROM talent_ratings WHERE talent_id=%s", (tid,)).fetchone()
     if a["n"]:
         conn.execute("""UPDATE talent SET rating=%s, rating_src='curator', rating_quote=%s, updated_at=now()
-                        WHERE id=%s AND coalesce(rating_src,'') <> 'head'""", (a["r"], f"оценок после проектов: {a['n']}", tid))
+                        WHERE id=%s AND coalesce(rating_src,'') <> 'head'""", (a["r"], f"оценок команды: {a['n']}, среднее {a['avg']}", tid))
 
 
 def min_limit(n: int) -> int:
@@ -341,7 +355,7 @@ class EditIn(BaseModel):
     reliable: str | None = None                             # ok | risk | '' — снять
 
 
-@router.post("/{tid}")
+@router.post("/{tid:int}")
 def edit(tid: int, b: EditIn, p: dict = Depends(require_head)):
     """HEAD правит оценку и надёжность руками — перенос из таблицы её больше не перезапишет."""
     with db.pool.connection() as conn, conn.transaction():
@@ -367,7 +381,7 @@ class StatusIn(BaseModel):
     note: str = Field(default="", max_length=300)
 
 
-@router.post("/{tid}/status")
+@router.post("/{tid:int}/status")
 def set_status(tid: int, b: StatusIn, p: dict = Depends(require_head)):
     """HEAD: «Уволен» (с причиной — не звать), «Работал раньше», «В команде». Главнее таблицы, перенос не трогает."""
     if b.status not in ("", *HEAD_ST):
@@ -383,13 +397,102 @@ def set_status(tid: int, b: StatusIn, p: dict = Depends(require_head)):
         return one_row(conn, tid)
 
 
+CATEGORIES = ("Печать", "Резка трафаретов (лазер, ЧПУ)", "Маляры и штукатуры", "Леса, вышки, автовышки", "Краски и материалы",
+              "Мебель и столярка", "Металл и сварка", "Свет и электрика", "Доставка и грузчики", "Другое")
+
+
+@router.get("/co/meta")
+def co_meta(p: dict = Depends(current_person)):
+    """Можно ли этому сотруднику каталог, список услуг для формы и проекты для оценки."""
+    with db.pool.connection() as conn:
+        ok = can_co(conn, p)
+        cats = [x["category"] for x in conn.execute("""SELECT category, count(*) FROM talent WHERE kind='contractor' AND category IS NOT NULL
+                                                       GROUP BY 1 ORDER BY 2 DESC""").fetchall()] if ok else []
+        objs = conn.execute("""SELECT o.id, o.title FROM objects o WHERE o.id IN (
+                                 SELECT object_id FROM shifts WHERE person_id=%(p)s AND started_at > now() - interval '120 days'
+                                 UNION SELECT id FROM objects WHERE %(p)s IN (gip_person_id, gip2_person_id))
+                               OR %(head)s ORDER BY o.id DESC LIMIT 40""", {"p": p["id"], "head": p["role_code"] in ("head", "mop", "mop_vip")}).fetchall() if ok else []
+    return {"ok": ok, "categories": list(dict.fromkeys([*cats, *CATEGORIES])), "objects": [[o["id"], o["title"]] for o in objs]}
+
+
+class CoIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    category: str = Field(min_length=2, max_length=80)
+    city: str = Field(default="", max_length=60)
+    phone: str = Field(default="", max_length=40)
+    service: str = Field(default="", max_length=200)
+    link: str = Field(default="", max_length=300)
+    comment: str = Field(default="", max_length=600)
+
+
+@router.post("/co")
+def add_co(b: CoIn, p: dict = Depends(current_person)):
+    """Сотрудник добавляет подрядчика сам. Без цены (цены — HEAD). «Не проверен», пока HEAD не подтвердит."""
+    ph = hr_sheets.phone(b.phone) if b.phone.strip() else ""
+    if b.phone.strip() and not ph:
+        raise HTTPException(400, "Телефон не похож на казахстанский: 8 777 123 45 67")
+    if not ph and not b.link.strip():
+        raise HTTPException(400, "Нужен телефон или ссылка — иначе как связаться")
+    with db.pool.connection() as conn, conn.transaction():
+        _can(conn, p, "contractor")
+        if ph:
+            dup = conn.execute("SELECT id, name FROM talent WHERE kind='contractor' AND phone=%s", (ph,)).fetchone()
+            if dup:
+                raise HTTPException(409, f"Этот телефон уже в каталоге: «{dup['name']}» — поставь ему оценку")
+        head = p["role_code"] == "head"
+        tid = conn.execute("""INSERT INTO talent (kind, sheet, name, phone, city, status, category, service, portfolio, comment, key, added_by, verified_at)
+                              VALUES ('contractor', 'Подрядчики', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                           (b.name.strip(), ph, b.city.strip() or None, "Новый" if head else "Не проверен", b.category.strip(), b.service.strip() or None,
+                            b.link.strip() or None, (b.comment.strip() + f" — добавил(а) {p['full_name']}").strip(" —") if not head else b.comment.strip() or None,
+                            ph or b.name.strip().lower(), p["id"], datetime.now(timezone.utc) if head else None)).fetchone()["id"]
+        db.audit(conn, p["id"], "talent_co_add", "talent", tid, {"name": b.name})
+        if not head:
+            from . import notify
+            from .config import settings
+            try:
+                notify.SEND(settings.head_tg_id, f"{p['full_name']} добавил(а) подрядчика «{b.name.strip()}» ({b.category}). Подтверди: Команда → Подрядчики.")
+            except Exception as e:  # noqa: BLE001
+                print("co notify:", e)
+        return one_row(conn, tid)
+
+
+@router.post("/co/{tid:int}/verify")
+def verify_co(tid: int, ok: bool = True, p: dict = Depends(require_head)):
+    """HEAD: подтвердить подрядчика от команды («Новый») или убрать из каталога."""
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT id, added_by FROM talent WHERE id=%s AND kind='contractor'", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такого подрядчика")
+        if ok:
+            conn.execute("UPDATE talent SET verified_at=now(), status=CASE WHEN status='Не проверен' THEN 'Новый' ELSE status END WHERE id=%s", (tid,))
+        else:
+            conn.execute("DELETE FROM talent WHERE id=%s AND added_by IS NOT NULL", (tid,))
+        db.audit(conn, p["id"], "talent_co_verify", "talent", tid, {"ok": ok})
+        return one_row(conn, tid) if ok else {"ok": True, "removed": tid}
+
+
+@router.get("/{tid:int}/reviews")
+def reviews(tid: int, p: dict = Depends(current_person)):
+    """Кто, когда и по какому проекту оценил."""
+    with db.pool.connection() as conn:
+        t = conn.execute("SELECT kind FROM talent WHERE id=%s", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такой записи")
+        _can(conn, p, t["kind"])
+        rows = conn.execute("""SELECT r.stars, r.comment, r.at AS created_at, pe.full_name AS who, o.id AS oid, o.title
+                               FROM talent_ratings r LEFT JOIN people pe ON pe.id=r.by_id LEFT JOIN objects o ON o.id=r.object_id
+                               WHERE r.talent_id=%s ORDER BY r.at DESC, r.id DESC LIMIT 50""", (tid,)).fetchall()
+    return {"items": [{"stars": r["stars"], "comment": r["comment"], "who": r["who"], "at": r["created_at"].isoformat(),
+                       "object": r["oid"] and (r["title"] if (r["title"] or "").startswith(str(r["oid"])) else f"№ {r['oid']} {r['title']}")} for r in rows]}
+
+
 class RateIn(BaseModel):
     stars: int = Field(ge=1, le=5)
     comment: str = ""
     object_id: int | None = None
 
 
-@router.post("/{tid}/rate")
+@router.post("/{tid:int}/rate")
 def rate(tid: int, b: RateIn, p: dict = Depends(current_person)):
     """Оценка после проекта: куратор ГИП (подрядчику) или HEAD. 1–2 звезды — с комментарием."""
     if b.stars <= 2 and len(b.comment.strip()) < 10:
@@ -399,6 +502,7 @@ def rate(tid: int, b: RateIn, p: dict = Depends(current_person)):
         if not t:
             raise HTTPException(404, "Нет такой записи")
         _can(conn, p, t["kind"])
+        conn.execute("DELETE FROM talent_ratings WHERE talent_id=%s AND by_id=%s AND object_id IS NOT DISTINCT FROM %s", (tid, p["id"], b.object_id))
         conn.execute("INSERT INTO talent_ratings (talent_id, stars, comment, object_id, by_id) VALUES (%s,%s,%s,%s,%s)",
                      (tid, b.stars, b.comment.strip() or None, b.object_id, p["id"]))
         recount(conn, tid)

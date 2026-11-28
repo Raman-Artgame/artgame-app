@@ -9,6 +9,7 @@ import { DoneBox } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
 import { MoveShift } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
+import { TalentBase } from './hrbase.jsx'
 
 // «Проекты» — общая вкладка (HEAD 06.11): кто где находится и сколько дней осталось до сдачи. Данные — сделки в работе
 // из Битрикса (срок из расчёта или договора) и смены из приложения (сделано, кто был на объекте последние дни).
@@ -29,17 +30,21 @@ export function Projects({ openDeal, me }) {
   const [busy, setBusy] = useState(false)
   const [seg, setSeg] = useState('work')
   const [open, setOpen] = useState(null)
+  const [co, setCo] = useState(false), [coOk, setCoOk] = useState(false)   // «Подрядчики» для кураторов, Главных, Про, МОП (HEAD 28.11)
+  useEffect(() => { if (me && me.role_code !== 'head') api('/hr/base/co/meta').then(x => setCoOk(x.ok), () => {}) }, [])
   const load = fresh => { setBusy(true); setErr(''); return api(`/bx/projects${fresh ? '?fresh=1' : ''}`).then(setD, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false) }, [])
   if (err && !d) return <div className="card"><h2>Проекты</h2><p className="muted">{err}</p></div>
   if (!d) return <Skeleton n={4} />
   if (open) return <ProjectCard x={open} me={me} back={() => setOpen(null)} openDeal={openDeal} />
+  if (co) return <><button className="ghost mini tbback" onClick={() => setCo(false)}>← Проекты</button><TalentBase kind="contractor" head={false} /></>
   const list = d.projects.filter(x => seg === 'all' || (seg === 'work' ? x.working : seg === 'closing' ? x.closing : x.state === 'soon'))
   return <>
     {me && me.role_code !== 'marketer' && <MyShoots />}
     <div className="card">
       <div className="head"><div><h2>Проекты</h2><div className="small muted">в работе {d.counts.work}{d.counts.late ? <span className="badge hot">{d.counts.late} просрочено</span> : null}</div></div>
-        <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div>
+        <div className="seg">{coOk && <button className="mini pcobtn" onClick={() => setCo(true)}>Подрядчики</button>}
+          <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div></div>
       <div className="segf">
         <button className={seg === 'work' ? 'on' : ''} onClick={() => setSeg('work')}>В работе <span>{d.counts.work}</span></button>
         <button className={seg === 'soon' ? 'on' : ''} onClick={() => setSeg('soon')}>Скоро <span>{d.counts.soon}</span></button>
