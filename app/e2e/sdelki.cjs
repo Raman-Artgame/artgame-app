@@ -97,21 +97,40 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   // МОП: «Сегодня» — очередь: лид, где клиентка ждёт ответа в WhatsApp, горит; КП без ответа — сегодня; полоска месяца сверху
   // утренние подсказки ботов-аналитиков (26.11): файл сервера → «Дожать сегодня» у МОП, строка в сделке, сводка HEAD
   await fetch(API + '/_e2e/hints', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([
-    { mop_id: 4565, entity: 'deal', entity_id: 1601, hint: 'КП у клиента 3 дня без ответа — спросите, удобно ли обсудить эскиз', reason: 'цену назвали 23.11, клиент молчит', steps: { price: true }, prices: [589250], last_client_msg_at: '2026-11-23T10:00:00+05:00' },
-    { mop_id: 4565, entity: 'lead', entity_id: 3001, hint: 'Дана спросила про сроки — ответьте и предложите замер', reason: 'вопрос без ответа' }]) })
+    { mop_id: 4565, entity: 'deal', entity_id: 1601, rank: 2, hint: 'КП у клиента 3 дня без ответа — спросите, удобно ли обсудить эскиз', reason: 'цену назвали 23.11, клиент молчит', steps: { price: true }, prices: [589250], last_client_msg_at: '2026-11-23T10:00:00+05:00' },
+    { mop_id: 4565, entity: 'lead', entity_id: 3001, rank: 2, hint: 'Дана спросила про сроки — ответьте и предложите замер', reason: 'вопрос без ответа' },
+    // 28.11: больше пяти — в Пульте сначала 5, потом «ещё N»; rank 1 — первым
+    { mop_id: 4565, entity: 'deal', entity_id: 1647, rank: 1, hint: 'Клиент ждёт счёт с утра — отправьте до обеда' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1590, rank: 3, hint: 'Эскиз отправлен вчера — спросите, что поправить' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1651, rank: 3, hint: 'Спросите про дату замера' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1702, rank: 4, hint: 'Напомните о себе — неделя без ответа' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1705, rank: 4, hint: 'Уточните бюджет' }]) })
   const p = await open(b, 6000)
   await p.locator('.bucket.hot').waitFor()
   const push = p.locator('.card.push')
   await push.waitFor()
-  assert.match(await push.textContent(), /Дожать сегодня 2.*№ 1601.*КП у клиента 3 дня без ответа.*цену назвали 23\.11.*Дана.*спросила про сроки/)
+  assert.match(await push.textContent(), /Дожать сегодня 7.*№ 1647.*№ 1601.*КП у клиента 3 дня без ответа.*цену назвали 23\.11.*Дана.*спросила про сроки/)
   assert.ok(!/589\s?250/.test(await push.textContent()), 'цены и оценки из переписки МОП не показываем')
   await p.screenshot({ path: `${shots}/mop-push-today.png`, fullPage: true })
   await tab(h, 'Пульт')
   await h.locator('.pulse-sales').waitFor()
-  assert.match(await h.locator('.pulse-sales').textContent(), /Продажи · дожать сегодня.*Ануар Минкеев2/)
+  assert.match(await h.locator('.pulse-sales').textContent(), /Продажи · дожать сегодня.*Ануар Минкеевдожать: 6 сделок, 1 лид/)
   await h.locator('.pulse-sales summary').first().click()
   await h.locator('.pulse-sales .hintrow', { hasText: 'КП у клиента 3 дня' }).waitFor()
-  await h.screenshot({ path: `${shots}/head-pult-push.png` })
+  assert.strictEqual(await h.locator('.pulse-sales .hintrow').count(), 5, 'сначала 5 (HEAD 28.11)')
+  await h.locator('.pulse-sales').screenshot({ path: `${shots}/head-pult-push-top5.png` })
+  assert.match(await h.locator('.pulse-sales .hintrow').first().textContent(), /№ 1647.*счёт с утра/, 'rank 1 — первым')
+  await h.locator('.pulse-sales button', { hasText: 'ещё 2' }).click()
+  assert.strictEqual(await h.locator('.pulse-sales .hintrow').count(), 7)
+  await h.locator('.pulse-sales button', { hasText: 'Отправить менеджеру' }).click()
+  await h.locator('.pulse-sales .hintsend .small').waitFor()
+  assert.match(await h.locator('.pulse-sales .hintsend .small').textContent(), /Отправлено в бот: .*, 7/)
+  await h.locator('.pulse-sales').screenshot({ path: `${shots}/head-pult-push-sent.png` })
+  await h.screenshot({ path: `${shots}/head-pult-push.png`, fullPage: true })
+  await h.locator('.pulse-sales .hintrow', { hasText: 'КП у клиента 3 дня' }).click()
+  await h.locator('.hero', { hasText: '1601' }).waitFor()
+  await h.screenshot({ path: `${shots}/head-pult-push-deal.png` })
+  await tab(h, 'Пульт')
   assert.match(await p.locator('.bucket.hot').textContent(), /Дана.*клиент ждёт ответа в WhatsApp 2 ч/)
   const tiles = (await p.locator('.tiles').textContent()).match(/^1Горит(\d+)Сегодня(\d+)Можно позже/)
   assert.ok(tiles, 'плитки: 1 горит, затем сегодня и позже')

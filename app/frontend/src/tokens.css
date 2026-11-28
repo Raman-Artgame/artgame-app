@@ -1618,7 +1618,10 @@ button.dttile.on { border-color: var(--text); }
 .card.push .qrow { cursor: pointer; }
 .pulse-sales .hintmop summary { cursor: pointer; list-style: none; }
 .pulse-sales .hintmop summary::-webkit-details-marker { display: none; }
-.pulse-sales .hintrow { padding: 6px 0 6px 12px; border-left: 2px solid var(--ok); margin: 4px 0 8px; }
+.pulse-sales .hintrow { padding: 6px 0 6px 12px; border-left: 2px solid var(--ok); margin: 4px 0 8px; cursor: pointer; }
+.pulse-sales .hintrow.hot { border-left-color: var(--warn); }
+.pulse-sales .hintrow:hover b { text-decoration: underline; }
+.pulse-sales .hintsend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 12px; }
 
 /* «Ответить клиенту» (26.11): подставленное из сделки — жирным, пропуски [в скобках] — подсвечены */
 .scr .st b.fill { font-weight: 700; color: var(--text); }
