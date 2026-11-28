@@ -34,6 +34,33 @@ function TrialConfirm({ x, close }) {
   </div>
 }
 
+// Рекомендация куратора после гостевой недели (HEAD 28.11): звёзды, итог, комментарий — решает HEAD.
+const VERD = [['take', 'Брать'], ['maybe', 'Под вопросом'], ['no', 'Не брать']]
+function GuestForm({ x, close }) {
+  const [v, setV] = useState({ stars: 0, verdict: '', comment: '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  useEffect(() => { window.scrollTo?.(0, 0) }, [])
+  const need = Math.max(0, 60 - v.comment.trim().replace(/\s+/g, ' ').length)
+  const send = async () => {
+    setBusy(true); setErr('')
+    try { await api(`/hr/trials/${x.id}/guest`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+  return <div className="wrap trform">
+    <button className="ghost mini" onClick={close}>← Назад</button>
+    <div className="card"><span className="tag">Гостевая неделя · смен: {x.shifts}</span><h2>{x.full_name}</h2>
+      <p className="small muted">{x.dir_title}. Твоя рекомендация уходит HEAD — он решает: принять, продлить или отказ. Человек её не видит.</p></div>
+    <div className="card"><h3>Как отработал неделю</h3>
+      <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>
+    <div className="card"><h3>Брать в команду?</h3>
+      <div className="trseg big">{VERD.map(([m, t]) => <button key={m} type="button" className={(v.verdict === m ? 'on ' : '') + m} onClick={() => setV({ ...v, verdict: m })}>{t}</button>)}</div>
+      <textarea rows={5} value={v.comment} onChange={e => setV({ ...v, comment: e.target.value })} placeholder="Выходил вовремя, проклейку освоил, по фону ещё медленно. Брать саппортом…" />
+      <p className={'small ' + (need ? 'muted' : 'trok')}>{need ? `Ещё ${need} знаков` : '✓ Достаточно подробно'}</p></div>
+    <div className="trfoot"><div className="wrap">{err && <p className="hrerr">{err}</p>}
+      <button disabled={!v.stars || !v.verdict || need > 0 || busy} onClick={send}>{busy ? 'Отправляю…' : 'Отправить рекомендацию HEAD'}</button></div></div>
+  </div>
+}
+
 export function TrialInbox({ me, children }) {
   const [items, setItems] = useState([])
   const [open, setOpen] = useState(null)
@@ -42,10 +69,11 @@ export function TrialInbox({ me, children }) {
   // одна и та же структура всегда — приложение под карточкой не пересоздаётся, когда список пришёл
   const cur = items.find(x => x.id === open)
   return <>{!open && items.length > 0 && <div className="wrap trinbox">{items.map(x => <button key={x.id} className={'trcard' + (x.state === 'wait' ? ' wait' : '')} onClick={() => setOpen(x.id)}>
-    <span className="tag">{x.state === 'wait' ? 'Подтверди пробный день' : 'Пробный день'} · {dd(x.trial_on) || 'дата уточняется'}{x.time ? `, ${x.time}` : ''}</span>
+    <span className="tag">{x.state === 'guest' ? `Гостевая неделя · смен: ${x.shifts}` : <>{x.state === 'wait' ? 'Подтверди пробный день' : 'Пробный день'} · {dd(x.trial_on) || 'дата уточняется'}{x.time ? `, ${x.time}` : ''}</>}</span>
     <b>{x.full_name}</b><em>{x.dir_title}{x.object ? ` · ${x.object}` : ''}</em>
-    <span className="trgo">{x.state === 'wait' ? 'Кандидат выбрал этот день. Подтверди время и место или предложи другой →' : 'Ты руководишь им на объекте. После смены — оценить →'}</span></button>)}</div>}
-    {open && (cur?.state === 'wait' ? <TrialConfirm x={cur} close={() => { setOpen(null); load() }} /> : <TrialForm id={open} close={() => { setOpen(null); load() }} />)}
+    <span className="trgo">{x.state === 'guest' ? 'Неделя закончилась. Дай рекомендацию HEAD: брать ли в команду →' : x.state === 'wait' ? 'Кандидат выбрал этот день. Подтверди время и место или предложи другой →' : 'Ты руководишь им на объекте. После смены — оценить →'}</span></button>)}</div>}
+    {open && (cur?.state === 'wait' ? <TrialConfirm x={cur} close={() => { setOpen(null); load() }} /> :
+      cur?.state === 'guest' ? <GuestForm x={cur} close={() => { setOpen(null); load() }} /> : <TrialForm id={open} close={() => { setOpen(null); load() }} />)}
     <div className="trapp" hidden={!!open}>{children}</div></>
 }
 

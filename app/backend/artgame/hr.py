@@ -22,7 +22,8 @@ router = APIRouter(prefix="/api/hr")
 
 TEAM_ROOT_ID = "14rhrxFjMtb9_hHBpk_BMSuWp1b1LC6a4"   # «02 КОМАНДА КЗ» (там же обе таблицы); сервисному аккаунту дан доступ
 KANDIDATY = "Kandidaty"
-STAGES = ("new", "talk", "interview", "trial", "hired", "reserve", "rejected")
+STAGES = ("new", "talk", "interview", "trial", "guest", "hired", "reserve", "rejected")
+GUEST_DAYS = 7   # гостевая неделя (HEAD 28.11)
 OPEN = ("new", "talk", "interview", "trial")
 WAIT_DAYS = 2           # «ответим за 2 дня»: дольше без движения — подсветка на доске и в Пульте
 MAX_PHOTOS = 10
@@ -307,6 +308,19 @@ def pick_day(token: str, b: DayIn):
     return {"ok": True}
 
 
+@router.post("/candidates/{cid}/guest-extend")
+def guest_extend(cid: int, p: dict = Depends(require_head)):
+    """HEAD: «Продлить» гостевую неделю ещё на 7 дней."""
+    from . import hrtrial
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s FOR UPDATE", (cid,)).fetchone()
+        if not c or c["stage"] != "guest":
+            raise HTTPException(409, "Это не гость")
+        hrtrial.extend_guest(conn, c)
+        db.audit(conn, p["id"], "hr_guest_extend", "candidates", cid, {})
+    return {"ok": True}
+
+
 @router.post("/candidates/{cid}/invite-sent")
 def invite_sent(cid: int, p: dict = Depends(require_head)):
     """HEAD нажал «Отправить в WhatsApp» — отмечаем, чтобы в карточке было видно, что кандидат знает (HEAD 28.11)."""
@@ -393,6 +407,7 @@ def card(cid: int, p: dict = Depends(require_head)):
         trial = hrtrial.for_head(conn, c)
         evals = hrtrial.evaluators(conn)
         objs = hrtrial.objects(conn)
+        guest = hrtrial.guest_for_head(conn, c)
         ob = None
         if c["person_id"]:
             from . import onboard
@@ -402,7 +417,7 @@ def card(cid: int, p: dict = Depends(require_head)):
             "folder": c["drive_folder"] and drive.FOLDER_URL + c["drive_folder"],
             "files": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "thumb": x["mime"].startswith("image/") and _thumb_url(x["id"]),
                        "url": f"https://drive.google.com/file/d/{x['drive_id']}/view"} for x in fl],
-            "steps": f and f["steps"], "roles": [[k, titles[k]] for k, _ in (f["levels"] if f else []) if k in titles], "onboard": ob,
+            "steps": f and f["steps"], "roles": [[k, titles[k]] for k, _ in (f["levels"] if f else []) if k in titles], "onboard": ob, "guest": guest,
             "trial": trial, "evaluators": evals, "objects": objs}
 
 
@@ -432,12 +447,14 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
         if b.stage is not None:
             if b.stage not in STAGES:
                 raise HTTPException(400, "Нет такого шага")
-            if b.stage == "hired":
+            if b.stage in ("hired", "guest"):   # гость — та же роль, но на неделю и без героя (HEAD 28.11)
                 f = hr_forms.FORMS.get(c["dir"])
                 role = b.hired_role or c["hired_role"] or (f and f["levels"][0][0])   # старт — первая ступень (HEAD 26.11)
                 if not role or not conn.execute("SELECT 1 FROM roles WHERE code=%s", (role,)).fetchone() or role == "head":
                     raise HTTPException(400, "Выбери роль, с которой человек начнёт")
                 upd |= {"hired_role": role, "hired_at": datetime.now(timezone.utc)}
+                if c["stage"] in ("hired", "guest") and c["hired_at"]:
+                    upd.pop("hired_at")   # дата прихода — с гостевой недели
             if b.stage in ("reserve", "rejected") and not (b.reason or c["reason"]):
                 raise HTTPException(400, "Коротко: почему")
             if b.stage != c["stage"]:
@@ -470,8 +487,15 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
             if c["trial_state"] == "ok" and upd.get("trial_state") is None:
                 upd["trial_state"] = "wait"
         conn.execute(f"UPDATE candidates SET {', '.join(k + '=%s' for k in upd)}, updated_at=now() WHERE id=%s", (*upd.values(), cid))
-        if upd.get("stage") == "hired":
-            link_hired(conn, cid)
+        if upd.get("stage") in ("hired", "guest"):
+            if c["stage"] == "guest" and upd["stage"] == "hired" and c["person_id"]:   # гость принят: герой и всё по роли
+                conn.execute("UPDATE people SET guest_until=NULL WHERE id=%s", (c["person_id"],))
+                conn.execute("UPDATE candidates SET guest_asked_at=NULL WHERE id=%s", (cid,))
+                pay_trial(conn, cid)
+            else:
+                link_hired(conn, cid)
+        if c["stage"] == "guest" and upd.get("stage") in ("rejected", "reserve") and c["person_id"]:   # отказ гостю — вход закрыт
+            conn.execute("UPDATE people SET status='blocked', updated_at=now() WHERE id=%s AND role_code<>'head'", (c["person_id"],))
         db.audit(conn, p["id"], "hr_step", "candidates", cid, {k: str(v) for k, v in upd.items() if k != "note"})
         old, c = c, conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
         if "trial_by" in upd or (("trial_on" in upd or upd.get("stage") == "trial") and c["trial_by"]):
@@ -506,7 +530,10 @@ def _give_role(conn, person: dict, c: dict) -> None:
     from .onboard import require
     require(conn, person["id"])   # HEAD 26.11: до первой смены — правила роли, ТБ, соглашение о неразглашении и ИС
     db.audit(conn, None, "hr_hired_login", "people", person["id"], {"candidate": c["id"], "role": c["hired_role"]})
-    pay_trial(conn, c["id"])
+    if c["stage"] == "guest":   # гостевая неделя: только смены, правила, ТБ; пробная оплатится при приёме
+        conn.execute("UPDATE people SET guest_until=%s WHERE id=%s", (date.today() + timedelta(days=GUEST_DAYS), person["id"]))
+    else:
+        pay_trial(conn, c["id"])
 
 
 def pay_trial(conn, cid: int) -> int | None:
@@ -537,7 +564,7 @@ def on_register(conn, person_id: int, phone: str | None) -> bool:
     ph = hr_sheets.phone(phone)
     if not ph:
         return False
-    c = conn.execute("SELECT * FROM candidates WHERE phone=%s AND stage='hired' AND person_id IS NULL ORDER BY hired_at DESC LIMIT 1",
+    c = conn.execute("SELECT * FROM candidates WHERE phone=%s AND stage IN ('hired', 'guest') AND person_id IS NULL ORDER BY hired_at DESC LIMIT 1",
                      (ph,)).fetchone()
     if not c:
         return False

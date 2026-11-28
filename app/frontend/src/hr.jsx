@@ -6,9 +6,9 @@ import { OnboardStatus } from './onboard.jsx'
 
 // «Команда → Кандидаты» (HEAD 26.11 «отдел HR»): анкеты по ссылке-вакансии, шаги до «Принять», подсказка уровня по ответам.
 // Видит только HEAD. Строка в «Базе кандидатов» и «Сотрудниках» пишется сервером сама (hr_sheets.py).
-const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['interview', 'Собеседование'], ['trial', 'Пробная'],
+const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['interview', 'Собеседование'], ['trial', 'Пробная'], ['guest', 'Гости'],
   ['hired', 'Приняты'], ['reserve', 'Резерв'], ['rejected', 'Отказ']]
-const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
+const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', guest: 'Гостевая неделя', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
 const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Видео' }
 const SRC = [['instagram', 'Instagram'], ['threads', 'Threads'], ['olx', 'OLX'], ['hh', 'hh.kz'], ['friend', 'от друзей']]
 const days = iso => Math.floor((Date.now() - new Date(iso)) / 864e5)
@@ -168,13 +168,14 @@ function CandCard({ id, back }) {
       {f.note !== (c.note || '') && <button className="ghost" onClick={() => save({ note: f.note })}>Сохранить заметку</button>}
     </div>
     <TrialBlock c={c} save={save} />
+    <GuestBlock c={c} save={save} reload={() => save({})} setAct={setAct} />
     <div className="card hracts">
       <h3>Следующий шаг</h3>
       <div className="hrbtns">
         {c.stage === 'new' && <button className="ghost" onClick={() => save({ stage: 'talk' })}>Связались</button>}
         {['new', 'talk'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'interview' ? '' : 'interview')}>Собеседование</button>}
         {['new', 'talk', 'interview'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'trial' ? '' : 'trial')}>Пробная смена</button>}
-        {c.stage !== 'hired' && <button onClick={() => setAct(act === 'hired' ? '' : 'hired')}>Принять в команду</button>}
+        {!['hired', 'guest'].includes(c.stage) && <button onClick={() => setAct(act === 'hired' ? '' : 'hired')}>Принять в команду</button>}
         {!['reserve', 'hired'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'reserve' ? '' : 'reserve')}>В резерв</button>}
         {!['rejected', 'hired'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'rejected' ? '' : 'rejected')}>Отказ</button>}
         {['reserve', 'rejected'].includes(c.stage) && <button className="ghost" onClick={() => save({ stage: 'talk' })}>Вернуть в работу</button>}
@@ -192,7 +193,9 @@ function CandCard({ id, back }) {
       {act === 'hired' && <div className="hrform"><label>С какой роли начинает</label>
         <div className="segf">{(c.roles || []).map(([k, t]) => <button key={k} className={f.hired_role === k ? 'on' : ''} onClick={() => setF({ ...f, hired_role: k })}>{t}</button>)}</div>
         <p className="small muted">Все начинают с первой ступени. Человек входит в бот ARTGAME → «ARTGAME», вводит имя и этот же телефон — роль «{roleTitle[f.hired_role]}» встанет сама. Строка уйдёт в «Сотрудники и суппорты». До первой смены он прочитает правила роли, ТБ и примет соглашение о неразглашении.</p>
-        <button disabled={!f.hired_role} onClick={() => save({ stage: 'hired', hired_role: f.hired_role })}>Принять</button></div>}
+        {c.stage !== 'guest' && <><button disabled={!f.hired_role} onClick={() => save({ stage: 'guest', hired_role: f.hired_role })}>Гостевая неделя</button>
+          <p className="small muted">Неделя доступа: только смены, правила и ТБ. Смены оплачиваются по понедельникам. Через 7 дней или 3 смены куратор даст рекомендацию, ты решишь.</p></>}
+        <button className={c.stage === 'guest' ? '' : 'ghost'} disabled={!f.hired_role} onClick={() => save({ stage: 'hired', hired_role: f.hired_role })}>{c.stage === 'guest' ? 'Принять в команду' : 'Сразу в команду'}</button></div>}
       {(act === 'reserve' || act === 'rejected') && <div className="hrform"><label>Почему</label>
         <input value={f.reason || ''} maxLength={200} placeholder={act === 'reserve' ? 'нет набора в городе, позвать весной…' : 'слабые работы, не пришёл, не профиль…'} onChange={e => setF({ ...f, reason: e.target.value })} />
         {act === 'rejected' && <label className="hrcheck"><input type="checkbox" checked={!!f.self_refused} onChange={e => setF({ ...f, self_refused: e.target.checked })} /> Отказался сам (в базе — «Не актуален»)</label>}
@@ -211,6 +214,27 @@ function CandCard({ id, back }) {
   </>
 }
 
+
+// Гостевая неделя (HEAD 28.11): сколько смен, рекомендация куратора, решение HEAD — принять / продлить / отказ.
+function GuestBlock({ c, save, setAct }) {
+  const g = c.guest
+  const [msg, setMsg] = useState('')
+  if (!g) return null
+  const until = g.until ? `${g.until.slice(8, 10)}.${g.until.slice(5, 7)}` : ''
+  const extend = () => api(`/hr/candidates/${c.id}/guest-extend`, { method: 'POST' }).then(() => { setMsg('Продлено на 7 дней'); save({ note: c.note || '' }) }, e => setMsg(e.message))
+  return <div className={'card hrguest' + (g.asked ? ' late' : '')}><h3>Гостевая неделя{until ? ` до ${until}` : ''}</h3>
+    {!g.in_app ? <p className="small hrerr">Ещё не вошёл в приложение. Бот уже пригласил его; если нет Telegram — кнопки вверху карточки.</p> :
+      <p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}. Куратор: {g.curator || 'не назначен'}.</p>}
+    {g.at ? <div className="hrgrec"><div className="hrtv"><span className="hrtstars">{'★'.repeat(g.stars)}<i>{'★'.repeat(5 - g.stars)}</i></span><b>{g.verdict}</b></div>
+      <p className="small muted">Рекомендация: {g.reviewer}</p><p className="hrpre">{g.comment}</p></div> :
+      g.asked ? <p className="small muted">Неделя закончилась — ждём рекомендацию куратора. Решить можно и без неё.</p> : null}
+    <div className="hrbtns">
+      <button onClick={() => save({ stage: 'hired', hired_role: c.hired_role })}>Принять в команду</button>
+      <button className="ghost" onClick={extend}>Продлить на неделю</button>
+      <button className="ghost" onClick={() => setAct('rejected')}>Отказ</button></div>
+    {msg && <p className="small ok">{msg}</p>}
+    <p className="small muted">Не решишь 2 дня после конца недели — продлится само. При «Принять» откроется герой, смены засчитаются, пробная начислится.</p></div>
+}
 
 // Пробный день (HEAD 28.11): кто оценивает и оценка куратора целиком — звёзды, пункты, итог, комментарий.
 function TrialBlock({ c, save }) {
