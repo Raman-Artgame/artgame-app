@@ -58,6 +58,15 @@ async def tg_hook(request: Request, x_telegram_bot_api_secret_token: str = Heade
     if not settings.bot_token or not hmac.compare_digest(x_telegram_bot_api_secret_token, hook_secret()):
         return {"ok": False}
     upd = await request.json()
+    cq = upd.get("callback_query")
+    if cq:   # кнопки под сообщениями кандидату: «Приду», «Не смогу», день пробной (HEAD 28.11)
+        try:
+            from . import hrbot
+            r = hrbot.on_button(int((cq.get("from") or {}).get("id") or 0), cq.get("data") or "")
+            CALL("answerCallbackQuery", callback_query_id=cq["id"], text=(r or ("",))[0][:190])
+        except Exception as e:   # noqa: BLE001
+            print("tg_hook button:", e, file=sys.stderr)
+        return {"ok": True}
     msg = upd.get("message") or {}
     chat = msg.get("chat") or {}
     if chat.get("type") != "private" or not chat.get("id"):
@@ -111,7 +120,7 @@ def setup() -> list[str]:
     info = CALL("getWebhookInfo") or {}
     old = info.get("url") or ""
     # всегда ставим заново (секрет зависит от токена), старые сообщения сбрасываем только при смене адреса
-    CALL("setWebhook", url=hook, secret_token=hook_secret(), allowed_updates=["message"], drop_pending_updates=old != hook)
+    CALL("setWebhook", url=hook, secret_token=hook_secret(), allowed_updates=["message", "callback_query"], drop_pending_updates=old != hook)
     if old != hook:
         done.append(f"webhook (был: {old.split('/')[2] if '://' in old else 'нет'})")
     if info.get("last_error_message"):

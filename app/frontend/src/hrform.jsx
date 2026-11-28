@@ -156,6 +156,7 @@ const fmtDay = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ru-RU', { 
 export function CandStatus({ token, inline }) {
   const [j, setJ] = useState(undefined)
   const [busy, setBusy] = useState(''), [err, setErr] = useState('')
+  const [other, setOther] = useState(null), [move, setMove] = useState(false)
   const load = () => fetch(`/api/hr/c/${token}`).then(r => r.ok ? r.json() : null).then(setJ, () => setJ(null))
   useEffect(() => { load() }, [token])
   const s = j?.status
@@ -163,8 +164,17 @@ export function CandStatus({ token, inline }) {
     setBusy(d); setErr('')
     try { const r = await post(`/api/hr/c/${token}/trial-day`, { day: d }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Не получилось'); await load() }
     catch (e) { setErr(e.message) }
+    setBusy(''); setMove(false)
+  }
+  // ни один день не подходит (HEAD 28.11) — пишет, когда может; куратор поставит новое окно
+  const sendOther = async () => {
+    setBusy('other'); setErr('')
+    try { const r = await post(`/api/hr/c/${token}/trial-other`, { text: other }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || 'Не получилось'); setOther(null); await load() }
+    catch (e) { setErr(typeof e.message === 'string' ? e.message : 'Напиши хотя бы пару слов') }
     setBusy('')
   }
+  const days = (list, cur) => <div className="hjdays">{(list || []).map(d => <button key={d} className={d === cur ? 'on' : ''} disabled={!!busy} onClick={() => pick(d)}>
+    {busy === d ? '…' : new Date(d + 'T00:00:00').toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' })}</button>)}</div>
   // кнопка бота: без неё бот не может написать первым (правило Telegram)
   const tg = j && !j.bot && <a className="hjtg" href={tgLink(token)} target="_blank" rel="noreferrer">Получать ответы в Telegram</a>
   if (inline && (!s || s.step === 'got')) return null   // на «Спасибо» Telegram — отдельным шагом сверху (TgStep)
@@ -177,9 +187,12 @@ export function CandStatus({ token, inline }) {
     <span className="hjtag">Пробный день</span>
     <h1>{hi}{s.state === 'wait' ? 'день выбран' : 'выбери день для пробной смены'}</h1>
     {s.state === 'wait' && <p>{fmtDay(s.day)} — ждём подтверждения куратора. Время и адрес придут {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>}
-    <p className="hjmuted">{s.state === 'wait' ? 'Не получается? Выбери другой день:' : 'Целый день работы на объекте с куратором. Куратор подтвердит день и пришлёт время и адрес.'}</p>
-    <div className="hjdays">{(s.days || []).map(d => <button key={d} className={d === s.day ? 'on' : ''} disabled={!!busy} onClick={() => pick(d)}>
-      {busy === d ? '…' : new Date(d + 'T00:00:00').toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' })}</button>)}</div>
+    <p className="hjmuted">{s.state === 'wait' ? 'Не получается? Выбери другой день:' : `Целый день работы на объекте с куратором${s.range ? `. Дни ${s.range}` : ''}. Куратор подтвердит день и пришлёт время и адрес.`}</p>
+    {days(s.days, s.day)}
+    {s.other ? <p className="hjmuted">Ты написал: «{s.other}». Куратор предложит новые дни.</p> :
+      other === null ? <button className="hjlink" onClick={() => setOther('')}>Ни один день не подходит</button> :
+      <div className="hjother"><textarea rows={2} placeholder="Когда сможешь? Например: с 7 декабря любой день" value={other} onChange={e => setOther(e.target.value)} />
+        <button className="hjgo" disabled={busy === 'other' || other.trim().length < 3} onClick={sendOther}>{busy === 'other' ? '…' : 'Отправить куратору'}</button></div>}
     {err && <p className="hjerr">{err}</p>}{tg}</>)
   if (s.step === 'trial') return box(<>
     <span className="hjtag">Пробный день</span>
@@ -191,7 +204,8 @@ export function CandStatus({ token, inline }) {
       {s.bring && <div><span>Взять с собой</span><b>{s.bring}</b></div>}
     </div>
     <p className="hjmuted">Весь день работаешь с куратором на объекте. Пробный день оплачивается, если тебя возьмут в команду.
-      Не получается прийти — сразу напиши или позвони{s.who ? ` ${s.who.split(' ')[0]}` : ''}.</p>{tg}</>)
+      Не получается прийти — выбери другой день ниже или позвони{s.who ? ` ${s.who.split(' ')[0]}` : ''}.</p>
+    {move ? <>{days(s.days, s.day)}{err && <p className="hjerr">{err}</p>}</> : <button className="hjlink" onClick={() => setMove(true)}>Не получается — перенести</button>}{tg}</>)
   if (s.step === 'meet') return box(<><span className="hjtag">Собеседование</span><h1>{hi}ждём на разговор</h1>
     <div className="hjrows"><div><span>Когда</span><b>{s.day ? fmtDay(s.day) : 'время согласуем'}</b></div></div>
     <p className="hjmuted">Время и место пришлём {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>{tg}</>)

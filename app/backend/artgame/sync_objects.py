@@ -187,6 +187,14 @@ def main():
             print("hr:", n)
     except Exception as ex:   # noqa: BLE001
         print("hr tick:", ex)
+    try:   # единая база людей и подрядчиков из таблицы — раз в сутки (HEAD 28.11)
+        from . import talent
+        with p.connection() as conn, conn.transaction():
+            n = talent.daily(conn)
+        if n:
+            print("talent:", n)
+    except Exception as ex:   # noqa: BLE001
+        print("talent sync:", ex)
     if not settings.gateway_url and not settings.bitrix_webhook:
         print("нет ни шлюза (ARTGAME_GATEWAY_URL), ни вебхука (ARTGAME_BITRIX_WEBHOOK) — пропуск")
         return

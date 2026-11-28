@@ -217,7 +217,8 @@ def test_trial_day_review(client, monkeypatch):
     client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 881}, headers=hdr(1000))
     t = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial"]
     assert t["by"] == gip and t["invite"]["state"] == "pick" and t["cand_bot"]
-    assert any(c == 7777 and "Выберите удобный день" in x and "?me=" in kb["inline_keyboard"][0][0]["url"] for c, x, kb in bot)
+    assert any(c == 7777 and "Выберите удобный день" in x and "?me=" in kb["inline_keyboard"][-1][0]["url"]
+               and kb["inline_keyboard"][0][0]["callback_data"].startswith(f"tr_d_{cid}_") for c, x, kb in bot)
     assert any(tg == 2001 and "Пробный день кандидата: Садыкова Айгерим" in x and "Кафе Нур" in x for tg, x in sent)
     me = client.get(f"/api/hr/c/{tok}").json()["status"]
     assert me["step"] == "trial" and me["state"] == "pick" and len(me["days"]) == 14 and "who_phone" not in me
@@ -354,3 +355,81 @@ def test_guest_week(client, monkeypatch):
     assert c["stage"] == "hired"
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"] is None
     assert any(x and "вы в команде ARTGAME" in x for _, x in bot)
+
+
+def test_trial_window_move(client, monkeypatch):
+    """HEAD 28.11 (кейс Льва): окно дат вместо одной даты — кандидат выбирает день кнопкой в боте, куратор подтверждает;
+    «Не смогу, перенести» отменяет день и снова даёт выбор; «Другие даты» — текстом куратору и HEAD; HEAD переносит окно."""
+    from datetime import date, timedelta
+    from artgame import notify, tgbot
+    monkeypatch.setattr(drive, "Drive", FakeDrive)
+    monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
+    monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
+    sent, bot = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: bot.append((m, kw.get("chat_id"), kw.get("text"), kw.get("reply_markup"))))
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "head_tg_id", 1000)
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    client.post("/api/register", json={"full_name": "Гип Главный"}, headers=hdr(2001))
+    with db.pool.connection() as c:
+        gip = c.execute("UPDATE people SET status='active', role_code='lead_artist' WHERE tg_id=2001 RETURNING id").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (883, 'Школа BI', 'Астана', 'UC_AV00QK', %s)", (gip,))
+    tok = client.post("/api/hr/apply", json={"dir": "art", "answers": ANS}).json()["token"]
+    client.post(f"/api/hr/c/{tok}/done")
+    cid = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]["id"]
+    sec = {"X-Telegram-Bot-Api-Secret-Token": tgbot.hook_secret()}
+    hook = lambda body: client.post("/api/tg/hook", json=body, headers=sec)  # noqa: E731
+    press = lambda data, who=7777: hook({"callback_query": {"id": "q", "from": {"id": who}, "data": data}})  # noqa: E731
+    hook({"message": {"chat": {"id": 7777, "type": "private"}, "from": {"first_name": "А"}, "text": f"/start c_{tok}"}})
+    d = lambda n: date.today() + timedelta(days=n)  # noqa: E731
+    # HEAD: окно на 3 дня через 3 дня
+    assert client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 883, "trial_from": d(3).isoformat()},
+                       headers=hdr(1000)).status_code == 400
+    client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 883, "trial_from": d(3).isoformat(),
+                                                     "trial_to": d(5).isoformat()}, headers=hdr(1000))
+    m = [x for x in bot if x[0] == "sendMessage" and x[1] == 7777][-1]
+    assert f"с {d(3):%d.%m} по {d(5):%d.%m}" in m[2]
+    days = [b["callback_data"] for row in m[3]["inline_keyboard"][:-1] for b in row]
+    assert days == [f"tr_d_{cid}_{d(i):%Y%m%d}" for i in (3, 4, 5)] and m[3]["inline_keyboard"][-1][0]["text"] == "Другие даты"
+    me = client.get(f"/api/hr/c/{tok}").json()["status"]
+    assert me["days"] == [d(i).isoformat() for i in (3, 4, 5)]
+    # чужая кнопка и день вне окна — нет
+    press(f"tr_d_{cid}_{d(4):%Y%m%d}", who=9999)
+    assert [x for x in bot if x[0] == "answerCallbackQuery"][-1][2] == "Кнопка не ваша"
+    press(f"tr_d_{cid}_{d(9):%Y%m%d}")
+    assert [x for x in bot if x[0] == "answerCallbackQuery"][-1][2] == "Выбери день из списка"
+    # кандидат жмёт день → куратору «подтверди»
+    press(f"tr_d_{cid}_{d(4):%Y%m%d}")
+    assert any(tg == 2001 and f"предложен {d(4):%d.%m}" in x for tg, x in sent)
+    r = client.post(f"/api/hr/trials/{cid}/confirm", json={"day": d(4).isoformat(), "time": "10:00", "place": "Школа BI"}, headers=hdr(2001)).json()
+    assert r["sent"]
+    inv = [x for x in bot if x[0] == "sendMessage" and x[1] == 7777 and "ждём вас" in (x[2] or "")][-1]
+    assert [b["callback_data"] for b in inv[3]["inline_keyboard"][0]] == [f"tr_ok_{cid}", f"tr_mv_{cid}"]
+    press(f"tr_ok_{cid}")
+    assert any(tg == 2001 and "подтвердил: придёт" in x for tg, x in sent)
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial"]["invite"]["coming"]
+    # «Не смогу, перенести» — день отменён, снова выбор из окна; куратору и HEAD
+    sent.clear()
+    press(f"tr_mv_{cid}")
+    assert any(tg == 2001 and "день отменён" in x for tg, x in sent) and any(tg == 1000 and "Ничего делать не нужно" in x for tg, x in sent)
+    me = client.get(f"/api/hr/c/{tok}").json()["status"]
+    assert me["state"] == "pick" and me["day"] is None
+    press(f"tr_ok_{cid}")
+    assert [x for x in bot if x[0] == "answerCallbackQuery"][-1][2] == "Это приглашение уже неактуально"
+    # ни один день не подходит — «Другие даты»
+    sent.clear()
+    assert client.post(f"/api/hr/c/{tok}/trial-other", json={"text": "с 7 декабря свободен"}).json()["ok"]
+    assert any(tg == 2001 and "с 7 декабря свободен" in x for tg, x in sent) and any(tg == 1000 and "с 7 декабря" in x for tg, x in sent)
+    assert client.get(f"/api/hr/c/{tok}").json()["status"]["other"] == "с 7 декабря свободен"
+    # HEAD переносит окно — кандидату новые дни кнопками
+    assert client.post(f"/api/hr/trials/{cid}/move", json={"date_from": d(8).isoformat(), "date_to": d(7).isoformat()}, headers=hdr(1000)).status_code == 400
+    assert client.post(f"/api/hr/trials/{cid}/move", json={"date_from": d(8).isoformat(), "date_to": d(10).isoformat()}, headers=hdr(5555)).status_code in (403, 404)
+    assert client.post(f"/api/hr/trials/{cid}/move", json={"date_from": d(8).isoformat(), "date_to": d(10).isoformat()}, headers=hdr(1000)).json()["bot"]
+    m = [x for x in bot if x[0] == "sendMessage" and x[1] == 7777][-1]
+    assert "переносим" in m[2] and m[3]["inline_keyboard"][0][0]["callback_data"] == f"tr_d_{cid}_{d(8):%Y%m%d}"
+    me = client.get(f"/api/hr/c/{tok}").json()["status"]
+    assert me["days"][0] == d(8).isoformat() and me["other"] is None
+    # куратор тоже может перенести своё
+    assert client.post(f"/api/hr/trials/{cid}/move", json={"date_from": d(2).isoformat(), "date_to": d(3).isoformat()}, headers=hdr(2001)).json()["ok"]
+    assert any(tg == 1000 and "перенёс" in x for tg, x in sent)

@@ -11,6 +11,7 @@ const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
 function TrialConfirm({ x, close }) {
   const [v, setV] = useState({ day: x.trial_on || '', time: x.time || '09:00', place: x.place || '', bring: x.bring || '' })
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const [w, setW] = useState(null)
   useEffect(() => { window.scrollTo?.(0, 0) }, [])
   const send = async () => {
     setBusy(true); setErr('')
@@ -28,6 +29,13 @@ function TrialConfirm({ x, close }) {
       <label>Во сколько прийти</label><input type="time" value={v.time} onChange={e => setV({ ...v, time: e.target.value })} />
       <label>Адрес / куда подойти</label><input value={v.place} maxLength={200} placeholder="Например: ТРЦ Mega, вход 3, у охраны" onChange={e => setV({ ...v, place: e.target.value })} />
       <label>Что взять с собой</label><input value={v.bring} maxLength={300} placeholder="Рабочая одежда, удостоверение…" onChange={e => setV({ ...v, bring: e.target.value })} /></div>
+    {/* HEAD 28.11: куратору этот день не подходит — дать кандидату другое окно, он выберет день сам */}
+    <div className="card trconf">{w === null ? <button className="ghost mini" onClick={() => setW({ date_from: '', date_to: '' })}>Предложить кандидату другие дни</button> : <>
+      <label>Новое окно дат — кандидат выберет день кнопкой в боте</label>
+      <div className="hrwin"><span>с</span><input type="date" value={w.date_from} onChange={e => setW({ ...w, date_from: e.target.value, date_to: w.date_to >= e.target.value ? w.date_to : e.target.value })} />
+        <span>по</span><input type="date" min={w.date_from} value={w.date_to} onChange={e => setW({ ...w, date_to: e.target.value })} /></div>
+      <button className="ghost" disabled={busy || !w.date_from || !w.date_to} onClick={async () => { setBusy(true); setErr('')
+        try { await api(`/hr/trials/${x.id}/move`, { method: 'POST', body: w }); close() } catch (e) { setErr(e.message) } setBusy(false) }}>Отправить кандидату новые дни</button></>}</div>
     <div className="trfoot"><div className="wrap">
       {err && <p className="hrerr">{err}</p>}
       <button disabled={!v.day || !v.time || !v.place.trim() || busy} onClick={send}>{busy ? 'Отправляю…' : 'Подтвердить и отправить кандидату'}</button></div></div>

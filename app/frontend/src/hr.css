@@ -70,3 +70,10 @@
 .hrtitems em.ok { color: var(--ok); }
 .hrtitems em.no { color: var(--hot); }
 .hrform select { width: 100%; margin: 6px 0 10px; padding: 12px; border-radius: 12px; background: var(--alt); color: var(--text); border: 1px solid var(--line); font: inherit; font-size: 15px; }
+/* Окно дат пробной и перенос (HEAD 28.11 «диапазон, а он ставит точную дату») */
+.hrwin { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 8px; align-items: center; margin: 6px 0; }
+.hrwin span { color: var(--muted); font-size: 14px; }
+.hrwin input { width: 100%; min-width: 0; margin: 0; box-sizing: border-box; }
+.hrwinq { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
+.hrmovebtn { margin: 8px 0 0; }
+.hrmove { margin-top: 10px; }

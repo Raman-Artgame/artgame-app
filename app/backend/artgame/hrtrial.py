@@ -256,7 +256,9 @@ def for_candidate(conn, c: dict) -> dict:
     if s == "trial":
         v = {k: x for k, x in hrbot_invite(conn, c).items() if k != "sent_at"}
         if v["state"] != "ok":   # день ещё не подтверждён — время/место/куратора не показываем, только выбор дня
-            v = {"state": v["state"], "day": v["day"], "days": pick_days()}
+            v = {"state": v["state"], "day": v["day"], "days": pick_days(c), "range": range_text(c), "other": c["trial_other"]}
+        else:
+            v |= {"days": pick_days(c), "coming": bool(c["trial_coming_at"])}   # «Не получается — перенести» на странице
         return {"step": "trial", **v}
     if s == "interview":
         return {"step": "meet", "day": c["meet_on"] and c["meet_on"].isoformat()}
@@ -299,10 +301,82 @@ def guest_wait(conn) -> int:
     return conn.execute("SELECT count(*) AS n FROM candidates WHERE stage='guest' AND guest_asked_at IS NOT NULL").fetchone()["n"]
 
 
-def pick_days() -> list[str]:
-    """Дни на выбор кандидату: с завтра на две недели."""
-    t = date.today()
-    return [(t + timedelta(days=i)).isoformat() for i in range(1, 15)]
+def pick_days(c: dict | None = None) -> list[str]:
+    """Дни на выбор кандидату: из окна, что поставил HEAD/куратор (HEAD 28.11 «диапазон, а он ставит точную дату»);
+    окна нет или оно прошло — с завтра на две недели."""
+    t = date.today() + timedelta(days=1)
+    a, b = (c or {}).get("trial_from"), (c or {}).get("trial_to")
+    if a and b and b >= t:
+        a = max(a, t)
+        return [(a + timedelta(days=i)).isoformat() for i in range(min((b - a).days + 1, 31))]
+    return [(t + timedelta(days=i)).isoformat() for i in range(14)]
+
+
+def range_text(c: dict) -> str:
+    a, b = c.get("trial_from"), c.get("trial_to")
+    return f"с {a:%d.%m} по {b:%d.%m}" if a and b and a != b else (f"{a:%d.%m}" if a else "")
+
+
+def choose_day(conn, c: dict, day: date, who_id: int | None = None) -> dict:
+    """Кандидат выбрал день (страница или кнопка бота) → куратору «подтверди». Был подтверждён другой день — тот отменён."""
+    if day.isoformat() not in pick_days(c):
+        raise HTTPException(400, "Выбери день из списка")
+    if c["stage"] != "trial" or c["trial_reviewed_at"]:
+        raise HTTPException(409, "Пробный день сейчас не назначается")
+    was = c["trial_on"] if c["trial_state"] == "ok" and c["trial_on"] != day else None
+    conn.execute("""UPDATE candidates SET trial_on=%s, trial_state='wait', trial_sent_at=NULL, trial_remind_at=NULL, trial_nag_at=NULL,
+                    trial_coming_at=NULL, trial_other=NULL, trial_moves=trial_moves + %s, updated_at=now() WHERE id=%s""",
+                 (day, 1 if was else 0, c["id"]))
+    db.audit(conn, who_id, "hr_trial_pick", "candidates", c["id"], {"day": str(day), "was": str(was) if was else None})
+    c = conn.execute("SELECT * FROM candidates WHERE id=%s", (c["id"],)).fetchone()
+    from . import hrbot
+    hrbot.ask_gip(conn, c, was)
+    return c
+
+
+class MoveIn(BaseModel):
+    date_from: date
+    date_to: date
+    trial_object: int | None = None
+
+
+@router.post("/{cid}/move")
+def move(cid: int, b: MoveIn, p: dict = Depends(active)):
+    """«Перенести пробную» (HEAD 28.11, кейс Льва): HEAD или куратор ставит новое окно дат (и проект), кандидат сам выбирает день,
+    куратор подтверждает. Прежний день отменяется — кандидату и куратору бот пишет сам."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.date_to < b.date_from:
+        raise HTTPException(400, "«По» раньше, чем «с»")
+    if b.date_to <= date.today():
+        raise HTTPException(400, "Окно уже прошло — поставь даты с завтра")
+    if (b.date_to - b.date_from).days > 30:
+        raise HTTPException(400, "Окно не больше месяца")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "trial" or c["trial_reviewed_at"]:
+            raise HTTPException(409, "Пробный день уже прошёл или оценён")
+        upd = {"trial_from": b.date_from, "trial_to": b.date_to}
+        if b.trial_object and b.trial_object != c["trial_object"]:
+            if p["role_code"] != "head":
+                raise HTTPException(403, "Проект меняет HEAD")
+            if not conn.execute("SELECT 1 FROM objects WHERE id=%s", (b.trial_object,)).fetchone():
+                raise HTTPException(400, "Нет такого проекта")
+            upd |= {"trial_object": b.trial_object, "trial_place": None}
+            by = evaluator_for(conn, b.trial_object)
+            if by:
+                upd["trial_by"] = by
+        conn.execute(f"""UPDATE candidates SET {', '.join(k + '=%s' for k in upd)}, trial_on=NULL, trial_state='pick', trial_sent_at=NULL,
+                         trial_remind_at=NULL, trial_nag_at=NULL, trial_coming_at=NULL, trial_other=NULL,
+                         trial_moves=trial_moves + %s, updated_at=now() WHERE id=%s""", (*upd.values(), 1 if c["trial_on"] else 0, cid))
+        db.audit(conn, p["id"], "hr_trial_move", "candidates", cid, {k: str(v) for k, v in upd.items()})
+        new = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        from . import hrbot
+        hrbot.move(conn, c, new, "HEAD" if p["role_code"] == "head" else p["full_name"])
+        new = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+    if p["role_code"] != "head":
+        _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} перенёс, окно {range_text(new)}.")
+    return {"ok": True, "bot": bool(new["tg_id"])}
 
 
 def evaluators(conn) -> list[list]:

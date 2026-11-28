@@ -31,15 +31,15 @@ def day_text(d: date | None) -> str:
     return f"{d:%d.%m} ({wd})"
 
 
-def send(c: dict, text: str, app: bool = False) -> bool:
-    """Кандидату в бот. app=True — кнопка «Открыть ARTGAME» (уже принят), иначе — его страница."""
+def send(c: dict, text: str, app: bool = False, rows: list | None = None, link: str = "Подробнее") -> bool:
+    """Кандидату в бот. app=True — кнопка «Открыть ARTGAME» (уже принят), иначе — его страница. rows — кнопки сверху."""
     if not (c.get("tg_id") and settings.bot_token):
         return False
     kb = {"text": "Открыть ARTGAME", "web_app": {"url": settings.public_origin.rstrip("/") + "/"}} if app else \
-        {"text": "Подробнее", "url": me_link(c)}
+        {"text": link, "url": me_link(c)}
     try:
         from .tgbot import CALL
-        CALL("sendMessage", chat_id=c["tg_id"], text=text, reply_markup={"inline_keyboard": [[kb]]})
+        CALL("sendMessage", chat_id=c["tg_id"], text=text, reply_markup={"inline_keyboard": [*(rows or []), [kb]]})
         return True
     except Exception as e:  # noqa: BLE001
         print("hrbot send:", c.get("id"), e, file=sys.stderr)
@@ -64,7 +64,33 @@ def invite(conn, c: dict) -> dict:
             "place": c["trial_place"] or (o and ", ".join(x for x in (o["title"], o["city"]) if x)) or None,
             "bring": c["trial_bring"], "who": by and by["full_name"], "who_phone": by and by["phone"],
             "state": c["trial_state"] or ("ok" if c["trial_on"] else "pick"),
-            "sent_at": c["trial_sent_at"] and c["trial_sent_at"].isoformat()}
+            "sent_at": c["trial_sent_at"] and c["trial_sent_at"].isoformat(),
+            "from": c.get("trial_from") and c["trial_from"].isoformat(), "to": c.get("trial_to") and c["trial_to"].isoformat(),
+            "other": c.get("trial_other"), "coming": bool(c.get("trial_coming_at")), "moves": c.get("trial_moves") or 0}
+
+
+def answer_kb(c: dict) -> list:
+    """Под приглашением: кандидат отвечает кнопкой, а не пишет HEAD в личку (HEAD 28.11, кейс Льва)."""
+    return [[{"text": "✓ Приду", "callback_data": f"tr_ok_{c['id']}"}, {"text": "Не смогу, перенести", "callback_data": f"tr_mv_{c['id']}"}]]
+
+
+def day_kb(c: dict) -> list:
+    """Дни из окна кнопками, по два в ряд (HEAD 28.11 «он ставит точную дату»). Остальное — «Другие даты» на его странице."""
+    from .hrtrial import pick_days
+    ds = [date.fromisoformat(d) for d in pick_days(c)][:10]
+    btn = [{"text": day_text(d), "callback_data": f"tr_d_{c['id']}_{d:%Y%m%d}"} for d in ds]
+    return [btn[i:i + 2] for i in range(0, len(btn), 2)]
+
+
+def ask_day(c: dict, head: str) -> bool:
+    from .hrtrial import range_text
+    r = range_text(c)
+    return send(c, head + (f"\nВыберите удобный день {r} — кнопкой ниже." if r else "\nВыберите удобный день кнопкой ниже.")
+                + " Куратор подтвердит и пришлёт время и адрес. Ни один не подходит — «Другие даты».", rows=day_kb(c), link="Другие даты")
+
+
+def send_invite(conn, c: dict, head: str = "") -> bool:
+    return send(c, head + invite_text(conn, c), rows=answer_kb(c))
 
 
 def invite_text(conn, c: dict) -> str:
@@ -87,10 +113,9 @@ def on_step(conn, c: dict, old: dict) -> None:
     if s == "interview" and (old["stage"] != s or old["meet_on"] != c["meet_on"]):
         sent = send(c, f"{first(c)}, приглашаем на собеседование в ARTGAME: {day_text(c['meet_on'])}. Время и место напишем отдельно.")
     elif s == "trial" and c["trial_state"] == "pick" and (old["stage"] != s or old["trial_state"] != "pick"):
-        sent = send(c, f"{first(c)}, приглашаем на пробный день в ARTGAME — день работы на объекте с куратором.\n"
-                       "Выберите удобный день по кнопке «Подробнее». Куратор подтвердит и пришлёт время и адрес.")
+        sent = ask_day(c, f"{first(c)}, приглашаем на пробный день в ARTGAME — день работы на объекте с куратором.")
     elif s == "trial" and c["trial_state"] == "ok" and not c["trial_sent_at"]:
-        sent = send(c, invite_text(conn, c))
+        sent = send_invite(conn, c)
     elif s in ("reserve", "rejected") and old["stage"] != s and not c["self_refused"]:
         sent = send(c, f"{first(c)}, спасибо за анкету и потраченное время. Сейчас позвать в команду не можем, "
                        "но анкета осталась у нас: когда появится место, напишем.")
@@ -107,15 +132,85 @@ def on_step(conn, c: dict, old: dict) -> None:
         conn.execute("UPDATE candidates SET trial_sent_at=now() WHERE id=%s", (c["id"],))
 
 
-def ask_gip(conn, c: dict) -> None:
-    """Кандидат (или HEAD) предложил день — куратору подтвердить."""
-    g = c["trial_by"] and conn.execute("SELECT tg_id FROM people WHERE id=%s", (c["trial_by"],)).fetchone()
-    to_staff(g and g["tg_id"], f"Пробный день кандидата {c['full_name']}: предложен {day_text(c['trial_on'])}. "
-                               "Подтверди день, время и место или поставь другой день — карточка вверху приложения.")
+def gip_tg(conn, pid: int | None) -> int | None:
+    g = pid and conn.execute("SELECT tg_id FROM people WHERE id=%s", (pid,)).fetchone()
+    return g and g["tg_id"]
+
+
+def ask_gip(conn, c: dict, was: date | None = None) -> None:
+    """Кандидат (или HEAD) предложил день — куратору подтвердить. was — прежний подтверждённый день, он отменён."""
+    moved = f"{day_text(was)} отменён, " if was and was != c["trial_on"] else ""
+    to_staff(gip_tg(conn, c["trial_by"]), f"Пробный день кандидата {c['full_name']}: {moved}предложен {day_text(c['trial_on'])}. "
+                                          "Подтверди день, время и место или поставь другой день — карточка вверху приложения.")
+
+
+def move(conn, old: dict, c: dict, who: str) -> None:
+    """Пробный день перенесён (HEAD в карточке или кандидат кнопкой). old — до переноса, c — после.
+    Прежнему куратору — «день отменён»; новому — «подтверди» (если день есть); кандидату — что дальше."""
+    was = old["trial_on"] if old["trial_state"] in ("ok", "wait") else None
+    if old["trial_by"] and (old["trial_by"] != c["trial_by"] or not c["trial_on"]) and was:
+        to_staff(gip_tg(conn, old["trial_by"]), f"Пробный день {c['full_name']} {day_text(was)} отменён ({who}). "
+                                                + ("Новый день подтвердит другой куратор." if c["trial_on"] else "Кандидат выберет новый день — пришлю на подтверждение."))
+    if c["trial_on"]:
+        ask_gip(conn, c, was if old["trial_by"] == c["trial_by"] else None)
+    if c["trial_state"] == "pick":
+        ask_day(c, f"{first(c)}, " + (f"пробный день {day_text(was)} переносится." if was else "переносим пробный день."))
+
+
+def other_days(conn, c: dict, text: str) -> None:
+    """Ни один день окна не подошёл — куратору и HEAD: что написал кандидат."""
+    from .hrtrial import range_text
+    msg = (f"Пробный день {c['full_name']}: дни {range_text(c) or 'на выбор'} не подходят. Кандидат пишет: «{text}». "
+           "Поставь новое окно — «Перенести пробную» в карточке.")
+    to_staff(gip_tg(conn, c["trial_by"]), msg)
+    to_staff(settings.head_tg_id, msg)
+    send(c, f"{first(c)}, спасибо, передали куратору. Он предложит новые дни — придут сюда.")
+
+
+def on_button(chat_id: int, data: str) -> tuple[str, str | None] | None:
+    """Кнопки под приглашением. Возвращает (всплывашка, сообщение в чат) или None — не наша кнопка."""
+    m = __import__("re").fullmatch(r"tr_(ok|mv|d)_(\d+)(?:_(\d{8}))?", data or "")
+    if not m:
+        return None
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s FOR UPDATE", (int(m[2]),)).fetchone()
+        if not c or c["tg_id"] != chat_id:
+            return ("Кнопка не ваша", None)
+        if m[1] == "d":
+            from fastapi import HTTPException
+            from .hrtrial import choose_day
+            day = datetime.strptime(m[3], "%Y%m%d").date()
+            if c["trial_state"] == "wait" and c["trial_on"] == day:
+                return ("Этот день уже выбран — ждём куратора", None)
+            try:
+                c = choose_day(conn, c, day)
+            except HTTPException as e:
+                return (str(e.detail), None)
+            send(c, f"{first(c)}, вы выбрали {day_text(day)}. Куратор подтвердит и пришлёт время и адрес — сюда же.")
+            return (f"Выбрано: {day_text(day)}", None)
+        if c["stage"] != "trial" or c["trial_reviewed_at"] or c["trial_state"] != "ok" or not c["trial_on"]:
+            return ("Это приглашение уже неактуально", None)
+        if m[1] == "ok":
+            if not c["trial_coming_at"]:
+                conn.execute("UPDATE candidates SET trial_coming_at=now() WHERE id=%s", (c["id"],))
+                to_staff(gip_tg(conn, c["trial_by"]), f"{c['full_name']} подтвердил: придёт на пробный день {day_text(c['trial_on'])}"
+                                                      + (f", в {c['trial_time']}" if c["trial_time"] else "") + ".")
+                db.audit(conn, None, "hr_trial_coming", "candidates", c["id"], {})
+            return ("Отлично, ждём!", None)
+        conn.execute("""UPDATE candidates SET trial_on=NULL, trial_state='pick', trial_sent_at=NULL, trial_remind_at=NULL, trial_nag_at=NULL,
+                        trial_coming_at=NULL, trial_moves=trial_moves+1, updated_at=now() WHERE id=%s""", (c["id"],))
+        db.audit(conn, None, "hr_trial_move", "candidates", c["id"], {"was": str(c["trial_on"]), "by": "candidate"})
+        new = conn.execute("SELECT * FROM candidates WHERE id=%s", (c["id"],)).fetchone()
+        to_staff(gip_tg(conn, c["trial_by"]), f"{c['full_name']} не сможет на пробный день {day_text(c['trial_on'])} — день отменён. "
+                                              "Кандидат выберет другой, пришлю на подтверждение.")
+        to_staff(settings.head_tg_id, f"{c['full_name']} не сможет на пробный день {day_text(c['trial_on'])} — выберет другой день сам, "
+                                      "куратор подтвердит. Ничего делать не нужно.")
+    ask_day(new, f"{first(c)}, хорошо, переносим.")
+    return ("Выберите новый день", None)
 
 
 def confirmed(conn, c: dict) -> None:
-    if send(c, invite_text(conn, c)):
+    if send_invite(conn, c):
         conn.execute("UPDATE candidates SET trial_sent_at=now() WHERE id=%s", (c["id"],))
 
 
@@ -146,7 +241,7 @@ def tick(conn, now: datetime | None = None) -> dict:
         for c in conn.execute("""SELECT c.*, pe.tg_id AS gip_tg FROM candidates c LEFT JOIN people pe ON pe.id=c.trial_by
                                  WHERE c.stage='trial' AND c.trial_state='ok' AND c.trial_on=%s AND c.trial_remind_at IS NULL""",
                               (today + timedelta(days=1),)).fetchall():
-            send(c, "Напоминаем: завтра пробный день.\n" + invite_text(conn, c))
+            send_invite(conn, c, "Напоминаем: завтра пробный день.\n")
             to_staff(c["gip_tg"], f"Завтра пробный день: {c['full_name']}, тел. {c['phone']}"
                                   + (f", в {c['trial_time']}" if c["trial_time"] else "") + ". После смены — оценка в приложении.")
             conn.execute("UPDATE candidates SET trial_remind_at=now() WHERE id=%s", (c["id"],))
