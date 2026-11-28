@@ -116,7 +116,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   const tiles = (await p.locator('.tiles').textContent()).match(/^1Горит(\d+)Сегодня(\d+)Можно позже/)
   assert.ok(tiles, 'плитки: 1 горит, затем сегодня и позже')
   assert.match(await p.locator('nav button', { hasText: 'Сегодня' }).textContent(), new RegExp(`${1 + +tiles[1]}$`), 'счётчик в меню')
-  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт', 'Проекты', 'Месяц', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11)')
+  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11)')
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot a.btn', { hasText: 'Ответить' }).getAttribute('href'), 'https://fake.bitrix24.kz/crm/lead/details/3001/')
   await p.locator('.strip').waitFor()
@@ -361,9 +361,17 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#calc', null, { timeout: 5000 })
   await p.screenshot({ path: `${shots}/mop-menu-raschet.png` })
 
-  // «Месяц»: план в тёмной карточке
-  await tab(p, 'Месяц')
+  // «Кабинет» (HEAD 28.11: один вместо «Месяц» + «Кабинет»): деньги и ступень в тёмной карточке, рекомендации без красного
+  await tab(p, 'Кабинет')
   await p.locator('h3', { hasText: 'Мои закрытые сделки' }).waitFor()
+  await p.locator('.recs .rec').first().waitFor()
+  assert.match(await p.locator('.recs').textContent(), /До ступени 2 \(4%\) — ещё/)
+  assert.strictEqual(await p.locator('.mopcab .hot, .recs .kr.hot').count(), 0, 'без красного')
+  assert.ok((await p.locator('.mopcab > *').allTextContents()).findIndex(t => t.startsWith('Деньги месяца')) === 0, 'первой — деньги месяца')
+  await p.screenshot({ path: `${shots}/mop-kabinet.png`, fullPage: true })
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(400); await p.evaluate(() => scrollTo(0, 0))
+  await p.screenshot({ path: `${shots}/mop-kabinet-wide.png`, fullPage: true })
+  await p.setViewportSize({ width: 390, height: 844 })
   const plan = p.locator('.plan')
   assert.match(await plan.locator('.planhead').textContent(), /2,5 млн.*ступень 1, 3%/)
   assert.strictEqual(await plan.locator('.tick').count(), 3)

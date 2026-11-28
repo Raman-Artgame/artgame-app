@@ -1700,3 +1700,14 @@ mark.gap { background: var(--warnbg); color: var(--warn); border-radius: 4px; pa
   .wrap[data-tab=deals]:has(> .dealtop):has(> .dealside) { grid-template-columns: 300px minmax(0, 1fr) 320px; }
   .wrap[data-tab=deals]:has(> .dealtop) > .dealside { grid-row: 2 / span 60; top: 16px; max-height: calc(100dvh - 32px); }
 }
+
+/* Один «Кабинет» МОП (HEAD 28.11): деньги и ступень, рекомендации без красного, выплаты, траты, путь */
+.recs h3 { margin: 0 0 6px; }
+.recs .rec { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--alt); border-left: 3px solid var(--line); font-size: 14px; line-height: 1.45; }
+.recs .rec.up { border-left-color: var(--ok); } .recs .rec.wait { border-left-color: var(--warn); }
+.recs .rec a { color: var(--text); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; white-space: nowrap; }
+@media (min-width: 1100px) {
+  .wrap[data-tab=mine] > .mopcab { columns: 2; column-gap: 20px; }
+  .mopcab > * { break-inside: avoid; }
+  .mopcab > .card.dark { column-span: all; }
+}
