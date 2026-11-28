@@ -270,7 +270,7 @@ async function tab(p, name) {
   await h2.locator('.hrdel').scrollIntoViewIfNeeded()
   await fits(h2, 'удалить анкету'); await h2.screenshot({ path: `${shots}/hr-11-udalit.png` })
   await h2.locator('.hrdel').getByRole('button', { name: 'Удалить' }).click()
-  await h2.locator('.hritem').first().waitFor()
+  await h2.locator('.hritem', { hasText: 'Кайратов' }).waitFor({ state: 'detached', timeout: 10000 })   // список перечитывается после удаления — ждём, а не берём старый
   assert.equal(await h2.locator('.hritem', { hasText: 'Кайратов' }).count(), 0, 'анкета удалена')
   console.log('kandidaty: ok')
   await b.close()
