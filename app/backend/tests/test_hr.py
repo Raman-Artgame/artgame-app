@@ -186,7 +186,7 @@ def test_delete_test_candidate(client, monkeypatch):
 def test_trial_day_review(client, monkeypatch):
     """HEAD 28.11: пробный день — под руководством куратора ГИП сделки; он оценивает звёздами, 7 пунктами, итогом и
     подробным комментарием; HEAD видит оценку в карточке и строку в Пульте, если не оценено."""
-    from datetime import date, timedelta
+    from datetime import date, datetime, timedelta
     from artgame import notify
     monkeypatch.setattr(drive, "Drive", FakeDrive)
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
@@ -223,7 +223,8 @@ def test_trial_day_review(client, monkeypatch):
     me = client.get(f"/api/hr/c/{tok}").json()["status"]
     assert me["step"] == "trial" and me["state"] == "pick" and len(me["days"]) == 14 and "who_phone" not in me
     assert client.get("/api/hr/trials", headers=hdr(2001)).json()["items"] == []   # день ещё не выбран
-    tmr = (date.today() + timedelta(days=1)).isoformat()
+    from zoneinfo import ZoneInfo
+    tmr = (datetime.now(ZoneInfo("Asia/Almaty")).date() + timedelta(days=1)).isoformat()   # «завтра» по Алматы: после полуночи там UTC ещё вчера
     assert client.post(f"/api/hr/c/{tok}/trial-day", json={"day": date.today().isoformat()}).status_code == 400
     assert client.post(f"/api/hr/c/{tok}/trial-day", json={"day": tmr}).json()["ok"]
     assert any(tg == 2001 and "предложен" in x for tg, x in sent)

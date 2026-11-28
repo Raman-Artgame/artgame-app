@@ -10,7 +10,7 @@ import { CamLabel } from './camera.jsx'
 // Единица одна за весь проект, но видна прямо в задаче (HEAD 28.11). Переписка с клиентом — в Битриксе, кнопкой из задачи.
 const openUrl = u => { const t = window.Telegram?.WebApp; if (t?.openLink && t.initData) t.openLink(u); else window.open(u, '_blank', 'noopener') }
 const dm = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : ''
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' })   // день по Алматы: toISOString давал UTC, с 0 до 5 утра срок сбивался на день
 const tone = st => st === 'done' ? ' okt' : st === 'urgent' ? ' hott' : st === 'new' ? ' none' : ''
 const who = t => [t.designer || 'дизайнер не назначен', t.deadline ? 'эскиз к ' + dm(t.deadline) : '', t.start_on ? 'старт ' + dm(t.start_on) : ''].filter(Boolean).join(' · ')
 const left = s => s ? Math.round((new Date(s) - new Date(today())) / 864e5) : null

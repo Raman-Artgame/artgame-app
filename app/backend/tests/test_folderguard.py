@@ -108,7 +108,7 @@ def test_pull_design_from_drive(client, dz):  # noqa: F811
 def test_remind_objects(client, dz, monkeypatch):  # noqa: F811
     """HEAD 28.11 «кнопку оповещения… пришло менеджерам для заполнения»: МОП получает свои сделки без «Объекта»
     с кнопками на карточки — по кнопке HEAD сразу и само раз в день с 9:00, пока не впишет."""
-    from datetime import datetime
+    from datetime import datetime, timedelta
     from artgame import notify
     sent = []
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text, rows)))
@@ -124,9 +124,11 @@ def test_remind_objects(client, dz, monkeypatch):  # noqa: F811
     tg, text, rows = sent[-1]
     assert tg == 6000 and "Впиши «Объект» в сделках: 1" in text and "№ 1745" in text and "№ 1746" not in text
     assert rows[0][0]["web_app"]["url"].endswith("/?go=deal:1745")
-    at = lambda h: datetime(2026, 11, 28, h, 0, tzinfo=notify.TZ)  # noqa: E731
+    d0 = datetime.now(notify.TZ).date()   # кнопку жали «сейчас» — день считаем от сегодняшнего, не от даты в коде (после полуночи тест падал)
+    d1 = d0 + timedelta(days=1)
+    at = lambda h, d=d0: datetime(d.year, d.month, d.day, h, 0, tzinfo=notify.TZ)  # noqa: E731
     n = len(sent)
     assert notify.mop_objects(at(10))["sent"] == 0 and len(sent) == n     # кнопка уже сегодня — утром того же дня повтора нет
-    assert notify.mop_objects(datetime(2026, 11, 29, 8, 0, tzinfo=notify.TZ))["sent"] == 0   # до 9:00 молчим
-    assert notify.mop_objects(datetime(2026, 11, 29, 9, 30, tzinfo=notify.TZ))["sent"] == 1   # новый день — снова
-    assert notify.mop_objects(datetime(2026, 11, 29, 15, 0, tzinfo=notify.TZ))["sent"] == 0   # раз в день
+    assert notify.mop_objects(at(8, d1))["sent"] == 0   # до 9:00 молчим
+    assert notify.mop_objects(at(9, d1).replace(minute=30))["sent"] == 1   # новый день — снова
+    assert notify.mop_objects(at(15, d1))["sent"] == 0   # раз в день

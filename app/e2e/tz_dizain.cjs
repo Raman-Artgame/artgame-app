@@ -16,7 +16,7 @@ const bxCalls = async () => (await fetch(API + '/_e2e/bx_calls')).json()
 const shots = process.env.SHOTS || '/var/tmp'
 
 async function open(b, id) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, timezoneId: 'Asia/Almaty' })
   const p = await ctx.newPage()
   const d = sign(id)
   await p.addInitScript(d => { window.Telegram = { WebApp: { initData: d, initDataUnsafe: { user: { first_name: 'Т' } }, ready() {} } } }, d)
@@ -45,7 +45,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ids[tg] = (await call(tg, '/register', { full_name: name })).id
     await call(1000, `/people/${ids[tg]}`, { role_code: role, zones, bitrix_user_id: bxu })
   }
-  const soon = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10)
+  const soon = new Date(Date.now() + 5 * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' })   // через 5 дней по Алматы
 
   // 1. МОП: «Нужен дизайн» — один экран. Без срока кнопка не нажимается.
   const m = await open(b, 6000)
@@ -81,7 +81,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   assert.strictEqual((await bxCalls()).length, before, 'постановка задачи в Битрикс не пишет')
 
   // 2. Клиент: ссылка без входа и без Telegram, казахский, шесть шагов кнопками, фото стены
-  const cctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })
+  const cctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, timezoneId: 'Asia/Almaty' })
   const c = await cctx.newPage()
   await c.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   await c.goto('http://127.0.0.1:4173/?' + url.split('?')[1])
@@ -159,7 +159,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await d.locator('.dtback .dtrow', { hasText: 'Школа' }).waitFor()
   assert.match(await d.locator('.dtstage.work .dtrow').first().textContent(), /Школа/)
   // 5. HEAD 28.11: срок прошёл — у дизайнера карточка горит, на Пульте строка «Дизайн просрочен» со списком
-  execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qAtc "UPDATE design_tasks SET deadline = current_date - 2 WHERE deal_id = 1601"`)
+  execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qAtc "UPDATE design_tasks SET deadline = (now() AT TIME ZONE 'Asia/Almaty')::date - 2 WHERE deal_id = 1601"`)
   await d.getByRole('button', { name: 'Обновить' }).click()
   await d.locator('.dtrow', { hasText: 'просрочено' }).first().waitFor()
   await d.screenshot({ path: `${shots}/sroki-dizainer.png` })
@@ -188,7 +188,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await d.getByRole('heading', { name: 'Единицы' }).waitFor()
   await d.getByRole('heading', { name: 'Единицы' }).scrollIntoViewIfNeeded()
   await d.screenshot({ path: `${shots}/ed-3-kabinet.png` })
-  const wctx = await b.newContext({ viewport: { width: 1440, height: 900 } })
+  const wctx = await b.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Almaty' })
   const w = await wctx.newPage()
   await w.addInitScript(x => { window.Telegram = { WebApp: { initData: x, initDataUnsafe: { user: { first_name: 'Т' } }, ready() {} } } }, sign(7100))
   await w.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
