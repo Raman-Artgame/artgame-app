@@ -227,6 +227,12 @@ def link(chat_id: int, payload: str, first_name: str = "") -> str | None:
             return "Ссылка не сработала. Откройте анкету ещё раз и нажмите «Получать ответы в Telegram»."
         conn.execute("UPDATE candidates SET tg_id=%s, updated_at=now() WHERE id=%s", (chat_id, c["id"]))
         db.audit(conn, None, "hr_tg_link", "candidates", c["id"], {})
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (c["id"],)).fetchone()
+        if c["stage"] == "trial" and not c["trial_reviewed_at"]:   # уже на пробной — сразу то, что ему сейчас нужно (HEAD 28.11)
+            if c["trial_state"] == "pick":
+                ask_day(c, f"{first(c)}, приглашаем на пробный день в ARTGAME — день работы на объекте с куратором.")
+            elif c["trial_state"] == "ok" and c["trial_on"]:
+                send_invite(conn, c)
     return (f"{first(c) or first_name}, готово! Ответ по анкете ARTGAME придёт сюда: собеседование, пробный день, решение.\n"
             "Писать сюда ничего не нужно.")
 
