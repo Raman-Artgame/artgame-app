@@ -149,12 +149,12 @@ def sync(conn) -> dict:
         if old:
             sets = dict(vals)
             if old["rating_src"] in (None, "comment"):
-                sets |= {"rating": stars, "rating_src": "comment" if stars else None, "rating_quote": quote, "reliable": rel}
+                sets |= {"rating": stars, "rating_src": "comment" if stars else None, "rating_quote": quote}
             conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, seen_at=now(), updated_at=now() WHERE id=%s",
                          (*sets.values(), old["id"]))
         else:
             ins = {**vals, "sheet": r["sheet"], "key": key, "rating": stars, "rating_src": "comment" if stars else None,
-                   "rating_quote": quote, "reliable": rel}
+                   "rating_quote": quote, "reliable": rel, "reliable_src": "comment" if rel else None}
             conn.execute(f"INSERT INTO talent ({', '.join(ins)}) VALUES ({', '.join(['%s'] * len(ins))})", tuple(ins.values()))
             n["new"] += 1
     # связь с командой и кандидатами по телефону
@@ -164,6 +164,8 @@ def sync(conn) -> dict:
             conn.execute("UPDATE talent SET person_id=%s WHERE phone=%s AND person_id IS NULL", (p["id"], ph))
     conn.execute("""UPDATE talent t SET candidate_id=c.id FROM candidates c
                     WHERE t.phone<>'' AND c.phone=t.phone AND t.candidate_id IS NULL""")
+    from . import reliability as rely
+    rely.apply(conn)   # надёжность по фактам: после связей с командой и кандидатами
     conn.execute("""INSERT INTO talent_sync (id, at, rows, note) VALUES (1, now(), %s, %s)
                     ON CONFLICT (id) DO UPDATE SET at=excluded.at, rows=excluded.rows, note=excluded.note""", (n["rows"], ""))
     return n
@@ -206,7 +208,8 @@ def _row(r: dict) -> dict:
     r.pop("head_status_at", None)
     r["unverified"] = bool(r.get("added_by") and not r.get("verified_at"))
     if r.get("grp") == "app":
-        r["reliable"] = r.get("reliable") or "ok"   # саппорт сейчас в приложении — надёжный (HEAD 28.11)
+        if not r.get("reliable") and not r.get("reliable_why"):
+            r["reliable"], r["reliable_why"] = "ok", "сейчас в приложении"   # саппорт в приложении — надёжный (HEAD 28.11)
     if r.get("form_asked_at"):
         r["form_asked_at"] = r["form_asked_at"].isoformat()
     r.pop("verified_at", None)
@@ -269,16 +272,16 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         facets = conn.execute(f"""SELECT sheet, category, city, st AS status, count(*) AS n FROM {SRC} t WHERE kind=%s AND grp <> 'staff' GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
         last = conn.execute("SELECT at, rows FROM talent_sync WHERE id=1").fetchone()
         total = conn.execute("SELECT count(*) AS n FROM talent WHERE kind=%s", (kind,)).fetchone()["n"]
-    agg = lambda k: sorted({}.fromkeys(x[k] for x in facets if x[k]))  # noqa: E731
-    cities: dict = {}
-    for x in facets:
-        if x["city"]:
-            cities[x["city"]] = cities.get(x["city"], 0) + x["n"]
         items = [_row(r) for r in rows]
         _photos(conn, items)
         sm = conn.execute(f"""SELECT count(*) AS total, {', '.join(f"count(*) FILTER (WHERE {v}) AS {k}" for k, v in VIEWS.items())}
                               FROM {SRC} t WHERE kind=%s AND grp <> 'staff'""", (kind,)).fetchone()
         staff = conn.execute(f"SELECT count(*) AS n FROM {SRC} t WHERE kind=%s AND grp='staff'", (kind,)).fetchone()["n"]
+    agg = lambda k: sorted({}.fromkeys(x[k] for x in facets if x[k]))  # noqa: E731
+    cities: dict = {}
+    for x in facets:
+        if x["city"]:
+            cities[x["city"]] = cities.get(x["city"], 0) + x["n"]
     by_status: dict = {}
     by_sheet: dict = {}
     for x in facets:
@@ -385,10 +388,14 @@ def edit(tid: int, b: EditIn, p: dict = Depends(require_head)):
         if b.reliable is not None:
             if b.reliable not in ("ok", "risk", ""):
                 raise HTTPException(400, "Надёжность: ok, risk или пусто")
-            sets["reliable"] = b.reliable or None
+            sets |= {"reliable": b.reliable or None, "reliable_src": "head" if b.reliable else None,
+                     "reliable_why": "решение HEAD" if b.reliable else None}
         if not sets:
             raise HTTPException(400, "Нечего менять")
         conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, updated_at=now() WHERE id=%s", (*sets.values(), tid))
+        if b.reliable == "":   # «По фактам» — снять ручное решение и пересчитать сразу
+            from . import reliability as rely
+            rely.apply(conn, [tid])
         db.audit(conn, p["id"], "talent_edit", "talent", tid, {k: str(v) for k, v in sets.items()})
         return one_row(conn, tid)
 
@@ -420,6 +427,8 @@ def set_status(tid: int, b: StatusIn, p: dict = Depends(require_head)):
             raise HTTPException(404, "Нет такой записи")
         conn.execute("UPDATE talent SET head_status=%s, head_status_note=%s, head_status_at=now(), updated_at=now() WHERE id=%s",
                      (b.status or None, b.note.strip() or None, tid))
+        from . import reliability as rely
+        rely.apply(conn, [tid])
         db.audit(conn, p["id"], "talent_status", "talent", tid, {"status": b.status, "note": b.note.strip()})
         return one_row(conn, tid)
 

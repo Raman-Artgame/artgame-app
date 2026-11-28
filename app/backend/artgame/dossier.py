@@ -155,7 +155,7 @@ def build(conn, ids: dict) -> dict:
         "base": [{"id": b["id"], "dir": b["dir"], "status": b["status"], "sheet_status": b.get("sheet_status"), "comment": b.get("comment"),
                   "portfolio": b.get("portfolio"), "age": b.get("age"), "last_contact": b.get("last_contact"), "rating": b.get("rating"),
                   "rating_src": b.get("rating_src"), "reliable": b.get("reliable"), "worked": b.get("worked"), "worked_note": b.get("worked_note"),
-                  "why": b.get("why")} for b in base],
+                  "why": b.get("why"), "reliable_src": b.get("reliable_src"), "reliable_why": b.get("reliable_why")} for b in base],
         "cands": [{"id": c["id"], "dir": DIR.get(c["dir"], c["dir"]), "stage": STAGE.get(c["stage"], c["stage"]), "at": _iso(c["created_at"]),
                    "stars": c["stars"], "note": c["note"], "trial_stars": c["trial_stars"], "trial_verdict": VERDICT.get(c["trial_verdict"])}
                   for c in reversed(cands)],
@@ -172,7 +172,18 @@ def build(conn, ids: dict) -> dict:
         "offers": {"yes": sum(f["status"] == "yes" for f in offers), "no": sum(f["status"] == "no" for f in offers),
                    "silent": sum(f["status"] in ("sent", "late") for f in offers)},
         "events": ev[:40],
+        "reliable": _reliable(conn, ids, base),
     }
+
+
+def _reliable(conn, ids: dict, base: list[dict]) -> dict:
+    """Надёжность по фактам — живой пересчёт; ручное решение HEAD показываем поверх (HEAD 28.11 «5. Обязательно»)."""
+    from . import reliability
+    fs = reliability.facts(conn, ids)
+    v, why = reliability.verdict(fs)
+    head = next((b for b in base if b.get("reliable_src") == "head"), None)
+    return {"value": head["reliable"] if head else v, "by_head": bool(head), "facts_value": v, "why": why,
+            "facts": sorted(fs, key=lambda f: (f["sign"], f["at"] or ""))}
 
 
 @router.get("")
