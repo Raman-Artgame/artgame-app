@@ -39,3 +39,7 @@
 .trconf input { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--alt); color: var(--text); font: inherit; }
 .trform .hrrow { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .trform .hrrow > * { width: auto; }
+/* контакты кандидата у куратора (HEAD 28.11) */
+.trcontact { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px; border-radius: 14px; background: var(--alt); border: 1px solid var(--line); }
+.trphone { font-size: 22px; font-weight: 800; color: var(--text); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.trcbtns { display: flex; gap: 8px; flex-wrap: wrap; }

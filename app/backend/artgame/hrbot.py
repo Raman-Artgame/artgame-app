@@ -140,7 +140,7 @@ def gip_tg(conn, pid: int | None) -> int | None:
 def ask_gip(conn, c: dict, was: date | None = None) -> None:
     """Кандидат (или HEAD) предложил день — куратору подтвердить. was — прежний подтверждённый день, он отменён."""
     moved = f"{day_text(was)} отменён, " if was and was != c["trial_on"] else ""
-    to_staff(gip_tg(conn, c["trial_by"]), f"Пробный день кандидата {c['full_name']}: {moved}предложен {day_text(c['trial_on'])}. "
+    to_staff(gip_tg(conn, c["trial_by"]), f"Пробный день кандидата {c['full_name']} (тел. {c['phone']}): {moved}предложен {day_text(c['trial_on'])}. "
                                           "Подтверди день, время и место или поставь другой день — карточка вверху приложения.")
 
 

@@ -23,7 +23,7 @@ function TrialConfirm({ x, close }) {
     <div className="card"><span className="tag">Пробный день · подтверждение</span><h2>{x.full_name}</h2>
       <p className="small muted">{x.dir_title}{x.object ? ` · объект «${x.object}»` : ''}</p>
       <p className="small">Кандидат выбрал <b>{dd(x.trial_on)}</b>. Подтверди или поставь другой день — бот сразу пришлёт ему время, адрес и твой телефон.</p>
-      {x.phone && <a className="btn ghost mini" href={`tel:${x.phone}`}>Позвонить кандидату · {x.phone}</a>}</div>
+      <Contact phone={x.phone} /></div>
     <div className="card trconf">
       <label>День</label><input type="date" value={v.day} onChange={e => setV({ ...v, day: e.target.value })} />
       <label>Во сколько прийти</label><input type="time" value={v.time} onChange={e => setV({ ...v, time: e.target.value })} />
@@ -40,6 +40,18 @@ function TrialConfirm({ x, close }) {
       {err && <p className="hrerr">{err}</p>}
       <button disabled={!v.day || !v.time || !v.place.trim() || busy} onClick={send}>{busy ? 'Отправляю…' : 'Подтвердить и отправить кандидату'}</button></div></div>
   </div>
+}
+
+// Связь с кандидатом (HEAD 28.11 «для куратора ГИП нужны контакты»): номер крупно, сразу под именем — звонок, WhatsApp, Telegram.
+const p7 = ph => (ph || '').replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7')
+const fmtPh = ph => { const d = p7(ph); return d.length === 11 ? `+7 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}` : ph }
+export function Contact({ phone }) {
+  if (!phone) return <p className="small hrerr">Телефона кандидата нет — спроси у HEAD.</p>
+  const d = p7(phone)
+  return <div className="trcontact"><span className="small muted">Телефон кандидата</span><a className="trphone" href={`tel:+${d}`}>{fmtPh(phone)}</a>
+    <div className="trcbtns"><a className="btn mini" href={`tel:+${d}`}>Позвонить</a>
+      <a className="btn ghost mini" href={`https://wa.me/${d}`} target="_blank" rel="noreferrer">WhatsApp</a>
+      <a className="btn ghost mini" href={`https://t.me/+${d}`} target="_blank" rel="noreferrer">Telegram</a></div></div>
 }
 
 // Рекомендация куратора после гостевой недели (HEAD 28.11): звёзды, итог, комментарий — решает HEAD.
@@ -109,11 +121,12 @@ function TrialForm({ id, close }) {
   return <div className="wrap trform">
     <button className="ghost mini" onClick={close}>← Назад</button>
     <div className="card"><span className="tag">Пробный день · {c.trial_on ? `${c.trial_on.slice(8, 10)}.${c.trial_on.slice(5, 7)}` : ''}</span>
-      <h2>{c.full_name}</h2><p className="small muted">{c.dir_title}{c.object ? ` · объект «${c.object}»` : ''}</p>
+      <h2>{c.full_name}</h2><p className="small muted">{c.dir_title}{c.object ? ` · объект «${c.object}»` : ''}{c.time ? ` · в ${c.time}` : ''}</p>
+      <Contact phone={c.phone} />
       {c.brief.length > 0 && <div className="trbrief">{c.brief.map(([k, x]) => <div key={k}><span>{k}</span><b>{x}</b></div>)}</div>}
       {c.photos.length > 0 && <div className="trpics">{c.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
       <p className="small muted">Ты руководишь кандидатом в этот день. Оценка уходит HEAD — он решает, брать ли. Кандидат её не видит.</p>
-      <div className="hrrow">{c.phone && <a className="btn ghost mini" href={`tel:${c.phone}`}>Позвонить · {c.phone}</a>}
+      <div className="hrrow">
         {sure ? <button className="hot mini" disabled={busy} onClick={noshow}>Да, не пришёл — сообщить HEAD</button> :
           <button className="ghost mini" onClick={() => setSure(true)}>Не пришёл</button>}</div></div>
 
