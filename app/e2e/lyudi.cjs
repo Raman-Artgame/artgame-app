@@ -38,8 +38,8 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   sql(`UPDATE people SET tg_id=-7913 WHERE tg_id=7913`)   // без бота — позвонить
   sql(`INSERT INTO objects (id, title, city, bitrix_stage) VALUES (1700, '1700 · ШКОЛА — ШЫМКЕНТ', 'Шымкент', 'UC_AV00QK') ON CONFLICT (id) DO UPDATE SET city='Шымкент'`)
   await call(1000, '/objects/1700/gip', { person_id: ids[7901] })
-  for (const [n, ph, st, r, qt] of [['Ерасыл Нурланов', '87088490956', 'Резерв', 5, 'Выходит стабильно, покрас норм'], ['Перизат Асылова', '87002436334', 'Пригласить', 4, 'хорошо на стенах'],
-    ['Аида Омар', '87776455712', 'Не приглашать', 5, 'много раз звали — не приходила']])
+  for (const [n, ph, st, r, qt] of [['Ерасыл Нурланов', '87010000956', 'Резерв', 5, 'Выходит стабильно, покрас норм'], ['Перизат Асылова', '87010000334', 'Пригласить', 4, 'хорошо на стенах'],
+    ['Аида Омар', '87010000712', 'Не приглашать', 5, 'много раз звали — не приходила']])
     sql(`INSERT INTO talent (sheet, name, phone, city, status, rating, rating_src, rating_quote, key) VALUES ('Художники', '${n}', '${ph}', 'Шымкент', '${st}', ${r}, 'comment', '${qt}', '${ph}')`)
   const b = await chromium.launch()
 
@@ -78,7 +78,7 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   await head.locator('.crew').screenshot({ path: `${shots}/3-head-baza.png` })
   await head.locator('.stfbase .stfp', { hasText: 'Ерасыл' }).getByRole('button', { name: 'Пригласить сразу' }).click()
   await head.locator('.stfbase .hrinv').waitFor()
-  assert.strictEqual(await head.locator('.stfbase .hrinv input').nth(1).inputValue(), '87088490956')
+  assert.strictEqual(await head.locator('.stfbase .hrinv input').nth(1).inputValue(), '87010000956')
   await noScroll(head)
   await head.locator('.stfbase .stfp', { hasText: 'Ерасыл' }).screenshot({ path: `${shots}/4-head-priglasit.png` })
   await b.close()
