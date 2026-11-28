@@ -211,7 +211,7 @@ async function tab(p, name) {
   await hp.getByRole('button', { name: 'Назначить пробную' }).click()
   await hp.locator('.hrinvite').waitFor()
   assert.ok((await hp.locator('.hrinvite').textContent()).includes('Кандидат выбирает день'))
-  assert.ok((await hp.locator('.hrinvite a').getAttribute('href')).includes(encodeURIComponent('?me=' + r2.token)), 'WhatsApp со ссылкой на страницу кандидата')
+  assert.ok((await hp.locator('.hrinvite a').getAttribute('href')).includes(encodeURIComponent('start=c_' + r2.token)), 'WhatsApp со ссылкой на бот')
   await hp.locator('.hrtrial').screenshot({ path: `${shots}/trial-0b-head-whatsapp.png` })
   let sentBot = await (await fetch(API + '/_e2e/sent')).json()
   assert.ok(sentBot.some(x => x.text?.includes('Пробный день кандидата: Кайратов Ерлан')), 'куратору ГИП — сообщение в бот')
