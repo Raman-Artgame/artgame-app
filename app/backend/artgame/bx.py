@@ -353,7 +353,8 @@ def my_deals(p: dict, fresh: bool = False, manager: int | None = None) -> dict:
         with db.pool.connection() as conn:
             led = deal_money.ledger(conn, work)
             gips = {r["id"]: r["full_name"] for r in conn.execute(
-                """SELECT o.id, pe.full_name FROM objects o JOIN people pe ON pe.id = o.gip_person_id
+                """SELECT o.id, concat_ws(', ', pe.full_name, p2.full_name) AS full_name FROM objects o JOIN people pe ON pe.id = o.gip_person_id
+                   LEFT JOIN people p2 ON p2.id = o.gip2_person_id
                    WHERE o.id = ANY(%s)""", (work,)).fetchall()}
         for d in deals:
             if d["id"] in raw and d["stage"] in WORK_STAGES:
@@ -624,8 +625,17 @@ def _tasks(p: dict, fresh: bool):
     uid = bx_id(p)
     if not uid:
         return []
-    j = read("tasks.task.list", {"filter": {"RESPONSIBLE_ID": uid, "<REAL_STATUS": 5}, "order": {"DEADLINE": "asc"},
-                                 "select": ["ID", "TITLE", "DEADLINE", "UF_CRM_TASK"]}, fresh=fresh)
+    try:
+        j = read("tasks.task.list", {"filter": {"RESPONSIBLE_ID": uid, "<REAL_STATUS": 5}, "order": {"DEADLINE": "asc"},
+                                     "select": ["ID", "TITLE", "DEADLINE", "UF_CRM_TASK"]}, fresh=fresh)
+    except HTTPException as e:
+        # HEAD 28.11: у вебхука нет права «Задачи» (task) — «Сегодня» без задач Битрикса и без красной ошибки:
+        # напоминания «Отложено»/«Перезвонить» всё равно идут из приложения (bx_reminders). Право добавляет HEAD
+        # в том же вебхуке (адрес не меняется), тогда задачи появятся сами.
+        if "higher privileges" in str(e.detail) or "insufficient_scope" in str(e.detail):
+            print("bx tasks: у вебхука нет права «Задачи» — задачи Битрикса не показываем")
+            return []
+        raise
     res = j.get("result", j) if isinstance(j, dict) else {}
     return (res.get("tasks") if isinstance(res, dict) else res) or []
 
@@ -709,6 +719,17 @@ def _today(p: dict, fresh: bool = False) -> dict:
                 for b in (q["today"], q["later"]):
                     b[:] = [x for x in b if (x["entity"], x["id"]) != ("deal", d["id"])]
                 q["today"].insert(0, item("deal", d, "эскиз утверждён — передай в производство", action="production"))
+    # Сторож папок (HEAD 27.11): у сделки нет папки на Диске или пуст «Объект» — МОП видит сразу
+    if deals:
+        from . import folderguard
+        with db.pool.connection() as conn:
+            bad = folderguard.problems(conn, ids=[d["id"] for d in deals])
+        by = {d["id"]: d for d in deals}
+        for x in bad:
+            if not (x["no_folder"] or x["no_object"]):
+                continue        # нет подпапок — это чинит приложение само, МОП тут ни при чём
+            why = "нет папки на Диске — загрузка файлов не работает, сообщи HEAD" if x["no_folder"] else "не заполнен «Объект» — впиши название объекта в карточке"
+            q["today"].insert(0, item("deal", by[x["id"]], why, action="folder"))
     # ТЗ дизайнеру (HEAD 26.11): дизайнер задал вопрос по задаче — строка МОП «ответь дизайнеру». «Горит» не перебиваем.
     if deals:
         with db.pool.connection() as conn:

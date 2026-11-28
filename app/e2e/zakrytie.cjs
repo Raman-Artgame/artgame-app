@@ -242,6 +242,12 @@ async function closeStep(p) {
   assert.strictEqual(await h.locator('.passph .ph').count(), 4)
   await h.locator('.passph .ph').first().getByRole('button', { name: 'В Продакшн' }).click()
   await h.locator('.passph .ph').first().locator('.badge', { hasText: 'в Продакшн' }).waitFor()
+  // HEAD 26.11: по ошибке закинул в Продакшн — «Вернуть в Отчёты», и снова «В Продакшн»
+  await shot(h, 'close-vernut-v-otchety')
+  await h.locator('.passph .ph').first().getByRole('button', { name: 'Вернуть в Отчёты' }).click()
+  await h.locator('.passph .ph').first().getByRole('button', { name: 'В Продакшн' }).waitFor()
+  await h.locator('.passph .ph').first().getByRole('button', { name: 'В Продакшн' }).click()
+  await h.locator('.passph .ph').first().locator('.badge', { hasText: 'в Продакшн' }).waitFor()
   await fits(h, 'паспорт сделки')
   await shot(h, 'close-head-passport', null, true)
   await h.evaluate(() => window.scrollTo(0, 0)); await shot(h, 'close-head-passport-top')
@@ -364,6 +370,7 @@ async function closeStep(p) {
   assert.ok(!/договор|Счёт|АВР|Окончание работ/.test(left) && /Продакшн/.test(left), 'без документов: ' + left)
   assert.deepStrictEqual((await e2e('/bx_calls')).filter(x => x.params.id === 1730 && x.method === 'crm.deal.update').map(x => x.params.fields),
     [{ MYCOMPANY_ID: '2071' }], 'выбор записан в сделку')
+  await h.locator('.passnums div', { hasText: /^Выручка300\s000/ }).waitFor()   // без ИП — вся сумма, НДС не вычитаем
   await fits(h, 'выбор «через что»')
   await h.evaluate(() => document.querySelector('.passhero').scrollIntoView({ block: 'start' }))
   await h.waitForTimeout(400)

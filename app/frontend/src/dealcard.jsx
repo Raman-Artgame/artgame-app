@@ -454,15 +454,16 @@ function DealSide({ d, calc }) {
   </aside>
 }
 
-export function DealCard({ id, back, place }) {
+export function DealCard({ id, back, place, openTools }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const [stages, setStages] = useState([])
   const [calc, setCalc] = useState(undefined)
-  const [panel, setPanel] = useState(null)
+  const [panel, setPanel] = useState(openTools && openTools !== 'calc' ? openTools : null)
   const [moreActs, setMoreActs] = useState(false)
   const [sheet, setSheet] = useState(null)   // {kind: call|stage|note|say, ...}
-  const [tools, setTools] = useState(null)   // блок «Расчёт и КП» окном: 'calc' | 'kp' | 'docs'
+  // из меню «Расчёт» (HEAD 28.11): «Расчёт» — сразу окном; «КП» и «Договор» — шагом карточки, там замок «что заполнить»
+  const [tools, setTools] = useState(openTools === 'calc' ? 'calc' : null)   // блок «Расчёт и КП» окном: 'calc' | 'kp' | 'docs'
   const [team, setTeam] = useState(null)     // для нормы смен: улица, сложная поверхность
   const [msg, setMsg] = useState('')
   const portal = usePortal()
@@ -501,11 +502,18 @@ export function DealCard({ id, back, place }) {
       reply(true, text); loadCalc(); load(true); setMsg(text); setTimeout(() => setMsg(''), 8000)
     }, e => reply(false, 'Не записалось: ' + e.message))
   }
+  const titleH = <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
+  const tags = <><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}</>
   return <>
+    {/* компьютер (HEAD 28.11 «красиво на весь экран»): шапка во всю ширину — название, стадия, сумма и два главных действия;
+        под ней три колонки: шаги | шаг и лента | показатели и подсказки. Телефон — как был. */}
+    {wide && <div className="dealtop">
+      <div className="dtl"><a className="back" onClick={back}>← к сделкам</a>{titleH}<div>{tags}</div></div>
+      <div className="dtsum"><span className="muted small">{d.kp_agreed ? 'согласовано клиентом' : 'сумма сделки'}</span><b>{d.kp_agreed ? '✓ ' : d.sum ? '≈ ' : ''}{money(d.sum)}</b></div>
+      <div className="dealbtns"><button onClick={() => setTools('calc')}>Расчёт и КП</button><button className="ghost" onClick={say}>Ответить клиенту</button></div>
+    </div>}
     <div className="hero">
-      <a className="back" onClick={back}>← к сделкам</a>
-      <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
-      <span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}
+      {!wide && <><a className="back" onClick={back}>← к сделкам</a>{titleH}{tags}</>}
       <DealPath dealId={d.id} stage={d.stage} reload={d} />
       <div className="kv">
         <div><span className="muted small">Сумма</span><b>{money(d.sum)}</b></div>
@@ -515,6 +523,7 @@ export function DealCard({ id, back, place }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
+      {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
       <div className="nextstep">{nextI >= 0 ? <><div><span className="small muted">Следующий шаг</span><b>{name(st[nextI][0])}</b></div>
@@ -524,7 +533,7 @@ export function DealCard({ id, back, place }) {
       <div className="dealbtns wrapbtns">
         <button className="ghost" onClick={() => setSheet({ kind: 'call' })}>Итог звонка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'wait' })}>Жду ответа</button>
-        <button className="ghost" onClick={say}>Ответить клиенту</button>
+        {!wide && <button className="ghost" onClick={say}>Ответить клиенту</button>}
         <button className={'ghost morebtn' + (moreActs ? ' on' : '')} aria-expanded={moreActs} onClick={() => setMoreActs(!moreActs)}>Ещё действия {moreActs ? '▴' : '▾'}</button>
       </div>
       {moreActs && <div className="dealbtns wrapbtns moreacts">
@@ -599,6 +608,7 @@ export function DealCard({ id, back, place }) {
     </>}
     {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={() => setSheet({ kind: 'prod' })} />}
     {cur === 'close' && <ClosePanel d={d} onDone={said} />}
+    {wide && cur !== 'hist' && <Feed items={d.feed} title="Лента: звонки и переписка" limit={6} more={() => setPanel('hist')} />}
     {cur === 'hist' && <>
       {d.comments && <div className="card"><h3>Комментарий сделки</h3><p className="small">{strip(d.comments)}</p></div>}
       <Feed items={d.feed} />
@@ -647,7 +657,35 @@ function Plan({ m }) {
   </div>
 }
 
-export function Month({ openDeal }) {
+// Рекомендации в «Кабинете» МОП (HEAD 28.11 «может быть какие нибудь рекомендации добавим»): из его открытых сделок и месяца,
+// без оценок и красного — что ближе всего к деньгам и кому напомнить.
+const KP_WAIT = new Set(['PREPARATION', 'UC_VZFPUP', 'UC_YV66BV', 'UC_1EXUAC'])
+const idleDays = d => { const t = d.active || d.modified; return t ? Math.floor((Date.now() - new Date(t).getTime()) / DAY) : 0 }
+function MopRecs({ m, openDeal, cur }) {
+  const [deals, setDeals] = useState(null)
+  useEffect(() => { api('/bx/deals').then(x => setDeals((x.deals || []).filter(d => d.category === 0)), () => setDeals([])) }, [])
+  if (!deals) return <div className="card recs"><h3>Рекомендации</h3><p className="small muted">Смотрю ваши сделки…</p></div>
+  const sum = a => a.reduce((s, d) => s + (d.sum || 0), 0)
+  const ids = a => <>{a.slice(0, 3).map((d, i) => <React.Fragment key={d.id}>{i ? ', ' : ''}<a onClick={() => openDeal(d.id)}>№ {d.id}</a></React.Fragment>)}{a.length > 3 ? ` и ещё ${a.length - 3}` : ''}</>
+  const agreed = deals.filter(d => d.price === 'fact' && !WORK_ON.has(d.stage))
+  const kpOld = deals.filter(d => KP_WAIT.has(d.stage) && d.price !== 'fact' && idleDays(d) >= 10).sort((a, b) => idleDays(b) - idleDays(a))
+  const debt = deals.filter(d => WORK_ON.has(d.stage) && (d.debt || 0) > 0)
+  const quiet = deals.filter(d => !WORK_ON.has(d.stage) && !KP_WAIT.has(d.stage) && idleDays(d) >= 3)
+  const co = m.company, steps = m.steps.filter(s => s.from)
+  const out = []
+  if (cur && co.next) out.push(['up', <>До ступени {co.next.step} ({steps[co.next.step - 1]?.pct}%) — ещё <b>{money(co.next.left)}</b> без НДС по компании.{agreed.length ? <> Ближе всего к деньгам — {agreed.length} {agreed.length === 1 ? 'сделка' : 'сделки'} с согласованным КП на {money(sum(agreed))}: {ids(agreed)}. Доведите до договора и аванса.</> : ''}</>])
+  else if (agreed.length) out.push(['up', <>{agreed.length} с согласованным КП на {money(sum(agreed))}: {ids(agreed)} — доведите до договора и аванса.</>])
+  if (kpOld.length) out.push(['wait', <>{kpOld.length} КП ждут ответа больше 10 дней: {ids(kpOld)}. Напомните о себе — скрипт «КП без ответа» в шаге «КП».</>])
+  if (debt.length) out.push(['wait', <>Долг по проектам в работе — {money(debt.reduce((s, d) => s + (d.debt || 0), 0))}: {ids(debt)}. Напомните об оплате, скрипт в шаге «Оплата».</>])
+  if (quiet.length) out.push(['idle', <>Без касания 3 дня и больше: {ids(quiet)}. Один звонок сегодня — и сделка снова движется.</>])
+  if (m.mine?.count) out.push(['info', <>Средний чек месяца — {money(m.mine.net / m.mine.count)} без НДС ({m.mine.count} {m.mine.count === 1 ? 'сделка' : 'сделок'}).</>])
+  return <div className="card recs"><h3>Рекомендации</h3>
+    {out.map(([k, t], i) => <p key={i} className={'rec ' + k}>{t}</p>)}
+    {!out.length && <p className="small muted">Всё движется. Новые заявки — в «Лидах», ответ в течение 30 минут.</p>}
+  </div>
+}
+
+export function Month({ openDeal, cabinet }) {
   const now = new Date()
   const [ym, setYm] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`)
   const [m, setM] = useState(null)
@@ -655,25 +693,27 @@ export function Month({ openDeal }) {
   useEffect(() => { setM(null); api(`/bx/month?ym=${ym}`).then(setM, e => setErr(e.message)) }, [ym])
   const cur = ym >= `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const nav = <div className="seg"><button className="ghost" disabled={ym <= '2026-11'} onClick={() => setYm(ymShift(ym, -1))}>←</button><button className="ghost" disabled>{ymName(ym)}</button><button className="ghost" disabled={cur} onClick={() => setYm(ymShift(ym, 1))}>→</button></div>
-  if (err) return <div className="card"><h2>Мой месяц</h2>{nav}<p className="muted">{err}</p></div>
-  if (!m) return <div className="card"><h2>Мой месяц</h2>{nav}<p className="muted">Считаю…</p></div>
+  const ttl = cabinet ? 'Деньги месяца' : 'Мой месяц'
+  if (err) return <div className="card"><h2>{ttl}</h2>{nav}<p className="muted">{err}</p></div>
+  if (!m) return <div className="card"><h2>{ttl}</h2>{nav}<p className="muted">Считаю…</p></div>
   const co = m.company
   const deals = (ds, showMgr) => ds.map(d => <div key={d.id} className="row" onClick={() => openDeal(d.id)}><div><b>№ {d.id}</b> {d.title.replace(new RegExp(`^№?\\s*${d.id}\\s*·?\\s*`), '')}<div className="muted small">{[d.closed.split('-').reverse().join('.'), d.city, showMgr && d.manager].filter(Boolean).join(' · ')}</div></div><b>{money(d.sum)}</b></div>)
   return <>
-    <div className="card dark"><h2>{m.all ? 'Месяц команды' : 'Мой месяц'}</h2>{nav}
+    <div className="card dark"><h2>{m.all ? 'Месяц команды' : ttl}</h2>{nav}
       <Plan m={m} />
       <div className="kv">
         <div><span className="muted small">{cur ? 'Заработок сейчас' : 'Заработок за месяц'}</span><b>{money(co.earn)}</b></div>
         {m.all ? <div><span className="muted small">С НДС{m.vat ? ` ${m.vat}%` : ''}</span><b>{money(co.gross)}</b></div>
           : <div><span className="muted small">Мой вклад</span><b>{money(m.mine.net)}{m.mine.share ? <span className="muted small"> · {m.mine.share}%</span> : null}</b></div>}
       </div>
-      {m.warn && <p className="small" style={{ color: 'var(--hot)' }}>{m.warn}</p>}
+      {m.warn && <p className="small" style={{ color: 'var(--warn)' }}>{m.warn}</p>}
       <details className="how"><summary className="small muted">Как считается</summary>
         {!!m.salary && <p className="small muted">Заработок = оклад {money(m.salary)} + {co.pct || 0}% от выручки компании{co.plan_bonus ? ` + бонус за план ${money(co.plan_bonus)}` : ''}. Ступень считается по всей выручке компании за месяц без НДС. Выплаты отмечает HEAD.</p>}
         <p className="small muted">{m.source === 'sheet' ? 'Выручка — по листу «Проекты» финансовой таблицы (дата завершения работ, с НДС).' : 'Выручка — по дате закрытия сделок в Битриксе (пока в листе «Проекты» нет строк за этот месяц).'}</p>
       </details>
     </div>
-    {cur && <SalesSpend won={co.count} />}
+    {cabinet && !m.all && <MopRecs m={m} openDeal={openDeal} cur={cur} />}
+    {cur && !cabinet && <SalesSpend won={co.count} />}
     {m.all && m.managers.map(x => <div key={x.id} className="card"><h3>{x.name} <span className="muted small">{x.count}</span></h3>
       <div className="kv"><div><span className="muted small">Без НДС</span><b>{money(x.net)}</b></div><div><span className="muted small">С НДС</span><b>{money(x.gross)}</b></div></div>
       {deals(x.deals, false)}</div>)}
@@ -682,5 +722,6 @@ export function Month({ openDeal }) {
       {!m.mine.count && <p className="muted small">В этом месяце пока нет.</p>}
       {deals(m.mine.deals, false)}
     </div>}
+    {cur && cabinet && <SalesSpend won={co.count} />}
   </>
 }

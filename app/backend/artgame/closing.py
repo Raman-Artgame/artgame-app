@@ -31,8 +31,8 @@ NO_DOCS = "2071"                  # «Без документов (наличн�
 MYCO = {"1103": "ИП Яковлев", "2069": "ИП Артамонов", "2071": "Без документов (наличные/перевод)"}
 # HEAD 26.11: «выбор, через что это будет проходить, нужно сделать удобным» — три кнопки в шаге «Закрытие» и в паспорте.
 VIA = [{"id": "1103", "title": "ИП Яковлев", "hint": "с договором, счётом и АВР"},
-       {"id": "2069", "title": "ИП Артамонов", "hint": "с договором, счётом и АВР"},
-       {"id": NO_DOCS, "title": "Без ИП, без документов", "hint": "наличные или перевод: нужны только оплата и Продакшн"}]
+       {"id": "2069", "title": "ИП Артамонов", "hint": "с договором, счётом и АВР; НДС нет, только налог"},
+       {"id": NO_DOCS, "title": "Без ИП, без документов", "hint": "наличные или перевод: нужны только оплата и Продакшн; НДС и налога нет"}]
 FROM = date(2026, 11, 12)         # с этого дня сделка в «Оплата получена» без паспорта — «закрыта мимо HEAD»
 F_LAYOUT = "UF_CRM_ARTGAME_APPROVED_LAYOUT"   # «Эскиз» (утверждённый макет) в сделке
 MODEL = "fin.margin.model"        # норма маржи сделки, % — лист «Значения»; нет ключа — маржа без сравнения и без флага
@@ -66,9 +66,9 @@ def _myco(d: dict) -> str:
 # ---------- 12 пунктов ----------
 
 def _obj(conn, did: int) -> dict:
-    return conn.execute("""SELECT o.id, o.title, o.city, o.drive_folder, o.folders, o.gip_person_id, o.done_on, o.closed_at, o.status,
-                                  o.design_synced_at, g.full_name AS gip, b.full_name AS done_by
-                           FROM objects o LEFT JOIN people g ON g.id=o.gip_person_id LEFT JOIN people b ON b.id=o.done_by
+    return conn.execute("""SELECT o.id, o.title, o.city, o.drive_folder, o.folders, o.gip_person_id, o.gip2_person_id, o.done_on, o.closed_at, o.status,
+                                  o.design_synced_at, concat_ws(', ', g.full_name, g2.full_name) AS gip, b.full_name AS done_by
+                           FROM objects o LEFT JOIN people g ON g.id=o.gip_person_id LEFT JOIN people g2 ON g2.id=o.gip2_person_id LEFT JOIN people b ON b.id=o.done_by
                            WHERE o.id=%s AND o.id<>0""", (did,)).fetchone() or {}
 
 
@@ -240,9 +240,9 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
     did = int(d["ID"])
     card = bx.deal_card(p, did, audit=False)
     names = {u["id"]: u["name"] for u in bx.users()}
-    vat = deal_money._vat()
     opp = bx._money(d.get("OPPORTUNITY"))
-    net = round(opp / (1 + vat / 100), 2) if vat else opp
+    nt = deal_money.net_of(d, opp)   # HEAD 26.11: НДС — только у ИП Яковлев; ИП Артамонов — налог; без документов — вся сумма
+    vat, net = nt["vat_pct"], nt["net"]
     c = costs(conn, did)
     profit = round(net - c["total"], 2)
     margin = round(profit / net * 100, 1) if net > 0 else None
@@ -275,7 +275,7 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
                  "object": card.get("object") or "", "address": card.get("address") or "", "area": card.get("area") or 0, "service": card.get("service") or "",
                  "stage": d.get("STAGE_ID"), "dates": {"signed": signed.isoformat() if signed else "", "start": start.isoformat() if start else "",
                                                        "end_plan": end_plan.isoformat() if end_plan else "", "end_fact": end_fact.isoformat() if end_fact else ""}},
-        "money": {"sum": opp, "net": net, "vat": round(opp - net, 2), "vat_pct": vat, "received": money["received"], "debt": money["debt"],
+        "money": {"sum": opp, "net": net, "vat": nt["vat"], "vat_pct": vat, "tax": nt["tax"], "tax_pct": nt["tax_pct"], "received": money["received"], "debt": money["debt"],
                   "overpaid": money["overpaid"], "items": items, "history": money["history"]},
         "costs": c["groups"], "costs_total": c["total"],
         "result": {"net": net, "costs": c["total"], "profit": profit, "margin": margin, "model": model},
@@ -410,8 +410,7 @@ def _can_done(conn, p: dict, oid: int) -> bool:
         return False
     if p["role_code"] in EDIT_DONE:
         return True
-    o = conn.execute("SELECT gip_person_id FROM objects WHERE id=%s", (oid,)).fetchone()
-    return bool(o and o["gip_person_id"] == p["id"])
+    return db.is_gip(conn, oid, p["id"])
 
 
 @router.get("/objects/{oid}/done")
@@ -526,10 +525,11 @@ def _people_of(conn, d: dict, o: dict) -> list[int]:
                      (int(d.get("ASSIGNED_BY_ID") or 0),)).fetchone()
     if m:
         ids.append(m["id"])
-    if o.get("gip_person_id") and o["gip_person_id"] not in ids:
-        g = conn.execute("SELECT id FROM people WHERE id=%s AND status='active' AND role_code<>'head'", (o["gip_person_id"],)).fetchone()
-        if g:
-            ids.append(g["id"])
+    for gid in (o.get("gip_person_id"), o.get("gip2_person_id")):
+        if gid and gid not in ids:
+            g = conn.execute("SELECT id FROM people WHERE id=%s AND status='active' AND role_code<>'head'", (gid,)).fetchone()
+            if g:
+                ids.append(g["id"])
     return ids
 
 
@@ -640,6 +640,30 @@ def closing_prod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
     return {"ok": True, "prod": True}
 
 
+@router.post("/head/closing/{deal_id}/unprod/{file_id}")
+def closing_unprod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
+    """HEAD 26.11: «по ошибке в Продакшн закинул» — вернуть фото в «Отчёты». Оригинал там и лежал; копия из «Продакшн»
+    уходит в корзину Диска (30 дней можно вернуть). Закрытой паспортом сделке не меняем."""
+    with db.pool.connection() as conn, conn.transaction():
+        if conn.execute("SELECT 1 FROM deal_close WHERE deal_id=%s AND status='closed'", (deal_id,)).fetchone():
+            raise HTTPException(409, "Сделка закрыта — паспорт уже сохранён")
+        f = conn.execute("""SELECT * FROM files WHERE id=%s AND object_id=%s AND status='ready' AND kind IN ('photo','media')
+                            AND coalesce(mime,'') LIKE 'image/%%' FOR UPDATE""", (file_id, deal_id)).fetchone()
+        if not f:
+            raise HTTPException(404, "нет такого фото")
+        if f["review"] != "approved":
+            return {"ok": True, "prod": False}
+        if f["prod_drive_id"] and f["prod_drive_id"] != f["drive_id"]:
+            try:
+                drive.Drive().trash(f["prod_drive_id"])
+            except Exception as ex:  # noqa: BLE001
+                raise drive.fail(ex)
+        conn.execute("UPDATE files SET review=NULL, reviewed_by=NULL, reviewed_at=NULL, prod_drive_id=NULL WHERE id=%s", (file_id,))
+        db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": False, "via": "closing_unprod", "deal": deal_id,
+                                                                   "trashed": f["prod_drive_id"]})
+    return {"ok": True, "prod": False}
+
+
 @router.post("/head/closing/{deal_id}/pdf")
 def closing_pdf(deal_id: int, p: dict = Depends(require_head)):
     """PDF паспорта ещё раз (если Диск не ответил при закрытии)."""
@@ -671,7 +695,9 @@ def pdf_html(pas: dict) -> str:
                                  ["Площадь", f"{dl['area']:g} м²" if dl["area"] else "—"], ["Услуга", dl["service"]],
                                  ["Договор (в работу)", iso(dt["signed"])], ["Старт (факт)", iso(dt["start"])], ["Сдача (план)", iso(dt["end_plan"])],
                                  ["Сдача (факт)", iso(dt["end_fact"])]]),
-         "<h2>Деньги</h2>", _t([["Сумма с НДС", _fmt(m["sum"])], [f"Без НДС ({m['vat_pct']:g}%)", _fmt(m["net"])], ["НДС", _fmt(m["vat"])],
+         "<h2>Деньги</h2>", _t([*([["Сумма с НДС", _fmt(m["sum"])], [f"Без НДС ({m['vat_pct']:g}%)", _fmt(m["net"])], ["НДС", _fmt(m["vat"])]] if m["vat_pct"]
+                                 else [["Сумма (НДС нет)", _fmt(m["sum"])],
+                                       *([[f"Налог ({m['tax_pct']:g}%)", _fmt(m["tax"])], ["После налога", _fmt(m["net"])]] if m.get("tax_pct") else [])]),
                                  ["Поступило", _fmt(m["received"])], ["Долг", _fmt(m["debt"])]]),
          _t([[iso(x["op_date"]), x["account_title"], _fmt(x["amount"]), "чек есть" if x.get("receipt_file_id") else "без чека"] for x in m["items"]],
             ["Дата", "Счёт", "Сумма", "Чек"]) if m["items"] else "",

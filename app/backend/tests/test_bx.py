@@ -454,6 +454,10 @@ def test_leads(bxc, monkeypatch):
     l = r["leads"][0]
     assert l["new"] and l["name"] == "Дана" and l["phone"] == "+7 701 555 44 33"
     assert l["missing"] == ["город", "услуга"]   # услуги у лида в Битриксе нет — спросим при переводе; площадь — перед КП
+    # канбан (HEAD 28.11): колонки — рабочие статусы по порядку, без «Сделки», отказов и вакансий
+    assert r["stages"] == [{"id": "UC_93GBZP", "name": "Новый лид"}, {"id": "IN_PROCESS", "name": "В работе"}] and r["new_hours"] == 4
+    from artgame.leads import _want
+    assert l["want"] == "" and _want("[B]Кафе[/B] на Кенесары, " + "стена " * 30).startswith("Кафе на Кенесары, стена") and len(_want("x" * 200)) == 89
     assert c.get("/api/bx/leads/3002", headers=hdr(6000)).status_code == 403
     full = c.get("/api/bx/leads/3001", headers=hdr(6000)).json()
     assert full["has"] == {"service": False, "area": True} and full["fail"] == [{"id": "UC_MARGO5", "name": "Дорого"}]
@@ -633,6 +637,22 @@ def test_today_survives_broken_source(bxc, monkeypatch):
     t = r.json()
     assert "звонки не загрузились" in t["warn"] and (t["queue"]["hot"] or t["queue"]["today"] or t["queue"]["later"])
 
+
+
+def test_today_without_task_scope(bxc, monkeypatch):
+    """HEAD 28.11: у вебхука нет права «Задачи» — «Сегодня» без задач и без красной ошибки «задачи не загрузились»."""
+    from fastapi import HTTPException
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    real = bx.READ
+
+    def no_tasks(method, params):
+        if method == "tasks.task.list":
+            raise HTTPException(502, "Битрикс: The request requires higher privileges than provided by the webhook token")
+        return real(method, params)
+    monkeypatch.setattr(bx, "READ", no_tasks)
+    t = c.get("/api/bx/today?fresh=1", headers=hdr(6000)).json()
+    assert "задачи" not in (t.get("warn") or "") and t["tasks"] == [] and (t["queue"]["hot"] or t["queue"]["today"] or t["queue"]["later"])
 
 def test_anna_fixes(bxc, monkeypatch):
     """Замечания Анны 06.11: «Жду ответа», вакансии, название, контакт сделки, поля проекта, города сделки."""

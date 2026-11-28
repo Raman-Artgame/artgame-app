@@ -142,6 +142,38 @@ def _vat() -> float:
         return 0.0
 
 
+NO_VAT = {"2069", "2071"}   # ИП Артамонов и «Без документов»: НДС нет (HEAD 26.11); НДС — только у ИП Яковлев
+
+
+def vat_free(d: dict) -> bool:
+    return str(d.get("MYCOMPANY_ID") or "") in NO_VAT
+
+
+def vat_of(d: dict) -> float:
+    """Ставка НДС сделки, %: 0 у сделок через ИП Артамонов и без документов, иначе — «Значения»."""
+    return 0.0 if vat_free(d) else _vat()
+
+
+ARTAMONOV, TAX_KEY = "2069", "fin.tax.artamonov"   # у ИП Артамонов НДС нет, только налог — % из «Значений» (HEAD 26.11: 3 %)
+
+
+def tax_pct(myco) -> float:
+    """Налог с суммы сделки, %: только у ИП Артамонов; без документов — ни НДС, ни налога."""
+    if str(myco or "") != ARTAMONOV:
+        return 0.0
+    try:
+        return float(bx._vals().get(TAX_KEY) or 0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def net_of(d: dict, opp: float) -> dict:
+    """Выручка сделки после НДС или налога: {net, vat_pct, vat, tax_pct, tax}."""
+    vat, tax = vat_of(d), tax_pct(d.get("MYCOMPANY_ID"))
+    net = round(opp / (1 + vat / 100), 2) if vat else round(opp * (1 - tax / 100), 2)
+    return {"net": net, "vat_pct": vat, "vat": round(opp - net, 2) if vat else 0.0, "tax_pct": tax, "tax": round(opp - net, 2) if not vat else 0.0}
+
+
 def _deals(ids: list[int] | None = None) -> list[dict]:
     """Сделки для сверки: все с изменениями с начала учёта + сделки с деньгами в журнале (их — по номерам)."""
     if ids is not None:
@@ -391,6 +423,48 @@ def pay_deal(deal_id: int, p: dict = Depends(active)):
     if bx.is_test(d):
         raise HTTPException(400, TEST_DEAL)
     return {**_brief(d), "pay": card(d)}
+
+
+@router.get("/pay/waiting")
+def pay_waiting(fresh: bool = False, p: dict = Depends(active)):
+    """«Ждём оплату» (HEAD 28.11 «почему нет выкатывающего списка проектов, на которых мы работаем?»): сделки «Продаж РК»
+    со счётом и дальше (OWE), где по журналу есть долг. МОП — свои (ответственный в Битриксе), HEAD и «Вносит оплаты»
+    без пользователя Битрикса — все. Долг — как в карточке сделки (журнал + поля поступлений до ноября)."""
+    if not can_pay_any(p):
+        raise HTTPException(403, "оплаты по любой сделке вносят HEAD и те, кому он поставил галочку в «Команде»")
+    uid = None if p["role_code"] == "head" and not p.get("_view_as") else bx.bx_id(p)
+    flt = {"CATEGORY_ID": [0], "STAGE_ID": sorted(OWE), **({"ASSIGNED_BY_ID": uid} if uid else {})}
+    rows = [d for d in bx.read_all("crm.deal.list", {"filter": flt, "select": SELECT + ["ASSIGNED_BY_ID"]}, fresh=fresh) if not bx.is_test(d)]
+    with db.pool.connection() as conn:
+        led = ledger(conn, [int(d["ID"]) for d in rows])
+    st, names = bx.stages(), {u["id"]: u["name"] for u in bx.users()}
+    out = []
+    for d in rows:
+        t = target(d, led.get(int(d["ID"])), 0)
+        if t["debt"] > 0:
+            out.append({**_brief(d, st, names), "debt": t["debt"], "received": t["received"]})
+    out.sort(key=lambda x: -x["debt"])
+    return {"items": out, "debt": round(sum(x["debt"] for x in out), 2), "all": uid is None}
+
+
+@router.get("/pay/mine")
+def pay_mine(p: dict = Depends(active)):
+    """Мои оплаты клиентов (HEAD 28.11): последние 30, со статусом «на сверке» / «принято HEAD» / «отменено»."""
+    with db.pool.connection() as conn:
+        rows = conn.execute(
+            """SELECT l.id, l.op_date, l.amount, l.deal_id, l.status, l.checked_at FROM fin_ledger l
+               WHERE l.created_by = %s AND l.source = 'app' AND l.deal_id IS NOT NULL AND l.article_code = ANY(%s)
+               ORDER BY l.created_at DESC LIMIT 30""", (p["id"], list(IN))).fetchall()
+    titles = {}
+    if rows:
+        try:
+            ids = sorted({int(r["deal_id"]) for r in rows})
+            titles = {int(d["ID"]): str(d.get("TITLE") or "") for d in bx._rows(bx.read("crm.deal.list", {"filter": {"ID": ids}, "select": ["ID", "TITLE"]}))}
+        except HTTPException:
+            pass
+    return [{"id": r["id"], "op_date": str(r["op_date"]), "amount": float(r["amount"]), "deal_id": int(r["deal_id"]),
+             "title": titles.get(int(r["deal_id"]), ""),
+             "state": "off" if r["status"] != "active" else "ok" if r["checked_at"] else "check"} for r in rows]
 
 
 @router.get("/fin/payments/check")
