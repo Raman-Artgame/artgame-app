@@ -433,3 +433,40 @@ def test_trial_window_move(client, monkeypatch):
     # куратор тоже может перенести своё
     assert client.post(f"/api/hr/trials/{cid}/move", json={"date_from": d(2).isoformat(), "date_to": d(3).isoformat()}, headers=hdr(2001)).json()["ok"]
     assert any(tg == 1000 and "перенёс" in x for tg, x in sent)
+
+
+def test_hr_nudges(client, monkeypatch):
+    """HEAD 28.11: анкета раскрыта только при первом просмотре; сигналы HEAD — куратор 12 ч не подтверждает, кандидат сутки без «Старт»."""
+    from datetime import datetime, timedelta
+    from artgame import notify, hrbot
+    monkeypatch.setattr(drive, "Drive", FakeDrive)
+    monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
+    monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "head_tg_id", 1000)
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    client.post("/api/register", json={"full_name": "Гип Главный"}, headers=hdr(2001))
+    with db.pool.connection() as c:
+        gip = c.execute("UPDATE people SET status='active', role_code='lead_artist' WHERE tg_id=2001 RETURNING id").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (884, 'Кафе Сигнал', 'Астана', 'UC_AV00QK', %s)", (gip,))
+    tok = client.post("/api/hr/apply", json={"dir": "art", "answers": ANS}).json()["token"]
+    client.post(f"/api/hr/c/{tok}/done")
+    cid = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]["id"]
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["first_view"] is True
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["first_view"] is False
+    from datetime import date
+    client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 884}, headers=hdr(1000))
+    client.post(f"/api/hr/c/{tok}/trial-day", json={"day": (date.today() + timedelta(days=2)).isoformat()})
+    inv = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial"]["invite"]
+    assert inv["state"] == "wait" and inv["wait_at"]
+    later = datetime.now(hrbot.ALMATY) + timedelta(hours=13)
+    with db.pool.connection() as conn, conn.transaction():
+        n = hrbot.tick(conn, later)
+        assert n.get("gip_late") == 1 and n.get("nostart") is None   # «Старт» — через сутки после шага
+        n = hrbot.tick(conn, later + timedelta(hours=12))
+        assert n.get("gip_late") is None and n.get("nostart") == 1
+        assert not hrbot.tick(conn, later + timedelta(hours=13)).get("nostart")
+    assert any(tg == 1000 and "12 ч не подтверждает" in x for tg, x in sent) and any(tg == 2001 and "Напоминаю" in x for tg, x in sent)
+    assert any(tg == 1000 and "не нажимает «Старт»" in x for tg, x in sent)

@@ -411,6 +411,10 @@ def card(cid: int, p: dict = Depends(require_head)):
         c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
         if not c:
             raise HTTPException(404, "Нет такого кандидата")
+        first_view = c["seen_at"] is None   # HEAD 28.11: анкета раскрыта только при первом ознакомлении
+        if first_view and not p.get("_view_as"):
+            conn.execute("UPDATE candidates SET seen_at=now() WHERE id=%s", (cid,))
+            conn.commit()
         fl = conn.execute("SELECT * FROM candidate_files WHERE cand_id=%s AND drive_id<>'' ORDER BY id", (cid,)).fetchall()
         f = hr_forms.FORMS.get(c["dir"])
         titles = _role_titles(conn)
@@ -424,7 +428,7 @@ def card(cid: int, p: dict = Depends(require_head)):
             from . import onboard
             ob = onboard.card(conn, conn.execute("SELECT * FROM people WHERE id=%s", (c["person_id"],)).fetchone())
     h = hr_forms.level_hint(c["dir"], c["answers"] or {}, sum(1 for x in fl if x["kind"] == "photo"))
-    return {**_out(c), "answers": c["answers"], "lang": c["lang"], "hint": h and {**h, "title": titles.get(h["code"], h["code"])},
+    return {**_out(c), "first_view": first_view, "answers": c["answers"], "lang": c["lang"], "hint": h and {**h, "title": titles.get(h["code"], h["code"])},
             "folder": c["drive_folder"] and drive.FOLDER_URL + c["drive_folder"],
             "files": [{"id": x["id"], "kind": x["kind"], "name": x["name"], "thumb": x["mime"].startswith("image/") and _thumb_url(x["id"]),
                        "url": f"https://drive.google.com/file/d/{x['drive_id']}/view"} for x in fl],

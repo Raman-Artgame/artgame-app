@@ -66,7 +66,8 @@ def invite(conn, c: dict) -> dict:
             "state": c["trial_state"] or ("ok" if c["trial_on"] else "pick"),
             "sent_at": c["trial_sent_at"] and c["trial_sent_at"].isoformat(),
             "from": c.get("trial_from") and c["trial_from"].isoformat(), "to": c.get("trial_to") and c["trial_to"].isoformat(),
-            "other": c.get("trial_other"), "coming": bool(c.get("trial_coming_at")), "moves": c.get("trial_moves") or 0}
+            "other": c.get("trial_other"), "coming": bool(c.get("trial_coming_at")), "moves": c.get("trial_moves") or 0,
+            "wait_at": c.get("trial_wait_at") and c["trial_wait_at"].isoformat()}
 
 
 def answer_kb(c: dict) -> list:
@@ -260,6 +261,22 @@ def tick(conn, now: datetime | None = None) -> dict:
                                   "Карточка вверху приложения.")
             conn.execute("UPDATE candidates SET trial_nag_at=now() WHERE id=%s", (c["id"],))
             n["nag"] += 1
+    # куратор не подтвердил день 12 ч — HEAD (HEAD 28.11): позвонить куратору или поставить другое окно
+    for c in conn.execute("""SELECT c.*, pe.full_name AS gip_name, pe.phone AS gip_phone FROM candidates c LEFT JOIN people pe ON pe.id=c.trial_by
+                             WHERE c.stage='trial' AND c.trial_state='wait' AND c.trial_late_sent_at IS NULL
+                               AND c.trial_wait_at < %s""", (now - timedelta(hours=12),)).fetchall():
+        to_staff(settings.head_tg_id, f"Пробный день {c['full_name']}: куратор {c['gip_name'] or '—'} 12 ч не подтверждает {day_text(c['trial_on'])}"
+                                      + (f" (тел. {c['gip_phone']})" if c["gip_phone"] else "") + ". Позвони ему или перенеси пробную в карточке.")
+        to_staff(gip_tg(conn, c["trial_by"]), f"Напоминаю: подтверди пробный день {c['full_name']} — {day_text(c['trial_on'])}. Карточка вверху приложения.")
+        conn.execute("UPDATE candidates SET trial_late_sent_at=now() WHERE id=%s", (c["id"],))
+        n["gip_late"] = n.get("gip_late", 0) + 1
+    # кандидат сутки не нажал «Старт» — бот ему писать не может, HEAD отправит ссылку ещё раз (HEAD 28.11)
+    for c in conn.execute("""SELECT * FROM candidates WHERE stage IN ('interview','trial') AND tg_id IS NULL AND nostart_sent_at IS NULL
+                             AND stage_at < %s""", (now - timedelta(hours=24),)).fetchall():
+        to_staff(settings.head_tg_id, f"{c['full_name']} сутки не нажимает «Старт» в боте — бот не может ему писать. "
+                                      "Отправь ссылку ещё раз: карточка кандидата → «Отправить в Telegram».")
+        conn.execute("UPDATE candidates SET nostart_sent_at=now() WHERE id=%s", (c["id"],))
+        n["nostart"] = n.get("nostart", 0) + 1
     # гостевая неделя: 7 дней или 3 смены — куратору «рекомендация», HEAD «решение»; нет решения 2 дня — продление
     from .hrtrial import extend_guest, guest_shifts
     for c in conn.execute("""SELECT c.*, pe.guest_until, g.tg_id AS gip_tg FROM candidates c JOIN people pe ON pe.id=c.person_id

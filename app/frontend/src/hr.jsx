@@ -130,18 +130,58 @@ function Answers({ c }) {
       {rows.map(it => <div key={it.key} className="hrqa"><span>{it.q[0]}</span><b>{val(it)}</b></div>)}</div> : null })
 }
 
+// «Сейчас: …» наверху карточки (HEAD 28.11): где кандидат и одна главная кнопка под этот шаг; остальное — ниже.
+const hhmm = iso => new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+function now(c) {
+  const t = c.trial, v = t?.invite || {}, g = c.guest
+  switch (c.stage) {
+    case 'new': return [`Новая анкета, ${ago(c.created_at)}. Свяжись с кандидатом.`, c.bot ? 'talk' : 'tg']
+    case 'talk': return ['Связались. Дальше — собеседование или сразу пробная.', 'interview']
+    case 'interview': return [`Собеседование ${c.meet_on ? day2(c.meet_on) : 'без даты'}.${c.bot ? '' : ' Кандидат не в боте.'}`, 'trial']
+    case 'trial':
+      if (t?.at) return [t.noshow ? 'Не пришёл на пробный день.' : `Куратор оценил пробный день: ${t.verdict}. Реши, берём ли.`, t.noshow ? 'rejected' : 'hired']
+      if (t?.late) return [`Пробный день ${day2(c.trial_on)} прошёл — ждём оценку куратора ${t.by_name || ''}.`, null]
+      if (v.state === 'ok') return [`Пробный день ${day2(c.trial_on)}${v.time ? ` в ${v.time}` : ''}${v.place ? `, ${v.place}` : ''}.${v.coming ? ' Кандидат ответил «Приду».' : ''}`, c.bot ? null : 'tg']
+      if (v.state === 'wait') return [`Кандидат выбрал ${day2(c.trial_on)} — ждём подтверждения куратора ${t?.by_name || ''}${v.wait_at ? ` с ${hhmm(v.wait_at)}` : ''}.`, null]
+      if (v.other) return [`Ни один день не подошёл: «${v.other}». Поставь новое окно.`, 'move']
+      return [c.bot ? `Кандидат выбирает день${v.from ? ` ${day2(v.from)}–${day2(v.to)}` : ''} в боте.` : 'Кандидат ещё не в боте — отправь ему ссылку, там он выберет день.', c.bot ? null : 'tg']
+    case 'guest': return [g?.asked ? `Гостевая неделя закончилась: ${g.shifts} смен. Реши — принять, продлить или отказ.` : `Гостевая неделя до ${g?.until ? day2(g.until) : '…'}: ${g?.shifts || 0} смен.`, g?.asked ? 'guestblock' : null]
+    case 'hired': return [c.person_id ? 'В команде, вошёл в приложение.' : 'Принят — ждём, когда войдёт в приложение.', c.person_id ? null : 'tg']
+    default: return [c.stage === 'reserve' ? `В резерве${c.reason ? `: ${c.reason}` : ''}.` : `Отказ${c.reason ? `: ${c.reason}` : ''}.`, null]
+  }
+}
+const MAIN = { talk: 'Отметить «Связались»', interview: 'Назначить собеседование', trial: 'Назначить пробную', hired: 'Принять в команду', rejected: 'Отказ', move: 'Перенести пробную', guestblock: 'Решить по гостю' }
+function NowBar({ c, save, open }) {
+  const [text, act] = now(c)
+  return <div className="card hrnow"><span className="kick">Сейчас</span><p>{text}</p>
+    {act === 'tg' ? <TgBtn c={c} label={c.stage === 'new' ? 'Написать в Telegram' : 'Отправить в Telegram'} /> :
+      act && <button className="mini" onClick={() => act === 'talk' ? save({ stage: 'talk' }) : open(act)}>{MAIN[act]}</button>}</div>
+}
+
 function CandCard({ id, back }) {
   const [c, setC] = useState(null)
   const [err, setErr] = useState('')
   const [act, setAct] = useState('')   // какое действие раскрыто: interview / trial / hired / reserve / rejected
   const [f, setF] = useState({})
-  const load = () => api(`/hr/candidates/${id}`).then(x => { setC(x); setF({ note: x.note || '', hired_role: x.hired_role || x.roles?.[0]?.[0] || '' }) }, e => setErr(e.message))
+  const [show, setShow] = useState(false)
+  const load = () => api(`/hr/candidates/${id}`).then(x => { setC(x); if (x.first_view) setShow(true); setF({ note: x.note || '', hired_role: x.hired_role || x.roles?.[0]?.[0] || '' }) }, e => setErr(e.message))
   useEffect(() => { load() }, [id])
   if (!c) return <div className="card muted">{err || 'Загрузка…'}</div>
   const save = body => api(`/hr/candidates/${id}`, { method: 'POST', body }).then(() => { setAct(''); setErr(''); load() }, e => setErr(e.message))
   const photos = c.files.filter(x => x.kind === 'photo'), resume = c.files.filter(x => x.kind === 'resume')
   const h = c.hint
   const roleTitle = Object.fromEntries(c.roles || [])
+  // HEAD 28.11: анкета раскрыта при первом просмотре, дальше — рейтинг и заметка сверху, анкета по кнопке
+  const full = show
+  const open = a => { if (a === 'guestblock') { document.querySelector('.hrguest')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return }
+    if (a === 'move') { document.querySelector('.hrmovebtn')?.click(); setTimeout(() => document.querySelector('.hrmove')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); return }
+    setAct(a); setTimeout(() => document.querySelector('.hracts .hrform')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50) }
+  const rate = <div className="card hrrate">
+      <h3>Оценка и заметка</h3>
+      <div className="hrstars">{[1, 2, 3, 4, 5].map(n => <button key={n} className={n <= (c.stars || 0) ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => save({ stars: n === c.stars ? 0 : n })}>★</button>)}</div>
+      <textarea rows={3} value={f.note} placeholder="Что увидел на разговоре: сильные стороны, сомнения" onChange={e => setF({ ...f, note: e.target.value })} />
+      {f.note !== (c.note || '') && <button className="ghost" onClick={() => save({ note: f.note })}>Сохранить заметку</button>}
+    </div>
   return <>
     <button className="ghost mini hrback" onClick={back}>← Кандидаты</button>
     <div className="card">
@@ -156,22 +196,21 @@ function CandCard({ id, back }) {
         {/* HEAD 28.11 «только Telegram»: кто оставил анкету до кнопки бота — одна ссылка, дальше бот пишет сам */}
         {c.bot ? <span className="small ok">✓ в Telegram</span> : <Copy text={`https://t.me/artgame_team_bot?start=c_${c.token}`} label="Ссылка на бот" />}</div>
     </div>
-    {h && <div className="card hrhint"><div className="hrrow"><h3>Уровень по ответам</h3><b className="ok">≈ {h.title} · {h.score} из {h.max}</b></div>
+    <NowBar c={c} save={save} open={open} />
+    {!full && rate}
+    {photos.length > 0 && <div className="hrpics">{photos.map(p => <a key={p.id} href={p.url} target="_blank" rel="noreferrer">{p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span>фото</span>}</a>)}</div>}
+    {!full && <button className="ghost hrmore" onClick={() => setShow(true)}>Показать анкету{h ? ` · ≈ ${h.title}` : ''}</button>}
+    {full && <>{h && <div className="card hrhint"><div className="hrrow"><h3>Уровень по ответам</h3><b className="ok">≈ {h.title} · {h.score} из {h.max}</b></div>
       <p className="small muted">{h.why.length ? h.why.join(' · ') : 'опыта в ответах нет'}</p>
       <p className="small muted">Старт у всех — с первой ступени. Подсказка — с кем можно идти на экзамен быстрее.</p></div>}
-    {photos.length > 0 && <div className="hrpics">{photos.map(p => <a key={p.id} href={p.url} target="_blank" rel="noreferrer">{p.thumb ? <img src={p.thumb} alt="" loading="lazy" /> : <span>фото</span>}</a>)}</div>}
     {(resume.length > 0 || c.answers?.resume_text || c.answers?.portfolio) && <div className="card"><h3>Резюме и портфолио</h3>
       {resume.map(r => <p key={r.id}><a href={r.url} target="_blank" rel="noreferrer">📄 {r.name}</a></p>)}
       {c.answers?.portfolio && <p className="small">{c.answers.portfolio}</p>}
       {c.answers?.resume_text && <p className="small hrpre">{c.answers.resume_text}</p>}
       {c.folder && <p className="small"><a href={c.folder} target="_blank" rel="noreferrer">Папка кандидата на Диске</a></p>}</div>}
     <Answers c={c} />
-    <div className="card">
-      <h3>Оценка и заметка</h3>
-      <div className="hrstars">{[1, 2, 3, 4, 5].map(n => <button key={n} className={n <= (c.stars || 0) ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => save({ stars: n === c.stars ? 0 : n })}>★</button>)}</div>
-      <textarea rows={3} value={f.note} placeholder="Что увидел на разговоре: сильные стороны, сомнения" onChange={e => setF({ ...f, note: e.target.value })} />
-      {f.note !== (c.note || '') && <button className="ghost" onClick={() => save({ note: f.note })}>Сохранить заметку</button>}
-    </div>
+    <button className="ghost hrmore" onClick={() => setShow(false)}>Свернуть анкету</button>
+    {rate}</>}
     <TrialBlock c={c} save={save} reload={load} />
     <GuestBlock c={c} save={save} reload={() => save({})} setAct={setAct} />
     <div className="card hracts">

@@ -129,6 +129,18 @@ const CO = [
   await h.screenshot({ path: `${shots}/6-perenos.png` })
   await h.locator('.hrmove button', { hasText: 'Перенести пробную' }).click()
   await h.locator('.hrmove').waitFor({ state: 'detached' })
+  // «Сейчас» наверху, анкета свёрнута при повторном открытии (HEAD 28.11)
+  await h.getByRole('button', { name: '← Кандидаты' }).click()
+  await h.locator('.hrstages button', { hasText: 'Пробная' }).click()
+  await h.locator('.hritem', { hasText: 'Лев' }).click()
+  await h.locator('.hrnow').waitFor()
+  assert.ok((await h.locator('.hrnow').innerText()).includes('не в боте'))
+  assert.ok(await h.getByRole('button', { name: /^Показать анкету/ }).isVisible(), 'анкета свёрнута')
+  assert.strictEqual(await h.locator('.hrans').count(), 0)
+  await fits(h, 'Карточка свёрнута')
+  await h.screenshot({ path: `${shots}/8-kartochka-seychas.png` })
+  await h.getByRole('button', { name: /^Показать анкету/ }).click()
+  await h.getByRole('button', { name: 'Свернуть анкету' }).waitFor()
 
   // 5. Страница кандидата: дни из окна, «Ни один день не подходит»
   const c = await open(b, null, `/?me=${tok}`)

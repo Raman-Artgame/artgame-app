@@ -81,3 +81,8 @@
 .hrsend { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .hrsend > span { display: contents; }
 .hrsend a.btn.mini:first-child, .hrsend > span:first-child a { background: var(--accent); color: #fff; border-color: var(--accent); }
+/* «Сейчас» наверху карточки и свёрнутая анкета (HEAD 28.11) */
+.hrnow { border-color: var(--accent); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.hrnow p { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.hrnow > a.btn, .hrnow > button { background: var(--accent); color: #fff; border-color: var(--accent); }
+.hrmore { margin: 0 0 10px; }
