@@ -55,7 +55,12 @@ async function tab(p, name) {
         g.id, now() - interval '${d - 1} days' FROM people p, people g WHERE p.tg_id=2003 AND g.tg_id=2001`)
   psql(`INSERT INTO talent_ratings (talent_id, stars, comment, object_id, by_id, at) SELECT t.id, 4, 'Можно звать на большие стены', 1502, g.id, now() - interval '9 days'
     FROM talent t, people g WHERE t.sheet='Художники' AND t.phone='87010000111' AND g.tg_id=2001`)
-  execSync(`cd ${BE} && ${PY} -c "import psycopg; from psycopg.rows import dict_row; from artgame import talent; c = psycopg.connect('${process.env.ARTGAME_DATABASE_URL}', row_factory=dict_row); talent.backfill(c); c.commit()"`)
+  // надёжность по фактам: не пришёл на пробную — ненадёжный, хотя в базе «хорошие работы»
+  psql(`INSERT INTO talent (kind, sheet, name, phone, city, status, comment, key) VALUES ('person', 'Художники', 'Данияр Кайрат', '87010000222', 'Астана', 'Пригласить', 'Хорошие работы, можно звать', '87010000222')`)
+  psql(`INSERT INTO candidates (token, dir, full_name, phone, city, stage, trial_on, trial_verdict, trial_review, trial_reviewed_at, trial_moves)
+    VALUES ('tok-dan', 'art', 'Данияр Кайрат', '87010000222', 'Астана', 'rejected', current_date - 6, 'no', jsonb_build_object('noshow', true), now(), 2)`)
+  psql("UPDATE talent t SET candidate_id=c.id FROM candidates c WHERE c.phone=t.phone")
+  execSync(`cd ${BE} && ${PY} -c "import psycopg; from psycopg.rows import dict_row; from artgame import talent, reliability; c = psycopg.connect('${process.env.ARTGAME_DATABASE_URL}', row_factory=dict_row); talent.backfill(c); reliability.apply(c); c.commit()"`)
 
   // 1. Из Команды
   const h = await open(b, 1000)
@@ -73,6 +78,27 @@ async function tab(p, name) {
   await h.screenshot({ path: `${shots}/1-dosye-verh.png` })
   await h.locator('.ds .dstime').scrollIntoViewIfNeeded()
   await h.screenshot({ path: `${shots}/2-dosye-istoriya.png` })
+  await h.locator('.modal .x').click()
+
+  // 1б. Надёжность в Досье: у Али и плюс (пришёл на пробную), и минус («опоздал») — решает HEAD
+  assert.ok(t.toLowerCase().includes('надёжность') && t.includes('опоздал') && t.includes('пришёл на пробную'))
+  // 1в. База: Данияр — «ненадёжный» и почему
+  await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'base'))
+  await h.reload()
+  await tab(h, 'Команда')
+  const dan = h.locator('.tbrow', { hasText: 'Данияр' })
+  await dan.waitFor()
+  const dt = await dan.innerText()
+  assert.ok(dt.includes('ненадёжный') && dt.includes('не пришёл на пробную') && dt.includes('переносил пробную 2 раза'), dt)
+  await dan.locator('.tbmain').click()
+  await dan.scrollIntoViewIfNeeded()
+  await fits(h, 'База: надёжность')
+  await h.screenshot({ path: `${shots}/3-baza-nadezhnost.png` })
+  await dan.getByRole('button', { name: 'Досье' }).click()
+  await h.locator('.dsrely').waitFor()
+  assert.ok((await h.locator('.dsrely').innerText()).includes('Ненадёжный'))
+  await h.locator('.dsrely').scrollIntoViewIfNeeded()
+  await h.screenshot({ path: `${shots}/4-dosye-nadezhnost.png` })
   await h.locator('.modal .x').click()
 
   // 2. Из карточки кандидата — тот же человек

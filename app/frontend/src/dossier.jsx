@@ -28,6 +28,17 @@ export function Dossier({ q, close }) {
   </Sheet>
 }
 
+// Надёжность по фактам (HEAD 28.11 «5. Обязательно»): минусы и плюсы — что было на деле, не только слова в базе
+function Rely({ r }) {
+  if (!r) return null
+  const lbl = r.value === 'risk' ? 'Ненадёжный' : r.value === 'ok' ? 'Надёжный' : r.facts.length ? 'Решай сам: есть и плюсы, и минусы' : 'Фактов пока нет'
+  return <section className={'dsrely v-' + (r.value || 'mix')}><h4>Надёжность</h4>
+    <p className="dsrelyh"><b>{lbl}</b>{r.by_head && <em> · решение HEAD{r.facts_value && r.facts_value !== r.value ? `, по фактам — ${r.facts_value === 'risk' ? 'ненадёжный' : 'надёжный'}` : ''}</em>}</p>
+    {r.facts.length > 0 && <ul className="dsfacts">{r.facts.map((f, i) => <li key={i} className={f.sign < 0 ? 'neg' + (f.strong ? ' strong' : '') : 'pos'}>
+      <i>{f.sign < 0 ? '−' : '+'}</i>{f.text}</li>)}</ul>}
+  </section>
+}
+
 function Body({ d }) {
   const w = d.work
   return <div className="ds">
@@ -52,6 +63,8 @@ function Body({ d }) {
     {(w.rejected > 0 || w.wait > 0) && <p className="small muted">{w.rejected ? `Отклонённых смен: ${w.rejected}. ` : ''}{w.wait ? `На проверке: ${w.wait}.` : ''}</p>}
 
     {d.photos.length > 1 && <div className="dsphotos">{d.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
+
+    <Rely r={d.reliable} />
 
     {d.base.length > 0 && <section><h4>В базе</h4>
       {d.base.map(b => <div key={b.id} className="dsbase">

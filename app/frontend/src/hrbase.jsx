@@ -109,10 +109,11 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
         {co && r.service && <span className="tbmeta tbsvc">{r.service}</span>}
         <span className="tbscore">{r.status && <i className={'tbst st-' + (STC[r.status] || 'mid')}><i className="tbdot" />{r.status}</i>}
           <Stars n={r.rating} />{!r.rating && <em>без оценки</em>}
-          {r.reliable === 'risk' && <i className="tbrisk">ненадёжный</i>}{r.reliable === 'ok' && <i className="tbok">надёжный</i>}
+          {r.reliable === 'risk' && <i className="tbrisk" title={r.reliable_why || ''}>ненадёжный</i>}{r.reliable === 'ok' && <i className="tbok" title={r.reliable_why || ''}>надёжный</i>}
           {co && r.rating_2gis && <i className="tb2gis">2ГИС {r.rating_2gis}</i>}</span>
         {r.why ? <span className="tbwhy"><b>Почему:</b> {r.why}</span>
           : r.rating_quote && r.rating_src === 'comment' && !open && <span className="tbquote">«{r.rating_quote}»</span>}
+        {!co && r.reliable_why && r.reliable_src === 'facts' && <span className={'tbrely ' + (r.reliable || 'mix')}>{r.reliable === 'risk' ? '⚠' : r.reliable === 'ok' ? '✓' : '±'} {r.reliable_why}</span>}
         {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
@@ -149,9 +150,10 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
         <span className="kick">Оценка{r.rating ? ` · сейчас ${SRC[r.rating_src]}` : ''}</span>
         <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} className={r.rating >= i ? 'on' : ''} onClick={() => save({ rating: i })}>★</button>)}
           {r.rating ? <button className="tbclear" onClick={() => save({ rating: 0 })}>снять</button> : null}</div>
-        <span className="kick">Надёжность</span>
-        <div className="tbchips">{[['ok', 'Надёжный'], ['risk', 'Ненадёжный'], ['', 'Не знаю']].map(([k, v]) =>
-          <button key={k || 'none'} className={(r.reliable || '') === k ? 'on' : ''} onClick={() => save({ reliable: k })}>{v}</button>)}</div>
+        <span className="kick">Надёжность{r.reliable_src === 'head' ? ' · решение HEAD' : r.reliable_src === 'facts' ? ' · по фактам' : r.reliable_src === 'comment' ? ' · по комментарию' : ''}</span>
+        <div className="tbchips">{[['ok', 'Надёжный'], ['risk', 'Ненадёжный'], ['', 'По фактам']].map(([k, v]) =>
+          <button key={k || 'none'} className={(k ? r.reliable_src === 'head' && r.reliable === k : r.reliable_src !== 'head') ? 'on' : ''} onClick={() => save({ reliable: k })}>{v}</button>)}</div>
+        {r.reliable_why && r.reliable_src !== 'head' && <p className="small muted">Почему: {r.reliable_why}</p>}
         <p className="muted small">Ручная оценка HEAD главнее комментария: перенос из таблицы её не меняет.</p>
       </div>}
       {co && <CoRate r={r} meta={meta} upd={upd} />}

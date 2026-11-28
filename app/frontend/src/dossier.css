@@ -53,3 +53,12 @@
 .dstime .k-no > i, .dstime .k-offerno > i { color: var(--hot); border-color: var(--hot); }
 .dstime .k-rate > i, .dstime .k-trial > i { color: var(--warn); border-color: var(--warn); }
 .dsbtn { white-space: nowrap; }
+.dsrely { background: var(--alt); border: 1px solid var(--line2); border-radius: var(--r2); padding: 10px 12px; }
+.dsrely.v-risk { border-color: rgba(255, 92, 114, .45); } .dsrely.v-ok { border-color: rgba(61, 220, 151, .4); }
+.dsrelyh { margin: 0; font-size: 15px; } .dsrelyh em { font-style: normal; color: var(--muted); font-size: 12.5px; }
+.dsrely.v-risk .dsrelyh b { color: var(--hot); } .dsrely.v-ok .dsrelyh b { color: var(--ok); }
+.dsfacts { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.dsfacts li { display: flex; gap: 8px; font-size: 13.5px; align-items: baseline; overflow-wrap: anywhere; min-width: 0; }
+.dsfacts li > i { font-style: normal; font-weight: 700; width: 14px; flex: none; text-align: center; }
+.dsfacts .neg > i { color: var(--hot); } .dsfacts .pos > i { color: var(--ok); }
+.dsfacts .strong { color: var(--hot); }
