@@ -86,3 +86,8 @@
 .hrnow p { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.35; }
 .hrnow > a.btn, .hrnow > button { background: var(--accent); color: #fff; border-color: var(--accent); }
 .hrmore { margin: 0 0 10px; }
+/* «Пригласить сразу» (HEAD 28.11) */
+.hrinv { display: flex; flex-direction: column; gap: 6px; }
+.hrinv input, .hrinv select { width: 100%; box-sizing: border-box; }
+.hrdirs2 { flex-wrap: wrap; }
+.hrinv > button.ghost.mini { align-self: flex-start; }

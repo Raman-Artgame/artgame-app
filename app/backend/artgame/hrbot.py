@@ -234,6 +234,8 @@ def link(chat_id: int, payload: str, first_name: str = "") -> str | None:
                 ask_day(c, f"{first(c)}, приглашаем на пробный день в ARTGAME — день работы на объекте с куратором.")
             elif c["trial_state"] == "ok" and c["trial_on"]:
                 send_invite(conn, c)
+        if c["stage"] in ("hired", "guest") and not c["person_id"]:   # приглашён сразу / принят — кнопка входа в приложение
+            on_step(conn, c, {**c, "stage": "talk"})
     return (f"{first(c) or first_name}, готово! Ответ по анкете ARTGAME придёт сюда: собеседование, пробный день, решение.\n"
             "Писать сюда ничего не нужно.")
 

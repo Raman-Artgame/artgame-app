@@ -401,7 +401,8 @@ def board(p: dict = Depends(require_head)):
         rows = conn.execute("""SELECT c.*, (SELECT min(f.id) FROM candidate_files f WHERE f.cand_id=c.id AND f.kind='photo' AND f.drive_id<>'') AS th
                                FROM candidates c ORDER BY c.stage_at DESC LIMIT 500""").fetchall()
     items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"])} for r in rows]
-    return {"items": items, "links": {d: f"/?job={d}" for d in hr_forms.FORMS}, "dirs": hr_forms.DIR_TITLE,
+    levels = {d: [[k, titles[k]] for k, _ in f["levels"] if k in titles] for d, f in hr_forms.FORMS.items()}
+    return {"items": items, "links": {d: f"/?job={d}" for d in hr_forms.FORMS}, "dirs": hr_forms.DIR_TITLE, "levels": levels,
             "new": sum(1 for i in items if i["stage"] == "new" and i["submitted"]), "waiting": sum(1 for i in items if i["waiting"])}
 
 
@@ -452,6 +453,47 @@ class StepIn(BaseModel):
     trial_place: str | None = Field(default=None, max_length=200)   # адрес / куда подойти
     trial_bring: str | None = Field(default=None, max_length=300)   # что взять с собой
     hired_role: str | None = None
+
+
+class InviteIn(BaseModel):
+    full_name: str = Field(min_length=3, max_length=120)
+    phone: str
+    dir: str
+    role: str
+    guest: bool = False
+    city: str = Field(default="", max_length=60)
+
+
+@router.post("/invite")
+def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
+    """«Пригласить сразу» (HEAD 28.11 «зайти сразу в приложение человеку, которого мы знаем»): без анкеты и пробной.
+    Карточка кандидата сразу «Принят» или «Гостевая неделя» с ролью; человек жмёт ссылку на бот → «Старт» → «Открыть ARTGAME»,
+    вводит имя и этот телефон — роль встаёт сама (on_register)."""
+    if b.dir not in hr_forms.FORMS:
+        raise HTTPException(400, "Выбери направление")
+    ph = hr_sheets.phone(b.phone)
+    if not re.fullmatch(r"8\d{10}", ph):
+        raise HTTPException(400, "Телефон — 11 цифр, например 8 777 123 45 67")
+    name = " ".join(b.full_name.split())
+    with db.pool.connection() as conn, conn.transaction():
+        old = conn.execute("SELECT id, stage FROM candidates WHERE phone=%s AND stage = ANY(%s) ORDER BY id DESC LIMIT 1",
+                           (ph, list(OPEN) + ["guest", "hired"])).fetchone()
+        if old:
+            raise HTTPException(409, "С этим телефоном уже есть карточка — открой её в «Кандидатах»")
+        if conn.execute("SELECT 1 FROM people WHERE phone IS NOT NULL AND regexp_replace(phone, '\\D', '', 'g') IN (%s, '7' || substr(%s, 2)) AND status='active' AND role_code IS NOT NULL",
+                        (ph, ph)).fetchone():
+            raise HTTPException(409, "Этот человек уже в команде")
+        token = secrets.token_urlsafe(18)
+        cid = conn.execute("""INSERT INTO candidates (token, dir, full_name, phone, city, answers, source, submitted_at, seen_at)
+                              VALUES (%s,%s,%s,%s,%s,%s,'invite',now(),now()) RETURNING id""",
+                           (token, b.dir, name, ph, b.city.strip() or None, Jsonb({"full_name": name, "phone": ph}))).fetchone()["id"]
+        db.audit(conn, p["id"], "hr_invite", "candidates", cid, {"role": b.role, "guest": b.guest})
+    try:
+        return step(cid, StepIn(stage="guest" if b.guest else "hired", hired_role=b.role), bg, p)
+    except HTTPException:
+        with db.pool.connection() as conn:
+            conn.execute("DELETE FROM candidates WHERE id=%s", (cid,))
+        raise
 
 
 @router.post("/candidates/{cid}")

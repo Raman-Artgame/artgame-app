@@ -142,6 +142,22 @@ const CO = [
   await h.getByRole('button', { name: /^Показать анкету/ }).click()
   await h.getByRole('button', { name: 'Свернуть анкету' }).waitFor()
 
+  // 4b. «Пригласить сразу» — знакомый человек без анкеты (HEAD 28.11)
+  await h.getByRole('button', { name: '← Кандидаты' }).click()
+  await h.getByRole('button', { name: 'Пригласить сразу' }).click()
+  await h.locator('.hrinv input').nth(0).fill('Жумабаев Арман')
+  await h.locator('.hrinv input').nth(1).fill('8 701 555 11 22')
+  await h.locator('.hrinv input').nth(2).fill('Астана')
+  await h.locator('.hrinv .segf button', { hasText: 'Гостевая неделя' }).click()
+  await fits(h, 'Пригласить сразу')
+  await h.screenshot({ path: `${shots}/9-priglasit-srazu.png` })
+  await h.locator('.hrinv > button', { hasText: 'Пригласить' }).click()
+  await h.getByText('гостевая неделя. Отправь ему вход').waitFor()
+  assert.ok((await h.locator('.hrinv').innerText()).includes('start=c_'))
+  await h.screenshot({ path: `${shots}/10-priglasit-tekst.png` })
+  await h.getByRole('button', { name: 'Открыть карточку' }).click()
+  await h.locator('.hrnow').waitFor()
+
   // 5. Страница кандидата: дни из окна, «Ни один день не подходит»
   const c = await open(b, null, `/?me=${tok}`)
   await c.locator('.hjdays button').first().waitFor()

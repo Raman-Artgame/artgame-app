@@ -87,6 +87,7 @@ export function Candidates({ onCount }) {
   const [stage, setStage] = useState('new')
   const [open, setOpen] = useState(null)
   const [links, setLinks] = useState(false)
+  const [inv, setInv] = useState(null)
   const load = () => api('/hr/candidates').then(x => { setB(x); onCount?.(x.new) }, () => setB({ items: [], dirs: {}, links: {} }))
   useEffect(() => { load() }, [])
   if (!b) return <div className="card muted">Загрузка…</div>
@@ -96,7 +97,10 @@ export function Candidates({ onCount }) {
   const shown = by(stage)
   return <>
     <div className="card hrhead">
-      <div className="hrrow"><h2>Кандидаты</h2><button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки-вакансии'}</button></div>
+      <div className="hrrow"><h2>Кандидаты</h2><div className="hrrow">
+        <button className="mini" onClick={() => setInv(inv ? null : {})}>{inv ? 'Закрыть' : 'Пригласить сразу'}</button>
+        <button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки-вакансии'}</button></div></div>
+      {inv && <Invite b={b} done={id => { setInv(null); load(); setOpen(id) }} />}
       <p className="muted small">Анкета по ссылке без входа. Новые — ответить за 2 дня{b.waiting ? <>, <b className="hrhot">ждут дольше: {b.waiting}</b></> : null}.</p>
       {links && <div className="hrlinks">{Object.entries(b.links).map(([d, path]) => <div key={d} className="hrlink">
         <b>{b.dirs[d]}</b><div className="hrsrc">{SRC.map(([s, t]) => { const url = `${location.origin}${path}&src=${s}`
@@ -118,6 +122,37 @@ export function Candidates({ onCount }) {
           {c.trial_on && c.stage === 'trial' && <i className="tag">пробная {c.trial_on.slice(8, 10)}.{c.trial_on.slice(5, 7)}</i>}</span></span>
     </button>)}</div>
   </>
+}
+
+// «Пригласить сразу» (HEAD 28.11 «человеку, которого мы знаем и специально пригласили»): без анкеты и пробной.
+// Тот же бот: ссылка → «Старт» → «Открыть ARTGAME» → имя и этот телефон — роль встаёт сама.
+const inviteText = c => `Здравствуйте, ${nm(c)}! Это ARTGAME. Приглашаем вас в команду${c.stage === 'guest' ? ' — сначала гостевая неделя' : ''}.\n` +
+  `1. Откройте ссылку и нажмите «Старт»: ${botLink(c)}\n2. Нажмите «Открыть ARTGAME».\n3. Введите имя и этот номер: ${c.phone}.\n` +
+  'Приложение покажет правила, ТБ и первые шаги.'
+function Invite({ b, done }) {
+  const [f, setF] = useState({ dir: 'art', guest: false })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [c, setC] = useState(null)
+  const roles = (b.levels || {})[f.dir] || []
+  const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
+  const go = () => { setBusy(true); setErr('')
+    api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest } })
+      .then(setC, e => setErr(e.message)).finally(() => setBusy(false)) }
+  if (c) return <div className="hrform hrinv"><p className="small ok">✓ {c.full_name} — {c.stage === 'guest' ? 'гостевая неделя' : 'в команде'}. Отправь ему вход:</p>
+    <p className="small hrpre">{inviteText(c)}</p>
+    <div className="hrsend"><TgBtn c={c} text={inviteText(c)} label="Отправить в Telegram" />
+      <a className="btn ghost mini" href={wa(c, inviteText(c))} target="_blank" rel="noreferrer">Отправить в WhatsApp</a>
+      <Copy text={inviteText(c)} label="Скопировать текст" /></div>
+    <button className="ghost mini" onClick={() => done(c.id)}>Открыть карточку</button></div>
+  return <div className="hrform hrinv">
+    <p className="small muted">Без анкеты и пробной: человек сразу получает роль. Войдёт через бот ARTGAME с этим телефоном.</p>
+    <label>Фамилия и имя</label><input value={f.name || ''} maxLength={120} onChange={e => setF({ ...f, name: e.target.value })} />
+    <label>Телефон</label><input inputMode="tel" placeholder="8 777 123 45 67" value={f.phone || ''} onChange={e => setF({ ...f, phone: e.target.value })} />
+    <label>Город</label><input value={f.city || ''} maxLength={60} onChange={e => setF({ ...f, city: e.target.value })} />
+    <label>Направление</label><div className="segf hrdirs2">{Object.entries(b.dirs).map(([k, t]) => <button key={k} className={f.dir === k ? 'on' : ''} onClick={() => setF({ ...f, dir: k })}>{SHORT[k] || t}</button>)}</div>
+    <label>Роль</label><select value={role || ''} onChange={e => setF({ ...f, role: e.target.value })}>{roles.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+    <div className="segf">{[[false, 'Сразу в команду'], [true, 'Гостевая неделя']].map(([k, t]) => <button key={t} className={f.guest === k ? 'on' : ''} onClick={() => setF({ ...f, guest: k })}>{t}</button>)}</div>
+    {err && <p className="hrerr">{err}</p>}
+    <button disabled={busy || !(f.name || '').trim() || !(f.phone || '').trim() || !role} onClick={go}>{busy ? 'Создаю…' : 'Пригласить'}</button></div>
 }
 
 function Answers({ c }) {

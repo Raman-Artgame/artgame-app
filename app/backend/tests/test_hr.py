@@ -470,3 +470,33 @@ def test_hr_nudges(client, monkeypatch):
         assert not hrbot.tick(conn, later + timedelta(hours=13)).get("nostart")
     assert any(tg == 1000 and "12 ч не подтверждает" in x for tg, x in sent) and any(tg == 2001 and "Напоминаю" in x for tg, x in sent)
     assert any(tg == 1000 and "не нажимает «Старт»" in x for tg, x in sent)
+
+
+def test_invite_direct(client, monkeypatch):
+    """HEAD 28.11 «зайти сразу в приложение человеку, которого мы знаем»: без анкеты и пробной — роль по телефону, бот даёт вход."""
+    from artgame import tgbot
+    monkeypatch.setattr(drive, "Drive", FakeDrive)
+    monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
+    monkeypatch.setattr(hr_sheets, "staff_append", lambda *a, **k: None)
+    bot = []
+    monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: bot.append((kw.get("chat_id"), kw.get("text"), kw.get("reply_markup"))))
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    lv = client.get("/api/hr/candidates", headers=hdr(1000)).json()["levels"]["art"]
+    role = lv[0][0]
+    assert client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role},
+                       headers=hdr(2002)).status_code == 403
+    r = client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role, "guest": True},
+                    headers=hdr(1000)).json()
+    assert r["stage"] == "guest" and r["source"] == "invite" and r["token"]
+    assert client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "87015551122", "dir": "art", "role": role},
+                       headers=hdr(1000)).status_code == 409
+    assert client.post("/api/hr/invite", json={"full_name": "Кто-то", "phone": "87015550000", "dir": "art", "role": "head"},
+                       headers=hdr(1000)).status_code == 400
+    # ссылка на бот → «Старт» → кнопка «Открыть ARTGAME»
+    sec = {"X-Telegram-Bot-Api-Secret-Token": tgbot.hook_secret()}
+    client.post("/api/tg/hook", json={"message": {"chat": {"id": 8888, "type": "private"}, "from": {"first_name": "А"}, "text": f"/start c_{r['token']}"}}, headers=sec)
+    assert any(c == 8888 and "гостевую неделю" in (x or "") and kb["inline_keyboard"][-1][0].get("web_app") for c, x, kb in bot)
+    # входит в приложение с тем же телефоном — роль и гость сразу
+    client.post("/api/register", json={"full_name": "Арман Знакомый", "phone": "+7 701 555 11 22"}, headers=hdr(8888))
+    me = client.get("/api/me", headers=hdr(8888)).json()
+    assert me["role_code"] == role and me["guest_until"]
