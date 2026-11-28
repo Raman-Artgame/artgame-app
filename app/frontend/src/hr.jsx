@@ -48,6 +48,19 @@ const waText = c => {
 const waLink = c => (waText(c).match(/https:\/\/\S+$/) || [''])[0]
 const hello = c => `Здравствуйте, ${c.full_name.split(' ').slice(-1)[0]}! Это ARTGAME, вы оставили анкету «${c.dir_title}». Удобно созвониться сегодня или завтра?`
 
+// HEAD 28.11 «в телеграм сразу по номеру написать»: t.me/+7… открывает чат с кандидатом, текст Telegram по номеру
+// не подставляет — копируем текст этапа в буфер, остаётся вставить. Номер скрыт в Telegram — «Выбрать чат» (share).
+function TgBtn({ c }) {
+  const [msg, setMsg] = useState('')
+  const text = waText(c), link = waLink(c)
+  const copy = () => { try { navigator.clipboard?.writeText(text).then(() => setMsg('Текст скопирован — вставь в чат'), () => setMsg('')) } catch { /* */ }
+    setTimeout(() => setMsg(''), 8000) }
+  return <>
+    <a className="btn ghost mini" href={`https://t.me/+7${c.phone.slice(1)}`} target="_blank" rel="noreferrer" onClick={copy}>Telegram</a>
+    {msg && <span className="small ok hrtgmsg">{msg}. Не открылся чат — <a href={`https://t.me/share/url?url=${encodeURIComponent(link || 'https://t.me/artgame_team_bot')}&text=${encodeURIComponent(text.replace(link, '').trim())}`}
+      target="_blank" rel="noreferrer">выбрать чат</a></span>}</>
+}
+
 export function TeamTabs({ children }) {
   const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.team.v') || 'team' } catch { return 'team' } })
   const [n, setN] = useState(0)
@@ -131,7 +144,7 @@ function CandCard({ id, back }) {
       <div className="hrrow hrcontact"><b>{c.phone.replace(/(\d)(\d{3})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4 $5')}</b>
         <a className="btn ghost mini" href={wa(c, waText(c))} target="_blank" rel="noreferrer">WhatsApp</a>
         {/* HEAD 28.11 «добавь кнопку телеграм»: тот же текст — Telegram откроет выбор чата, кандидата находишь по имени/номеру */}
-        <a className="btn ghost mini" href={`https://t.me/share/url?url=${encodeURIComponent(waLink(c) || 'https://t.me/artgame_team_bot')}&text=${encodeURIComponent(waText(c).replace(waLink(c), '').trim())}`} target="_blank" rel="noreferrer">Telegram</a><Copy text={c.phone} label="Номер" />
+        <TgBtn c={c} /><Copy text={c.phone} label="Номер" />
         {/* HEAD 28.11 «только Telegram»: кто оставил анкету до кнопки бота — одна ссылка, дальше бот пишет сам */}
         {c.bot ? <span className="small ok">✓ в Telegram</span> : <Copy text={`https://t.me/artgame_team_bot?start=c_${c.token}`} label="Ссылка на бот" />}</div>
     </div>
