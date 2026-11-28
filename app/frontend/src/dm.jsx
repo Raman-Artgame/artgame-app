@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api, uuid } from './api.js'
 import { FeedbackInbox } from './feedback.jsx'
 import { shrink } from './work.jsx'
+import { useWide } from './ui.jsx'
 
 // «Чат» (HEAD 11.11): «HEAD» — объявления + вопросы руководству (видят все HEAD); личные чаты любой ↔ любой (видят двое).
 // В бот — только объявления.
@@ -126,35 +127,54 @@ const initials = n => (n || '?').split(' ').map(w => w[0]).slice(0, 2).join('').
 
 // Один экран «Чат» у всех (HEAD 11.11, как в Telegram): сверху «HEAD» — объявления и вопросы руководству;
 // ниже — личные чаты с любым человеком команды (видят только двое). Поиск по имени.
+// HEAD 28.11 «чат — помойка с бесконечным списком, сделать красиво, с выпадающим списком»: наверху — где переписка идёт
+// (новое сверху), ниже свёрнутые группы людей по ролям и «Проекты без сообщений». На компьютере — две колонки, как мессенджер:
+// слева список, справа открытый разговор.
+const GROUPS = [['head', 'HEAD', c => c === 'head'], ['mop', 'Продажи', c => /^mop/.test(c)], ['dz', 'Дизайн', c => /design/.test(c)],
+  ['art', 'Художники', c => /artist|chief/.test(c)], ['print', 'Печать', c => /^print/.test(c)], ['sup', 'Саппорты', c => c === 'support'],
+  ['mkt', 'Маркетинг', c => /^mkt|market|smm|target/.test(c)], ['etc', 'Остальные', () => true]]
+const groupOf = c => GROUPS.find(([, , f]) => f(c || ''))[0]
+function Fold({ title, n, children, force }) {
+  const [o, setO] = useState(false)
+  const on = force || o
+  return <div className={'dmfold' + (on ? ' on' : '')}>
+    <button className="dmfoldh" aria-expanded={on} onClick={() => setO(!o)}><span>{title}</span><b>{n}</b><i>{on ? '▴' : '▾'}</i></button>
+    {on && <div className="dmfoldb">{children}</div>}
+  </div>
+}
 export function Chat({ head }) {
   const [d, setD] = useState(null)
-  const [open, setOpen] = useState(null)   // 'hq' | {id, full_name}
+  const [open, setOpen] = useState(null)   // 'hq' | {id, full_name} | {proj}
   const [q, setQ] = useState('')
+  const wide = useWide()
   const load = () => api('/dm/list').then(setD, e => setD({ err: e.message }))
   useEffect(() => { load() }, [])
+  useEffect(() => { if (wide && open) { const t = setTimeout(load, 800); return () => clearTimeout(t) } }, [open, wide])   // прочитали — цифры в списке
   const back = () => { setOpen(null); load() }
-  if (open === 'hq') return head ? <HeadInbox back={back} /> : <HqRoom back={back} />
-  if (open?.proj) return <ProjChat id={open.proj} back={back} />
-  if (open) return <Pm who={open} back={back} />
+  const room = open === 'hq' ? (head ? <HeadInbox key="hq" back={back} /> : <HqRoom key="hq" back={back} />)
+    : open?.proj ? <ProjChat key={'p' + open.proj} id={open.proj} back={back} /> : open ? <Pm key={'u' + open.id} who={open} back={back} /> : null
+  if (room && !wide) return room
   if (!d) return <div className="card muted">Загрузка…</div>
   if (d.err) return <div className="card muted">{d.err}</div>
   // HEAD 14.11: как в Telegram — где пришло новое или идёт переписка, тот чат наверху; чат проекта поднимается,
-  // только когда в нём пишут (пустые чаты проектов — ниже, отдельным блоком).
+  // только когда в нём пишут (пустые чаты проектов — в свёрнутой группе).
   const ql = q.trim().toLowerCase()
   const hit = (...t) => !ql || t.some(v => (v || '').toLowerCase().includes(ql))
-  const hqRow = { key: 'hq', at: d.hq.last_at, unread: +d.hq.unread || 0, el: <div key="hq" className="qrow dmrow dmhq" onClick={() => setOpen('hq')}>
+  const isOn = k => open && (k === 'hq' ? open === 'hq' : k[0] === 'p' ? open.proj === +k.slice(1) : !open.proj && open !== 'hq' && open.id === +k.slice(1))
+  const cls = (k, x) => 'qrow dmrow ' + x + (isOn(k) ? ' on' : '')
+  const hqRow = { key: 'hq', at: d.hq.last_at, unread: +d.hq.unread || 0, el: <div key="hq" className={cls('hq', 'dmhq')} onClick={() => setOpen('hq')}>
     <span className="ic dmav hq">HEAD</span>
     <div className="qmain"><b>HEAD</b>{cnt(d.hq.unread)}
       <div className="small muted">{head ? 'вопросы команды и объявления · видят все HEAD' : 'объявления и вопросы руководству'}{d.hq.last_at ? ' · ' + when(d.hq.last_at) : ''}</div>
       {d.hq.last_text && <div className={'small dmlast' + (+d.hq.unread ? ' new' : '')}>{d.hq.last_text}</div>}
     </div><span className="muted">›</span></div> }
-  const projRow = x => ({ key: 'p' + x.id, at: x.last_at, unread: +x.unread || 0, el: <div key={'p' + x.id} className="qrow dmrow dmproj" onClick={() => setOpen({ proj: x.id })}>
+  const projRow = x => ({ key: 'p' + x.id, at: x.last_at, unread: +x.unread || 0, el: <div key={'p' + x.id} className={cls('p' + x.id, 'dmproj')} onClick={() => setOpen({ proj: x.id })}>
     <span className="ic dmav proj">№</span>
     <div className="qmain"><b>{cleanName(x.title, x.id)}</b>{cnt(x.unread)}
       <div className="small muted">Чат проекта · № {x.id}{x.open ? '' : ' · только чтение'}{x.last_at ? ' · ' + when(x.last_at) : ''}</div>
       {x.last_at && <div className={'small dmlast' + (+x.unread ? ' new' : '')}>{x.last_name?.split(' ')[0]}: {x.last_text || '📷 фото'}</div>}
     </div><span className="muted">›</span></div> })
-  const pmRow = x => ({ key: 'u' + x.id, at: x.last_at, unread: +x.unread || 0, el: <div key={'u' + x.id} className="qrow dmrow" onClick={() => setOpen(x)}>
+  const pmRow = x => ({ key: 'u' + x.id, at: x.last_at, unread: +x.unread || 0, el: <div key={'u' + x.id} className={cls('u' + x.id, '')} onClick={() => setOpen(x)}>
     <span className={'ic dmav' + (x.role_code === 'head' ? ' head' : '')}>{initials(x.full_name)}</span>
     <div className="qmain"><b>{x.full_name}</b>{cnt(x.unread)}
       <div className="small muted">{x.role_title}{x.last_at ? ' · ' + when(x.last_at) : ''}</div>
@@ -166,24 +186,28 @@ export function Chat({ head }) {
     ...people.filter(x => x.last_at || +x.unread).map(pmRow)]
     .sort((a, b) => (b.unread > 0) - (a.unread > 0) || (b.at ? new Date(b.at) : 0) - (a.at ? new Date(a.at) : 0))
   const quiet = projs.filter(x => !x.last_at && !+x.unread && x.open), rest = people.filter(x => !x.last_at && !+x.unread)
-  return <>
-    <div className="card dm">
+  const groups = GROUPS.map(([k, t]) => [k, t, rest.filter(x => groupOf(x.role_code) === k)]).filter(g => g[2].length)
+  const list = <>
+    <div className="card dm dmmain">
       <h2>Чат</h2>
       <input className="dmsearch" placeholder="Найти чат, человека или проект" value={q} onChange={e => setQ(e.target.value)} />
       {live.map(x => x.el)}
       {!live.length && !quiet.length && !rest.length && <p className="small muted">Ничего не нашлось.</p>}
     </div>
-    {quiet.length > 0 && <div className="card dm">
-      <h3>Чаты проектов</h3>
-      <p className="small muted dmsub">Здесь ещё не писали. Как только напишут — чат поднимется наверх. Видят: кто на объекте, ГИП, МОП и HEAD.</p>
-      {quiet.map(x => projRow(x).el)}
-    </div>}
-    {rest.length > 0 && <div className="card dm">
+    {(groups.length > 0 || quiet.length > 0) && <div className="card dm dmgroups">
       <h3>Написать</h3>
-      {rest.map(x => pmRow(x).el)}
+      {groups.map(([k, t, xs]) => <Fold key={k} title={t} n={xs.length} force={!!ql}>{xs.map(x => pmRow(x).el)}</Fold>)}
+      {quiet.length > 0 && <Fold title="Проекты без сообщений" n={quiet.length} force={!!ql}>
+        <p className="small muted dmsub">Как только в чате проекта напишут — он поднимется наверх. Видят: кто на объекте, ГИП, МОП и HEAD.</p>
+        {quiet.map(x => projRow(x).el)}</Fold>}
       <p className="small muted dmsub">Личный чат видите только вы двое.</p>
     </div>}
   </>
+  if (!wide) return list
+  return <div className="dmsplit">
+    <div className="dmleft">{list}</div>
+    <div className="dmright">{room || <div className="card dm dmnone"><h3>Выберите чат слева</h3><p className="small muted">Наверху — где идёт переписка, новые сообщения первыми. Людей и проекты без сообщений ищите в группах или поиском.</p></div>}</div>
+  </div>
 }
 
 // сотрудник: чат «HEAD» — объявления и свои вопросы руководству
@@ -192,7 +216,7 @@ function HqRoom({ back }) {
   const load = () => api('/dm/room/hq').then(x => { setItems(x.items); done() }, () => setItems([]))
   useEffect(() => { load() }, [])
   return <div className="card dm">
-    <button className="ghost mini dmback" onClick={back}>‹ Все чаты</button>
+    <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
     <h2>HEAD</h2><p className="small muted">Объявления руководства и твои вопросы. Отвечает любой HEAD.</p>
     {items === null ? <p className="small muted">Загрузка…</p> : <Bubbles items={items} mine={m => !m.from_head} names />}
     <p className="small dmwho">Увидит руководство (все HEAD). Другие сотрудники не видят.</p>
@@ -206,7 +230,7 @@ function Pm({ who, back }) {
   const load = () => api(`/dm/pm/${who.id}`).then(r => { setD(r); done() }, e => setD({ err: e.message }))
   useEffect(() => { load() }, [who.id])
   return <div className="card dm">
-    <button className="ghost mini dmback" onClick={back}>‹ Все чаты</button>
+    <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
     <h2>{who.full_name}</h2><p className="small muted">{who.role_title} · личный чат</p>
     {!d ? <p className="small muted">Загрузка…</p> : d.err ? <p className="small muted">{d.err}</p> : <>
       <Bubbles items={d.items} mine={m => m.mine} />
@@ -230,7 +254,7 @@ function HeadInbox({ back }) {
   if (open) return <HeadDialog pid={open} back={() => { setOpen(null); load() }} />
   return <>
     <div className="card dm">
-      <button className="ghost mini dmback" onClick={back}>‹ Все чаты</button>
+      <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
       <h2>HEAD</h2>
       <p className="small muted">Вопросы команды руководству и ваши объявления. Видят и отвечают все HEAD, под ответом — кто ответил.</p>
       <button onClick={() => setOpen('all')}>📣 Написать всем</button>
@@ -300,11 +324,11 @@ export function ProjChat({ id, back, backText = '‹ Все чаты' }) {
   useEffect(() => { load() }, [id])
   // фото — в папку сделки (МЕДИА / Отчёты), как раньше; другой файл — вложением чата
   const send = (t, f, u) => api(`/pchat/${id}`, { method: 'POST', body: f?.img ? { text: t, photo: f.data, client_uid: u } : body(t, f, u) }).then(load)
-  if (!d) return <div className="card dm"><button className="ghost mini dmback" onClick={back}>{backText}</button><p className="small muted">Загрузка…</p></div>
-  if (d.err) return <div className="card dm"><button className="ghost mini dmback" onClick={back}>{backText}</button><p className="small muted">{d.err}</p></div>
+  if (!d) return <div className="card dm"><button className={'ghost mini dmback' + (backText === '‹ Все чаты' ? ' dmall' : '')} onClick={back}>{backText}</button><p className="small muted">Загрузка…</p></div>
+  if (d.err) return <div className="card dm"><button className={'ghost mini dmback' + (backText === '‹ Все чаты' ? ' dmall' : '')} onClick={back}>{backText}</button><p className="small muted">{d.err}</p></div>
   const o = d.object
   return <div className="card dm">
-    <button className="ghost mini dmback" onClick={back}>{backText}</button>
+    <button className={'ghost mini dmback' + (backText === '‹ Все чаты' ? ' dmall' : '')} onClick={back}>{backText}</button>
     <h2>Чат проекта</h2>
     <p className="small muted">№ {o.id} · {cleanName(o.title, o.id)}</p>
     <button className="ghost mini dmwhobtn" onClick={() => setWho(!who)}>Участники: {d.members.length} {who ? '▴' : '▾'}</button>
