@@ -103,3 +103,30 @@ def test_pull_design_from_drive(client, dz):  # noqa: F811
         assert [(r["kind"], r["name"]) for r in got] == [("brief", "стена.jpg"), ("design", "эскиз 1.png")]
     row = client.get("/api/bx/deals/1601/design-tasks", headers=hdr(6000)).json()["items"][0]
     assert row["id"] == t["id"] and row["sketches"] == 1 and row["materials"] == 1
+
+
+def test_remind_objects(client, dz, monkeypatch):  # noqa: F811
+    """HEAD 28.11 «кнопку оповещения… пришло менеджерам для заполнения»: МОП получает свои сделки без «Объекта»
+    с кнопками на карточки — по кнопке HEAD сразу и само раз в день с 9:00, пока не впишет."""
+    from datetime import datetime
+    from artgame import notify
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text, rows)))
+    mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(6000)).json()["id"]
+    client.post(f"/api/people/{mop}", json={"role_code": "mop", "zones": ["sales"], "bitrix_user_id": 4565}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        folderguard.run(c, [D(1745, "1745 · ZHANAT КАРТИНА КОПИЯ — АСТАНА"), D(1746, "1746 · КАФЕ", "Кафе"),
+                            D(1747, "1747 · ЧУЖАЯ", mop="9999")], Disk())
+        c.commit()
+    assert client.post("/api/head/remind-objects", headers=hdr(6000)).status_code == 403   # кнопка только у HEAD
+    r = client.post("/api/head/remind-objects", headers=hdr(1000)).json()
+    assert r["sent"] == 1 and r["people"] == [{"name": "МОП", "n": 1}] and r["missed"] == [{"bx_id": 9999, "deals": [1747]}]
+    tg, text, rows = sent[-1]
+    assert tg == 6000 and "Впиши «Объект» в сделках: 1" in text and "№ 1745" in text and "№ 1746" not in text
+    assert rows[0][0]["web_app"]["url"].endswith("/?go=deal:1745")
+    at = lambda h: datetime(2026, 11, 28, h, 0, tzinfo=notify.TZ)  # noqa: E731
+    n = len(sent)
+    assert notify.mop_objects(at(10))["sent"] == 0 and len(sent) == n     # кнопка уже сегодня — утром того же дня повтора нет
+    assert notify.mop_objects(datetime(2026, 11, 29, 8, 0, tzinfo=notify.TZ))["sent"] == 0   # до 9:00 молчим
+    assert notify.mop_objects(datetime(2026, 11, 29, 9, 30, tzinfo=notify.TZ))["sent"] == 1   # новый день — снова
+    assert notify.mop_objects(datetime(2026, 11, 29, 15, 0, tzinfo=notify.TZ))["sent"] == 0   # раз в день

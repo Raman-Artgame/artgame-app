@@ -454,6 +454,10 @@ def test_leads(bxc, monkeypatch):
     l = r["leads"][0]
     assert l["new"] and l["name"] == "Дана" and l["phone"] == "+7 701 555 44 33"
     assert l["missing"] == ["город", "услуга"]   # услуги у лида в Битриксе нет — спросим при переводе; площадь — перед КП
+    # канбан (HEAD 28.11): колонки — рабочие статусы по порядку, без «Сделки», отказов и вакансий
+    assert r["stages"] == [{"id": "UC_93GBZP", "name": "Новый лид"}, {"id": "IN_PROCESS", "name": "В работе"}] and r["new_hours"] == 4
+    from artgame.leads import _want
+    assert l["want"] == "" and _want("[B]Кафе[/B] на Кенесары, " + "стена " * 30).startswith("Кафе на Кенесары, стена") and len(_want("x" * 200)) == 89
     assert c.get("/api/bx/leads/3002", headers=hdr(6000)).status_code == 403
     full = c.get("/api/bx/leads/3001", headers=hdr(6000)).json()
     assert full["has"] == {"service": False, "area": True} and full["fail"] == [{"id": "UC_MARGO5", "name": "Дорого"}]
@@ -634,6 +638,22 @@ def test_today_survives_broken_source(bxc, monkeypatch):
     assert "звонки не загрузились" in t["warn"] and (t["queue"]["hot"] or t["queue"]["today"] or t["queue"]["later"])
 
 
+
+def test_today_without_task_scope(bxc, monkeypatch):
+    """HEAD 28.11: у вебхука нет права «Задачи» — «Сегодня» без задач и без красной ошибки «задачи не загрузились»."""
+    from fastapi import HTTPException
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    real = bx.READ
+
+    def no_tasks(method, params):
+        if method == "tasks.task.list":
+            raise HTTPException(502, "Битрикс: The request requires higher privileges than provided by the webhook token")
+        return real(method, params)
+    monkeypatch.setattr(bx, "READ", no_tasks)
+    t = c.get("/api/bx/today?fresh=1", headers=hdr(6000)).json()
+    assert "задачи" not in (t.get("warn") or "") and t["tasks"] == [] and (t["queue"]["hot"] or t["queue"]["today"] or t["queue"]["later"])
+
 def test_anna_fixes(bxc, monkeypatch):
     """Замечания Анны 06.11: «Жду ответа», вакансии, название, контакт сделки, поля проекта, города сделки."""
     from datetime import date, timedelta
@@ -707,7 +727,7 @@ def test_anna_fixes(bxc, monkeypatch):
 
 
 def test_mop_hints(bxc, tmp_path, monkeypatch):
-    """Утренние подсказки ботов (26.11): самый свежий файл, только за сегодня, МОП — свои (не больше 5), HEAD — все по менеджерам."""
+    """Утренние подсказки ботов (26.11): самый свежий файл, только за сегодня, МОП — свои (все, по важности), HEAD — все по менеджерам + «Отправить менеджеру»."""
     import json
     from artgame import mophints
     c, ids = bxc
@@ -716,21 +736,35 @@ def test_mop_hints(bxc, tmp_path, monkeypatch):
     mophints._cache.update(path="", mtime=0.0, rows=[])
     assert c.get("/api/bx/hints", headers=hdr(6000)).json()["items"] == []   # файла ещё нет — пусто, не ошибка
     day = mophints._today()
-    rows = [{"mop_id": 4565, "entity": "deal", "entity_id": 1601, "hint": "Клиент получил цену и молчит 3 дня — напишите про эскиз",
+    rows = [{"mop_id": 4565, "entity": "deal", "entity_id": 1601, "hint": "Клиент получил цену и молчит 3 дня — напишите про эскиз", "rank": 2,
              "reason": "цена 25.11, ответа нет", "steps": {"price": True}, "prices": [589250], "last_client_msg_at": "2026-11-23T10:00:00+05:00", "date": day},
             {"mop_id": 4565, "entity": "lead", "entity_id": 3001, "hint": "Спросила про сроки — ответьте", "reason": "", "date": day},
+            {"mop_id": 4565, "entity": "deal", "entity_id": 1647, "hint": "Горит: ждёт счёт <сегодня>", "rank": 1, "date": day},
             {"mop_id": 4565, "entity": "deal", "entity_id": 1647, "hint": "вчерашняя", "date": "2000-01-01"},
             {"mop_id": 4693, "entity": "deal", "entity_id": 1651, "hint": "Чужая подсказка", "date": day},
             {"mop_id": 4565, "entity": "task", "entity_id": 1, "hint": "не сделка и не лид", "date": day}]
     (tmp_path / "MOP-HINTS-20000101.json").write_text("[]", encoding="utf-8")
     (tmp_path / ("MOP-HINTS-" + day.replace("-", "") + ".json")).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     me = c.get("/api/bx/hints", headers=hdr(6000)).json()
-    assert [(x["entity"], x["id"]) for x in me["items"]] == [("deal", 1601), ("lead", 3001)]
-    assert me["items"][0]["title"] == "1601 · КАФЕ — АСТАНА" and me["items"][1]["title"] == "Дана"
-    assert "steps" not in me["items"][0] and "prices" not in me["items"][0], "оценки и цены из переписки МОП не показываем"
+    assert [(x["entity"], x["id"]) for x in me["items"]] == [("deal", 1647), ("deal", 1601), ("lead", 3001)], "по важности, без rank — в конце"
+    assert me["items"][1]["title"] == "1601 · КАФЕ — АСТАНА" and me["items"][2]["title"] == "Дана"
+    assert "steps" not in me["items"][1] and "prices" not in me["items"][1], "оценки и цены из переписки МОП не показываем"
     assert "by_mop" not in me
     head = c.get("/api/bx/hints", headers=hdr(1000)).json()
-    assert len(head["items"]) == 3 and [m["count"] for m in head["by_mop"]] == [2, 1]
+    assert len(head["items"]) == 4 and [m["count"] for m in head["by_mop"]] == [3, 1]
+    assert (head["by_mop"][0]["deals"], head["by_mop"][0]["leads"], len(head["by_mop"][0]["items"])) == (2, 1, 3)
+    # «Отправить менеджеру» (HEAD 28.11): только HEAD; в бот — список и кнопки на сделки
+    from artgame import notify
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text, rows)))
+    assert c.post("/api/bx/hints/send", json={"mop_id": 4565}, headers=hdr(6000)).status_code == 403
+    r = c.post("/api/bx/hints/send", json={"mop_id": 4565}, headers=hdr(1000)).json()
+    assert r["sent"] is True and r["n"] == 3 and sent[0][0] == 6000
+    assert "Дожать сегодня: 3" in sent[0][1] and "&lt;сегодня&gt;" in sent[0][1] and "🔥" in sent[0][1] and "Дана" in sent[0][1]
+    assert [b["web_app"]["url"].rsplit("=", 1)[1] for b in sent[0][2][0]] == ["deal:1647", "deal:1601"]
+    r = c.post("/api/bx/hints/send", json={"mop_id": 4693}, headers=hdr(1000)).json()
+    assert r["sent"] is False and "нет в приложении" in r["reason"] and len(sent) == 1
+    assert c.post("/api/bx/hints/send", json={"mop_id": 777}, headers=hdr(1000)).status_code == 404
     card = c.get("/api/bx/deals/1601/full", headers=hdr(6000)).json()
     assert [h["text"] for h in card["hints"]] == ["Клиент получил цену и молчит 3 дня — напишите про эскиз"]
     (tmp_path / ("MOP-HINTS-" + day.replace("-", "") + ".json")).write_text("{битый", encoding="utf-8")

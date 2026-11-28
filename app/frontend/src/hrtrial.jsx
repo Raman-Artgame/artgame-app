@@ -5,17 +5,95 @@ import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import './hrtrial.css'
 
+const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
+
+// Куратор ГИП подтверждает день, который выбрал кандидат (HEAD 28.11): время, место, что взять — бот сразу пишет кандидату.
+function TrialConfirm({ x, close }) {
+  const [v, setV] = useState({ day: x.trial_on || '', time: x.time || '09:00', place: x.place || '', bring: x.bring || '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const [w, setW] = useState(null)
+  useEffect(() => { window.scrollTo?.(0, 0) }, [])
+  const send = async () => {
+    setBusy(true); setErr('')
+    try { await api(`/hr/trials/${x.id}/confirm`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+  return <div className="wrap trform">
+    <button className="ghost mini" onClick={close}>← Назад</button>
+    <div className="card"><span className="tag">Пробный день · подтверждение</span><h2>{x.full_name}</h2>
+      <p className="small muted">{x.dir_title}{x.object ? ` · объект «${x.object}»` : ''}</p>
+      <p className="small">Кандидат выбрал <b>{dd(x.trial_on)}</b>. Подтверди или поставь другой день — бот сразу пришлёт ему время, адрес и твой телефон.</p>
+      <Contact phone={x.phone} /></div>
+    <div className="card trconf">
+      <label>День</label><input type="date" value={v.day} onChange={e => setV({ ...v, day: e.target.value })} />
+      <label>Во сколько прийти</label><input type="time" value={v.time} onChange={e => setV({ ...v, time: e.target.value })} />
+      <label>Адрес / куда подойти</label><input value={v.place} maxLength={200} placeholder="Например: ТРЦ Mega, вход 3, у охраны" onChange={e => setV({ ...v, place: e.target.value })} />
+      <label>Что взять с собой</label><input value={v.bring} maxLength={300} placeholder="Рабочая одежда, удостоверение…" onChange={e => setV({ ...v, bring: e.target.value })} /></div>
+    {/* HEAD 28.11: куратору этот день не подходит — дать кандидату другое окно, он выберет день сам */}
+    <div className="card trconf">{w === null ? <button className="ghost mini" onClick={() => setW({ date_from: '', date_to: '' })}>Предложить кандидату другие дни</button> : <>
+      <label>Новое окно дат — кандидат выберет день кнопкой в боте</label>
+      <div className="hrwin"><span>с</span><input type="date" value={w.date_from} onChange={e => setW({ ...w, date_from: e.target.value, date_to: w.date_to >= e.target.value ? w.date_to : e.target.value })} />
+        <span>по</span><input type="date" min={w.date_from} value={w.date_to} onChange={e => setW({ ...w, date_to: e.target.value })} /></div>
+      <button className="ghost" disabled={busy || !w.date_from || !w.date_to} onClick={async () => { setBusy(true); setErr('')
+        try { await api(`/hr/trials/${x.id}/move`, { method: 'POST', body: w }); close() } catch (e) { setErr(e.message) } setBusy(false) }}>Отправить кандидату новые дни</button></>}</div>
+    <div className="trfoot"><div className="wrap">
+      {err && <p className="hrerr">{err}</p>}
+      <button disabled={!v.day || !v.time || !v.place.trim() || busy} onClick={send}>{busy ? 'Отправляю…' : 'Подтвердить и отправить кандидату'}</button></div></div>
+  </div>
+}
+
+// Связь с кандидатом (HEAD 28.11 «для куратора ГИП нужны контакты»): номер крупно, сразу под именем — звонок, WhatsApp, Telegram.
+const p7 = ph => (ph || '').replace(/\D/g, '').replace(/^8(?=\d{10}$)/, '7')
+const fmtPh = ph => { const d = p7(ph); return d.length === 11 ? `+7 ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}` : ph }
+export function Contact({ phone }) {
+  if (!phone) return <p className="small hrerr">Телефона кандидата нет — спроси у HEAD.</p>
+  const d = p7(phone)
+  return <div className="trcontact"><span className="small muted">Телефон кандидата</span><a className="trphone" href={`tel:+${d}`}>{fmtPh(phone)}</a>
+    <div className="trcbtns"><a className="btn mini" href={`tel:+${d}`}>Позвонить</a>
+      <a className="btn ghost mini" href={`https://wa.me/${d}`} target="_blank" rel="noreferrer">WhatsApp</a>
+      <a className="btn ghost mini" href={`https://t.me/+${d}`} target="_blank" rel="noreferrer">Telegram</a></div></div>
+}
+
+// Рекомендация куратора после гостевой недели (HEAD 28.11): звёзды, итог, комментарий — решает HEAD.
+const VERD = [['take', 'Брать'], ['maybe', 'Под вопросом'], ['no', 'Не брать']]
+function GuestForm({ x, close }) {
+  const [v, setV] = useState({ stars: 0, verdict: '', comment: '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  useEffect(() => { window.scrollTo?.(0, 0) }, [])
+  const need = Math.max(0, 60 - v.comment.trim().replace(/\s+/g, ' ').length)
+  const send = async () => {
+    setBusy(true); setErr('')
+    try { await api(`/hr/trials/${x.id}/guest`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+  return <div className="wrap trform">
+    <button className="ghost mini" onClick={close}>← Назад</button>
+    <div className="card"><span className="tag">Гостевая неделя · смен: {x.shifts}</span><h2>{x.full_name}</h2>
+      <p className="small muted">{x.dir_title}. Твоя рекомендация уходит HEAD — он решает: принять, продлить или отказ. Человек её не видит.</p></div>
+    <div className="card"><h3>Как отработал неделю</h3>
+      <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>
+    <div className="card"><h3>Брать в команду?</h3>
+      <div className="trseg big">{VERD.map(([m, t]) => <button key={m} type="button" className={(v.verdict === m ? 'on ' : '') + m} onClick={() => setV({ ...v, verdict: m })}>{t}</button>)}</div>
+      <textarea rows={5} value={v.comment} onChange={e => setV({ ...v, comment: e.target.value })} placeholder="Выходил вовремя, проклейку освоил, по фону ещё медленно. Брать саппортом…" />
+      <p className={'small ' + (need ? 'muted' : 'trok')}>{need ? `Ещё ${need} знаков` : '✓ Достаточно подробно'}</p></div>
+    <div className="trfoot"><div className="wrap">{err && <p className="hrerr">{err}</p>}
+      <button disabled={!v.stars || !v.verdict || need > 0 || busy} onClick={send}>{busy ? 'Отправляю…' : 'Отправить рекомендацию HEAD'}</button></div></div>
+  </div>
+}
+
 export function TrialInbox({ me, children }) {
   const [items, setItems] = useState([])
   const [open, setOpen] = useState(null)
   const load = () => api('/hr/trials').then(x => setItems(x.items || []), () => setItems([]))
   useEffect(() => { if (!me._view_as) load() }, [])
   // одна и та же структура всегда — приложение под карточкой не пересоздаётся, когда список пришёл
-  return <>{!open && items.length > 0 && <div className="wrap trinbox">{items.map(x => <button key={x.id} className="trcard" onClick={() => setOpen(x.id)}>
-    <span className="tag">Пробный день · {x.trial_on ? `${x.trial_on.slice(8, 10)}.${x.trial_on.slice(5, 7)}` : 'дата уточняется'}</span>
+  const cur = items.find(x => x.id === open)
+  return <>{!open && items.length > 0 && <div className="wrap trinbox">{items.map(x => <button key={x.id} className={'trcard' + (x.state === 'wait' ? ' wait' : '')} onClick={() => setOpen(x.id)}>
+    <span className="tag">{x.state === 'guest' ? `Гостевая неделя · смен: ${x.shifts}` : <>{x.state === 'wait' ? 'Подтверди пробный день' : 'Пробный день'} · {dd(x.trial_on) || 'дата уточняется'}{x.time ? `, ${x.time}` : ''}</>}</span>
     <b>{x.full_name}</b><em>{x.dir_title}{x.object ? ` · ${x.object}` : ''}</em>
-    <span className="trgo">Ты руководишь им на объекте. После смены — оценить →</span></button>)}</div>}
-    {open && <TrialForm id={open} close={() => { setOpen(null); load() }} />}
+    <span className="trgo">{x.state === 'guest' ? 'Неделя закончилась. Дай рекомендацию HEAD: брать ли в команду →' : x.state === 'wait' ? 'Кандидат выбрал этот день. Подтверди время и место или предложи другой →' : 'Ты руководишь им на объекте. После смены — оценить →'}</span></button>)}</div>}
+    {open && (cur?.state === 'wait' ? <TrialConfirm x={cur} close={() => { setOpen(null); load() }} /> :
+      cur?.state === 'guest' ? <GuestForm x={cur} close={() => { setOpen(null); load() }} /> : <TrialForm id={open} close={() => { setOpen(null); load() }} />)}
     <div className="trapp" hidden={!!open}>{children}</div></>
 }
 
@@ -24,6 +102,7 @@ function TrialForm({ id, close }) {
   const [v, setV] = useState({ stars: 0, items: {}, verdict: '', comment: '' })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sure, setSure] = useState(false)
   useEffect(() => { api(`/hr/trials/${id}`).then(setC, e => setErr(e.message)); window.scrollTo?.(0, 0) }, [])
   if (!c) return <div className="wrap"><div className="card muted">{err || 'Загрузка…'}</div></div>
   const left = c.items.filter(([k]) => !v.items[k]).length
@@ -34,13 +113,22 @@ function TrialForm({ id, close }) {
     try { await api(`/hr/trials/${id}`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
     setBusy(false)
   }
+  const noshow = async () => {
+    setBusy(true); setErr('')
+    try { await api(`/hr/trials/${id}/noshow`, { method: 'POST' }); close() } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
   return <div className="wrap trform">
     <button className="ghost mini" onClick={close}>← Назад</button>
     <div className="card"><span className="tag">Пробный день · {c.trial_on ? `${c.trial_on.slice(8, 10)}.${c.trial_on.slice(5, 7)}` : ''}</span>
-      <h2>{c.full_name}</h2><p className="small muted">{c.dir_title}{c.object ? ` · объект «${c.object}»` : ''}</p>
+      <h2>{c.full_name}</h2><p className="small muted">{c.dir_title}{c.object ? ` · объект «${c.object}»` : ''}{c.time ? ` · в ${c.time}` : ''}</p>
+      <Contact phone={c.phone} />
       {c.brief.length > 0 && <div className="trbrief">{c.brief.map(([k, x]) => <div key={k}><span>{k}</span><b>{x}</b></div>)}</div>}
       {c.photos.length > 0 && <div className="trpics">{c.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
-      <p className="small muted">Ты руководишь кандидатом в этот день. Оценка уходит HEAD — он решает, брать ли. Кандидат её не видит.</p></div>
+      <p className="small muted">Ты руководишь кандидатом в этот день. Оценка уходит HEAD — он решает, брать ли. Кандидат её не видит.</p>
+      <div className="hrrow">
+        {sure ? <button className="hot mini" disabled={busy} onClick={noshow}>Да, не пришёл — сообщить HEAD</button> :
+          <button className="ghost mini" onClick={() => setSure(true)}>Не пришёл</button>}</div></div>
 
     <div className="card"><h3>Общая оценка</h3>
       <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>

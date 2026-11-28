@@ -46,8 +46,9 @@ def notify(conn, cid: int) -> None:
         return
     f = hr_forms.FORMS.get(c["dir"]) or {}
     day = c["trial_on"].strftime("%d.%m") if c["trial_on"] else "дата уточняется"
-    text = (f"Пробный день кандидата: {c['full_name']} ({(f.get('title') or ['', ''])[0]}), {day}"
-            + (f", объект «{c['obj']}»" if c["obj"] else "") + ". Ты руководишь им в этот день. После смены оцени в приложении: "
+    text = (f"Пробный день кандидата: {c['full_name']} ({(f.get('title') or ['', ''])[0]}, тел. {c['phone']}), {day}"
+            + (f" в {c['trial_time']}" if c["trial_time"] else "") + (f", объект «{c['obj']}»" if c["obj"] else "")
+            + (f", место: {c['trial_place']}" if c["trial_place"] else "") + ". Ты руководишь им в этот день. После смены оцени в приложении: "
             "звёзды, 7 пунктов и подробный комментарий — подходит или нет. Карточка — вверху приложения.")
     try:
         from . import notify as nt
@@ -57,7 +58,7 @@ def notify(conn, cid: int) -> None:
 
 
 def _brief(c: dict) -> list[list[str]]:
-    """Коротко из анкеты для оценщика: без телефона, дохода и ожиданий — только то, что нужно на объекте."""
+    """Коротко из анкеты для оценщика: без дохода и ожиданий — только то, что нужно на объекте (телефон — отдельно, для встречи)."""
     a = c["answers"] or {}
     keep = [("city", "Город"), ("years", "Опыт"), ("style", "Стиль"), ("paints", "Краски"), ("tools", "Инструменты"),
             ("height", "Высота"), ("m2", "Объём за смену"), ("big", "Крупный объект")]
@@ -76,7 +77,10 @@ def _out(conn, c: dict, full: bool = False) -> dict:
     f = hr_forms.FORMS.get(c["dir"]) or {}
     o = c["trial_object"] and conn.execute("SELECT title FROM objects WHERE id=%s", (c["trial_object"],)).fetchone()
     r = {"id": c["id"], "full_name": c["full_name"], "dir_title": (f.get("title") or ["", ""])[0], "trial_on": c["trial_on"] and c["trial_on"].isoformat(),
-         "object": o["title"] if o else None, "object_id": c["trial_object"], "done": bool(c["trial_reviewed_at"])}
+         "object": o["title"] if o else None, "object_id": c["trial_object"], "done": bool(c["trial_reviewed_at"]),
+         "time": c["trial_time"], "place": c["trial_place"], "bring": c["trial_bring"],
+         "state": c["trial_state"] or "ok",
+         "phone": c["phone"]}   # HEAD 28.11 «дыры»: куратору нужно созвониться с кандидатом, чтобы встретить на объекте
     if full:
         ph = conn.execute("SELECT id FROM candidate_files WHERE cand_id=%s AND kind='photo' AND drive_id<>'' ORDER BY id LIMIT 6", (c["id"],)).fetchall()
         r |= {"brief": _brief(c), "photos": [_thumb_url(x["id"]) for x in ph], "items": ITEMS, "marks": MARKS, "verdicts": VERDICT,
@@ -89,9 +93,13 @@ def mine(p: dict = Depends(active)):
     """Мои пробные дни без оценки — карточка «Пробный день» вверху приложения. День уже наступил или завтра."""
     with db.pool.connection() as conn:
         rows = conn.execute("""SELECT * FROM candidates WHERE trial_by=%s AND stage='trial' AND trial_reviewed_at IS NULL
-                               AND (trial_on IS NULL OR trial_on <= %s) ORDER BY trial_on NULLS LAST""",
+                               AND (trial_state='wait' OR (coalesce(trial_state, 'ok')='ok' AND trial_on <= %s))
+                               ORDER BY trial_state='wait' DESC, trial_on""",
                             (p["id"], date.today() + timedelta(days=1))).fetchall()
-        return {"items": [_out(conn, c) for c in rows]}
+        gst = conn.execute("""SELECT * FROM candidates WHERE trial_by=%s AND stage='guest' AND guest_asked_at IS NOT NULL
+                              AND guest_reviewed_at IS NULL ORDER BY guest_asked_at""", (p["id"],)).fetchall()
+        return {"items": [_out(conn, c) for c in rows] + [{**_out(conn, c), "state": "guest",
+                "shifts": guest_shifts(conn, c["person_id"], c["hired_at"]) if c["person_id"] else 0} for c in gst]}
 
 
 def _mine(conn, cid: int, p: dict) -> dict:
@@ -114,6 +122,90 @@ class ReviewIn(BaseModel):
     comment: str = Field(max_length=4000)
 
 
+class ConfirmIn(BaseModel):
+    day: date
+    time: str = Field(pattern=r"^([01]?\d|2[0-3]):[0-5]\d$")
+    place: str = Field(default="", max_length=200)
+    bring: str = Field(default="", max_length=300)
+
+
+@router.post("/{cid}/confirm")
+def confirm(cid: int, b: ConfirmIn, p: dict = Depends(active)):
+    """Куратор ГИП подтверждает день (тот, что выбрал кандидат, или свой) — бот сразу шлёт кандидату приглашение (HEAD 28.11)."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.day < date.today():
+        raise HTTPException(400, "День уже прошёл")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "trial" or c["trial_reviewed_at"]:
+            raise HTTPException(409, "Пробный день уже не ждёт подтверждения")
+        moved = c["trial_on"] != b.day
+        conn.execute("""UPDATE candidates SET trial_on=%s, trial_time=%s, trial_place=%s, trial_bring=%s, trial_state='ok',
+                        trial_sent_at=NULL, trial_remind_at=NULL, updated_at=now() WHERE id=%s""",
+                     (b.day, b.time, b.place.strip() or None, b.bring.strip() or None, cid))
+        db.audit(conn, p["id"], "hr_trial_confirm", "candidates", cid, {"day": str(b.day), "moved": moved})
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        from . import hrbot
+        hrbot.confirmed(conn, c)
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} подтвердил {c['trial_on']:%d.%m} в {b.time}"
+                  + ("" if c["trial_sent_at"] else ". У кандидата нет Telegram — отправь приглашение в WhatsApp из карточки") + ".")
+    return {"ok": True, "sent": bool(c["trial_sent_at"])}
+
+
+class GuestIn(BaseModel):
+    stars: int = Field(ge=1, le=5)
+    verdict: str
+    comment: str = Field(max_length=3000)
+
+
+@router.post("/{cid}/guest")
+def guest_review(cid: int, b: GuestIn, p: dict = Depends(active)):
+    """Куратор ГИП после гостевой недели: звёзды, итог и комментарий — рекомендация; решает HEAD."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.verdict not in VERDICT:
+        raise HTTPException(400, "Итог: брать, под вопросом или не брать")
+    text = " ".join(b.comment.split())
+    if len(text) < GUEST_COMMENT_MIN:
+        raise HTTPException(400, f"Комментарий подробнее: как работал неделю, брать ли (ещё {GUEST_COMMENT_MIN - len(text)} знаков)")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "guest" or c["guest_reviewed_at"]:
+            raise HTTPException(409, "Рекомендация уже есть")
+        conn.execute("""UPDATE candidates SET guest_stars=%s, guest_verdict=%s, guest_comment=%s, guest_reviewed_at=now(),
+                        guest_reviewed_by=%s, updated_at=now() WHERE id=%s""", (b.stars, b.verdict, text, p["id"], cid))
+        db.audit(conn, p["id"], "hr_guest_review", "candidates", cid, {"stars": b.stars, "verdict": b.verdict})
+    _tell_head(p, f"Гостевая неделя {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». Реши в Пульте.")
+    return {"ok": True}
+
+
+@router.post("/{cid}/noshow")
+def noshow(cid: int, p: dict = Depends(active)):
+    """Кандидат не пришёл (HEAD 28.11 «дыры»): без звёзд и пунктов, итог «не брать», HEAD узнаёт сразу."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["trial_reviewed_at"]:
+            raise HTTPException(409, "Пробный день уже оценён")
+        conn.execute("""UPDATE candidates SET trial_verdict='no', trial_review=%s, trial_reviewed_at=now(), trial_reviewed_by=%s,
+                        updated_at=now() WHERE id=%s""", (Jsonb({"noshow": True, "comment": "Не пришёл на пробный день"}), p["id"], cid))
+        db.audit(conn, p["id"], "hr_trial_noshow", "candidates", cid, {})
+    _tell_head(p, f"Пробный день {c['full_name']}: не пришёл (отметил {p['full_name']}). Команда → Кандидаты.")
+    return {"ok": True}
+
+
+def _tell_head(p: dict, text: str) -> None:
+    if settings.head_tg_id and settings.bot_token and p.get("role_code") != "head":
+        try:
+            from . import notify as nt
+            nt.SEND(settings.head_tg_id, text)
+        except Exception as e:  # noqa: BLE001
+            print("trial head notify:", e)
+
+
 @router.post("/{cid}")
 def review(cid: int, b: ReviewIn, p: dict = Depends(active)):
     if p.get("_view_as"):
@@ -134,27 +226,157 @@ def review(cid: int, b: ReviewIn, p: dict = Depends(active)):
                         trial_reviewed_by=%s, updated_at=now() WHERE id=%s""",
                      (b.stars, b.verdict, Jsonb({"items": {k: b.items[k] for k, _ in ITEMS}, "comment": text}), p["id"], cid))
         db.audit(conn, p["id"], "hr_trial_review", "candidates", cid, {"stars": b.stars, "verdict": b.verdict})
-    if settings.head_tg_id and settings.bot_token and p["role_code"] != "head":
-        try:
-            from . import notify as nt
-            nt.SEND(settings.head_tg_id, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». "
-                                         "Команда → Кандидаты.")
-        except Exception as e:  # noqa: BLE001
-            print("trial head notify:", e)
+    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». Команда → Кандидаты.")
     return {"ok": True}
+
+
+def hrbot_invite(conn, c: dict) -> dict:
+    from .hrbot import invite
+    return invite(conn, c)
 
 
 def for_head(conn, c: dict) -> dict | None:
     """В карточку кандидата у HEAD: кто оценивает, оценка целиком, из кого выбрать оценщика."""
-    if not (c["trial_on"] or c["trial_by"] or c["trial_reviewed_at"]):
+    if not (c["trial_on"] or c["trial_by"] or c["trial_reviewed_at"] or c["trial_state"]):
         return None
     who = lambda pid: pid and (conn.execute("SELECT full_name FROM people WHERE id=%s", (pid,)).fetchone() or {}).get("full_name")  # noqa: E731
     rv = c["trial_review"] or {}
-    return {"by": c["trial_by"], "by_name": who(c["trial_by"]), "gip": evaluator_for(conn, c["trial_object"]),
+    tg = c["trial_by"] and (conn.execute("SELECT tg_id FROM people WHERE id=%s", (c["trial_by"],)).fetchone() or {}).get("tg_id")
+    return {"by": c["trial_by"], "by_name": who(c["trial_by"]), "by_bot": bool(tg), "noshow": bool(rv.get("noshow")), "gip": evaluator_for(conn, c["trial_object"]),
             "stars": c["trial_stars"], "verdict": c["trial_verdict"] and VERDICT[c["trial_verdict"]], "verdict_code": c["trial_verdict"],
             "comment": rv.get("comment"), "items": [[t, MARKS.get((rv.get("items") or {}).get(k), "")] for k, t in ITEMS] if rv else [],
             "at": c["trial_reviewed_at"], "reviewer": who(c["trial_reviewed_by"]),
-            "late": bool(not c["trial_reviewed_at"] and c["trial_on"] and c["trial_on"] < date.today())}
+            "late": bool(not c["trial_reviewed_at"] and c["trial_on"] and c["trial_on"] < date.today()),
+            "invite": hrbot_invite(conn, c), "cand_bot": bool(c["tg_id"])}
+
+
+def for_candidate(conn, c: dict) -> dict:
+    """Статус для самого кандидата по его ссылке: без оценок, звёзд и причин отказа."""
+    s = c["stage"]
+    if s == "trial":
+        v = {k: x for k, x in hrbot_invite(conn, c).items() if k != "sent_at"}
+        if v["state"] != "ok":   # день ещё не подтверждён — время/место/куратора не показываем, только выбор дня
+            v = {"state": v["state"], "day": v["day"], "days": pick_days(c), "range": range_text(c), "other": c["trial_other"]}
+        else:
+            v |= {"days": pick_days(c), "coming": bool(c["trial_coming_at"])}   # «Не получается — перенести» на странице
+        return {"step": "trial", **v}
+    if s == "interview":
+        return {"step": "meet", "day": c["meet_on"] and c["meet_on"].isoformat()}
+    if s == "hired":
+        return {"step": "hired", "phone": c["phone"]}
+    return {"step": "base" if s in ("reserve", "rejected") else "got"}
+
+
+# ---------- гостевая неделя (HEAD 28.11): куратор рекомендует, HEAD решает, нет ответа 2 дня — продление ----------
+
+GUEST_COMMENT_MIN = 60
+
+
+def guest_shifts(conn, pid: int, since) -> int:
+    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= %s
+                           AND status IN ('submitted', 'approved')""", (pid, since)).fetchone()["n"]
+
+
+def guest_for_head(conn, c: dict) -> dict | None:
+    if c["stage"] != "guest":
+        return None
+    pe = c["person_id"] and conn.execute("SELECT guest_until, status FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+    who = lambda pid: pid and (conn.execute("SELECT full_name FROM people WHERE id=%s", (pid,)).fetchone() or {}).get("full_name")  # noqa: E731
+    return {"in_app": bool(pe), "until": pe and pe["guest_until"] and pe["guest_until"].isoformat(),
+            "shifts": guest_shifts(conn, c["person_id"], c["hired_at"]) if pe else 0, "asked": bool(c["guest_asked_at"]),
+            "extended": c["guest_extended"], "curator": who(c["trial_by"]),
+            "stars": c["guest_stars"], "verdict": c["guest_verdict"] and VERDICT[c["guest_verdict"]], "verdict_code": c["guest_verdict"],
+            "comment": c["guest_comment"], "at": c["guest_reviewed_at"], "reviewer": who(c["guest_reviewed_by"])}
+
+
+def extend_guest(conn, c: dict) -> None:
+    conn.execute("UPDATE candidates SET guest_asked_at=NULL, guest_reviewed_at=NULL, guest_extended=guest_extended+1 WHERE id=%s", (c["id"],))
+    if c["person_id"]:
+        conn.execute("UPDATE people SET guest_until=greatest(coalesce(guest_until, current_date), current_date) + 7 WHERE id=%s",
+                     (c["person_id"],))
+
+
+def guest_wait(conn) -> int:
+    """Пульт: гостевая неделя закончилась — решение HEAD."""
+    return conn.execute("SELECT count(*) AS n FROM candidates WHERE stage='guest' AND guest_asked_at IS NOT NULL").fetchone()["n"]
+
+
+def pick_days(c: dict | None = None) -> list[str]:
+    """Дни на выбор кандидату: из окна, что поставил HEAD/куратор (HEAD 28.11 «диапазон, а он ставит точную дату»);
+    окна нет или оно прошло — с завтра на две недели."""
+    t = date.today() + timedelta(days=1)
+    a, b = (c or {}).get("trial_from"), (c or {}).get("trial_to")
+    if a and b and b >= t:
+        a = max(a, t)
+        return [(a + timedelta(days=i)).isoformat() for i in range(min((b - a).days + 1, 31))]
+    return [(t + timedelta(days=i)).isoformat() for i in range(14)]
+
+
+def range_text(c: dict) -> str:
+    a, b = c.get("trial_from"), c.get("trial_to")
+    return f"с {a:%d.%m} по {b:%d.%m}" if a and b and a != b else (f"{a:%d.%m}" if a else "")
+
+
+def choose_day(conn, c: dict, day: date, who_id: int | None = None) -> dict:
+    """Кандидат выбрал день (страница или кнопка бота) → куратору «подтверди». Был подтверждён другой день — тот отменён."""
+    if day.isoformat() not in pick_days(c):
+        raise HTTPException(400, "Выбери день из списка")
+    if c["stage"] != "trial" or c["trial_reviewed_at"]:
+        raise HTTPException(409, "Пробный день сейчас не назначается")
+    was = c["trial_on"] if c["trial_state"] == "ok" and c["trial_on"] != day else None
+    conn.execute("""UPDATE candidates SET trial_on=%s, trial_state='wait', trial_sent_at=NULL, trial_remind_at=NULL, trial_nag_at=NULL,
+                    trial_coming_at=NULL, trial_other=NULL, trial_moves=trial_moves + %s, updated_at=now() WHERE id=%s""",
+                 (day, 1 if was else 0, c["id"]))
+    db.audit(conn, who_id, "hr_trial_pick", "candidates", c["id"], {"day": str(day), "was": str(was) if was else None})
+    c = conn.execute("SELECT * FROM candidates WHERE id=%s", (c["id"],)).fetchone()
+    from . import hrbot
+    hrbot.ask_gip(conn, c, was)
+    return c
+
+
+class MoveIn(BaseModel):
+    date_from: date
+    date_to: date
+    trial_object: int | None = None
+
+
+@router.post("/{cid}/move")
+def move(cid: int, b: MoveIn, p: dict = Depends(active)):
+    """«Перенести пробную» (HEAD 28.11, кейс Льва): HEAD или куратор ставит новое окно дат (и проект), кандидат сам выбирает день,
+    куратор подтверждает. Прежний день отменяется — кандидату и куратору бот пишет сам."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.date_to < b.date_from:
+        raise HTTPException(400, "«По» раньше, чем «с»")
+    if b.date_to <= date.today():
+        raise HTTPException(400, "Окно уже прошло — поставь даты с завтра")
+    if (b.date_to - b.date_from).days > 30:
+        raise HTTPException(400, "Окно не больше месяца")
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "trial" or c["trial_reviewed_at"]:
+            raise HTTPException(409, "Пробный день уже прошёл или оценён")
+        upd = {"trial_from": b.date_from, "trial_to": b.date_to}
+        if b.trial_object and b.trial_object != c["trial_object"]:
+            if p["role_code"] != "head":
+                raise HTTPException(403, "Проект меняет HEAD")
+            if not conn.execute("SELECT 1 FROM objects WHERE id=%s", (b.trial_object,)).fetchone():
+                raise HTTPException(400, "Нет такого проекта")
+            upd |= {"trial_object": b.trial_object, "trial_place": None}
+            by = evaluator_for(conn, b.trial_object)
+            if by:
+                upd["trial_by"] = by
+        conn.execute(f"""UPDATE candidates SET {', '.join(k + '=%s' for k in upd)}, trial_on=NULL, trial_state='pick', trial_sent_at=NULL,
+                         trial_remind_at=NULL, trial_nag_at=NULL, trial_coming_at=NULL, trial_other=NULL,
+                         trial_moves=trial_moves + %s, updated_at=now() WHERE id=%s""", (*upd.values(), 1 if c["trial_on"] else 0, cid))
+        db.audit(conn, p["id"], "hr_trial_move", "candidates", cid, {k: str(v) for k, v in upd.items()})
+        new = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        from . import hrbot
+        hrbot.move(conn, c, new, "HEAD" if p["role_code"] == "head" else p["full_name"])
+        new = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+    if p["role_code"] != "head":
+        _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} перенёс, окно {range_text(new)}.")
+    return {"ok": True, "bot": bool(new["tg_id"])}
 
 
 def evaluators(conn) -> list[list]:

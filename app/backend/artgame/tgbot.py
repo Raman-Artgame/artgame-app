@@ -58,11 +58,29 @@ async def tg_hook(request: Request, x_telegram_bot_api_secret_token: str = Heade
     if not settings.bot_token or not hmac.compare_digest(x_telegram_bot_api_secret_token, hook_secret()):
         return {"ok": False}
     upd = await request.json()
+    cq = upd.get("callback_query")
+    if cq:   # кнопки под сообщениями кандидату: «Приду», «Не смогу», день пробной (HEAD 28.11)
+        try:
+            from . import hrbot
+            from . import staffing
+            who, data = int((cq.get("from") or {}).get("id") or 0), cq.get("data") or ""
+            r = hrbot.on_button(who, data) or staffing.on_button(who, data)   # «Нужны люди»: «Да / Нет» (HEAD 28.11)
+            CALL("answerCallbackQuery", callback_query_id=cq["id"], text=(r or ("",))[0][:190])
+        except Exception as e:   # noqa: BLE001
+            print("tg_hook button:", e, file=sys.stderr)
+        return {"ok": True}
     msg = upd.get("message") or {}
     chat = msg.get("chat") or {}
     if chat.get("type") != "private" or not chat.get("id"):
         return {"ok": True}
     try:
+        text = (msg.get("text") or "").strip()
+        if text.startswith("/start c_"):   # кандидат из анкеты: привязка к боту (HEAD 28.11), без кнопки приложения
+            from . import hrbot
+            said = hrbot.link(int(chat["id"]), text.split(" ", 1)[1], (msg.get("from") or {}).get("first_name", ""))
+            if said:
+                CALL("sendMessage", chat_id=chat["id"], text=said)
+                return {"ok": True}
         kb = {"inline_keyboard": [[{"text": "Открыть ARTGAME", "web_app": {"url": app_url()}}]]}
         try:   # «Диалог с HEAD» (09.11): сообщение сотрудника → HEAD, ответ HEAD свайпом → сотруднику
             from . import dm
@@ -104,7 +122,7 @@ def setup() -> list[str]:
     info = CALL("getWebhookInfo") or {}
     old = info.get("url") or ""
     # всегда ставим заново (секрет зависит от токена), старые сообщения сбрасываем только при смене адреса
-    CALL("setWebhook", url=hook, secret_token=hook_secret(), allowed_updates=["message"], drop_pending_updates=old != hook)
+    CALL("setWebhook", url=hook, secret_token=hook_secret(), allowed_updates=["message", "callback_query"], drop_pending_updates=old != hook)
     if old != hook:
         done.append(f"webhook (был: {old.split('/')[2] if '://' in old else 'нет'})")
     if info.get("last_error_message"):

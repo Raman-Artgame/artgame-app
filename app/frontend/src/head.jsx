@@ -41,7 +41,10 @@ export function Pulse({ me, pulse, go }) {
   const [spend, setSpend] = useState(null)   // «+ Расход» (HEAD 12.11): форма журнала денег прямо на Пульте
   const [spent, setSpent] = useState('')
   const [askOpen, setAskOpen] = useState(null)   // раскрытый список сделок в «Ждёт вашего решения»
+  const [remind, setRemind] = useState(null)     // «Напомнить МОП» про пустой «Объект» (HEAD 28.11): null | 'busy' | текст итога
   const [hints, setHints] = useState(null)   // подсказки ботов-аналитиков по МОП за сегодня (26.11)
+  const [hall, setHall] = useState({})       // «ещё N» раскрыто у менеджера (28.11)
+  const [hsent, setHsent] = useState({})     // «Отправить менеджеру»: mop_id → 'busy' | текст итога
   const openSpend = () => { setSpent(''); api('/fin/dict').then(setSpend, e => setSpent(e.message)) }
   const toggle = k => {
     setOpen(open === k ? null : k)
@@ -60,7 +63,7 @@ export function Pulse({ me, pulse, go }) {
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
     noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
-    noObj.length && { list: noObj, t: `Сделки без «Объекта»: ${noObj.length}`, s: 'папка создана, МОП должен вписать объект · нажмите — список сделок' },
+    noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
     r.shifts && { k: 'review:shifts', t: `Смены на утверждение: ${r.shifts}`, s: [r.rated_good ? `${r.rated_good} с оценкой 4–5★ — одним нажатием` : '',
       r.shifts_late ? `${r.shifts_late} дольше 2 суток` : ''].filter(Boolean).join(' · ') || 'в срок', hot: r.shifts_late },
     r.appeals && { k: 'review:appeals', t: `Обращения на правку: ${r.appeals}`, s: 'не внёс вовремя или ошибся — утвердить или отклонить' },
@@ -68,6 +71,7 @@ export function Pulse({ me, pulse, go }) {
     r.payments && { k: 'review:pays', t: `Оплаты клиентов на сверку: ${r.payments}`, s: `на ${money(r.payments_sum)} · сверить чек и выписку` },
     p.bills?.length && { k: 'fin:cash', t: `Оплатить сегодня: ${p.bills.length}`, s: p.bills.map(b => b.title + (b.amount ? ' ' + money(b.amount) : '')).join(' · '),
       hot: p.bills.some(b => b.status === 'overdue') },
+    p.hr?.guest_wait && { k: 'people:hr', t: `Гостевая неделя — реши: ${p.hr.guest_wait}`, s: 'Принять в команду, продлить или отказ. Не решишь 2 дня — продлится само', hot: true },
     p.hr?.trial_late && { k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
     p.hr?.new && { k: 'people:hr', t: `Новые кандидаты: ${p.hr.new}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
@@ -105,6 +109,12 @@ export function Pulse({ me, pulse, go }) {
         <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
+      {a.act === 'objects' && askOpen === a.t && <div className="askact">
+        <button className="mini" disabled={remind === 'busy'} onClick={() => { setRemind('busy')
+          api('/head/remind-objects', { method: 'POST' }).then(r => { const who = r.people.map(x => `${x.name.split(' ')[0]} (${x.n})`).join(', '), lost = r.missed.reduce((n, m) => n + m.deals.length, 0)
+            setRemind([who && 'Отправлено: ' + who, lost && `не дошло по ${lost} сделкам — МОП нет в приложении или в боте, напишите ему сами`].filter(Boolean).join(' · ') || 'Отправлять некому') },
+          e => setRemind('Не отправилось: ' + e.message)) }}>{remind === 'busy' ? 'Отправляю…' : 'Напомнить МОП сейчас'}</button>
+        <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
       {a.list && askOpen === a.t && <div className="asklist">{a.list.map(x => <button key={x.id} className="ghost" onClick={() => go('deal:' + x.id)}>
         <span>№ {x.id}{x.title ? ' · ' + x.title.replace(/^\d+\s*·\s*/, '') : ''}</span><span className="muted">›</span></button>)}</div>}</React.Fragment>)}
       {curating && <p className="small muted">{curating}</p>}
@@ -171,11 +181,27 @@ export function Pulse({ me, pulse, go }) {
       {!active && <p className="small muted">Ролей ещё никому не назначено.</p>}
     </div>
   // Продажи (HEAD 26.11): сколько у каждого МОП «дожать сегодня» по разбору переписки; внутри — сами подсказки. Нет файла за сегодня — блока нет.
+  // 28.11 (HEAD «Почему по 5 и где кнопка отправить?»): подпись «дожать: N сделок, M лидов», все подсказки по важности
+  // (сначала 5, дальше «ещё N»), сделка открывается в карточке, «Отправить менеджеру» — список в его бот.
+  const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c
+  const dozhat = m => 'дожать: ' + [m.deals ? `${m.deals} ${plural(m.deals, 'сделку', 'сделки', 'сделок')}` : '',
+    m.leads ? `${m.leads} ${plural(m.leads, 'лид', 'лида', 'лидов')}` : ''].filter(Boolean).join(', ')
+  const sendHints = m => { setHsent(h => ({ ...h, [m.mop_id]: 'busy' }))
+    api('/bx/hints/send', { method: 'POST', body: { mop_id: m.mop_id } })
+      .then(r => r.sent ? `Отправлено в бот: ${r.name}, ${r.n}` : r.reason, e => e.message)
+      .then(t => setHsent(h => ({ ...h, [m.mop_id]: t }))) }
   const salesC = hints?.by_mop?.length > 0 && <div className="card pulse-sales"><div className="head"><h3>Продажи · дожать сегодня</h3><button className="ghost mini" onClick={() => go('deals')}>Сделки</button></div>
       <p className="small muted">По разбору переписки утром. Это подсказки менеджерам, не оценки.</p>
-      {hints.by_mop.map(m => <details key={m.mop_id} className="hintmop"><summary className="row"><b>{m.name}</b><span className="small muted">{m.count}</span></summary>
-        {m.items.map(x => <div key={x.entity + x.id} className="small hintrow"><b>{x.entity === 'lead' ? (x.title || 'Лид ' + x.id) : `№ ${x.id} ${cleanTitle(x.title, x.id)}`}</b><div>{x.hint}</div></div>)}
-      </details>)}
+      {hints.by_mop.map(m => { const first = m.first || 5, all = hall[m.mop_id], list = all ? m.items : m.items.slice(0, first)
+        return <details key={m.mop_id} className="hintmop"><summary className="row"><b>{m.name}</b><span className="small muted">{dozhat(m)} ›</span></summary>
+        {list.map(x => <div key={x.entity + x.id} className={'small hintrow' + (x.rank === 1 ? ' hot' : '')} role="button"
+            onClick={() => go((x.entity === 'lead' ? 'lead:' : 'deal:') + x.id)}>
+          <b>{x.entity === 'lead' ? (x.title || 'Лид ' + x.id) : `№ ${x.id} ${cleanTitle(x.title, x.id)}`}</b><div>{x.hint}</div></div>)}
+        {m.items.length > first && <button className="ghost mini" onClick={() => setHall(h => ({ ...h, [m.mop_id]: !all }))}>{all ? 'Свернуть' : `ещё ${m.items.length - first}`}</button>}
+        <div className="hintsend"><button className="mini" disabled={hsent[m.mop_id] === 'busy'} onClick={() => sendHints(m)}>
+          {hsent[m.mop_id] === 'busy' ? 'Отправляю…' : 'Отправить менеджеру'}</button>
+          {hsent[m.mop_id] && hsent[m.mop_id] !== 'busy' && <span className="small muted">{hsent[m.mop_id]}</span>}</div>
+      </details> })}
     </div>
   if (wide) return <>{heroC}
     <div className="desk"><div className="deskmain">{asksC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>

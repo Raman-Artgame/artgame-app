@@ -199,7 +199,14 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   await desk.locator('.kv', { hasText: /Поступило2\s900\s000\s₸Долг—/ }).waitFor()
   assert.match(await desk.locator('.paylist').textContent(), /2\s900\s000\s₸ История \(до ноября\)15 окт\. · Анна · чекна сверке/)
   await fits(an, '«Оплаты» после оплаты')
+  // HEAD 28.11: сверху «Ждём оплату» (проекты со счётом и долгом, «Внести» в строке), внизу «Мои оплаты» со статусом
+  await an.locator('.paywait h2', { hasText: 'Ждём оплату' }).waitFor()
+  await an.locator('.paymine .row', { hasText: '№ 1590' }).waitFor()
+  assert.match(await an.locator('.paymine .row', { hasText: '№ 1590' }).textContent(), /2\s900\s000\s₸.*на сверке/)
   await an.screenshot({ path: `${shots}/pays-done.png`, fullPage: true })
+  await an.setViewportSize({ width: 1440, height: 900 }); await an.waitForTimeout(300)
+  await an.screenshot({ path: `${shots}/pays-wide.png`, fullPage: true })
+  await an.setViewportSize({ width: 390, height: 800 })
   check = await call(1000, '/fin/payments/check')
   assert.deepStrictEqual(check.map(x => [x.deal_id, x.amount, x.account_title, x.author]), [[1590, 2900000, 'История (до ноября)', 'Анна']])
 
@@ -265,6 +272,10 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   await fits(hp, 'список сделок на Пульте')
   await nob.scrollIntoViewIfNeeded()
   await hp.screenshot({ path: `${shots}/pult-sdelki-spiskom.png` })
+  // HEAD 28.11 «кнопку оповещения»: «Напомнить МОП сейчас» — каждому МОП его сделки; кого нет в боте — видно в итоге
+  await hp.getByRole('button', { name: 'Напомнить МОП сейчас' }).click()
+  await hp.locator('.askact .small', { hasText: /Отправлено|не дошло|Некому/ }).waitFor()
+  await hp.screenshot({ path: `${shots}/pult-napomnit-mop.png` })
   await hp.locator('.asklist button', { hasText: '№ 1601' }).click()
   await hp.locator('.hero', { hasText: '1601' }).waitFor()
   console.log('OK: оплата с чеком из карточки, «Поступило» и долг по журналу, сверка HEAD ✓/✕ в пульсе и «Проверке», «Оплаты» по галочке и задним числом, «Дата и чек» к оплате без даты без двойного счёта, наличные без фото, без записи итогов в Битрикс')

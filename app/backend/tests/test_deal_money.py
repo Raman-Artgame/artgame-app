@@ -213,7 +213,8 @@ def test_payments_desk_and_history(client, monkeypatch):
     from test_finance import JPG
     ids = setup(client, monkeypatch)
     deals = {"1579": {**deal(1579, stage="WON", sem="S", opp=300_000), "TITLE": "1579 · ДЕТСКАЯ ПЛОЩАДКА — АСТАНА", "ASSIGNED_BY_ID": "4565"},
-             "1611": {**deal(1611, stage="WON", sem="S", opp=110_000), "TITLE": "1611 · УЙДОМДОНЕР — АСТАНА", "ASSIGNED_BY_ID": "4565"}}
+             "1611": {**deal(1611, stage="WON", sem="S", opp=110_000), "TITLE": "1611 · УЙДОМДОНЕР — АСТАНА", "ASSIGNED_BY_ID": "4565"},
+             "1631": {**deal(1631, stage="FINAL_INVOICE", opp=500_000), "TITLE": "1631 · THE RIBS — АСТАНА", "ASSIGNED_BY_ID": "4565"}}
 
     def read(m, p):
         if m == "crm.deal.get":
@@ -221,10 +222,11 @@ def test_payments_desk_and_history(client, monkeypatch):
         if m == "crm.deal.list":
             f = p["filter"]
             return {"result": [d for d in deals.values() if ("ID" not in f or int(d["ID"]) in f["ID"])
+                               and ("STAGE_ID" not in f or d["STAGE_ID"] in f["STAGE_ID"])
                                and ("%TITLE" not in f or f["%TITLE"].lower() in d["TITLE"].lower())]}
         return {"result": []}
     monkeypatch.setattr(bx, "READ", read)
-    monkeypatch.setattr(bx, "stages", lambda: {"WON": {"name": "Сделка успешна", "semantic": "success"}})
+    monkeypatch.setattr(bx, "stages", lambda: {"WON": {"name": "Сделка успешна", "semantic": "success"}, "FINAL_INVOICE": {"name": "Отправка счета/договора", "semantic": "process"}})
     monkeypatch.setattr(bx, "users", lambda: [{"id": 4565, "name": "Ануар Минкеев"}])
     monkeypatch.setattr(drive, "save_income_receipt", lambda *a: "drv")
     anna = ids[3000]   # Главный художник, вносит оплаты по всем сделкам
@@ -252,6 +254,12 @@ def test_payments_desk_and_history(client, monkeypatch):
     assert client.post("/api/bx/deals/1611/payment", json={**pay, "client_uid": uid(), "op_date": str(date.today()), "account": "hist"},
                        headers=hdr(3000)).status_code == 400
     assert client.post("/api/bx/deals/1611/payment", json={**pay, "client_uid": uid(), "op_date": "2024-12-31"}, headers=hdr(3000)).status_code == 400
+    # «Ждём оплату» (HEAD 28.11): со счётом и дальше, где по журналу долг; Анна без Битрикса видит всех; «Мои оплаты» — со статусом
+    w = client.get("/api/pay/waiting", headers=hdr(3000)).json()
+    assert w["all"] and [(x["id"], x["debt"], x["manager"]) for x in w["items"]] == [(1631, 500_000, "Ануар Минкеев")] and w["debt"] == 500_000
+    mine = client.get("/api/pay/mine", headers=hdr(3000)).json()
+    assert [(x["deal_id"], x["state"]) for x in mine] == [(1611, "check"), (1579, "check")] and mine[0]["title"].startswith("1611")
+    assert client.get("/api/pay/waiting", headers=hdr(6000)).status_code == 403   # МОП без галочки — свои долги в «Сделках»
     # галочку сняли — снова нельзя; у МОП без галочки поиска «Оплаты» нет (свои сделки — в «Сделках»)
     client.post(f"/api/people/{anna}", json={"pays": False}, headers=hdr(1000))
     assert client.get("/api/pay/deals/1611", headers=hdr(3000)).status_code == 403

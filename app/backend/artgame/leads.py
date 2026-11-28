@@ -4,6 +4,7 @@
 HEAD — все. Поля «Услуга» и «Площадь» лида создаёт Кодекс (BX-MOP-FIELDS-20261105): пока их нет в crm.lead.fields,
 приложение их не спрашивает и не пишет. Ничего не удаляется; каждая запись — в audit_log (bx_write, entity=lead).
 """
+import re
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,7 +20,7 @@ L_SERVICE, L_AREA = "UF_CRM_ARTGAME_LEAD_SERVICE", "UF_CRM_ARTGAME_LEAD_AREA"
 NEW = {"NEW", "UC_93GBZP"}          # «Новый лид»
 CONVERTED = "CONVERTED"
 LIST_SELECT = ["ID", "TITLE", "NAME", "LAST_NAME", "STATUS_ID", "SOURCE_ID", "DATE_CREATE", "DATE_MODIFY", "ASSIGNED_BY_ID",
-               "OPPORTUNITY", "PHONE", "CONTACT_ID", "COMPANY_ID", L_CITY, L_SERVICE, L_AREA]
+               "OPPORTUNITY", "PHONE", "CONTACT_ID", "COMPANY_ID", "COMMENTS", L_CITY, L_SERVICE, L_AREA]
 
 
 # ---------- справочники ----------
@@ -97,7 +98,14 @@ def _row(l: dict, st: dict, have: dict, names: dict, src: dict | None = None) ->
             "service": _items(L_SERVICE, have).get(str(l.get(L_SERVICE) or ""), "") if L_SERVICE in have else "",
             "area": bx._num(l.get(L_AREA)), "missing": [m for m in missing(l, have) if m != "объект"],
             "manager": names.get(int(l.get("ASSIGNED_BY_ID") or 0), ""),
-            "source": (src or {}).get(l.get("SOURCE_ID") or "", "")}
+            "source": (src or {}).get(l.get("SOURCE_ID") or "", ""),
+            "want": _want(l.get("COMMENTS"))}   # «что хочет клиент» одной строкой на карточке канбана (HEAD 28.11)
+
+
+def _want(raw) -> str:
+    t = re.sub(r"\[/?[A-Za-z]+[^\]]*\]|<[^>]+>", " ", raw or "")
+    t = " ".join(t.split())
+    return t if len(t) <= 90 else t[:88].rstrip() + "…"
 
 
 # ---------- чтение ----------
@@ -112,7 +120,12 @@ def my_leads(p: dict, fresh: bool = False) -> dict:
     vac = vacancy(st)   # «Вакансии Астана» — рабочий статус Битрикса, но это не клиент: в очереди МОП не нужен
     names = {u["id"]: u["name"] for u in bx.users()} if uid is None else {}
     src = source_names()
-    return {"leads": [_row(l, st, have, names, src) for l in rows if l.get("STATUS_ID") not in vac], "all": uid is None}
+    # колонки канбана (HEAD 28.11 «лиды … канбаном»): рабочие статусы по порядку, без «Сделки», отказов и вакансий
+    stages = [{"id": k, "name": v["name"]} for k, v in sorted(st.items(), key=lambda kv: kv[1]["sort"])
+              if v["semantic"] == "process" and k != CONVERTED and k not in vac]
+    new_h = float(bx._vals().get("mop.today.new_hours") or 4)
+    return {"leads": [_row(l, st, have, names, src) for l in rows if l.get("STATUS_ID") not in vac], "all": uid is None,
+            "stages": stages, "new_hours": new_h, "new_ids": sorted(NEW)}
 
 
 def _lead(p: dict, lead_id: int, fresh: bool = False) -> dict:

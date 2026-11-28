@@ -97,26 +97,45 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   // МОП: «Сегодня» — очередь: лид, где клиентка ждёт ответа в WhatsApp, горит; КП без ответа — сегодня; полоска месяца сверху
   // утренние подсказки ботов-аналитиков (26.11): файл сервера → «Дожать сегодня» у МОП, строка в сделке, сводка HEAD
   await fetch(API + '/_e2e/hints', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([
-    { mop_id: 4565, entity: 'deal', entity_id: 1601, hint: 'КП у клиента 3 дня без ответа — спросите, удобно ли обсудить эскиз', reason: 'цену назвали 23.11, клиент молчит', steps: { price: true }, prices: [589250], last_client_msg_at: '2026-11-23T10:00:00+05:00' },
-    { mop_id: 4565, entity: 'lead', entity_id: 3001, hint: 'Дана спросила про сроки — ответьте и предложите замер', reason: 'вопрос без ответа' }]) })
+    { mop_id: 4565, entity: 'deal', entity_id: 1601, rank: 2, hint: 'КП у клиента 3 дня без ответа — спросите, удобно ли обсудить эскиз', reason: 'цену назвали 23.11, клиент молчит', steps: { price: true }, prices: [589250], last_client_msg_at: '2026-11-23T10:00:00+05:00' },
+    { mop_id: 4565, entity: 'lead', entity_id: 3001, rank: 2, hint: 'Дана спросила про сроки — ответьте и предложите замер', reason: 'вопрос без ответа' },
+    // 28.11: больше пяти — в Пульте сначала 5, потом «ещё N»; rank 1 — первым
+    { mop_id: 4565, entity: 'deal', entity_id: 1647, rank: 1, hint: 'Клиент ждёт счёт с утра — отправьте до обеда' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1590, rank: 3, hint: 'Эскиз отправлен вчера — спросите, что поправить' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1651, rank: 3, hint: 'Спросите про дату замера' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1702, rank: 4, hint: 'Напомните о себе — неделя без ответа' },
+    { mop_id: 4565, entity: 'deal', entity_id: 1705, rank: 4, hint: 'Уточните бюджет' }]) })
   const p = await open(b, 6000)
   await p.locator('.bucket.hot').waitFor()
   const push = p.locator('.card.push')
   await push.waitFor()
-  assert.match(await push.textContent(), /Дожать сегодня 2.*№ 1601.*КП у клиента 3 дня без ответа.*цену назвали 23\.11.*Дана.*спросила про сроки/)
+  assert.match(await push.textContent(), /Дожать сегодня 7.*№ 1647.*№ 1601.*КП у клиента 3 дня без ответа.*цену назвали 23\.11.*Дана.*спросила про сроки/)
   assert.ok(!/589\s?250/.test(await push.textContent()), 'цены и оценки из переписки МОП не показываем')
   await p.screenshot({ path: `${shots}/mop-push-today.png`, fullPage: true })
   await tab(h, 'Пульт')
   await h.locator('.pulse-sales').waitFor()
-  assert.match(await h.locator('.pulse-sales').textContent(), /Продажи · дожать сегодня.*Ануар Минкеев2/)
+  assert.match(await h.locator('.pulse-sales').textContent(), /Продажи · дожать сегодня.*Ануар Минкеевдожать: 6 сделок, 1 лид/)
   await h.locator('.pulse-sales summary').first().click()
   await h.locator('.pulse-sales .hintrow', { hasText: 'КП у клиента 3 дня' }).waitFor()
-  await h.screenshot({ path: `${shots}/head-pult-push.png` })
+  assert.strictEqual(await h.locator('.pulse-sales .hintrow').count(), 5, 'сначала 5 (HEAD 28.11)')
+  await h.locator('.pulse-sales').screenshot({ path: `${shots}/head-pult-push-top5.png` })
+  assert.match(await h.locator('.pulse-sales .hintrow').first().textContent(), /№ 1647.*счёт с утра/, 'rank 1 — первым')
+  await h.locator('.pulse-sales button', { hasText: 'ещё 2' }).click()
+  assert.strictEqual(await h.locator('.pulse-sales .hintrow').count(), 7)
+  await h.locator('.pulse-sales button', { hasText: 'Отправить менеджеру' }).click()
+  await h.locator('.pulse-sales .hintsend .small').waitFor()
+  assert.match(await h.locator('.pulse-sales .hintsend .small').textContent(), /Отправлено в бот: .*, 7/)
+  await h.locator('.pulse-sales').screenshot({ path: `${shots}/head-pult-push-sent.png` })
+  await h.screenshot({ path: `${shots}/head-pult-push.png`, fullPage: true })
+  await h.locator('.pulse-sales .hintrow', { hasText: 'КП у клиента 3 дня' }).click()
+  await h.locator('.hero', { hasText: '1601' }).waitFor()
+  await h.screenshot({ path: `${shots}/head-pult-push-deal.png` })
+  await tab(h, 'Пульт')
   assert.match(await p.locator('.bucket.hot').textContent(), /Дана.*клиент ждёт ответа в WhatsApp 2 ч/)
   const tiles = (await p.locator('.tiles').textContent()).match(/^1Горит(\d+)Сегодня(\d+)Можно позже/)
   assert.ok(tiles, 'плитки: 1 горит, затем сегодня и позже')
   assert.match(await p.locator('nav button', { hasText: 'Сегодня' }).textContent(), new RegExp(`${1 + +tiles[1]}$`), 'счётчик в меню')
-  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт', 'Проекты', 'Месяц', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11)')
+  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11)')
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot a.btn', { hasText: 'Ответить' }).getAttribute('href'), 'https://fake.bitrix24.kz/crm/lead/details/3001/')
   await p.locator('.strip').waitFor()
@@ -236,8 +255,17 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   assert.strictEqual(await side.locator('.botslot').count(), 0, 'есть подсказки ботов — заглушки нет')
   assert.match(await side.textContent(), /Показатели.*Сумма.*1\s310\s000.*Поступило.*Долг.*Аванс по расчёту655\s000.*Площадь60 м².*Срок работ4 раб\. дн\..*На стадии.*Последнее касание.*Подсказки/)
   assert.ok(!(await p.locator('.hero > .kv').isVisible()), 'цифры шапки не повторяются')
+  // HEAD 28.11 «на весь экран»: шапка во всю ширину с суммой и двумя главными действиями, шаги столбиком, лента под шагом
+  const top = p.locator('.dealtop')
+  assert.match(await top.textContent(), /№ 1601.*Встреча\/Отправка КП.*1\s310\s000.*Расчёт и КП.*Ответить клиенту/)
+  assert.strictEqual(await p.locator('.hero').getByRole('button', { name: 'Ответить клиенту' }).count(), 0, 'без дублей: «Ответить клиенту» — только в шапке')
+  assert.ok(await p.evaluate(() => { const s = document.querySelectorAll('.hero .steps > div'); return s[1].getBoundingClientRect().top > s[0].getBoundingClientRect().bottom - 1 }), 'шаги столбиком')
+  await p.locator('.feedshort h3', { hasText: 'Лента' }).waitFor()
+  await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(200)
   await p.screenshot({ path: `${shots}/mop-deal-side.png` })
-  await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(300)
+  await p.setViewportSize({ width: 1920, height: 1080 }); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0))
+  await p.screenshot({ path: `${shots}/mop-deal-1920.png` })
+  await p.setViewportSize({ width: 1280, height: 860 }); await p.waitForTimeout(300); await p.evaluate(() => scrollTo(0, 0))
   await p.screenshot({ path: `${shots}/mop-deal-side-1280.png` })
   await p.setViewportSize({ width: 390, height: 844 })
   await side.waitFor({ state: 'detached' })   // на телефоне бокового блока нет
@@ -335,13 +363,9 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await p.screenshot({ path: `${shots}/mop-project-card.png`, fullPage: true })
   await p.getByRole('button', { name: '← Проекты' }).click()
 
-  // «Учёба»: рабочее место только с учебником, тестом и правилами игры
+  // «Учёба» (HEAD 28.11): новый учебник МОП в приложении, не место из кабинета
   await tab(p, 'Учёба')
-  await p.waitForFunction(() => { const w = document.querySelector('iframe.placeframe')?.contentWindow; const t = w && w.document.querySelector('#tabs .tab[data-v=calc]'); return t && w.location.hash === '#ucheb' && w.getComputedStyle(t).display === 'none' }, null, { timeout: 20000 })
-  const study = await mopFrame(p).evaluate(() => ({ calc: getComputedStyle(document.querySelector('#tabs .tab[data-v=calc]')).display, ucheb: getComputedStyle(document.querySelector('#tabs .tab[data-v=m]')).display, mode: location.search }))
-  assert.deepStrictEqual(study, { calc: 'none', ucheb: 'block', mode: '?mode=study&hide=test%2Cjob&home=ucheb&dark=1' })
-  await mopFrame(p).evaluate(() => { location.hash = '#calc' })
-  await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#ucheb', null, { timeout: 5000 })
+  await p.locator('.stu-hero').first().waitFor()
   await p.screenshot({ path: `${shots}/mop-study.png` })
   // «Расчёт» в меню МОП (HEAD 26.11): тот же блок без сделки — расчёт, КП, документы, скрипты; учебник туда не пускает
   await tab(p, 'Расчёт')
@@ -351,10 +375,34 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await mopFrame(p).evaluate(() => { location.hash = '#ucheb' })
   await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#calc', null, { timeout: 5000 })
   await p.screenshot({ path: `${shots}/mop-menu-raschet.png` })
+  // HEAD 28.11 «где договора и оформление КП?»: сверху «Для какой сделки» — выбрали сделку, расчёт открывается окном этой сделки
+  await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).waitFor({ state: 'attached' })
+  assert.ok(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'полоска выбора не добавляет прокрутку')
+  await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
+  assert.deepStrictEqual(await p.locator('.toolsdeal .dealbtns button').allTextContents(), ['Расчёт', 'КП', 'Договор и счёт'])
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(300)
+  await p.screenshot({ path: `${shots}/mop-menu-raschet-sdelka.png` })
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Договор и счёт' }).click()
+  await p.locator('.hero .steps .cur', { hasText: 'Договор' }).waitFor()   // «Договор» — шагом карточки сделки, с замком «что заполнить»
+  await tab(p, 'Расчёт')
+  await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
+  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Расчёт' }).click()
+  await p.locator('.toolsov .toolsbar', { hasText: '№ 1601' }).waitFor()   // расчёт — сразу окном этой сделки
+  await p.locator('.toolsov').getByRole('button', { name: '← В сделку' }).click()
+  await p.locator('.hero .steps').waitFor()
 
-  // «Месяц»: план в тёмной карточке
-  await tab(p, 'Месяц')
+  // «Кабинет» (HEAD 28.11: один вместо «Месяц» + «Кабинет»): деньги и ступень в тёмной карточке, рекомендации без красного
+  await tab(p, 'Кабинет')
   await p.locator('h3', { hasText: 'Мои закрытые сделки' }).waitFor()
+  await p.locator('.recs .rec').first().waitFor()
+  assert.match(await p.locator('.recs').textContent(), /До ступени 2 \(4%\) — ещё/)
+  assert.strictEqual(await p.locator('.mopcab .hot, .recs .kr.hot').count(), 0, 'без красного')
+  assert.ok((await p.locator('.mopcab > *').allTextContents()).findIndex(t => t.startsWith('Деньги месяца')) === 0, 'первой — деньги месяца')
+  await p.screenshot({ path: `${shots}/mop-kabinet.png`, fullPage: true })
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(400); await p.evaluate(() => scrollTo(0, 0))
+  await p.screenshot({ path: `${shots}/mop-kabinet-wide.png`, fullPage: true })
+  await p.setViewportSize({ width: 390, height: 844 })
   const plan = p.locator('.plan')
   assert.match(await plan.locator('.planhead').textContent(), /2,5 млн.*ступень 1, 3%/)
   assert.strictEqual(await plan.locator('.tick').count(), 3)
@@ -375,10 +423,10 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
 
   // Лиды (07.11): карточка → объект, город кнопкой, услуга → «В сделку» одной кнопкой → карточка новой сделки «9100 · ОБЪЕКТ — ГОРОД»
   await tab(p, 'Лиды')
-  await p.locator('.qrow', { hasText: 'Дана' }).waitFor()
-  assert.match(await p.locator('.qrow', { hasText: 'Дана' }).textContent(), /нет: город.*нет: услугаждёт \d+ (ч|дн\.)/)
+  await p.locator('.kc.lc', { hasText: 'Дана' }).waitFor()   // лиды карточками (HEAD 28.11 «канбаном»)
+  assert.match(await p.locator('.kc.lc', { hasText: 'Дана' }).textContent(), /нет: город.*нет: услугаждёт \d+ (ч|дн\.)/)
   await p.screenshot({ path: `${shots}/mop-leads.png` })
-  await p.locator('.qrow', { hasText: 'Дана' }).click()
+  await p.locator('.kc.lc', { hasText: 'Дана' }).click()
   await p.locator('h3', { hasText: 'В сделку' }).waitFor()
   await p.getByRole('button', { name: 'Отказ' }).click()
   assert.strictEqual(await p.locator('.dealedit .chips button').count(), 8, 'восемь причин отказа')
