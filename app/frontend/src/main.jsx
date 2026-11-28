@@ -130,6 +130,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { if (tab !== 'design') setDesignView(null) }, [tab])
   const go = t => { if (t === 'deals') setDealId(null); if (t === 'leads') setLeadId(null)
     if (t.startsWith('deal:')) { openDeal(+t.slice(5)); return }
+    if (t.startsWith('lead:')) { openLead(+t.slice(5)); return }
     if (t.startsWith('review')) { setReviewView(t.slice(7) || null); setTab('review'); return }
     if (t.startsWith('design:')) { setDesignView(t.slice(7)); setTab('design'); return }
     if (t === 'mkt:adrep') { try { sessionStorage.setItem('artgame.mkt.v', 'adrep') } catch { /* */ } setTab('mkt'); return }

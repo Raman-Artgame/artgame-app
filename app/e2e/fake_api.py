@@ -201,7 +201,7 @@ def _deal_fields(deal_id: str, fields: dict):
 # Бот: сообщения складываются в SENT (код входа с компьютера смотрит тест)
 from artgame import notify  # noqa: E402
 SENT = []
-notify.SEND = lambda tg, text: SENT.append({"tg": tg, "text": text})
+notify.SEND = lambda tg, text, rows=None: SENT.append({"tg": tg, "text": text, **({"rows": rows} if rows else {})})
 from artgame import dm  # noqa: E402
 from artgame import tgbot  # noqa: E402
 tgbot.CALL = lambda m, **p: SENT.append({"tg": p.get("chat_id"), "text": p.get("text"), "cand": True}) or {}   # бот кандидату (HEAD 28.11)

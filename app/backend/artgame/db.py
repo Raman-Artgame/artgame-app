@@ -38,6 +38,13 @@ def migrate(p: ConnectionPool) -> list[str]:
 
 
 def _apply(conn, applied: list[str], cur: dict) -> list[str]:
+    # два воркера uvicorn стартуют разом — миграции по очереди, второй ждёт первого и видит их уже применёнными (28.11)
+    # замок снимается сам вместе с транзакцией — то есть после того, как первый воркер всё записал
+    conn.execute("SELECT pg_advisory_xact_lock(717001)")
+    return _apply_locked(conn, applied, cur)
+
+
+def _apply_locked(conn, applied: list[str], cur: dict) -> list[str]:
     conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
     done = {r["name"] for r in conn.execute("SELECT name FROM schema_migrations").fetchall()}
     for f in sorted(MIGRATIONS.glob("*.sql")):

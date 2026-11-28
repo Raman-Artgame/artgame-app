@@ -43,6 +43,8 @@ export function Pulse({ me, pulse, go }) {
   const [askOpen, setAskOpen] = useState(null)   // раскрытый список сделок в «Ждёт вашего решения»
   const [remind, setRemind] = useState(null)     // «Напомнить МОП» про пустой «Объект» (HEAD 28.11): null | 'busy' | текст итога
   const [hints, setHints] = useState(null)   // подсказки ботов-аналитиков по МОП за сегодня (26.11)
+  const [hall, setHall] = useState({})       // «ещё N» раскрыто у менеджера (28.11)
+  const [hsent, setHsent] = useState({})     // «Отправить менеджеру»: mop_id → 'busy' | текст итога
   const openSpend = () => { setSpent(''); api('/fin/dict').then(setSpend, e => setSpent(e.message)) }
   const toggle = k => {
     setOpen(open === k ? null : k)
@@ -180,11 +182,27 @@ export function Pulse({ me, pulse, go }) {
       {!active && <p className="small muted">Ролей ещё никому не назначено.</p>}
     </div>
   // Продажи (HEAD 26.11): сколько у каждого МОП «дожать сегодня» по разбору переписки; внутри — сами подсказки. Нет файла за сегодня — блока нет.
+  // 28.11 (HEAD «Почему по 5 и где кнопка отправить?»): подпись «дожать: N сделок, M лидов», все подсказки по важности
+  // (сначала 5, дальше «ещё N»), сделка открывается в карточке, «Отправить менеджеру» — список в его бот.
+  const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c
+  const dozhat = m => 'дожать: ' + [m.deals ? `${m.deals} ${plural(m.deals, 'сделку', 'сделки', 'сделок')}` : '',
+    m.leads ? `${m.leads} ${plural(m.leads, 'лид', 'лида', 'лидов')}` : ''].filter(Boolean).join(', ')
+  const sendHints = m => { setHsent(h => ({ ...h, [m.mop_id]: 'busy' }))
+    api('/bx/hints/send', { method: 'POST', body: { mop_id: m.mop_id } })
+      .then(r => r.sent ? `Отправлено в бот: ${r.name}, ${r.n}` : r.reason, e => e.message)
+      .then(t => setHsent(h => ({ ...h, [m.mop_id]: t }))) }
   const salesC = hints?.by_mop?.length > 0 && <div className="card pulse-sales"><div className="head"><h3>Продажи · дожать сегодня</h3><button className="ghost mini" onClick={() => go('deals')}>Сделки</button></div>
       <p className="small muted">По разбору переписки утром. Это подсказки менеджерам, не оценки.</p>
-      {hints.by_mop.map(m => <details key={m.mop_id} className="hintmop"><summary className="row"><b>{m.name}</b><span className="small muted">{m.count}</span></summary>
-        {m.items.map(x => <div key={x.entity + x.id} className="small hintrow"><b>{x.entity === 'lead' ? (x.title || 'Лид ' + x.id) : `№ ${x.id} ${cleanTitle(x.title, x.id)}`}</b><div>{x.hint}</div></div>)}
-      </details>)}
+      {hints.by_mop.map(m => { const first = m.first || 5, all = hall[m.mop_id], list = all ? m.items : m.items.slice(0, first)
+        return <details key={m.mop_id} className="hintmop"><summary className="row"><b>{m.name}</b><span className="small muted">{dozhat(m)} ›</span></summary>
+        {list.map(x => <div key={x.entity + x.id} className={'small hintrow' + (x.rank === 1 ? ' hot' : '')} role="button"
+            onClick={() => go((x.entity === 'lead' ? 'lead:' : 'deal:') + x.id)}>
+          <b>{x.entity === 'lead' ? (x.title || 'Лид ' + x.id) : `№ ${x.id} ${cleanTitle(x.title, x.id)}`}</b><div>{x.hint}</div></div>)}
+        {m.items.length > first && <button className="ghost mini" onClick={() => setHall(h => ({ ...h, [m.mop_id]: !all }))}>{all ? 'Свернуть' : `ещё ${m.items.length - first}`}</button>}
+        <div className="hintsend"><button className="mini" disabled={hsent[m.mop_id] === 'busy'} onClick={() => sendHints(m)}>
+          {hsent[m.mop_id] === 'busy' ? 'Отправляю…' : 'Отправить менеджеру'}</button>
+          {hsent[m.mop_id] && hsent[m.mop_id] !== 'busy' && <span className="small muted">{hsent[m.mop_id]}</span>}</div>
+      </details> })}
     </div>
   if (wide) return <>{heroC}
     <div className="desk"><div className="deskmain">{asksC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
