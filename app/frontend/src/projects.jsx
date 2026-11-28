@@ -8,6 +8,7 @@ import { ExpenseForm, More, shrink } from './work.jsx'
 import { DoneBox } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
 import { MoveShift } from './shiftmove.jsx'
+import { NeedPeople } from './staffing.jsx'
 
 // «Проекты» — общая вкладка (HEAD 06.11): кто где находится и сколько дней осталось до сдачи. Данные — сделки в работе
 // из Битрикса (срок из расчёта или договора) и смены из приложения (сделано, кто был на объекте последние дни).
@@ -395,7 +396,8 @@ function Crew({ id }) {
   const [d, setD] = useState(null)
   const [add, setAdd] = useState(0)
   const [msg, setMsg] = useState('')
-  useEffect(() => { api(`/objects/${id}/crew`).then(setD, () => setD({ crew: [], can_edit: false })) }, [id])
+  const load = () => api(`/objects/${id}/crew`).then(setD, () => setD({ crew: [], can_edit: false }))
+  useEffect(() => { load() }, [id])
   if (!d || (!d.crew.length && !d.can_edit)) return null
   const set = (pid, on) => api(`/objects/${id}/crew`, { method: 'POST', body: { person_id: pid, on } })
     .then(r => { setD({ ...d, crew: r.crew }); setAdd(0); setMsg(on ? 'Поставлен на объект, ему пришло сообщение.' : 'Снят с объекта.') }, e => setMsg(e.message))
@@ -408,7 +410,8 @@ function Crew({ id }) {
       <option value={0}>— кого поставить —</option>
       {free.map(c => <option key={c.id} value={c.id}>{c.full_name} · {c.role_title}</option>)}</select>
       <button className="mini" disabled={!add} onClick={() => set(add, true)}>Поставить</button></div>}
-    {msg && <p className="small muted">{msg}</p>}</div>
+    {msg && <p className="small muted">{msg}</p>}
+    {d.can_edit && <NeedPeople id={id} reload={load} />}</div>
 }
 
 // Командировка (HEAD 10.11): галочка в проекте → пункты расходов (проживание, дорога, транспорт на месте, прочее).

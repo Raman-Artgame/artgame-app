@@ -279,6 +279,9 @@ def tick(conn, now: datetime | None = None) -> dict:
                                       "Отправь ссылку ещё раз: карточка кандидата → «Отправить в Telegram».")
         conn.execute("UPDATE candidates SET nostart_sent_at=now() WHERE id=%s", (c["id"],))
         n["nostart"] = n.get("nostart", 0) + 1
+    from . import staffing   # «Нужны люди»: за сутки не набрали — HEAD
+    if staffing.tick(conn, now):
+        n["staff_late"] = 1
     # гостевая неделя: 7 дней или 3 смены — куратору «рекомендация», HEAD «решение»; нет решения 2 дня — продление
     from .hrtrial import extend_guest, guest_shifts
     for c in conn.execute("""SELECT c.*, pe.guest_until, g.tg_id AS gip_tg FROM candidates c JOIN people pe ON pe.id=c.person_id
