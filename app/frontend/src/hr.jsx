@@ -50,13 +50,16 @@ const hello = c => `Здравствуйте, ${c.full_name.split(' ').slice(-1)
 
 // HEAD 28.11 «в телеграм сразу по номеру написать»: t.me/+7… открывает чат с кандидатом, текст Telegram по номеру
 // не подставляет — копируем текст этапа в буфер, остаётся вставить. Номер скрыт в Telegram — «Выбрать чат» (share).
+// ник из анкеты (поле «Telegram»): «@lev_k», «t.me/lev_k», «lev_k» → lev_k; не похоже на ник — null
+const tgNick = v => { const m = String(v || '').trim().replace(/^(https?:\/\/)?(t\.me|telegram\.me)\//i, '').replace(/^@/, '').match(/^[A-Za-z][A-Za-z0-9_]{4,31}$/); return m ? m[0] : null }
 function TgBtn({ c }) {
   const [msg, setMsg] = useState('')
+  const nick = tgNick(c.answers?.tg)   // HEAD 28.11: сначала ник из анкеты, потом номер, потом «выбрать чат»
   const text = waText(c), link = waLink(c)
   const copy = () => { try { navigator.clipboard?.writeText(text).then(() => setMsg('Текст скопирован — вставь в чат'), () => setMsg('')) } catch { /* */ }
     setTimeout(() => setMsg(''), 8000) }
   return <>
-    <a className="btn ghost mini" href={`https://t.me/+7${c.phone.slice(1)}`} target="_blank" rel="noreferrer" onClick={copy}>Telegram</a>
+    <a className="btn ghost mini" href={nick ? `https://t.me/${nick}` : `https://t.me/+7${c.phone.slice(1)}`} target="_blank" rel="noreferrer" onClick={copy}>{nick ? `Telegram @${nick}` : 'Telegram'}</a>
     {msg && <span className="small ok hrtgmsg">{msg}. Не открылся чат — <a href={`https://t.me/share/url?url=${encodeURIComponent(link || 'https://t.me/artgame_team_bot')}&text=${encodeURIComponent(text.replace(link, '').trim())}`}
       target="_blank" rel="noreferrer">выбрать чат</a></span>}</>
 }
