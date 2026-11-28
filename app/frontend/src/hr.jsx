@@ -30,11 +30,22 @@ const nm = c => c.full_name.split(' ').slice(-1)[0]
 // Пробная, а кандидат ещё не в боте (HEAD 28.11 «почему такое сообщение?»): сразу ссылка на бот и что нажать
 const trialBotText = c => `Здравствуйте, ${nm(c)}! Это ARTGAME. Приглашаем вас на пробный день — день работы на объекте с куратором.\n` +
   `Откройте ссылку и нажмите «Старт» в боте ARTGAME: бот попросит выбрать удобный день, куратор подтвердит и пришлёт время, адрес и свой телефон.\n${botLink(c)}`
-// Кнопка WhatsApp в шапке карточки — текст по этапу, а не всегда «удобно созвониться?»
-const waText = c => c.stage === 'trial' && !c.bot ? trialBotText(c) :
-  c.stage === 'trial' ? `Здравствуйте, ${nm(c)}! Это ARTGAME, по пробному дню. Все детали — в боте ARTGAME в Telegram и здесь: ${meLink(c)}` :
-  !c.bot && ['talk', 'interview'].includes(c.stage) ? `Здравствуйте, ${nm(c)}! Это ARTGAME. Чтобы получать от нас приглашения и напоминания, откройте ссылку и нажмите «Старт»: ${botLink(c)}` :
-  hello(c)
+// Кнопки WhatsApp / Telegram в шапке карточки (HEAD 28.11 «правильные сообщения из этого отдела»): текст — по этапу кандидата.
+// Кто ещё не в боте — в конце ссылка на бот и «нажмите Старт»: дальше приглашения и напоминания приходят сами.
+const botTail = c => c.bot ? '' : `\nЧтобы получать от нас приглашения и напоминания, откройте ссылку и нажмите «Старт» в боте ARTGAME:\n${botLink(c)}`
+const waText = c => {
+  const hi = `Здравствуйте, ${nm(c)}! Это ARTGAME.`
+  switch (c.stage) {
+    case 'new': return `${hi} Вы оставили анкету «${c.dir_title}». Удобно созвониться сегодня или завтра?` + botTail(c)
+    case 'talk': return `${hi} Продолжаем по вашей анкете «${c.dir_title}». Следующий шаг напишем в ближайшие дни.` + botTail(c)
+    case 'interview': return `${hi} Приглашаем на собеседование${c.meet_on ? ` ${day2(c.meet_on)}` : ''}. Во сколько вам удобно?` + botTail(c)
+    case 'trial': return trialText(c, c.trial?.invite || { state: c.trial_on ? 'wait' : 'pick' })
+    case 'hired': return `${hi} Вы в команде! Откройте бот ARTGAME в Telegram: https://t.me/artgame_team_bot — нажмите «Старт», потом «ARTGAME» внизу, введите имя и этот номер: ${c.phone}. Приложение покажет правила, ТБ и первые шаги.`
+    case 'reserve': case 'rejected': return `${hi} Спасибо за анкету и потраченное время. Сейчас позвать в команду не можем, но анкета осталась у нас: когда появится место, напишем.`
+    default: return hello(c)
+  }
+}
+const waLink = c => (waText(c).match(/https:\/\/\S+$/) || [''])[0]
 const hello = c => `Здравствуйте, ${c.full_name.split(' ').slice(-1)[0]}! Это ARTGAME, вы оставили анкету «${c.dir_title}». Удобно созвониться сегодня или завтра?`
 
 export function TeamTabs({ children }) {
@@ -120,7 +131,7 @@ function CandCard({ id, back }) {
       <div className="hrrow hrcontact"><b>{c.phone.replace(/(\d)(\d{3})(\d{3})(\d{2})(\d{2})/, '$1 $2 $3 $4 $5')}</b>
         <a className="btn ghost mini" href={wa(c, waText(c))} target="_blank" rel="noreferrer">WhatsApp</a>
         {/* HEAD 28.11 «добавь кнопку телеграм»: тот же текст — Telegram откроет выбор чата, кандидата находишь по имени/номеру */}
-        <a className="btn ghost mini" href={`https://t.me/share/url?url=${encodeURIComponent(c.bot ? meLink(c) : botLink(c))}&text=${encodeURIComponent(waText(c).replace(c.bot ? meLink(c) : botLink(c), '').trim())}`} target="_blank" rel="noreferrer">Telegram</a><Copy text={c.phone} label="Номер" />
+        <a className="btn ghost mini" href={`https://t.me/share/url?url=${encodeURIComponent(waLink(c) || 'https://t.me/artgame_team_bot')}&text=${encodeURIComponent(waText(c).replace(waLink(c), '').trim())}`} target="_blank" rel="noreferrer">Telegram</a><Copy text={c.phone} label="Номер" />
         {/* HEAD 28.11 «только Telegram»: кто оставил анкету до кнопки бота — одна ссылка, дальше бот пишет сам */}
         {c.bot ? <span className="small ok">✓ в Telegram</span> : <Copy text={`https://t.me/artgame_team_bot?start=c_${c.token}`} label="Ссылка на бот" />}</div>
     </div>
@@ -170,12 +181,9 @@ function CandCard({ id, back }) {
         <input value={f.reason || ''} maxLength={200} placeholder={act === 'reserve' ? 'нет набора в городе, позвать весной…' : 'слабые работы, не пришёл, не профиль…'} onChange={e => setF({ ...f, reason: e.target.value })} />
         {act === 'rejected' && <label className="hrcheck"><input type="checkbox" checked={!!f.self_refused} onChange={e => setF({ ...f, self_refused: e.target.checked })} /> Отказался сам (в базе — «Не актуален»)</label>}
         <button disabled={!(f.reason || '').trim()} onClick={() => save({ stage: act, reason: f.reason, ...(act === 'rejected' ? { self_refused: !!f.self_refused } : {}) })}>{act === 'reserve' ? 'В резерв' : 'Отказать'}</button></div>}
-      {c.stage === 'interview' && c.meet_on && <a className="btn ghost mini" href={wa(c, `Здравствуйте, ${c.full_name.split(' ').slice(-1)[0]}! Это ARTGAME. Приглашаем на собеседование ${day2(c.meet_on)}. Во сколько вам удобно?`)} target="_blank" rel="noreferrer">Пригласить на собеседование в WhatsApp</a>}
-      {['reserve', 'rejected'].includes(c.stage) && <a className="btn ghost mini" href={wa(c, `Здравствуйте, ${c.full_name.split(' ').slice(-1)[0]}! Это ARTGAME. Спасибо за анкету и потраченное время. Сейчас позвать в команду не можем, но анкета осталась у нас: когда появится место, напишем.`)} target="_blank" rel="noreferrer">Вежливо ответить в WhatsApp</a>}
       {c.stage === 'hired' && c.trial_on && <p className="small muted">{c.trial_paid ? `✓ Пробная смена ${c.trial_on.slice(8, 10)}.${c.trial_on.slice(5, 7)} начислена в ФОТ.` : `Пробная смена ${c.trial_on.slice(8, 10)}.${c.trial_on.slice(5, 7)} начислится в ФОТ, когда войдёт в приложение.`}</p>}
-      {c.stage === 'hired' && <p className="small muted">{c.person_id ? '✓ Вошёл в приложение, роль стоит.' : `Ждём, когда войдёт в приложение с телефоном ${c.phone}. Можно отправить ему ссылку на бот.`}</p>}
+      {c.stage === 'hired' && <p className="small muted">{c.person_id ? '✓ Вошёл в приложение, роль стоит.' : `Ждём, когда войдёт в приложение с телефоном ${c.phone}. Кнопки WhatsApp / Telegram вверху карточки отправят ему, как войти.`}</p>}
       {c.stage === 'hired' && c.person_id && <OnboardStatus ob={c.onboard} />}
-      {c.stage === 'hired' && !c.person_id && <a className="btn ghost mini" href={wa(c, `Вы в команде ARTGAME! Откройте бот ARTGAME в Telegram, нажмите «Старт», потом «ARTGAME» внизу и введите имя и этот номер — ${c.phone}.`)} target="_blank" rel="noreferrer">Написать в WhatsApp, как войти</a>}
       {err && <p className="hrerr">{err}</p>}
       {/* HEAD 28.11 «просто удали»: тестовая или ошибочная анкета — насовсем, с подтверждением */}
       {!c.person_id && (act === 'delete' ? <div className="hrform hrdel"><p className="small">Удалить анкету {c.full_name} насовсем? Пропадёт из «Кандидатов», строка — из «Базы кандидатов», папка с фото — в корзину Диска.</p>
