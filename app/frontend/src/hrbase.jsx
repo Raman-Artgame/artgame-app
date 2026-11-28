@@ -18,7 +18,8 @@ function Stars({ n, big }) {
     {[1, 2, 3, 4, 5].map(i => <i key={i} className={n >= i ? 'on' : ''}>★</i>)}</span>
 }
 
-export function TalentBase({ kind = 'person', head = true }) {
+const DIRK = { Художники: 'art', Продажи: 'mop', 'Помощник принтера': 'print', Видеографы: 'video', Дизайнеры: 'design' }
+export function TalentBase({ kind = 'person', head = true, Invite }) {
   const [b, setB] = useState(null)
   const [q, setQ] = useState('')
   const [f, setF] = useState({ sheet: '', city: '', min: 0, worked: false, risk: true })
@@ -62,13 +63,14 @@ export function TalentBase({ kind = 'person', head = true }) {
     </div>
     {!items.length && <div className="card muted">{b.total ? 'Никого не нашлось — убери фильтр или измени слово.' : head ? 'База пустая. Нажми «Обновить из таблицы».' : 'Каталог пока пустой.'}</div>}
     <div className="tbgrid">{items.map(r => <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
-      toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} />)}</div>
+      toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} />)}</div>
     {items.length >= 300 && <p className="muted small tbcap">Показаны первые 300 — уточни поиск.</p>}
   </div>
 }
 
-function Row({ r, co, head, open, toggle, upd }) {
+function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
   const [err, setErr] = useState('')
+  const [inv, setInv] = useState(false)
   const [rate, setRate] = useState(null)
   const save = body => api(`/hr/base/${r.id}`, { method: 'POST', body }).then(upd, e => setErr(e.message))
   const no = r.status === 'Не приглашать'
@@ -77,7 +79,8 @@ function Row({ r, co, head, open, toggle, upd }) {
     <button className="tbmain" onClick={toggle}>
       <span className={'tbava d-' + d}>{(r.name || '?').trim()[0]?.toUpperCase()}</span>
       <span className="tbbody">
-        <span className="tbname"><b>{r.name}</b>{r.worked && <i className="tbteam">{co ? 'работаем' : 'в команде'}</i>}</span>
+        <span className="tbname"><b>{r.name}</b>{r.person_id ? <i className="tbteam">в приложении</i> : r.candidate_id ? <i className="tbinv">приглашён</i> :
+          r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}</span>
         <span className="tbmeta">{co ? r.category || 'Подрядчик' : r.dir}{r.city ? ` · ${r.city}` : ''}{r.status ? ` · ${r.status}` : ''}</span>
         {co && r.service && <span className="tbmeta tbsvc">{r.service}</span>}
         <span className="tbscore"><Stars n={r.rating} />{r.rating ? <em>{SRC[r.rating_src]}</em> : <em>без оценки</em>}
@@ -97,6 +100,10 @@ function Row({ r, co, head, open, toggle, upd }) {
         <a className="btn mini" href={`tel:+${p7(r.phone)}`}>Позвонить</a>
         <a className="btn ghost mini" href={`https://wa.me/${p7(r.phone)}`} target="_blank" rel="noreferrer">WhatsApp</a>
         <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer">Telegram</a></div>}
+      {/* HEAD 28.11 «многие уже выходили — пригласим через «Пригласить сразу»?»: данные из базы, выбрать только роль */}
+      {head && !co && Invite && !r.person_id && r.phone && (inv ? <Invite start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
+        done={() => { setInv(false); reload() }} /> :
+        <button className="mini tbinvbtn" onClick={() => setInv(true)}>{r.candidate_id ? 'Пригласить ещё раз' : 'Пригласить сразу'}</button>)}
       {head && <div className="tbedit">
         <span className="kick">Оценка{r.rating ? ` · сейчас ${SRC[r.rating_src]}` : ''}</span>
         <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} className={r.rating >= i ? 'on' : ''} onClick={() => save({ rating: i })}>★</button>)}

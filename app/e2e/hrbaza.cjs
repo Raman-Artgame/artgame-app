@@ -97,6 +97,21 @@ const CO = [
   await h.locator('.tbpick button').nth(3).click()
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbscore em', { hasText: 'оценка HEAD' }).waitFor()
 
+  // 1b. «Пригласить сразу» из Базы — данные уже заполнены (HEAD 28.11 «многие уже выходили»)
+  await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
+  await h.locator('.tbrow', { hasText: 'Элина' }).locator('.tbmain').click()
+  const el = h.locator('.tbrow', { hasText: 'Элина' })
+  await el.getByRole('button', { name: 'Пригласить сразу' }).click()
+  assert.strictEqual(await el.locator('.hrinv input').nth(0).inputValue(), 'Элина Ким')
+  assert.strictEqual(await el.locator('.hrinv input').nth(1).inputValue(), '87013334455')
+  await el.locator('.hrinv').scrollIntoViewIfNeeded()
+  await fits(h, 'Пригласить из базы')
+  await h.screenshot({ path: `${shots}/11-baza-priglasit.png` })
+  await el.locator('.hrinv > button', { hasText: 'Пригласить' }).click()
+  await el.getByText('Отправь ему вход').waitFor()
+  await el.getByRole('button', { name: 'Открыть карточку' }).click()
+  await h.locator('.tbrow', { hasText: 'Элина' }).locator('.tbinv', { hasText: 'приглашён' }).waitFor()
+
   // 2. Подрядчики и цифры
   await h.locator('.hrtabs button', { hasText: 'Подрядчики' }).click()
   await h.locator('.tbrow', { hasText: 'Pro-Graver' }).waitFor()

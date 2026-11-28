@@ -76,7 +76,7 @@ export function TeamTabs({ children }) {
   return <>
     <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>
       {t}{k === 'hr' && n ? <b className="hrn">{n}</b> : null}</button>)}</div>
-    {v === 'hr' ? <Candidates onCount={setN} /> : v === 'base' ? <TalentBase key="p" kind="person" /> : v === 'co' ? <TalentBase key="c" kind="contractor" /> :
+    {v === 'hr' ? <Candidates onCount={setN} /> : v === 'base' ? <TalentBase key="p" kind="person" Invite={Invite} /> : v === 'co' ? <TalentBase key="c" kind="contractor" /> :
       v === 'stats' ? <HireStats /> : children}
   </>
 }
@@ -129,9 +129,12 @@ export function Candidates({ onCount }) {
 const inviteText = c => `Здравствуйте, ${nm(c)}! Это ARTGAME. Приглашаем вас в команду${c.stage === 'guest' ? ' — сначала гостевая неделя' : ''}.\n` +
   `1. Откройте ссылку и нажмите «Старт»: ${botLink(c)}\n2. Нажмите «Открыть ARTGAME».\n3. Введите имя и этот номер: ${c.phone}.\n` +
   'Приложение покажет правила, ТБ и первые шаги.'
-function Invite({ b, done }) {
-  const [f, setF] = useState({ dir: 'art', guest: false })
+export function Invite({ b: given, done, start }) {
+  const [b, setB] = useState(given)
+  useEffect(() => { if (!given) api('/hr/candidates').then(setB, () => setB({ dirs: {}, levels: {} })) }, [])
+  const [f, setF] = useState({ dir: 'art', guest: false, ...(start || {}) })
   const [err, setErr] = useState(''), [busy, setBusy] = useState(false), [c, setC] = useState(null)
+  if (!b) return <p className="small muted">…</p>
   const roles = (b.levels || {})[f.dir] || []
   const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
   const go = () => { setBusy(true); setErr('')

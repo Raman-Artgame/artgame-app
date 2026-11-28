@@ -289,7 +289,7 @@ def stats(days: int = 90, p: dict = Depends(require_head)):
                 count(*) FILTER (WHERE stage IN ('interview','trial','guest','hired') OR meet_on IS NOT NULL OR trial_object IS NOT NULL) AS talked,
                 count(*) FILTER (WHERE trial_object IS NOT NULL OR trial_on IS NOT NULL OR stage IN ('trial','guest','hired')) AS trial,
                 count(*) FILTER (WHERE stage IN ('guest','hired') OR hired_at IS NOT NULL) AS hired"""
-    since = "created_at >= now() - %s * interval '1 day' AND submitted_at IS NOT NULL"
+    since = "created_at >= now() - %s * interval '1 day' AND submitted_at IS NOT NULL AND coalesce(source, '') <> 'invite'"   # «Пригласить сразу» — не анкета
     with db.pool.connection() as conn:
         tot = conn.execute(f"SELECT {funnel} FROM candidates WHERE {since}", (days,)).fetchone()
         src = conn.execute(f"""SELECT coalesce(nullif(source,''),'—') AS k, {funnel} FROM candidates WHERE {since}

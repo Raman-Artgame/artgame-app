@@ -488,6 +488,7 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
                               VALUES (%s,%s,%s,%s,%s,%s,'invite',now(),now()) RETURNING id""",
                            (token, b.dir, name, ph, b.city.strip() or None, Jsonb({"full_name": name, "phone": ph}))).fetchone()["id"]
         db.audit(conn, p["id"], "hr_invite", "candidates", cid, {"role": b.role, "guest": b.guest})
+        conn.execute("UPDATE talent SET candidate_id=%s WHERE phone=%s", (cid, ph))   # в «Базе» — метка «приглашён»
     try:
         return step(cid, StepIn(stage="guest" if b.guest else "hired", hired_role=b.role), bg, p)
     except HTTPException:
