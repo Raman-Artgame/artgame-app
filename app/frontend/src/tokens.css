@@ -1730,3 +1730,17 @@ mark.gap { background: var(--warnbg); color: var(--warn); border-radius: 4px; pa
   .dmnone { display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
   .dmnone p { max-width: 420px; }
 }
+
+/* «Оплаты» (HEAD 28.11): «Ждём оплату» списком, «Внести» в строке, мои оплаты со статусом */
+.paywait .head span { white-space: nowrap; }
+.payrow { align-items: center; gap: 10px; cursor: pointer; }
+.payrow .paydebt { text-align: right; white-space: nowrap; } .payrow .paydebt span { display: block; }
+.payrow button { flex: none; width: auto; }
+.payrow.on { background: var(--alt); border-radius: 12px; }
+.paymine .row { cursor: pointer; gap: 10px; } .paymine .row > span:last-child { white-space: nowrap; }
+.paystate { font-size: 12px; font-weight: 600; border-radius: 8px; padding: 2px 8px; margin-left: 6px; }
+.paystate.ok { background: var(--okbg); color: var(--ok); } .paystate.wait { background: var(--warnbg); color: var(--warn); } .paystate.off { background: var(--dark); color: var(--muted); }
+@media (min-width: 1100px) {
+  .paycols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+}
+@media (max-width: 700px) { .payrow { flex-wrap: wrap; } .payrow .qmain { flex-basis: 100%; } .payrow .paydebt { flex: 1; text-align: left; display: flex; gap: 6px; align-items: baseline; } }
