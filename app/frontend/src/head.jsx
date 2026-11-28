@@ -41,6 +41,7 @@ export function Pulse({ me, pulse, go }) {
   const [spend, setSpend] = useState(null)   // «+ Расход» (HEAD 12.11): форма журнала денег прямо на Пульте
   const [spent, setSpent] = useState('')
   const [askOpen, setAskOpen] = useState(null)   // раскрытый список сделок в «Ждёт вашего решения»
+  const [remind, setRemind] = useState(null)     // «Напомнить МОП» про пустой «Объект» (HEAD 28.11): null | 'busy' | текст итога
   const [hints, setHints] = useState(null)   // подсказки ботов-аналитиков по МОП за сегодня (26.11)
   const openSpend = () => { setSpent(''); api('/fin/dict').then(setSpend, e => setSpent(e.message)) }
   const toggle = k => {
@@ -60,7 +61,7 @@ export function Pulse({ me, pulse, go }) {
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
     noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
-    noObj.length && { list: noObj, t: `Сделки без «Объекта»: ${noObj.length}`, s: 'папка создана, МОП должен вписать объект · нажмите — список сделок' },
+    noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
     r.shifts && { k: 'review:shifts', t: `Смены на утверждение: ${r.shifts}`, s: [r.rated_good ? `${r.rated_good} с оценкой 4–5★ — одним нажатием` : '',
       r.shifts_late ? `${r.shifts_late} дольше 2 суток` : ''].filter(Boolean).join(' · ') || 'в срок', hot: r.shifts_late },
     r.appeals && { k: 'review:appeals', t: `Обращения на правку: ${r.appeals}`, s: 'не внёс вовремя или ошибся — утвердить или отклонить' },
@@ -106,6 +107,12 @@ export function Pulse({ me, pulse, go }) {
         <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
+      {a.act === 'objects' && askOpen === a.t && <div className="askact">
+        <button className="mini" disabled={remind === 'busy'} onClick={() => { setRemind('busy')
+          api('/head/remind-objects', { method: 'POST' }).then(r => { const who = r.people.map(x => `${x.name.split(' ')[0]} (${x.n})`).join(', '), lost = r.missed.reduce((n, m) => n + m.deals.length, 0)
+            setRemind([who && 'Отправлено: ' + who, lost && `не дошло по ${lost} сделкам — МОП нет в приложении или в боте, напишите ему сами`].filter(Boolean).join(' · ') || 'Отправлять некому') },
+          e => setRemind('Не отправилось: ' + e.message)) }}>{remind === 'busy' ? 'Отправляю…' : 'Напомнить МОП сейчас'}</button>
+        <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
       {a.list && askOpen === a.t && <div className="asklist">{a.list.map(x => <button key={x.id} className="ghost" onClick={() => go('deal:' + x.id)}>
         <span>№ {x.id}{x.title ? ' · ' + x.title.replace(/^\d+\s*·\s*/, '') : ''}</span><span className="muted">›</span></button>)}</div>}</React.Fragment>)}
       {curating && <p className="small muted">{curating}</p>}

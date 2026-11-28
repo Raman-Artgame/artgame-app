@@ -14,11 +14,16 @@ TZ = ZoneInfo("Asia/Almaty")
 HOURS = (8, 21)
 
 
-def send(tg_id: int, text: str) -> None:
+def send(tg_id: int, text: str, rows: list | None = None) -> None:
     url = f"https://api.telegram.org/bot{settings.bot_token}/sendMessage"
-    r = httpx.post(url, json={"chat_id": tg_id, "text": text, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": [[
-        {"text": "Открыть приложение", "web_app": {"url": settings.public_origin + "/"}}]]}}, timeout=30)
+    rows = rows or [[{"text": "Открыть приложение", "web_app": {"url": settings.public_origin + "/"}}]]
+    r = httpx.post(url, json={"chat_id": tg_id, "text": text, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": rows}}, timeout=30)
     r.raise_for_status()
+
+
+def deal_button(deal_id: int, text: str | None = None) -> dict:
+    """Кнопка бота, которая открывает карточку сделки в приложении (?go=deal:N)."""
+    return {"text": text or f"№ {deal_id}", "web_app": {"url": settings.public_origin.rstrip("/") + f"/?go=deal:{deal_id}"}}
 
 
 SEND = send  # тесты подменяют
@@ -102,6 +107,55 @@ def run(now: datetime | None = None) -> int:
             db.audit(conn, p["id"], "notify", data={"keys": [k for k, _ in fresh]})
             sent += len(fresh)
     return sent
+
+
+OBJECT_BUTTONS = 8   # кнопок-сделок в одном сообщении; остальные — списком в тексте
+
+
+def mop_objects(now: datetime | None = None, force: bool = False) -> dict:
+    """Пустой «Объект» (HEAD 28.11 «кнопку оповещения… пришло менеджерам для заполнения»): каждому МОП — его сделки
+    без «Объекта» одним сообщением с кнопками на карточки. Само — раз в день с 9:00, пока не впишут; force — кнопка HEAD
+    в Пульте (сразу, в любое время), утром того же дня повтора не будет. МОП без приложения или Telegram — в missed."""
+    from . import folderguard
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not force and not DIGEST_HOUR <= now.hour < HOURS[1]:
+        return {"sent": 0, "people": [], "missed": []}
+    key = f"objects:{now.date().isoformat()}"
+    out = {"sent": 0, "people": [], "missed": []}
+    with db.pool.connection() as conn:
+        bad = [x for x in folderguard.problems(conn) if x["no_object"] and not x["no_folder"]]
+        if not bad:
+            return out
+        mops = {r["deal_id"]: r["mop_bx_id"] for r in conn.execute(
+            "SELECT deal_id, mop_bx_id FROM deal_folders WHERE deal_id = ANY(%s)", ([x["id"] for x in bad],)).fetchall()}
+        by: dict = {}
+        for x in bad:
+            by.setdefault(mops.get(x["id"]), []).append(x)
+        for bx_id, ds in sorted(by.items(), key=lambda kv: (kv[0] is None, kv[0] or 0)):
+            pe = conn.execute("""SELECT id, tg_id, full_name FROM people WHERE status='active' AND tg_id IS NOT NULL AND bitrix_user_id=%s
+                                 ORDER BY role_code IN ('mop', 'mop_vip') DESC, id LIMIT 1""", (bx_id,)).fetchone() if bx_id else None
+            if not pe:
+                out["missed"].append({"bx_id": bx_id, "deals": [d["id"] for d in ds]})
+                continue
+            if not force and conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (pe["id"], key)).fetchone():
+                continue
+            lines = [f"📝 <b>Впиши «Объект» в сделках: {len(ds)}</b>",
+                     "Это название места: кафе, школа, забор, картина… Без него папка и отчёты подписаны не тем.", ""]
+            lines += [f"• {_title(d)}" for d in ds]
+            lines += ["", "Открой сделку кнопкой ниже → «Объект» → сохранить. Напоминание приходит каждое утро, пока поле пустое."]
+            btn = [deal_button(d["id"]) for d in ds[:OBJECT_BUTTONS]]
+            rows = [btn[i:i + 4] for i in range(0, len(btn), 4)]
+            try:
+                SEND(pe["tg_id"], "\n".join(lines), rows)
+            except Exception as ex:  # noqa: BLE001
+                print(f"objects {pe['id']}: telegram {ex}")
+                out["missed"].append({"bx_id": bx_id, "name": pe["full_name"], "deals": [d["id"] for d in ds]})
+                continue
+            conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (pe["id"], key))
+            db.audit(conn, pe["id"], "notify", data={"keys": [key], "deals": [d["id"] for d in ds], "force": force})
+            out["sent"] += 1
+            out["people"].append({"name": pe["full_name"], "n": len(ds)})
+    return out
 
 
 def _fmt(x: float | None) -> str:
@@ -393,6 +447,10 @@ def main():
         print(f"design_wait={design_wait_remind()}")
     except Exception as ex:  # noqa: BLE001
         print(f"design_wait: {ex}")
+    try:
+        print(f"objects={mop_objects()['sent']}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"objects: {ex}")
     try:
         print(f"design_deadlines={design_deadlines()}")
     except Exception as ex:  # noqa: BLE001

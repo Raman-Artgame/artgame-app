@@ -272,6 +272,10 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   await fits(hp, 'список сделок на Пульте')
   await nob.scrollIntoViewIfNeeded()
   await hp.screenshot({ path: `${shots}/pult-sdelki-spiskom.png` })
+  // HEAD 28.11 «кнопку оповещения»: «Напомнить МОП сейчас» — каждому МОП его сделки; кого нет в боте — видно в итоге
+  await hp.getByRole('button', { name: 'Напомнить МОП сейчас' }).click()
+  await hp.locator('.askact .small', { hasText: /Отправлено|не дошло|Некому/ }).waitFor()
+  await hp.screenshot({ path: `${shots}/pult-napomnit-mop.png` })
   await hp.locator('.asklist button', { hasText: '№ 1601' }).click()
   await hp.locator('.hero', { hasText: '1601' }).waitFor()
   console.log('OK: оплата с чеком из карточки, «Поступило» и долг по журналу, сверка HEAD ✓/✕ в пульсе и «Проверке», «Оплаты» по галочке и задним числом, «Дата и чек» к оплате без даты без двойного счёта, наличные без фото, без записи итогов в Битрикс')

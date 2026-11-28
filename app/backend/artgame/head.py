@@ -83,3 +83,11 @@ def pulse(p: dict = Depends(require_head)):
     return {"folders": folders, "design_late": design_late, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
             "catalogs": catalogs, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"]}, "feedback": feedback, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
+
+
+@router.post("/head/remind-objects")
+def remind_objects(p: dict = Depends(require_head)):
+    """Кнопка «Напомнить МОП» у «Сделок без „Объекта“» (HEAD 28.11): сразу каждому МОП — его сделки с кнопками на карточки."""
+    from . import notify
+    return notify.mop_objects(force=True)
+

@@ -135,6 +135,9 @@ function Main({ me, onMe, web, logout }) {
     if (t === 'mkt:adrep') { try { sessionStorage.setItem('artgame.mkt.v', 'adrep') } catch { /* */ } setTab('mkt'); return }
     if (t === 'people:hr') { try { sessionStorage.setItem('artgame.team.v', 'hr') } catch { /* */ } setTab('people'); return }
     if (t === 'fin:cash') { setFinView('cash'); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
+  // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
+  useEffect(() => { const g = new URLSearchParams(location.search).get('go')
+    if (g && /^deal:\d+$/.test(g)) { go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
   useEffect(() => {   // офлайн-очередь: сервер не принял запись — сказать сразу, а не терять молча
