@@ -1765,3 +1765,24 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .askact { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 0 8px; }
 .askact .mini { flex: none; margin: 0; }
 .askact .small { flex: 1 1 220px; margin: 0; }
+/* Рубрика «Отдел продаж» на Пульте (HEAD 28.11) */
+.salesdesk .sdhead { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.salesdesk .sdpills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sdpill { font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 10px; background: var(--alt); color: var(--muted); }
+.sdpill.red, .sdn.red { background: #3a1520; color: #ff5c86; }
+.sdpill.ylw, .sdn.ylw { background: #3a2c12; color: #f3b54a; }
+.sdsub { border-top: 1px solid var(--line2); }
+.sdsubh { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; cursor: pointer; }
+.sdn { font-weight: 700; padding: 1px 8px; border-radius: 9px; color: var(--muted); }
+.sdflag { color: #ff5c86; font-weight: 700; }
+.sdtag { font-size: 11px; padding: 2px 7px; border-radius: 8px; background: var(--alt); margin-right: 6px; font-weight: 600; }
+.sdtag.dz { background: #1d2440; color: #9db4ff; }
+.sdgrid { display: grid; grid-template-columns: 1fr repeat(4, 52px); gap: 4px; padding: 8px 0; border-top: 1px solid var(--line2); font-size: 14px; text-align: center; }
+.sdgrid > :first-child { text-align: left; }
+.sdgrid.h { border: 0; color: var(--muted); font-size: 11px; padding-top: 0; }
+.sdgrid .red { color: #ff5c86; font-weight: 700; } .sdgrid .ylw { color: #f3b54a; font-weight: 700; }
+.sdquote { border-left: 3px solid var(--line); padding: 3px 0 3px 10px; margin: 6px 0; color: var(--muted); font-style: italic; }
+.sdcause { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.sdcause button.red { background: #3a1520; color: #ff5c86; }
+.sdlost { cursor: default; }
+.qtip { margin-top: 2px; }
