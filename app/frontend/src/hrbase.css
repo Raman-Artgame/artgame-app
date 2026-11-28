@@ -124,3 +124,7 @@
 .tbphotos { display: flex; gap: 6px; padding: 0 12px 12px 70px; }
 .tbphotos img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
 @media (max-width: 480px) { .tbphotos { padding-left: 12px; } }
+.st-past .tbdot { background: #B7A6FF; }
+.tbst.st-past { color: #B7A6FF; }
+.tbstset { flex-wrap: wrap; overflow: visible; }
+.tbstset button.tbclear { background: none; border-style: dashed; }

@@ -18,8 +18,8 @@ function Stars({ n, big }) {
     {[1, 2, 3, 4, 5].map(i => <i key={i} className={n >= i ? 'on' : ''}>★</i>)}</span>
 }
 
-const STATUSES = ['В команде', 'Работаем', 'Пригласить', 'Резерв', 'Новый', 'Не актуален', 'Не приглашать']
-const STC = { 'В команде': 'ok', Работаем: 'ok', Пригласить: 'go', Резерв: 'mid', Новый: 'mid', 'Не актуален': 'off', 'Не приглашать': 'no' }
+const STATUSES = ['В команде', 'Работаем', 'Работал раньше', 'Пригласить', 'Резерв', 'Новый', 'Не актуален', 'Не приглашать', 'Уволен']
+const STC = { 'В команде': 'ok', Работаем: 'ok', Пригласить: 'go', Резерв: 'mid', Новый: 'mid', 'Не актуален': 'off', 'Не приглашать': 'no', 'Работал раньше': 'past', Уволен: 'no' }
 const DIRK = { Художники: 'art', Продажи: 'mop', 'Помощник принтера': 'print', Видеографы: 'video', Дизайнеры: 'design' }
 export function TalentBase({ kind = 'person', head = true, Invite }) {
   const [b, setB] = useState(null)
@@ -81,7 +81,9 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
   const [inv, setInv] = useState(false)
   const [rate, setRate] = useState(null)
   const save = body => api(`/hr/base/${r.id}`, { method: 'POST', body }).then(upd, e => setErr(e.message))
-  const no = r.status === 'Не приглашать'
+  const no = r.status === 'Не приглашать' || r.status === 'Уволен'
+  const [fire, setFire] = useState(null)
+  const setSt = (status, note = '') => api(`/hr/base/${r.id}/status`, { method: 'POST', body: { status, note } }).then(x => { upd(x); setFire(null) }, e => setErr(e.message))
   const d = DIRC[r.dir] || 'co'
   return <div className={'tbrow' + (open ? ' open' : '') + (no ? ' no' : '')}>
     <button className="tbmain" onClick={toggle}>
@@ -114,9 +116,17 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
         <a className="btn ghost mini" href={`https://wa.me/${p7(r.phone)}`} target="_blank" rel="noreferrer">WhatsApp</a>
         <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer">Telegram</a></div>}
       {/* HEAD 28.11 «многие уже выходили — пригласим через «Пригласить сразу»?»: данные из базы, выбрать только роль */}
-      {head && !co && Invite && !r.person_id && r.phone && (inv ? <Invite start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
+      {head && !co && Invite && !r.person_id && r.phone && r.status !== 'Уволен' && (inv ? <Invite start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
         done={() => { setInv(false); reload() }} /> :
         <button className="mini tbinvbtn" onClick={() => setInv(true)}>{r.candidate_id ? 'Пригласить ещё раз' : 'Пригласить сразу'}</button>)}
+      {head && !co && <div className="tbedit">
+        <span className="kick">Статус{r.head_status ? ' · решение HEAD' : r.sheet_status && r.sheet_status !== r.status ? ` · в таблице «${r.sheet_status}»` : ''}</span>
+        <div className="tbchips tbstset">{[['team', 'В команде'], ['past', 'Работал раньше'], ['fired', 'Уволен']].map(([k, v]) =>
+          <button key={k} className={r.head_status === k ? 'on' : ''} onClick={() => k === 'fired' ? setFire(fire === null ? (r.head_status === 'fired' ? r.head_status_note || '' : '') : null) : setSt(r.head_status === k ? '' : k)}>{v}</button>)}
+          {r.head_status && <button className="tbclear" onClick={() => setSt('')}>как в таблице</button>}</div>
+        {fire !== null && <><textarea rows={2} placeholder="Причина: за что уволен — увидишь в Базе, звать не будем" value={fire} onChange={e => setFire(e.target.value)} />
+          <button className="mini" disabled={fire.trim().length < 3} onClick={() => setSt('fired', fire)}>Уволен</button></>}
+      </div>}
       {head && <div className="tbedit">
         <span className="kick">Оценка{r.rating ? ` · сейчас ${SRC[r.rating_src]}` : ''}</span>
         <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} className={r.rating >= i ? 'on' : ''} onClick={() => save({ rating: i })}>★</button>)}

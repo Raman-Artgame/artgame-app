@@ -74,7 +74,7 @@ def pick_base(conn, r: dict) -> list[dict]:
     return conn.execute("""
         SELECT t.id, t.name, t.phone, t.city, t.sheet, t.rating, t.rating_src, t.rating_quote, t.status, t.candidate_id
         FROM talent t WHERE t.kind='person' AND t.person_id IS NULL AND t.phone<>''
-          AND coalesce(t.status,'') NOT IN ('Не приглашать','Не актуален') AND coalesce(t.reliable,'') <> 'risk'
+          AND coalesce(t.status,'') NOT IN ('Не приглашать','Не актуален') AND coalesce(t.reliable,'') <> 'risk' AND coalesce(t.head_status,'') <> 'fired'
           AND (%(city)s = '' OR t.city ILIKE %(city)s || '%%')
         ORDER BY t.rating DESC NULLS LAST, (t.status IN ('В команде','Работаем')) DESC, t.name LIMIT %(n)s""",
                         {"city": r["city"] or "", "n": BASE_MAX}).fetchall()

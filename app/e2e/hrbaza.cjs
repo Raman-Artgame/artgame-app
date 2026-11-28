@@ -44,11 +44,12 @@ const PEOPLE = [
   ['Видеографы', 'Аля Омар', '87017778899', 'Астана', 'Пригласить', '', null, null, null, null],
   ['Художники', 'Рауан Бектас', '87019990011', 'Астана', 'Не актуален', 'Был суппортом, перестал выходить', null, null, null, 'risk'],
   ['Художники', 'Малика Тлеу', '87019990022', 'Астана', 'Резерв', 'Аккуратно, но медленно; в свободное время. 1 день, после не выходила', 3, 'comment', 'Аккуратно, но медленно', null],
+  ['Художники', 'Евгений Субботин', '87010000417', 'Астана', 'В команде', 'Теперь сотрудник — художник с 28.03.2026', null, null, null, null],
   ['Художники', 'Артем Ли', '87018889900', 'Алматы', 'Не приглашать', 'Очень плохо, после пробной не вышел', 1, 'comment', 'Очень плохо, после пробной не вышел', 'risk'],
 ]
 const CO = [
-  ['Резка трафаретов (лазер, ЧПУ)', 'Астана', 'Нуреке (трафареты)', '87088589076', 'трафареты, лист 120×240', '1 мм — 4 700 ₸ за лист', '', 'Работаем', 'работают в праздники, заказывать заранее', 4],
-  ['Резка трафаретов (лазер, ЧПУ)', 'Астана', 'Pro-Graver', '87058397570', 'лазерная резка плёнки, пластика, акрила', 'от 60 ₸/м', '4.7', 'Новый', 'прозрачный прайс, дёшево', null],
+  ['Резка трафаретов (лазер, ЧПУ)', 'Астана', 'Нуреке (трафареты)', '87010000076', 'трафареты, лист 120×240', '1 мм — 4 700 ₸ за лист', '', 'Работаем', 'работают в праздники, заказывать заранее', 4],
+  ['Резка трафаретов (лазер, ЧПУ)', 'Астана', 'Pro-Graver', '87010000570', 'лазерная резка плёнки, пластика, акрила', 'от 60 ₸/м', '4.7', 'Новый', 'прозрачный прайс, дёшево', null],
   ['Печать', 'Алматы', 'ПринтЛаб', '87013330000', 'широкоформатная печать', 'от 3 000 ₸/м²', '4.8', 'Работаем', 'хорошо, аккуратно', 4],
 ]
 
@@ -83,7 +84,7 @@ const CO = [
   await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'base'))
   await tab(h, 'Команда')
   await h.locator('.tbrow').first().waitFor()
-  assert.strictEqual(await h.locator('.tbrow').count(), 10)
+  assert.strictEqual(await h.locator('.tbrow').count(), 11)
   assert.ok((await h.locator('.tbrow').first().innerText()).includes('Арсен'), 'сверху — 5 звёзд и в команде')
   assert.ok((await h.locator('.tbrow').last().innerText()).includes('Артем'), '«Не приглашать» — в конце')
   await fits(h, 'База')
@@ -91,23 +92,42 @@ const CO = [
   await h.locator('.tbsearch').fill('аккуратн')
   await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 2)
   await h.locator('.tbsearch').fill('')
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 10)
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 11)
   // «выходил» из комментария (HEAD 28.11 «как поймём, кто выходил?») и «почему» у «Не актуален»
   const ra = await h.locator('.tbrow', { hasText: 'Рауан' }).innerText()
   assert.ok(ra.includes('выходил') && ra.includes('Почему: Был суппортом, перестал выходить'), ra)
   assert.ok((await h.locator('.tbrow', { hasText: 'Малика Тлеу' }).innerText()).includes('1 день, после не выходила'))
   await h.locator('.tbtile.v-worked').click()
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 3)   // Арсен (В команде), Рауан, Малика — из комментария
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 4)   // Арсен (В команде), Рауан, Малика — из комментария, Субботин — работал раньше
   await h.screenshot({ path: `${shots}/12-baza-vyhodili.png`, fullPage: true })
   await h.locator('.tbtile.v-all').click()
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 10)
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 11)
   await h.locator('.tbtile.v-strong').click()
   await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 3)
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
-  await h.locator('.tbedit').waitFor()
+  await h.locator('.tbedit').first().waitFor()
   await h.screenshot({ path: `${shots}/2-baza-kartochka.png` })
   await h.locator('.tbpick button').nth(3).click()
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbedit .kick', { hasText: 'оценка HEAD' }).waitFor()
+
+  // 1a. HEAD 28.11 «Субботин уволен — как он в команде?»: без активного аккаунта — «Работал раньше»; HEAD ставит «Уволен» с причиной
+  await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
+  await h.locator('.tbtile.v-all').click()
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 11)
+  const su = h.locator('.tbrow', { hasText: 'Субботин' })
+  assert.ok((await su.innerText()).includes('Работал раньше'))
+  await su.locator('.tbmain').click()
+  await su.locator('.tbstset button', { hasText: 'Уволен' }).click()
+  await su.locator('.tbedit textarea').first().fill('Уволен в ноябре 2026, не звать')
+  await su.locator('.tbedit > button', { hasText: 'Уволен' }).click()
+  await su.locator('.tbst.st-no', { hasText: 'Уволен' }).waitFor()
+  assert.ok((await su.innerText()).includes('Почему: Уволен в ноябре 2026, не звать'))
+  assert.strictEqual(await su.getByRole('button', { name: 'Пригласить сразу' }).count(), 0)
+  await su.scrollIntoViewIfNeeded()
+  await fits(h, 'Уволен')
+  await h.screenshot({ path: `${shots}/13-baza-uvolen.png` })
+  await su.locator('.tbmain').click()
+  await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
 
   // 1b. «Пригласить сразу» из Базы — данные уже заполнены (HEAD 28.11 «многие уже выходили»)
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()

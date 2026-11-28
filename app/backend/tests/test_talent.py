@@ -9,6 +9,8 @@ ROWS = [
      "comment": "Очень плохо, после не выходил"},
     {"kind": "person", "sheet": "Художники", "name": "Рауан", "phone": "87782726944", "city": "Астана", "status": "Не актуален",
      "comment": "Был суппортом, перестал выходить"},
+    {"kind": "person", "sheet": "Художники", "name": "Евгений Старый", "phone": "87021110499", "city": "Астана", "status": "В команде",
+     "comment": "Теперь сотрудник — художник с 28.03.2026. Классный парень!"},
     {"kind": "person", "sheet": "Продажи", "name": "Без комментария", "phone": "", "city": "Астана", "status": "Резерв", "comment": ""},
     {"kind": "contractor", "sheet": "Подрядчики", "category": "Печать", "city": "Астана", "name": "ПринтЛаб", "phone": "87013334455",
      "service": "Широкоформатная печать", "price": "от 3000/м²", "rating_2gis": "4.8", "status": "Работаем", "comment": "Хорошо, аккуратно"},
@@ -31,9 +33,9 @@ def test_talent_base(client, monkeypatch):
         c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (901, 'Кафе База', 'Астана', 'UC_AV00QK', %s)", (gip,))
 
     n = client.post("/api/hr/base/sync", headers=hdr(1000)).json()
-    assert n == {"rows": 5, "new": 5}
+    assert n == {"rows": 6, "new": 6}
     r = client.get("/api/hr/base", headers=hdr(1000)).json()
-    assert r["total"] == 4 and r["synced_at"]
+    assert r["total"] == 5 and r["synced_at"]
     by = {x["name"]: x for x in r["items"]}
     assert by["Кадырхан"]["rating"] == 5 and by["Кадырхан"]["reliable"] == "ok" and by["Кадырхан"]["worked"]   # телефон куратора — в команде
     assert by["Артем"]["rating"] == 1 and by["Артем"]["reliable"] == "risk"
@@ -41,12 +43,25 @@ def test_talent_base(client, monkeypatch):
     # HEAD 28.11 «как поймём, кто выходил?»: из слов комментария, с причиной у «Не актуален»
     assert by["Рауан"]["worked"] and by["Рауан"]["worked_note"] == "Был суппортом, перестал выходить" and by["Рауан"]["why"] == "Был суппортом, перестал выходить"
     assert not by["Артем"]["worked"] and by["Артем"]["why"] == "Очень плохо, после не выходил"
-    assert r["summary"]["worked"] == 2 and r["summary"]["no"] == 2 and r["by_status"]["Не актуален"] == 1 and r["by_sheet"]["Художники"] == 3
-    assert {x["name"] for x in client.get("/api/hr/base?worked=true", headers=hdr(1000)).json()["items"]} == {"Кадырхан", "Рауан"}
+    assert r["summary"]["worked"] == 3 and r["summary"]["no"] == 2 and r["by_status"]["Не актуален"] == 1 and r["by_sheet"]["Художники"] == 4
+    assert {x["name"] for x in client.get("/api/hr/base?worked=true", headers=hdr(1000)).json()["items"]} == {"Кадырхан", "Рауан", "Евгений Старый"}
+    # HEAD 28.11 «Субботин уволен — как они в команде?»: табличное «В команде» без активного аккаунта — «Работал раньше»
+    ev = by["Евгений Старый"]
+    assert ev["status"] == "Работал раньше" and ev["sheet_status"] == "В команде" and r["by_status"].get("В команде") is None
+    assert by["Кадырхан"]["status"] == "Пригласить"
+    assert client.post(f"/api/hr/base/{ev['id']}/status", json={"status": "fired"}, headers=hdr(1000)).status_code == 400   # без причины
+    assert client.post(f"/api/hr/base/{ev['id']}/status", json={"status": "fired", "note": "x"}, headers=hdr(2001)).status_code == 403
+    f = client.post(f"/api/hr/base/{ev['id']}/status", json={"status": "fired", "note": "Уволен за прогулы"}, headers=hdr(1000)).json()
+    assert f["status"] == "Уволен" and f["why"] == "Уволен за прогулы" and f["head_status"] == "fired"
+    client.post("/api/hr/base/sync", headers=hdr(1000))   # перенос решение HEAD не трогает
+    assert {x["name"] for x in client.get("/api/hr/base?view=no", headers=hdr(1000)).json()["items"]} == {"Артем", "Рауан", "Евгений Старый"}
+    assert client.get("/api/hr/base?status=Уволен", headers=hdr(1000)).json()["items"][0]["name"] == "Евгений Старый"
+    assert client.post(f"/api/hr/base/{ev['id']}/status", json={"status": "team"}, headers=hdr(1000)).json()["status"] == "В команде"
+    assert client.post(f"/api/hr/base/{ev['id']}/status", json={"status": ""}, headers=hdr(1000)).json()["status"] == "Работал раньше"
     assert {x["name"] for x in client.get("/api/hr/base?view=no", headers=hdr(1000)).json()["items"]} == {"Артем", "Рауан"}
     assert r["items"][-1]["name"] == "Артем"   # «Не приглашать» — в конце
     assert [x["name"] for x in client.get("/api/hr/base?q=отлично", headers=hdr(1000)).json()["items"]] == ["Кадырхан"]
-    assert len(client.get("/api/hr/base?min=4&risk=false", headers=hdr(1000)).json()["items"]) == 1
+    assert len(client.get("/api/hr/base?min=4&risk=false", headers=hdr(1000)).json()["items"]) == 2
 
     # HEAD правит оценку — повторный перенос её не трогает
     kid = by["Кадырхан"]["id"]

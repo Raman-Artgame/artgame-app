@@ -198,8 +198,17 @@ def _row(r: dict) -> dict:
     elif r.get("worked") is None:
         r["worked"], r["worked_note"] = worked(r.get("comment"), r.get("status"))
     r["worked"] = bool(r["worked"])
-    r["why"] = why_not(r.get("comment"), r.get("status"))
+    if "st" in r:
+        r["sheet_status"], r["status"] = r.get("status"), r.pop("st")
+    r["why"] = r.get("head_status_note") if r.get("head_status") == "fired" else why_not(r.get("comment"), r.get("sheet_status", r.get("status")))
+    if r.get("status") == "Работал раньше" and not r.get("head_status"):
+        r["why"] = None
+    r.pop("head_status_at", None)
     return r
+
+
+def one_row(conn, tid: int) -> dict:
+    return _row(conn.execute(f"SELECT * FROM {SRC} t WHERE id=%s", (tid,)).fetchone())
 
 
 def _photos(conn, rows: list[dict]) -> None:
@@ -238,20 +247,20 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
     if city:
         w.append("city ILIKE %s"); a.append(city + "%")
     if status:
-        w.append("status=%s"); a.append(status)
+        w.append("st=%s"); a.append(status)
     if min:
         w.append("rating >= %s"); a.append(min)
     if worked:
-        w.append("(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде', 'Работаем')))")
+        w.append(VIEWS["worked"])
     if not risk:
         w.append("coalesce(reliable,'') <> 'risk'")
     if view in VIEWS:
         w.append(VIEWS[view])
     with db.pool.connection() as conn:
-        rows = conn.execute(f"""SELECT * FROM talent WHERE {' AND '.join(w)}
-                                ORDER BY (status = 'Не приглашать'), rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
+        rows = conn.execute(f"""SELECT * FROM {SRC} t WHERE {' AND '.join(w)}
+                                ORDER BY (st IN ('Не приглашать', 'Уволен')), (st = 'В команде') DESC, rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
                                 LIMIT %s""", (*a, min_limit(limit))).fetchall()
-        facets = conn.execute("""SELECT sheet, category, city, status, count(*) AS n FROM talent WHERE kind=%s GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
+        facets = conn.execute(f"""SELECT sheet, category, city, st AS status, count(*) AS n FROM {SRC} t WHERE kind=%s GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
         last = conn.execute("SELECT at, rows FROM talent_sync WHERE id=1").fetchone()
         total = conn.execute("SELECT count(*) AS n FROM talent WHERE kind=%s", (kind,)).fetchone()["n"]
     agg = lambda k: sorted({}.fromkeys(x[k] for x in facets if x[k]))  # noqa: E731
@@ -262,7 +271,7 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         items = [_row(r) for r in rows]
         _photos(conn, items)
         sm = conn.execute(f"""SELECT count(*) AS total, {', '.join(f"count(*) FILTER (WHERE {v}) AS {k}" for k, v in VIEWS.items())}
-                              FROM talent WHERE kind=%s""", (kind,)).fetchone()
+                              FROM {SRC} t WHERE kind=%s""", (kind,)).fetchone()
     by_status: dict = {}
     by_sheet: dict = {}
     for x in facets:
@@ -276,11 +285,22 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
             "synced_at": last and last["at"] and last["at"].isoformat()}
 
 
+# Статус на экране (HEAD 28.11): решение HEAD главнее таблицы; табличное «В команде» — только если человек сейчас работает:
+# активный аккаунт и смена за 60 дней (или аккаунт моложе 60 дней), иначе «Работал раньше».
+ACTIVE = """EXISTS (SELECT 1 FROM people pe WHERE pe.id=x.person_id AND pe.status='active'
+              AND (pe.created_at > now() - interval '60 days'
+                   OR EXISTS (SELECT 1 FROM shifts s WHERE s.person_id=pe.id AND s.started_at > now() - interval '60 days')))"""
+ST = f"""CASE WHEN x.head_status='fired' THEN 'Уволен' WHEN x.head_status='past' THEN 'Работал раньше'
+              WHEN x.head_status='team' THEN 'В команде'
+              WHEN x.status='В команде' AND NOT {ACTIVE} THEN 'Работал раньше' ELSE x.status END"""
+SRC = f"(SELECT x.*, {ST} AS st FROM talent x)"
+HEAD_ST = {"fired": "Уволен", "past": "Работал раньше", "team": "В команде"}
+
 # плитки сверху «Базы» — они же фильтры (HEAD 28.11 «сделай красиво»)
-VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде','Работаем')))",
-         "strong": "(rating >= 4 AND coalesce(status,'') <> 'Не приглашать')",
-         "call": "(status IN ('Пригласить','Резерв') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
-         "no": "(status IN ('Не приглашать','Не актуален') OR reliable='risk')"}
+VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В команде','Работаем')) OR st IN ('Уволен','Работал раньше'))",
+         "strong": "(rating >= 4 AND coalesce(st,'') NOT IN ('Не приглашать','Уволен'))",
+         "call": "(st IN ('Пригласить','Резерв','Работал раньше') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
+         "no": "(st IN ('Не приглашать','Не актуален','Уволен') OR reliable='risk')"}
 
 
 def is_curator(conn, p: dict) -> bool:
@@ -339,7 +359,28 @@ def edit(tid: int, b: EditIn, p: dict = Depends(require_head)):
             raise HTTPException(400, "Нечего менять")
         conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, updated_at=now() WHERE id=%s", (*sets.values(), tid))
         db.audit(conn, p["id"], "talent_edit", "talent", tid, {k: str(v) for k, v in sets.items()})
-        return _row(conn.execute("SELECT * FROM talent WHERE id=%s", (tid,)).fetchone())
+        return one_row(conn, tid)
+
+
+class StatusIn(BaseModel):
+    status: str = ""                                        # fired | past | team | '' — снова как в таблице
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/{tid}/status")
+def set_status(tid: int, b: StatusIn, p: dict = Depends(require_head)):
+    """HEAD: «Уволен» (с причиной — не звать), «Работал раньше», «В команде». Главнее таблицы, перенос не трогает."""
+    if b.status not in ("", *HEAD_ST):
+        raise HTTPException(400, "Статус: fired, past, team или пусто")
+    if b.status == "fired" and len(b.note.strip()) < 3:
+        raise HTTPException(400, "Напиши причину увольнения — её увидят в Базе")
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM talent WHERE id=%s", (tid,)).fetchone():
+            raise HTTPException(404, "Нет такой записи")
+        conn.execute("UPDATE talent SET head_status=%s, head_status_note=%s, head_status_at=now(), updated_at=now() WHERE id=%s",
+                     (b.status or None, b.note.strip() or None, tid))
+        db.audit(conn, p["id"], "talent_status", "talent", tid, {"status": b.status, "note": b.note.strip()})
+        return one_row(conn, tid)
 
 
 class RateIn(BaseModel):
@@ -362,7 +403,7 @@ def rate(tid: int, b: RateIn, p: dict = Depends(current_person)):
                      (tid, b.stars, b.comment.strip() or None, b.object_id, p["id"]))
         recount(conn, tid)
         db.audit(conn, p["id"], "talent_rate", "talent", tid, {"stars": b.stars})
-        return _row(conn.execute("SELECT * FROM talent WHERE id=%s", (tid,)).fetchone())
+        return one_row(conn, tid)
 
 
 # ---------- цифры найма (HEAD 28.11 «полноценный отдел HR»: откуда пришли → анкеты → пробная → приняты) ----------
