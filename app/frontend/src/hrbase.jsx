@@ -32,7 +32,9 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
     const s = new URLSearchParams({ kind, q: qq, sheet: ff.sheet, city: ff.city, status: ff.status, view: ff.view, min: ff.min, worked: ff.worked, risk: ff.risk })
     return api('/hr/base?' + s).then(setB, e => setB({ items: [], total: 0, sheets: [], cities: [], err: e.message }))
   }
-  useEffect(() => { load() }, [kind])
+  const [meta, setMeta] = useState(null)
+  const [add, setAdd] = useState(false)
+  useEffect(() => { load(); if (kind === 'contractor') api('/hr/base/co/meta').then(setMeta, () => setMeta(null)) }, [kind])
   const set = x => { const ff = { ...f, ...x }; setF(ff); load(q, ff) }
   const type = v => { setQ(v); clearTimeout(t.current); t.current = setTimeout(() => load(v, f), 250) }
   const sync = () => { setBusy('sync'); api('/hr/base/sync', { method: 'POST' }).then(() => load(), e => alertBox(e.message)).finally(() => setBusy('')) }
@@ -50,9 +52,13 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
     <div className="card tbhead tbhero">
       <div className="tbtop">
         <div><span className="kick">HR · {co ? 'каталог' : 'резерв'}</span><h2>{co ? 'Подрядчики' : 'База людей'}</h2>
-          <p className="muted small">из таблицы «База кандидатов» · обновлено {when(b.synced_at)}</p></div>
-        {head && <button className="ghost mini" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Переношу…' : '↻ Обновить из таблицы'}</button>}
+          <p className="muted small">из таблицы «База кандидатов» · {b.synced_at ? 'обновлено ' + when(b.synced_at) : 'ещё не переносили'}</p></div>
+        <div className="tbtopbtns">{co && meta?.ok && <button className="mini" onClick={() => setAdd(!add)}>{add ? 'Закрыть' : '+ Добавить подрядчика'}</button>}
+          {head && <button className="ghost mini" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Переношу…' : '↻ Обновить из таблицы'}</button>}</div>
       </div>
+      {co && add && <AddCo meta={meta} head={head} done={r => { setAdd(false); setB(x => ({ ...x, items: [r, ...x.items], total: x.total + 1 })); setOpen(r.id) }} />}
+      {co && head && sm.unverified > 0 && <button className="tbnewco" onClick={() => set({ view: f.view === 'unverified' ? '' : 'unverified' })}>
+        <b>{sm.unverified}</b> {sm.unverified === 1 ? 'подрядчик от команды ждёт' : 'подрядчиков от команды ждут'} проверки <span>{f.view === 'unverified' ? 'показать всех' : 'показать →'}</span></button>}
       <div className="tbtiles">{tiles.map(([k, t, n]) => <button key={k || 'all'} className={'tbtile v-' + (k || 'all') + (f.view === k ? ' on' : '')}
         onClick={() => set({ view: k })}><b>{n ?? '—'}</b><span>{t}</span></button>)}</div>
       <input className="tbsearch" type="search" value={q} onChange={e => type(e.target.value)}
@@ -71,12 +77,13 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
     </div>
     {!items.length && <div className="card muted">{b.total ? 'Никого не нашлось — убери фильтр или измени слово.' : head ? 'База пустая. Нажми «Обновить из таблицы».' : 'Каталог пока пустой.'}</div>}
     <div className="tbgrid">{items.map(r => <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
-      toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} />)}</div>
+      toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} meta={meta}
+      drop={id => setB(x => ({ ...x, items: x.items.filter(y => y.id !== id), total: x.total - 1 }))} />)}</div>
     {items.length >= 300 && <p className="muted small tbcap">Показаны первые 300 — уточни поиск.</p>}
   </div>
 }
 
-function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
+function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop }) {
   const [err, setErr] = useState('')
   const [inv, setInv] = useState(false)
   const [rate, setRate] = useState(null)
@@ -91,7 +98,7 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
         {r.worked && !co && <i className="tbavaok" title="выходил к нам">✓</i>}</span>
       <span className="tbbody">
         <span className="tbname"><b>{r.name}</b>{r.person_id ? <i className="tbteam">в приложении</i> : r.candidate_id ? <i className="tbinv">приглашён</i> :
-          r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}</span>
+          r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}{r.unverified && <i className="tbinv">не проверен</i>}</span>
         <span className="tbmeta">{co ? r.category || 'Подрядчик' : r.dir}{r.city ? ` · ${r.city}` : ''}{!co && r.age ? ` · ${/\d$/.test(r.age) ? r.age + ' лет' : r.age}` : ''}{r.last_contact && r.last_contact !== '—' ? ` · ${r.last_contact}` : ''}</span>
         {co && r.service && <span className="tbmeta tbsvc">{r.service}</span>}
         <span className="tbscore">{r.status && <i className={'tbst st-' + (STC[r.status] || 'mid')}><i className="tbdot" />{r.status}</i>}
@@ -103,6 +110,9 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
         {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
+    {head && r.unverified && <div className="tbverify"><span className="small muted">Добавили из команды — проверь контакт</span>
+      <button className="mini" onClick={() => api(`/hr/base/co/${r.id}/verify`, { method: 'POST' }).then(upd, e => setErr(e.message))}>✓ Подтвердить</button>
+      <button className="ghost mini" onClick={() => confirm(`Убрать «${r.name}» из каталога?`) && api(`/hr/base/co/${r.id}/verify?ok=false`, { method: 'POST' }).then(() => drop(r.id), e => setErr(e.message))}>Убрать</button></div>}
     {r.photos?.length > 1 && <div className="tbphotos">{r.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
     {open && <div className="tbmore">
       {co && r.price && <p className="tbline"><span>Цена</span><b>{r.price}</b></p>}
@@ -127,7 +137,7 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
         {fire !== null && <><textarea rows={2} placeholder="Причина: за что уволен — увидишь в Базе, звать не будем" value={fire} onChange={e => setFire(e.target.value)} />
           <button className="mini" disabled={fire.trim().length < 3} onClick={() => setSt('fired', fire)}>Уволен</button></>}
       </div>}
-      {head && <div className="tbedit">
+      {head && !co && <div className="tbedit">
         <span className="kick">Оценка{r.rating ? ` · сейчас ${SRC[r.rating_src]}` : ''}</span>
         <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} className={r.rating >= i ? 'on' : ''} onClick={() => save({ rating: i })}>★</button>)}
           {r.rating ? <button className="tbclear" onClick={() => save({ rating: 0 })}>снять</button> : null}</div>
@@ -136,15 +146,57 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload }) {
           <button key={k || 'none'} className={(r.reliable || '') === k ? 'on' : ''} onClick={() => save({ reliable: k })}>{v}</button>)}</div>
         <p className="muted small">Ручная оценка HEAD главнее комментария: перенос из таблицы её не меняет.</p>
       </div>}
-      {!head && co && <div className="tbedit">
-        <span className="kick">Оценка после проекта</span>
-        <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} className={rate?.stars >= i ? 'on' : ''} onClick={() => setRate({ ...(rate || {}), stars: i })}>★</button>)}</div>
-        {rate && <><textarea rows={2} placeholder={rate.stars <= 2 ? 'Что было не так (обязательно)' : 'Комментарий (по желанию)'} value={rate.comment || ''}
-          onChange={e => setRate({ ...rate, comment: e.target.value })} />
-          <button className="mini" onClick={() => api(`/hr/base/${r.id}/rate`, { method: 'POST', body: rate }).then(x => { upd(x); setRate(null) }, e => setErr(e.message))}>Сохранить оценку</button></>}
-      </div>}
+      {co && <CoRate r={r} meta={meta} upd={upd} />}
       {err && <p className="hrerr">{err}</p>}
     </div>}
+  </div>
+}
+
+// Оценка подрядчику от команды (HEAD 28.11 «ребятам ставить оценки»): звёзды, проект, отзыв; рейтинг — среднее, видно кто и по какому проекту.
+function CoRate({ r, meta, upd }) {
+  const [list, setList] = useState(null)
+  const [v, setV] = useState({ stars: 0, comment: '', object_id: '' })
+  const [err, setErr] = useState(''), [ok, setOk] = useState('')
+  const load = () => api(`/hr/base/${r.id}/reviews`).then(x => setList(x.items), () => setList([]))
+  useEffect(() => { load() }, [r.id])
+  const need = v.stars && v.stars <= 2 && v.comment.trim().length < 10
+  const save = () => { setErr(''); api(`/hr/base/${r.id}/rate`, { method: 'POST', body: { stars: v.stars, comment: v.comment, object_id: v.object_id ? +v.object_id : null } })
+    .then(x => { upd(x); setV({ stars: 0, comment: '', object_id: '' }); setOk('Спасибо, оценка учтена.'); load() }, e => setErr(e.message)) }
+  return <div className="tbedit tbco">
+    <span className="kick">Отзывы команды{list?.length ? ` · ${list.length}` : ''}</span>
+    {list === null ? <p className="small muted">…</p> : !list.length ? <p className="small muted">Пока никто не оценил — будь первым.</p> :
+      <div className="tbrevs">{list.map((x, i) => <div key={i} className="tbrev"><div className="tbrevh"><Stars n={x.stars} /><b>{x.who || '—'}</b>
+        <span className="muted small">{new Date(x.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</span></div>
+        {x.object && <span className="small muted">{x.object}</span>}{x.comment && <p>{x.comment}</p>}</div>)}</div>}
+    <span className="kick">Твоя оценка</span>
+    <div className="tbpick">{[1, 2, 3, 4, 5].map(i => <button key={i} aria-label={`${i} из 5`} className={v.stars >= i ? 'on' : ''} onClick={() => setV({ ...v, stars: i })}>★</button>)}</div>
+    {v.stars > 0 && <>
+      {meta?.objects?.length > 0 && <select value={v.object_id} onChange={e => setV({ ...v, object_id: e.target.value })}>
+        <option value="">— по какому проекту —</option>{meta.objects.map(([id, t]) => <option key={id} value={id}>{String(t).startsWith(String(id)) ? t : `№ ${id} ${t}`}</option>)}</select>}
+      <textarea rows={2} maxLength={500} placeholder={v.stars <= 2 ? 'Что было не так (обязательно)' : 'Как сработали: срок, качество, цена'} value={v.comment}
+        onChange={e => setV({ ...v, comment: e.target.value })} />
+      <button className="mini" disabled={need} onClick={save}>Сохранить оценку</button></>}
+    {ok && <p className="small ok">{ok}</p>}{err && <p className="hrerr">{err}</p>}
+  </div>
+}
+
+// Добавить подрядчика с телефона (HEAD 28.11 «заносить туда контакты, чтобы другие пользовались»): без цены, «Не проверен» до HEAD.
+function AddCo({ meta, head, done }) {
+  const [f, setF] = useState({ name: '', category: '', city: '', phone: '', service: '', link: '', comment: '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const s = k => e => setF({ ...f, [k]: e.target.value })
+  const go = () => { setBusy(true); setErr(''); api('/hr/base/co', { method: 'POST', body: f }).then(done, e => setErr(e.message)).finally(() => setBusy(false)) }
+  return <div className="tbadd">
+    <label>Название или имя</label><input value={f.name} maxLength={120} placeholder="Леса Астана, Нуреке (трафареты)…" onChange={s('name')} />
+    <label>Что делает</label><div className="tbchips tbcats">{(meta?.categories || []).map(c => <button key={c} className={f.category === c ? 'on' : ''} onClick={() => setF({ ...f, category: c })}>{c}</button>)}</div>
+    <input value={f.service} maxLength={200} placeholder="Подробнее: аренда лесов, печать на баннере…" onChange={s('service')} />
+    <div className="tbadd2"><div><label>Город</label><input value={f.city} maxLength={60} onChange={s('city')} /></div>
+      <div><label>Телефон</label><input inputMode="tel" placeholder="8 777 123 45 67" value={f.phone} onChange={s('phone')} /></div></div>
+    <label>Ссылка <i className="small muted">— 2ГИС, Instagram, сайт</i></label><input value={f.link} maxLength={300} onChange={s('link')} />
+    <label>Комментарий</label><textarea rows={2} maxLength={600} placeholder="Как сработали, на что обратить внимание" value={f.comment} onChange={s('comment')} />
+    {!head && <p className="small muted">Цену и договор ведёт HEAD. До проверки подрядчик будет с меткой «не проверен».</p>}
+    {err && <p className="hrerr">{err}</p>}
+    <button disabled={busy || f.name.trim().length < 2 || !f.category || !(f.phone.trim() || f.link.trim())} onClick={go}>{busy ? 'Сохраняю…' : 'Добавить в каталог'}</button>
   </div>
 }
 

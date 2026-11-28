@@ -134,7 +134,7 @@ function Main({ me, onMe, web, logout }) {
     if (t.startsWith('review')) { setReviewView(t.slice(7) || null); setTab('review'); return }
     if (t.startsWith('design:')) { setDesignView(t.slice(7)); setTab('design'); return }
     if (t === 'mkt:adrep') { try { sessionStorage.setItem('artgame.mkt.v', 'adrep') } catch { /* */ } setTab('mkt'); return }
-    if (t === 'people:hr') { try { sessionStorage.setItem('artgame.team.v', 'hr') } catch { /* */ } setTab('people'); return }
+    if (t === 'people:hr' || t === 'people:co') { try { sessionStorage.setItem('artgame.team.v', t.slice(7)) } catch { /* */ } setTab('people'); return }
     if (t === 'fin:cash') { setFinView('cash'); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
