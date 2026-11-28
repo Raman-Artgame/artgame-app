@@ -11,6 +11,7 @@
 .tbchips button:hover { background: var(--alt); color: var(--text); }
 .tbchips button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
 .tbtoggles button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tbtoggles { flex-wrap: wrap; overflow: visible; }   /* три переключателя переносятся, а не уезжают за край телефона */
 
 .tbgrid { display: flex; flex-direction: column; gap: 8px; }
 @media (min-width: 1100px) { .tbgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); align-items: start; } }
