@@ -11,6 +11,8 @@ ROWS = [
      "comment": "Был суппортом, перестал выходить"},
     {"kind": "person", "sheet": "Художники", "name": "Евгений Старый", "phone": "87021110499", "city": "Астана", "status": "В команде",
      "comment": "Теперь сотрудник — художник с 28.03.2026. Классный парень!"},
+    {"kind": "person", "sheet": "Художники", "name": "Штатный Художник", "phone": "87020001122", "city": "Астана", "status": "В команде",
+     "comment": "Теперь сотрудник"},
     {"kind": "person", "sheet": "Продажи", "name": "Без комментария", "phone": "", "city": "Астана", "status": "Резерв", "comment": ""},
     {"kind": "contractor", "sheet": "Подрядчики", "category": "Печать", "city": "Астана", "name": "ПринтЛаб", "phone": "87013334455",
      "service": "Широкоформатная печать", "price": "от 3000/м²", "rating_2gis": "4.8", "status": "Работаем", "comment": "Хорошо, аккуратно"},
@@ -26,17 +28,25 @@ def test_talent_base(client, monkeypatch):
 
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
     client.post("/api/register", json={"full_name": "Гип Куратор", "phone": "+7 701 111 22 33"}, headers=hdr(2001))
-    client.post("/api/register", json={"full_name": "Просто Художник"}, headers=hdr(2002))
+    client.post("/api/register", json={"full_name": "Просто Художник", "phone": "8 702 000 11 22"}, headers=hdr(2002))
     with db.pool.connection() as c:
-        gip = c.execute("UPDATE people SET status='active', role_code='lead_artist' WHERE tg_id=2001 RETURNING id").fetchone()["id"]
+        gip = c.execute("UPDATE people SET status='active', role_code='support' WHERE tg_id=2001 RETURNING id").fetchone()["id"]   # саппорт-куратор
         c.execute("UPDATE people SET status='active', role_code='artist' WHERE tg_id=2002")
         c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (901, 'Кафе База', 'Астана', 'UC_AV00QK', %s)", (gip,))
 
     n = client.post("/api/hr/base/sync", headers=hdr(1000)).json()
-    assert n == {"rows": 6, "new": 6}
+    assert n == {"rows": 7, "new": 7}
     r = client.get("/api/hr/base", headers=hdr(1000)).json()
     assert r["total"] == 5 and r["synced_at"]
     by = {x["name"]: x for x in r["items"]}
+    # HEAD 28.11: штатных (не саппортов) в Базе нет; саппорт в приложении — сверху, «надёжный»; дальше «работали», «не работали»
+    assert "Штатный Художник" not in by and r["staff_hidden"] == 1
+    assert r["items"][0]["name"] == "Кадырхан" and r["items"][0]["grp"] == "app"
+    assert by["Рауан"]["grp"] == "worked" and by["Без комментария"]["grp"] == "never"
+    assert by["Без комментария"]["need"] is False and by["Рауан"]["need"] and not by["Кадырхан"]["need"]   # без телефона анкету не попросить
+    assert r["summary"]["need"] == 2
+    rq = client.post(f"/api/hr/base/{by['Рауан']['id']}/asked", headers=hdr(1000)).json()
+    assert rq["form_asked_at"] and client.get("/api/hr/base?view=need", headers=hdr(1000)).json()["summary"]["need"] == 1
     assert by["Кадырхан"]["rating"] == 5 and by["Кадырхан"]["reliable"] == "ok" and by["Кадырхан"]["worked"]   # телефон куратора — в команде
     assert by["Артем"]["rating"] == 1 and by["Артем"]["reliable"] == "risk"
     assert by["Без комментария"]["rating"] is None

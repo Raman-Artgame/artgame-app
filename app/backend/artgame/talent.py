@@ -205,6 +205,10 @@ def _row(r: dict) -> dict:
         r["why"] = None
     r.pop("head_status_at", None)
     r["unverified"] = bool(r.get("added_by") and not r.get("verified_at"))
+    if r.get("grp") == "app":
+        r["reliable"] = r.get("reliable") or "ok"   # саппорт сейчас в приложении — надёжный (HEAD 28.11)
+    if r.get("form_asked_at"):
+        r["form_asked_at"] = r["form_asked_at"].isoformat()
     r.pop("verified_at", None)
     return r
 
@@ -237,7 +241,7 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         raise HTTPException(400, "kind: person или contractor")
     with db.pool.connection() as conn:
         _can(conn, p, kind)
-    w, a = ["kind=%s"], [kind]
+    w, a = ["kind=%s", "grp <> 'staff'"], [kind]
     if q.strip():
         for word in q.lower().split()[:5]:
             w.append("(lower(name) LIKE %s OR phone LIKE %s OR lower(coalesce(comment,'')) LIKE %s OR lower(coalesce(service,'')) LIKE %s"
@@ -260,9 +264,9 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         w.append(VIEWS[view])
     with db.pool.connection() as conn:
         rows = conn.execute(f"""SELECT * FROM {SRC} t WHERE {' AND '.join(w)}
-                                ORDER BY (st IN ('Не приглашать', 'Уволен')), (st = 'В команде') DESC, rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
+                                ORDER BY {GRP_ORDER if kind == 'person' else 'NULL::int'}, (st IN ('Не приглашать', 'Уволен')), (st = 'В команде') DESC, rating DESC NULLS LAST, (person_id IS NOT NULL) DESC, name
                                 LIMIT %s""", (*a, min_limit(limit))).fetchall()
-        facets = conn.execute(f"""SELECT sheet, category, city, st AS status, count(*) AS n FROM {SRC} t WHERE kind=%s GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
+        facets = conn.execute(f"""SELECT sheet, category, city, st AS status, count(*) AS n FROM {SRC} t WHERE kind=%s AND grp <> 'staff' GROUP BY 1, 2, 3, 4""", (kind,)).fetchall()
         last = conn.execute("SELECT at, rows FROM talent_sync WHERE id=1").fetchone()
         total = conn.execute("SELECT count(*) AS n FROM talent WHERE kind=%s", (kind,)).fetchone()["n"]
     agg = lambda k: sorted({}.fromkeys(x[k] for x in facets if x[k]))  # noqa: E731
@@ -273,7 +277,8 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         items = [_row(r) for r in rows]
         _photos(conn, items)
         sm = conn.execute(f"""SELECT count(*) AS total, {', '.join(f"count(*) FILTER (WHERE {v}) AS {k}" for k, v in VIEWS.items())}
-                              FROM {SRC} t WHERE kind=%s""", (kind,)).fetchone()
+                              FROM {SRC} t WHERE kind=%s AND grp <> 'staff'""", (kind,)).fetchone()
+        staff = conn.execute(f"SELECT count(*) AS n FROM {SRC} t WHERE kind=%s AND grp='staff'", (kind,)).fetchone()["n"]
     by_status: dict = {}
     by_sheet: dict = {}
     for x in facets:
@@ -282,7 +287,7 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         k = x["sheet"] if kind == "person" else x["category"]
         if k:
             by_sheet[k] = by_sheet.get(k, 0) + x["n"]
-    return {"items": items, "total": total, "summary": dict(sm), "by_status": by_status, "by_sheet": by_sheet, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
+    return {"items": items, "total": sm["total"], "staff_hidden": staff, "summary": dict(sm), "by_status": by_status, "by_sheet": by_sheet, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
             "cities": [c for c, _ in sorted(cities.items(), key=lambda x: -x[1])][:12],
             "synced_at": last and last["at"] and last["at"].isoformat()}
 
@@ -295,7 +300,18 @@ ACTIVE = """EXISTS (SELECT 1 FROM people pe WHERE pe.id=x.person_id AND pe.statu
 ST = f"""CASE WHEN x.head_status='fired' THEN 'Уволен' WHEN x.head_status='past' THEN 'Работал раньше'
               WHEN x.head_status='team' THEN 'В команде'
               WHEN x.status='В команде' AND NOT {ACTIVE} THEN 'Работал раньше' ELSE x.status END"""
-SRC = f"(SELECT x.*, {ST} AS st FROM talent x)"
+# Группы «Базы» (HEAD 28.11): штатных (не саппортов) не показываем; саппорты в приложении — сверху; дальше «Работали с нами» и «Не работали».
+GRP = """CASE WHEN EXISTS (SELECT 1 FROM people pe WHERE pe.id=x.person_id AND pe.status='active' AND pe.role_code NOT IN ('support')) THEN 'staff'
+              WHEN EXISTS (SELECT 1 FROM people pe WHERE pe.id=x.person_id AND pe.status='active') THEN 'app'
+              WHEN x.person_id IS NOT NULL OR coalesce(x.worked, x.status IN ('В команде','Работаем')) OR x.head_status IN ('fired','past') THEN 'worked'
+              ELSE 'never' END"""
+# «нужна анкета»: нет анкеты из приложения и (нет портфолио или почти нет описания)
+NEED = """(x.kind='person' AND x.phone<>'' AND x.person_id IS NULL AND coalesce(x.head_status,'') <> 'fired'
+          AND coalesce(x.status,'') NOT IN ('Не приглашать')
+          AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.id=x.candidate_id AND c.submitted_at IS NOT NULL)
+          AND (coalesce(x.portfolio,'') !~ '^https?://' OR length(coalesce(x.comment,'')) < 30))"""
+SRC = f"(SELECT x.*, {ST} AS st, {GRP} AS grp, {NEED} AS need FROM talent x)"
+GRP_ORDER = "CASE grp WHEN 'app' THEN 0 WHEN 'worked' THEN 1 ELSE 2 END"
 HEAD_ST = {"fired": "Уволен", "past": "Работал раньше", "team": "В команде"}
 
 # плитки сверху «Базы» — они же фильтры (HEAD 28.11 «сделай красиво»)
@@ -303,7 +319,8 @@ VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В к
          "strong": "(rating >= 4 AND coalesce(st,'') NOT IN ('Не приглашать','Уволен'))",
          "call": "(st IN ('Пригласить','Резерв','Работал раньше') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
          "no": "(st IN ('Не приглашать','Не актуален','Уволен') OR reliable='risk')",
-         "unverified": "(added_by IS NOT NULL AND verified_at IS NULL)"}
+         "unverified": "(added_by IS NOT NULL AND verified_at IS NULL)",
+         "need": "(need AND form_asked_at IS NULL)", "asked": "(need AND form_asked_at IS NOT NULL)"}
 
 
 def is_curator(conn, p: dict) -> bool:
@@ -373,6 +390,16 @@ def edit(tid: int, b: EditIn, p: dict = Depends(require_head)):
             raise HTTPException(400, "Нечего менять")
         conn.execute(f"UPDATE talent SET {', '.join(k + '=%s' for k in sets)}, updated_at=now() WHERE id=%s", (*sets.values(), tid))
         db.audit(conn, p["id"], "talent_edit", "talent", tid, {k: str(v) for k, v in sets.items()})
+        return one_row(conn, tid)
+
+
+@router.post("/{tid:int}/asked")
+def asked(tid: int, p: dict = Depends(require_head)):
+    """HEAD отправил ссылку на анкету (WhatsApp / Telegram со своего номера) — отметить, чтобы не просить второй раз."""
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("UPDATE talent SET form_asked_at=now() WHERE id=%s RETURNING id", (tid,)).fetchone():
+            raise HTTPException(404, "Нет такой записи")
+        db.audit(conn, p["id"], "talent_form_ask", "talent", tid, {})
         return one_row(conn, tid)
 
 

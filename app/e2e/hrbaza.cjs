@@ -45,6 +45,7 @@ const PEOPLE = [
   ['Художники', 'Рауан Бектас', '87019990011', 'Астана', 'Не актуален', 'Был суппортом, перестал выходить', null, null, null, 'risk'],
   ['Художники', 'Малика Тлеу', '87019990022', 'Астана', 'Резерв', 'Аккуратно, но медленно; в свободное время. 1 день, после не выходила', 3, 'comment', 'Аккуратно, но медленно', null],
   ['Художники', 'Евгений Субботин', '87010000417', 'Астана', 'В команде', 'Теперь сотрудник — художник с 28.03.2026', null, null, null, null],
+  ['Художники', 'Али Сейтов', '87010000111', 'Астана', 'В команде', 'Суппорт', null, null, null, null],
   ['Художники', 'Артем Ли', '87018889900', 'Алматы', 'Не приглашать', 'Очень плохо, после пробной не вышел', 1, 'comment', 'Очень плохо, после пробной не вышел', 'risk'],
 ]
 const CO = [
@@ -58,6 +59,8 @@ const CO = [
   await call(1000, '/register', { full_name: 'HEAD' })
   await call(2001, '/register', { full_name: 'Ержан Главный' })
   psql("UPDATE people SET status='active', role_code='lead_artist', phone='87012223344' WHERE tg_id=2001")
+  await call(2003, '/register', { full_name: 'Али Сейтов' })
+  psql("UPDATE people SET status='active', role_code='support', phone='87010000111' WHERE tg_id=2003")
   psql("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) SELECT 1501, 'Школа BI', 'Астана', 'UC_AV00QK', id FROM people WHERE tg_id=2001 ON CONFLICT (id) DO NOTHING")
   const q = v => v === null ? 'NULL' : `'${String(v).replace(/'/g, "''")}'`
   for (const r of PEOPLE) psql(`INSERT INTO talent (kind, sheet, name, phone, city, status, comment, rating, rating_src, rating_quote, reliable, key)
@@ -84,8 +87,11 @@ const CO = [
   await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'base'))
   await tab(h, 'Команда')
   await h.locator('.tbrow').first().waitFor()
+  // HEAD 28.11: штатный Арсен (Главный в приложении) скрыт; саппорт Али — сверху «в приложении · надёжный»; дальше группы
   assert.strictEqual(await h.locator('.tbrow').count(), 11)
-  assert.ok((await h.locator('.tbrow').first().innerText()).includes('Арсен'), 'сверху — 5 звёзд и в команде')
+  assert.ok((await h.locator('.tbrow').first().innerText()).includes('в приложении · надёжный'))
+  assert.deepStrictEqual(await h.locator('.tbgrp').allInnerTexts(), ['Сейчас в приложении · 1', 'Работали с нами · 3', 'Не работали · 7'])
+  assert.strictEqual(await h.locator('.tbrow', { hasText: 'Арсен' }).count(), 0)
   assert.ok((await h.locator('.tbrow').last().innerText()).includes('Артем'), '«Не приглашать» — в конце')
   await fits(h, 'База')
   await h.screenshot({ path: `${shots}/1-baza.png` })
@@ -98,12 +104,27 @@ const CO = [
   assert.ok(ra.includes('выходил') && ra.includes('Почему: Был суппортом, перестал выходить'), ra)
   assert.ok((await h.locator('.tbrow', { hasText: 'Малика Тлеу' }).innerText()).includes('1 день, после не выходила'))
   await h.locator('.tbtile.v-worked').click()
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 4)   // Арсен (В команде), Рауан, Малика — из комментария, Субботин — работал раньше
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 4)   // Али (в приложении), Рауан, Малика — из комментария, Субботин — работал раньше
   await h.screenshot({ path: `${shots}/12-baza-vyhodili.png`, fullPage: true })
   await h.locator('.tbtile.v-all').click()
   await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 11)
+  // «нужна анкета»: попросить подряд
+  await Promise.all([h.waitForResponse(r => r.url().includes('view=need')), h.locator('.tbtile.v-need').click()])
+  await h.locator('.tbneedhint').waitFor()
+  await h.waitForTimeout(300)
+  const nNeed = await h.locator('.tbrow').count()
+  assert.ok(nNeed >= 3, 'нужна анкета: ' + nNeed)
+  const wa = await h.locator('.tbaskbox a').first().getAttribute('href')
+  assert.ok(wa.startsWith('https://wa.me/7') && decodeURIComponent(wa).includes('/?job=') && decodeURIComponent(wa).includes('&ph=8'), wa)
+  await fits(h, 'Нужна анкета')
+  await h.screenshot({ path: `${shots}/14-nuzhna-anketa.png`, fullPage: true })
+  await h.context().route('https://wa.me/**', r => r.fulfill({ body: 'ok' }))
+  await h.locator('.tbaskbox a').first().click()
+  await h.waitForFunction(n => document.querySelectorAll('.tbrow').length === n - 1, nNeed)
+  await h.locator('.tbtile.v-all').click()
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 11)
   await h.locator('.tbtile.v-strong').click()
-  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 3)
+  await h.waitForFunction(() => document.querySelectorAll('.tbrow').length === 2)
   await h.locator('.tbrow', { hasText: 'Кадырхан' }).locator('.tbmain').click()
   await h.locator('.tbedit').first().waitFor()
   await h.screenshot({ path: `${shots}/2-baza-kartochka.png` })

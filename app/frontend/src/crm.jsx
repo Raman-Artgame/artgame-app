@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { CityPicker, WaitSheet, cityBase } from './ui.jsx'
 import { NewLeadSheet } from './mopforms.jsx'
+import { JobReply } from './jobreply.jsx'
+import './hrbase.css'
 
 // Общие куски блока МОП (HEAD 05.11): полоска месяца, связь с клиентом, итог звонка, лента, лиды, «Сегодня» очередью.
 export const money = n => n ? Math.round(n).toLocaleString('ru-RU') + ' ₸' : '—'
@@ -225,6 +227,7 @@ export function Leads({ openLead }) {
   const [busy, setBusy] = useState(false)
   const [pst, setPst] = useState(null)    // телефон: открытый статус | 'all'
   const [add, setAdd] = useState(false)   // «+ Заявка» по звонку (HEAD 25.11)
+  const [job, setJob] = useState(false)   // «Работа в ARTGAME» — ответ со ссылкой на анкету (HEAD 28.11)
   const [moved, setMoved] = useState({})  // id → статус, пока Битрикс не подтвердил
   const [over, setOver] = useState('')
   const [msg, setMsg] = useState('')
@@ -276,7 +279,9 @@ export function Leads({ openLead }) {
     </div> }
   const head = <div className="card lhead"><div className="head"><h2>{d.all ? 'Лиды' : 'Мои лиды'} <span className="muted small">{list.length}</span></h2>
       <div className="dealbtns"><button className="mini" onClick={() => setAdd(true)}>+ Заявка</button>
+        <button className={'ghost mini' + (job ? ' on' : '')} onClick={() => setJob(!job)}>Работа в ARTGAME</button>
         <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div></div>
+    {job && <JobReply close={() => setJob(false)} />}
     <p className="small kbsplit">{news ? <span>новых: <b>{news}</b></span> : <span className="ok">новых нет</span>}{late ? <span className="warn">ждут ответа дольше нормы: {late}</span> : null}</p>
     {srcs.length > 1 && <div className="chips scroll lsrc"><button className={!src ? 'on' : ''} onClick={() => setSrc('')}>Все <span>{byMgr.length}</span></button>
       {srcs.map(([k, n]) => <button key={k || '-'} className={src === k ? 'on' : ''} onClick={() => setSrc(src === k ? '' : k)}>{k || 'Без источника'} <span>{n}</span></button>)}</div>}

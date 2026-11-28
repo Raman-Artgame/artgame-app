@@ -7,7 +7,7 @@ import './hrbase.css'
 // надёжность, связь с командой. Подрядчики — каталог с ценой и 2ГИС. Цифры — откуда пришли → анкеты → пробная → приняты.
 const SRC = { comment: 'из комментария', head: 'оценка HEAD', curator: 'после проектов' }
 const DIRC = { Художники: 'art', Продажи: 'mop', Печать: 'print', Видео: 'video', Дизайн: 'design', Подрядчики: 'co' }
-const SRCN = { instagram: 'Instagram', threads: 'Threads', olx: 'OLX', hh: 'hh.kz', friend: 'От друзей', '—': 'Без метки' }
+const SRCN = { instagram: 'Instagram', threads: 'Threads', olx: 'OLX', hh: 'hh.kz', friend: 'От друзей', mop: 'Ответ МОП', base: 'Из базы', '—': 'Без метки' }
 const DIRN = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Видео' }
 const p7 = ph => ph && ph.length === 11 ? '7' + ph.slice(1) : ''
 const fmt = ph => ph && ph.length === 11 ? `+7 ${ph.slice(1, 4)} ${ph.slice(4, 7)} ${ph.slice(7, 9)} ${ph.slice(9)}` : ph
@@ -47,12 +47,13 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
   const sm = b.summary || {}
   const by = b.by_sheet || {}, bs = b.by_status || {}
   const tiles = co ? [['', 'Всего', sm.total], ['worked', 'Работаем', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['no', 'Не звать', sm.no]]
-    : [['', 'Всего', sm.total], ['worked', 'Выходили', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['call', 'Можно звать', sm.call], ['no', 'Не звать', sm.no]]
+    : [['', 'Всего', sm.total], ['worked', 'Выходили', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['call', 'Можно звать', sm.call], ['need', 'Нужна анкета', sm.need], ['no', 'Не звать', sm.no]]
   return <div className="tb">
     <div className="card tbhead tbhero">
       <div className="tbtop">
         <div><span className="kick">HR · {co ? 'каталог' : 'резерв'}</span><h2>{co ? 'Подрядчики' : 'База людей'}</h2>
-          <p className="muted small">из таблицы «База кандидатов» · {b.synced_at ? 'обновлено ' + when(b.synced_at) : 'ещё не переносили'}</p></div>
+          <p className="muted small">из таблицы «База кандидатов» · {b.synced_at ? 'обновлено ' + when(b.synced_at) : 'ещё не переносили'}
+            {!co && b.staff_hidden ? ` · штатных не показываем: ${b.staff_hidden}` : ''}</p></div>
         <div className="tbtopbtns">{co && meta?.ok && <button className="mini" onClick={() => setAdd(!add)}>{add ? 'Закрыть' : '+ Добавить подрядчика'}</button>}
           {head && <button className="ghost mini" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Переношу…' : '↻ Обновить из таблицы'}</button>}</div>
       </div>
@@ -75,15 +76,18 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
       <p className="muted small tbfound">{f.view || f.sheet || f.status || f.city || q ? `Нашлось: ${items.length}` : `Показаны все: ${items.length}`}
         {(f.view || f.sheet || f.status || f.city || q) && <a onClick={() => { setQ(''); const ff = { ...f, sheet: '', city: '', status: '', view: '' }; setF(ff); load('', ff) }}> · сбросить</a>}</p>
     </div>
+    {!co && f.view === 'need' && items.length > 0 && <div className="card tbneedhint"><b>Попросить заполнить анкету</b>
+      <p className="small muted">У этих людей нет фото работ или описания. Нажми WhatsApp или Telegram — откроется чат с готовым текстом и ссылкой на анкету (телефон уже подставлен). Отправил — человек уходит из списка, следующий сверху.</p></div>}
     {!items.length && <div className="card muted">{b.total ? 'Никого не нашлось — убери фильтр или измени слово.' : head ? 'База пустая. Нажми «Обновить из таблицы».' : 'Каталог пока пустой.'}</div>}
-    <div className="tbgrid">{items.map(r => <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
+    <div className="tbgrid">{items.map((r, i) => [!co && r.grp && r.grp !== items[i - 1]?.grp && <h3 key={'g' + r.grp} className="tbgrp">{GRP[r.grp]}
+      <span className="muted small"> · {items.filter(x => x.grp === r.grp).length}</span></h3>, <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
       toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} meta={meta}
-      drop={id => setB(x => ({ ...x, items: x.items.filter(y => y.id !== id), total: x.total - 1 }))} />)}</div>
+      drop={id => setB(x => ({ ...x, items: x.items.filter(y => y.id !== id), total: x.total - 1 }))} needView={f.view === 'need'} />])}</div>
     {items.length >= 300 && <p className="muted small tbcap">Показаны первые 300 — уточни поиск.</p>}
   </div>
 }
 
-function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop }) {
+function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needView }) {
   const [err, setErr] = useState('')
   const [inv, setInv] = useState(false)
   const [rate, setRate] = useState(null)
@@ -97,8 +101,9 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop }) {
       <span className={'tbava d-' + d + (r.photos?.length ? ' ph' : '')}>{r.photos?.length ? <img src={r.photos[0]} alt="" loading="lazy" /> : (r.name || '?').trim()[0]?.toUpperCase()}
         {r.worked && !co && <i className="tbavaok" title="выходил к нам">✓</i>}</span>
       <span className="tbbody">
-        <span className="tbname"><b>{r.name}</b>{r.person_id ? <i className="tbteam">в приложении</i> : r.candidate_id ? <i className="tbinv">приглашён</i> :
-          r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}{r.unverified && <i className="tbinv">не проверен</i>}</span>
+        <span className="tbname"><b>{r.name}</b>{r.grp === 'app' ? <i className="tbteam">в приложении · надёжный</i> : r.person_id ? <i className="tbteam">в приложении</i> : r.candidate_id ? <i className="tbinv">приглашён</i> :
+          r.worked && <i className="tbteam">{co ? 'работаем' : 'выходил'}</i>}{r.unverified && <i className="tbinv">не проверен</i>}
+          {r.need && <i className={r.form_asked_at ? 'tbask done' : 'tbask'}>{r.form_asked_at ? `анкету попросили ${new Date(r.form_asked_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}` : 'нужна анкета'}</i>}</span>
         <span className="tbmeta">{co ? r.category || 'Подрядчик' : r.dir}{r.city ? ` · ${r.city}` : ''}{!co && r.age ? ` · ${/\d$/.test(r.age) ? r.age + ' лет' : r.age}` : ''}{r.last_contact && r.last_contact !== '—' ? ` · ${r.last_contact}` : ''}</span>
         {co && r.service && <span className="tbmeta tbsvc">{r.service}</span>}
         <span className="tbscore">{r.status && <i className={'tbst st-' + (STC[r.status] || 'mid')}><i className="tbdot" />{r.status}</i>}
@@ -110,6 +115,7 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop }) {
         {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
+    {head && r.need && (needView || open) && <AskForm r={r} upd={x => needView ? drop(x.id) : upd(x)} />}
     {head && r.unverified && <div className="tbverify"><span className="small muted">Добавили из команды — проверь контакт</span>
       <button className="mini" onClick={() => api(`/hr/base/co/${r.id}/verify`, { method: 'POST' }).then(upd, e => setErr(e.message))}>✓ Подтвердить</button>
       <button className="ghost mini" onClick={() => confirm(`Убрать «${r.name}» из каталога?`) && api(`/hr/base/co/${r.id}/verify?ok=false`, { method: 'POST' }).then(() => drop(r.id), e => setErr(e.message))}>Убрать</button></div>}
@@ -197,6 +203,22 @@ function AddCo({ meta, head, done }) {
     {!head && <p className="small muted">Цену и договор ведёт HEAD. До проверки подрядчик будет с меткой «не проверен».</p>}
     {err && <p className="hrerr">{err}</p>}
     <button disabled={busy || f.name.trim().length < 2 || !f.category || !(f.phone.trim() || f.link.trim())} onClick={go}>{busy ? 'Сохраняю…' : 'Добавить в каталог'}</button>
+  </div>
+}
+
+const GRP = { app: 'Сейчас в приложении', worked: 'Работали с нами', never: 'Не работали' }
+
+// «Попросить заполнить анкету» (HEAD 28.11 «всем, кто без картинок портфолио и описания, заново пройти анкету»):
+// чат WhatsApp / Telegram с готовым текстом, ссылка на анкету направления с подставленными именем и телефоном; отправил — отметка.
+export const formUrl = (dir, src, r) => `${location.origin}/?job=${dir}&src=${src}` + (r ? `&n=${encodeURIComponent(r.name)}&ph=${r.phone}` : '')
+function AskForm({ r, upd }) {
+  const first = (r.name || '').replace(/\(.*?\)/g, '').trim().split(/\s+/)[0]
+  const text = `Здравствуйте${first && !/без имени|не указано/i.test(r.name) ? ', ' + first : ''}! Это ARTGAME. Обновляем базу и зовём на объекты тех, у кого есть анкета с фото работ. ` +
+    `Заполните, пожалуйста, — 5–7 минут: ${formUrl(DIRK[r.sheet] || 'art', 'base', r)}`
+  const mark = () => api(`/hr/base/${r.id}/asked`, { method: 'POST' }).then(upd, () => {})
+  return <div className="tbaskbox" onClick={e => e.stopPropagation()}>
+    <a className="btn mini" href={`https://wa.me/${p7(r.phone)}?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" onClick={mark}>WhatsApp: попросить анкету</a>
+    <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer" onClick={() => { navigator.clipboard?.writeText(text).catch(() => {}); mark() }}>Telegram (текст скопирован)</a>
   </div>
 }
 
