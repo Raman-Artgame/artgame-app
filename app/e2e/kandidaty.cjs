@@ -216,8 +216,7 @@ async function tab(p, name) {
   // шапка карточки: WhatsApp и Telegram — текст этапа «Пробная», а не «удобно созвониться?» (HEAD 28.11)
   const waHref = decodeURIComponent(await hp.getByRole('link', { name: 'WhatsApp', exact: true }).getAttribute('href'))
   assert.ok(waHref.includes('пробный день') && waHref.includes('«Старт»') && waHref.includes('start=c_' + r2.token) && !waHref.includes('созвониться'), 'WhatsApp: текст пробной')
-  const tgHref = decodeURIComponent(await hp.getByRole('link', { name: 'Telegram', exact: true }).getAttribute('href'))
-  assert.ok(tgHref.startsWith('https://t.me/share/url?url=https://t.me/artgame_team_bot?start=c_') && tgHref.includes('пробный день'), 'Telegram: тот же текст')
+  assert.equal(await hp.getByRole('link', { name: 'Telegram', exact: true }).getAttribute('href'), 'https://t.me/+77015550000', 'Telegram: чат по номеру')
   let sentBot = await (await fetch(API + '/_e2e/sent')).json()
   assert.ok(sentBot.some(x => x.text?.includes('Пробный день кандидата: Кайратов Ерлан')), 'куратору ГИП — сообщение в бот')
   // кандидат по своей ссылке выбирает день
