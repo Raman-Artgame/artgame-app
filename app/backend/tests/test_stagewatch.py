@@ -25,7 +25,8 @@ def test_stage_outside(bxc, monkeypatch):
     monkeypatch.setattr(bx, "stages", lambda: {"UC_VCP4VO": {"name": "Отложено"}})
     sent = []
     monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
-    noon = datetime(2026, 11, 25, 12, 0, tzinfo=TZ)
+    d0 = datetime.now(TZ).date()   # день теста — сегодня: журнал смотрит «последние 4 дня» от настоящего now(), фиксированная дата устаревала
+    noon = datetime(d0.year, d0.month, d0.day, 12, 0, tzinfo=TZ)
     assert notify.stage_outside(noon) == 0                          # без вебхука не знаем, кто «приложение»
     monkeypatch.setattr(settings, "bitrix_webhook", "https://x.bitrix24.kz/rest/1/key/")
     assert notify.app_bx_user() == 1
@@ -36,10 +37,10 @@ def test_stage_outside(bxc, monkeypatch):
     assert sent[0][0] == 6000 and "№ 1385" in sent[0][1] and "№ 1425" in sent[0][1] and "977" not in sent[0][1] and "1700" not in sent[0][1]
     assert "Ануар → «Отложено»" in sent[0][1]
     assert notify.stage_outside(noon) == 0                          # повторно не шлём
-    ev = datetime(2026, 11, 25, 20, 5, tzinfo=TZ)
+    ev = noon.replace(hour=20, minute=5)
     with db.pool.connection() as conn:                               # журнал пишет текущую дату — подгоняем под «день» теста
         conn.execute("UPDATE audit_log SET at = %s WHERE action='stage_outside'", (ev,))
     sent.clear()
     assert notify.stage_outside(ev) == 1                            # вечером HEAD — одна сводка только по новым
     assert sent[0][0] == 1000 and "За день 2 смен" in sent[0][1] and "977" not in sent[0][1]
-    assert notify.stage_outside(datetime(2026, 11, 25, 20, 30, tzinfo=TZ)) == 0   # раз в день
+    assert notify.stage_outside(noon.replace(hour=20, minute=30)) == 0   # раз в день
