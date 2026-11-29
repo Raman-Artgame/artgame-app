@@ -81,7 +81,7 @@ footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padd
       <li>Высота, вышка или леса: <b>× 0,8</b> (подъём, перестановка, страховка).</li>
       <li>Улица или фасад: <b>× 0,9</b> (погода, солнце, ветер).</li>
       <li>Сложная поверхность (рельеф, кирпич, после ремонта): <b>× 0,85</b>.</li>
-      <li>Подготовка и сдача (грунт, разметка, перенос эскиза, лак, уборка): <b>+1 день</b> всей бригадой до 100 м², <b>+2 дня</b> больше 100 м².</li>
+      <li>Подготовка: <b>0 дней</b> — бригада приезжает и сразу начинает работу (HEAD 29.11; было +1 день до 100 м², +2 дня больше 100 м²).</li>
     </ul>
     <h3>Кто сколько «весит» в бригаде</h3>
     <p>Норма дана для роли «Художник». Саппорт считается как <b>0,5</b> художника, Художник Про как <b>1,2</b>. Главный художник считается как <b>1</b>, но часть его дня уходит на объект и людей.</p>
@@ -203,7 +203,7 @@ function calcMural(){
   if($('kO').checked){k*=0.9;notes.push('улица × 0,9');}
   if($('kR').checked){k*=0.85;notes.push('поверхность × 0,85');}
   if(!S){['oP','oD','oS'].forEach(i=>$(i).textContent='–');$('oL').innerHTML='';$('oC').textContent='Введите площадь';return;}
-  const norm=L.n*k, shifts=S/norm, prep=S>100?2:1;
+  const norm=L.n*k, shifts=S/norm, prep=0; // HEAD 29.11: подготовка 0 дней
   const maxP=Math.max(2,Math.min(12,Math.floor(S/15)));
   const D=parseInt($('mD').value,10);
   let people;
@@ -215,7 +215,7 @@ function calcMural(){
   const days=prep+Math.ceil(shifts/people);
   const client=Math.ceil(days*1.2);
   $('oP').textContent=people; $('oD').textContent=days; $('oS').textContent=Math.ceil(shifts+prep*people);
-  $('oL').innerHTML=[`Норма: ${L.t} ${L.n} м²/смена${notes.length?' · '+notes.join(' · ')+` = ${f1(norm)} м²`:''}`,`Роспись: ${f1(shifts)} чел.-смен, подготовка и сдача ${prep} ${dayWord(prep)} бригадой`, warn?`<b>${warn}</b>`:'',(D&&D<=prep)?'Срок клиента меньше подготовки — посчитано по обычной бригаде.':'' ].filter(Boolean).map(s=>`<div>${s}</div>`).join('');
+  $('oL').innerHTML=[`Норма: ${L.t} ${L.n} м²/смена${notes.length?' · '+notes.join(' · ')+` = ${f1(norm)} м²`:''}`,`Роспись: ${f1(shifts)} чел.-смен${prep?`, подготовка и сдача ${prep} ${dayWord(prep)} бригадой`:''}`, warn?`<b>${warn}</b>`:'',(D&&D<=prep)?'Срок клиента меньше подготовки — посчитано по обычной бригаде.':'' ].filter(Boolean).map(s=>`<div>${s}</div>`).join('');
   $('oC').textContent=`Клиенту: ${client} ${dayWord(client)} рабочих (с запасом 20%)`;
 }
 function calcPaint(){
