@@ -650,6 +650,26 @@ def payroll_pay(ym: str, b: PayIn, p: dict = Depends(require_head)):
         return {**row, "accrued": accrued, "paid": paid, "left": round(accrued - paid, 2)}
 
 
+class LedgerReceiptIn(BaseModel):
+    receipt: str = Field(min_length=30, max_length=8_000_000)
+
+
+@router.post("/fin/ledger/{ledger_id}/receipt")
+def ledger_receipt(ledger_id: int, b: LedgerReceiptIn, p: dict = Depends(require_head)):
+    """HEAD 29.11: «чтобы чек можно было подкреплять» — чек к уже внесённой выплате (или другой строке журнала).
+    Был чек — новый становится главным, старый файл остаётся в базе и на Диске (ничего не удаляем), ссылка — в журнале действий."""
+    with db.pool.connection() as conn, conn.transaction():
+        row = conn.execute("""SELECT l.*, f.name AS payee FROM fin_ledger l LEFT JOIN fin_payees f ON f.id=l.payee_id
+                              WHERE l.id=%s AND l.status='active'""", (ledger_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "нет такой операции")
+        who = row["payee"] or (row["note"] or "")[:40]
+        fid = _receipt(conn, p, f"Выплата {row['op_date']} {who} {_f(row['amount']):.0f}".strip(), b.receipt, row.get("deal_id"))
+        conn.execute("UPDATE fin_ledger SET receipt_file_id=%s WHERE id=%s", (fid, ledger_id))
+        db.audit(conn, p["id"], "fin_ledger_receipt", "fin_ledger", ledger_id, {"file": fid, "was": row["receipt_file_id"]})
+    return with_receipt({"id": ledger_id, "receipt_file_id": fid})
+
+
 @router.get("/fin/my")
 def my_pay(ym: str | None = None, p: dict = Depends(active)):
     """Каждый видит своё: начислено, выплачено, осталось (без чужих сумм)."""

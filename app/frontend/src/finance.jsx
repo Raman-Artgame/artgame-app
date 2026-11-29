@@ -260,11 +260,15 @@ const dshort = t => new Date(String(t).slice(0, 10) + 'T12:00').toLocaleDateStri
 function PayRow({ r, m, d, reload }) {
   const [open, setOpen] = useState(false)
   const left = Math.round(r.left)
-  const [v, set] = useState({ amount: '', account: d.accounts[0]?.code, op_date: today(), adj: '', detail: '' })
+  const [v, set] = useState({ amount: '', account: d.accounts[0]?.code, op_date: today(), adj: '', detail: '', receipt: '' })
   const [e, setE] = useState('')
+  const [att, setAtt] = useState(null)   // HEAD 29.11: «чтобы чек можно было подкреплять» — id выплаты, к которой крепим чек
+  const [busy, setBusy] = useState(false)
+  const attach = (id, file) => { setBusy(true); setE(''); shrink(file).then(receipt => api(`/fin/ledger/${id}/receipt`, { method: 'POST', body: { receipt } }))
+    .then(() => { setAtt(null); reload() }, err(setE)).finally(() => setBusy(false)) }
   const flip = () => { if (!open) set({ ...v, amount: left > 0 ? String(left) : '' }); setOpen(!open) }
-  const pay = () => api(`/fin/payroll/${m}/pay`, { method: 'POST', body: { client_uid: uuid(), payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date } })
-    .then(() => { setOpen(false); reload() }, err(setE))
+  const pay = () => api(`/fin/payroll/${m}/pay`, { method: 'POST', body: { client_uid: uuid(), payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date, receipt: v.receipt || null } })
+    .then(() => { setOpen(false); set({ ...v, receipt: '' }); reload() }, err(setE))
   const adj = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +v.adj, detail: v.detail } }).then(reload, err(setE))
   const drop = id => api(`/fin/accruals/${id}/cancel`, { method: 'POST' }).then(reload, err(setE))
   const pct = r.accrued > 0 ? Math.max(0, Math.min(100, r.paid / r.accrued * 100)) : 0
@@ -272,6 +276,7 @@ function PayRow({ r, m, d, reload }) {
     <input inputMode="numeric" value={v.amount} onChange={e => set({ ...v, amount: e.target.value.replace(/\D/g, '') })} placeholder={`Выплата, ₸ (осталось ${Math.max(0, left)})`} />
     <div className="segf accs">{d.accounts.map(a => <button key={a.code} className={v.account === a.code ? 'on' : ''} onClick={() => set({ ...v, account: a.code })}>{a.title}</button>)}</div>
     <input type="date" value={v.op_date} onChange={e => set({ ...v, op_date: e.target.value })} />
+    <Receipt value={v.receipt} pick={async f => set({ ...v, receipt: await shrink(f) })} />
     <button disabled={!(+v.amount > 0)} onClick={pay}>Отметить выплату{+v.amount > 0 ? ' ' + money(+v.amount) : ''}</button></>
   return <div className={'row payrow' + (left >= 1 ? ' owe' : '')} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
     <div className="head" onClick={flip} style={{ cursor: 'pointer' }}>
@@ -289,9 +294,12 @@ function PayRow({ r, m, d, reload }) {
       {!r.lines.length && <p className="small muted">Начислений за месяц нет.</p>}
       {r.pending?.map(a => <div key={a.id} className="small wline muted"><span>{a.detail} · после конца месяца</span><span className="nowrap">{money(+a.amount)}</span></div>)}
       <div className="paysec">Что уже выплачено<b>{money(r.paid)}</b></div>
-      {(r.payments || []).map(x => <div key={x.id} className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''}
-        {x.account_code === 'cash' ? (x.ack_at ? ' · получил ' + dshort(x.ack_at) : ' · ждёт «Получил»') : x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</span>
-        <span className="nowrap">{money(+x.amount)}</span></div>)}
+      {(r.payments || []).map(x => <React.Fragment key={x.id}><div className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''}
+        {x.account_code === 'cash' && (x.ack_at ? ' · получил ' + dshort(x.ack_at) : ' · ждёт «Получил»')}
+        {x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : x.account_code !== 'cash' && ' · без чека'}
+        {' · '}<a onClick={() => setAtt(att === x.id ? null : x.id)}>{att === x.id ? 'закрыть' : x.receipt_url ? 'заменить чек' : '🧾 прикрепить чек'}</a></span>
+        <span className="nowrap">{money(+x.amount)}</span></div>
+        {att === x.id && <div className="payatt">{busy ? <p className="small muted">Загружаю чек…</p> : <Receipt pick={f => attach(x.id, f)} />}</div>}</React.Fragment>)}
       {!(r.payments || []).length && <p className="small muted">Выплат за этот месяц ещё не было.</p>}
       {left >= 1 ? <><div className="paysec owe">Осталось выплатить<b>{money(left)}</b></div>{payForm}</>
         : <><p className="small ok">{left <= -1 ? `Выплачено больше начисленного на ${money(-left)}.` : r.accrued ? '✓ За этот месяц всё выплачено.' : 'Выплачивать нечего.'}</p>

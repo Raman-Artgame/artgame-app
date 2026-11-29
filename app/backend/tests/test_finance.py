@@ -128,7 +128,14 @@ def test_finance_flow(client, monkeypatch):
     pid = by["P2000"]["id"]
     pay = lambda amt: client.post(f"/api/fin/payroll/{YM}/pay", json={"client_uid": uid(), "payee_id": pid, "amount": amt,  # noqa: E731
                                                                     "account": "kaspi", "op_date": "2026-11-15"}, headers=hdr(1000)).json()
-    assert pay(20000)["left"] == 23000
+    first = pay(20000)
+    assert first["left"] == 23000 and first["receipt_file_id"] is None
+    # HEAD 29.11: чек к уже внесённой выплате — только HEAD, ссылка появляется в «Что уже выплачено»
+    assert client.post(f"/api/fin/ledger/{first['id']}/receipt", json={"receipt": JPG}, headers=hdr(2000)).status_code == 403
+    att = client.post(f"/api/fin/ledger/{first['id']}/receipt", json={"receipt": JPG}, headers=hdr(1000)).json()
+    assert att["receipt_file_id"] and att["receipt_url"]
+    pr = next(x for x in client.get(f"/api/fin/payroll/{YM}", headers=hdr(1000)).json()["rows"] if x["id"] == pid)
+    assert next(x for x in pr["payments"] if x["id"] == first["id"])["receipt_url"]
     with db.pool.connection() as conn:
         assert conn.execute("SELECT payout_status FROM expenses WHERE id=%s", (e["id"],)).fetchone()["payout_status"] == "to_pay"
     assert pay(23000)["left"] == 0

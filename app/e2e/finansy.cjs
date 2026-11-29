@@ -211,6 +211,17 @@ async function tab(p, name) {
   await drow.locator('.wline', { hasText: 'без чека' }).getByText(/60\s000/).waitFor()
   assert.equal(await drow.locator('input[inputmode=numeric]').first().inputValue(), '120000')   // сумма к выплате подставлена
   await drow.scrollIntoViewIfNeeded(); await drow.screenshot({ path: `${shots}/fot-chelovek.png` })
+  // HEAD 29.11: «чтобы чек можно было подкреплять» — чек к уже внесённой выплате
+  const l60 = drow.locator('.wline', { hasText: /60\s000/ })
+  await l60.getByText('🧾 прикрепить чек').click()
+  await drow.locator('.payatt .receipt').waitFor()
+  await drow.scrollIntoViewIfNeeded(); await drow.screenshot({ path: `${shots}/fot-chek-prikrepit.png` })
+  await drow.locator('.payatt .receipt input').first().setInputFiles(__dirname + '/chek.png')
+  await l60.locator('a', { hasText: /^чек$/ }).waitFor()
+  await l60.getByText('заменить чек').waitFor()
+  assert.equal(await l60.getByText('без чека').count(), 0)
+  await drow.scrollIntoViewIfNeeded(); await drow.screenshot({ path: `${shots}/fot-chek-est.png` })
+  assert.ok(await drow.locator('.dealedit .receipt').count() === 1, 'в форме выплаты — поле чека')
   await drow.getByRole('button', { name: /Отметить выплату 120/ }).click()
   await fot2.locator('.fotbig b.done').waitFor()
   await b.close()
