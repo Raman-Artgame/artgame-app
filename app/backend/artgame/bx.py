@@ -853,17 +853,17 @@ def _vals() -> dict:
     return {k: consts.num(v["value"]) for k, v in (row["values"] if row else {}).items() if str(v.get("value", "")).strip()}
 
 
-def month(p: dict, fresh: bool = False, ym: str | None = None) -> dict:
-    """Выручка месяца и процент МОП по «Значениям» (pay.mop.*).
-    Источник (HEAD 05.11): лист «Проекты <год>» финансовой таблицы — по дате завершения работ, с НДС; менеджер — из
-    Битрикса по номеру сделки. Если лист недоступен — выигранные сделки Битрикса по CLOSEDATE (хуже: дата перевода в «успех»).
-    Решение HEAD 03.11: ступень 3/4/5% определяется по ВСЕЙ выручке компании за месяц без НДС и считается от всей
-    выручки, не от превышения; бонус за план — при 3-й ступени. Свои сделки МОП видит отдельно, HEAD — всех менеджеров."""
+def month_deals(y: int, m: int, fresh: bool = False) -> tuple[list[dict], str, str]:
+    """Сданные сделки месяца с ответственным МОП и признаком «без НДС» (ИП Артамонов, без документов — HEAD 26.11).
+    Источник (HEAD 05.11): лист «Проекты <год>» + сданные сделки Битрикса (fin_projects), по дате завершения работ, с НДС;
+    менеджер — из Битрикса по номеру сделки. Если лист недоступен — выигранные сделки Битрикса по CLOSEDATE."""
     from datetime import date
     from . import fin
-    uid = need_bx(p)
-    y, m = (int(x) for x in ym.split("-")) if ym else (date.today().year, date.today().month)
-    names = {u["id"]: u["name"] for u in users()}
+    from .deal_money import vat_free
+    try:
+        names = {u["id"]: u["name"] for u in users()}
+    except Exception:  # noqa: BLE001 — без имён расчёт тот же (ФОТ считает по ID)
+        names = {}
     source, warn = "sheet", ""
     try:
         rows = fin.month_rows(y, m, fresh)
@@ -874,55 +874,84 @@ def month(p: dict, fresh: bool = False, ym: str | None = None) -> dict:
         for i in range(0, len(ids), 50):
             for d in read_all("crm.deal.list", {"filter": {"ID": ids[i:i + 50]}, "select": ["ID", "ASSIGNED_BY_ID"]}, fresh=fresh):
                 who[int(d["ID"])] = int(d.get("ASSIGNED_BY_ID") or 0)
-        deals = [{"id": r["id"], "title": r["title"], "sum": r["sum"], "closed": r["closed"], "city": r["city"],
+        deals = [{"id": r["id"], "title": r.get("title", ""), "sum": r["sum"], "closed": r.get("closed", ""), "city": r.get("city", ""),
+                  "vat_free": bool(r.get("vat_free")),
                   "manager_id": who.get(r["id"], 0), "manager": names.get(who.get(r["id"], 0), "")} for r in rows]
     except Exception as e:  # noqa: BLE001 — лист недоступен: считаем по Битриксу и говорим об этом
         source, warn = "bitrix", "" if isinstance(e, LookupError) else f"Лист «Проекты {y}» не прочитан ({e}); цифры по дате закрытия сделок в Битриксе."
         start, end = date(y, m, 1), date(y + (m == 12), m % 12 + 1, 1)
         flt = {"CATEGORY_ID": list(CATEGORIES), "STAGE_SEMANTIC_ID": "S", ">=CLOSEDATE": start.isoformat(), "<CLOSEDATE": end.isoformat()}
-        rows = read_all("crm.deal.list", {"filter": flt, "select": ["ID", "TITLE", "OPPORTUNITY", "CLOSEDATE", "ASSIGNED_BY_ID", "CATEGORY_ID"],
-                                          "order": {"CLOSEDATE": "DESC"}}, fresh=fresh)
+        rows = read_all("crm.deal.list", {"filter": flt, "select": ["ID", "TITLE", "OPPORTUNITY", "CLOSEDATE", "ASSIGNED_BY_ID", "CATEGORY_ID",
+                                                                    "MYCOMPANY_ID"], "order": {"CLOSEDATE": "DESC"}}, fresh=fresh)
         deals = [{"id": int(d["ID"]), "title": d.get("TITLE") or "", "sum": _num(d.get("OPPORTUNITY")), "closed": (d.get("CLOSEDATE") or "")[:10],
-                  "city": "", "manager_id": int(d.get("ASSIGNED_BY_ID") or 0), "manager": names.get(int(d.get("ASSIGNED_BY_ID") or 0), "")}
+                  "city": "", "vat_free": vat_free(d),
+                  "manager_id": int(d.get("ASSIGNED_BY_ID") or 0), "manager": names.get(int(d.get("ASSIGNED_BY_ID") or 0), "")}
                  for d in rows if not is_test(d)]
     deals.sort(key=lambda d: d["closed"], reverse=True)
+    return deals, source, warn
+
+
+def deals_net(ds: list[dict], vat: float) -> float:
+    """Выручка без НДС: НДС вычитаем только у сделок ИП Яковлев; ИП Артамонов и «без документов» — сумма как есть (HEAD 26.11)."""
+    return sum(d["sum"] if d.get("vat_free") else d["sum"] / (1 + vat / 100) for d in ds)
+
+
+def mop_step(v: dict, net: float) -> dict:
+    """Ступень, % и бонус МОП по ЕГО выручке без НДС (HEAD 29.11: процент — от своих сделок, ступень — по своей выручке)."""
+    steps = [(float(v.get(f"pay.mop.step{i}.from") or 0), float(v.get(f"pay.mop.step{i}.pct") or 0)) for i in (1, 2, 3)]
+    step = max([i for i, (frm, _) in enumerate(steps, 1) if frm and net > frm] or [0])
+    pct = steps[step - 1][1] if step else 0.0
+    nxt = next(((i, frm) for i, (frm, _) in enumerate(steps, 1) if frm and net <= frm), None)
+    bonus = round(net * pct / 100)
+    plan = float(v.get("pay.mop.bonus_plan") or 0) if step == 3 else 0
+    return {"net": round(net), "step": step, "pct": pct, "bonus": bonus, "plan_bonus": plan,
+            "earn": round(float(v.get("pay.mop.salary") or 0) + bonus + plan),
+            "next": {"step": nxt[0], "from": nxt[1], "left": round(nxt[1] - net)} if nxt else None}
+
+
+def month(p: dict, fresh: bool = False, ym: str | None = None) -> dict:
+    """Выручка месяца и процент МОП по «Значениям» (pay.mop.*).
+    HEAD 29.11 (вместо решения 03.11): ступень и процент каждого МОП — по ЕГО сданным сделкам без НДС, процент от всей
+    своей выручки, не от превышения; бонус за план — при 3-й ступени. НДС вычитается только у сделок ИП Яковлев.
+    МОП видит свой расчёт («company» — его блок, поле оставлено ради страницы); HEAD — компанию и каждого менеджера."""
+    from datetime import date
+    uid = need_bx(p)
+    y, m = (int(x) for x in ym.split("-")) if ym else (date.today().year, date.today().month)
+    names = {u["id"]: u["name"] for u in users()}
+    deals, source, warn = month_deals(y, m, fresh)
     v = _vals()
     vat = float(v.get("vat") or 0)
     steps = [(float(v.get(f"pay.mop.step{i}.from") or 0), float(v.get(f"pay.mop.step{i}.pct") or 0)) for i in (1, 2, 3)]
     salary, bonus_plan = float(v.get("pay.mop.salary") or 0), float(v.get("pay.mop.bonus_plan") or 0)
-    net_of = lambda ds: sum(d["sum"] for d in ds) / (1 + vat / 100)  # noqa: E731
+    total = deals_net(deals, vat)
+    mine = deals if uid is None else [d for d in deals if d["manager_id"] == uid]
+    net = deals_net(mine, vat)
 
-    net = net_of(deals)
-    step = max([i for i, (frm, _) in enumerate(steps, 1) if frm and net > frm] or [0])
-    pct = steps[step - 1][1] if step else 0.0
-    nxt = next(((i, frm) for i, (frm, _) in enumerate(steps, 1) if frm and net <= frm), None)
-    company = {"count": len(deals), "gross": round(sum(d["sum"] for d in deals)), "net": round(net), "step": step, "pct": pct,
-               "bonus": round(net * pct / 100), "plan_bonus": bonus_plan if step == 3 else 0,
-               "next": {"step": nxt[0], "from": nxt[1], "left": round(nxt[1] - net)} if nxt else None}
-    company["earn"] = round(salary + company["bonus"] + company["plan_bonus"])
+    def block(ds: list[dict], n: float) -> dict:
+        return {"count": len(ds), "gross": round(sum(d["sum"] for d in ds)), **mop_step(v, n)}
+
+    company = block(mine, net)
+    if uid is None:   # у HEAD шкала по компании — для обзора; заработок МОП — у каждого в «managers»
+        company["earn"] = None
     # План месяца (HEAD 06.11): темп — выручка на сегодня, растянутая на весь месяц; ступень и заработок по темпу.
     today_ = date.today()
     if (y, m) == (today_.year, today_.month):
         import calendar
         days = calendar.monthrange(y, m)[1]
-        f_net = net / today_.day * days if today_.day else net
-        f_step = max([i for i, (frm, _) in enumerate(steps, 1) if frm and f_net > frm] or [0])
-        f_pct = steps[f_step - 1][1] if f_step else 0.0
-        company["pace"] = {"day": today_.day, "days": days, "net": round(f_net), "step": f_step, "pct": f_pct,
-                           "earn": round(salary + f_net * f_pct / 100 + (bonus_plan if f_step == 3 else 0))}
+        f = mop_step(v, net / today_.day * days if today_.day else net)
+        company["pace"] = {"day": today_.day, "days": days, "net": f["net"], "step": f["step"], "pct": f["pct"],
+                           "earn": None if uid is None else f["earn"]}
     out = {"month": f"{y}-{m:02d}", "vat": vat, "salary": salary, "bonus_plan": bonus_plan, "steps": [{"from": f, "pct": c} for f, c in steps],
            "all": uid is None, "company": company, "source": source, "warn": warn if uid is None else ""}
     if uid is None:
         by: dict = {}
         for d in deals:
             by.setdefault(d["manager_id"], []).append(d)
-        out["managers"] = sorted([{"id": k, "name": names.get(k, "без менеджера" if not k else str(k)), "deals": ds, "count": len(ds),
-                                   "gross": round(sum(d["sum"] for d in ds)), "net": round(net_of(ds))} for k, ds in by.items()],
-                                 key=lambda x: -x["net"])
+        out["managers"] = sorted([{"id": k, "name": names.get(k, "без менеджера" if not k else str(k)), "deals": ds,
+                                   **block(ds, deals_net(ds, vat))} for k, ds in by.items()], key=lambda x: -x["net"])
     else:
-        mine = [d for d in deals if d["manager_id"] == uid]
-        out["mine"] = {"deals": mine, "count": len(mine), "gross": round(sum(d["sum"] for d in mine)), "net": round(net_of(mine)),
-                       "share": round(net_of(mine) / net * 100) if net else 0}
+        out["mine"] = {"deals": mine, "count": len(mine), "gross": round(sum(d["sum"] for d in mine)), "net": round(net),
+                       "share": round(net / total * 100) if total else 0}
     return out
 
 

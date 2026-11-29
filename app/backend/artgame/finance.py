@@ -413,13 +413,19 @@ def revenue_vat_free(y: int, m: int) -> tuple[float, float]:
     return sum(r["sum"] for r in rows), round(sum(r["sum"] * tax_pct(r.get("myco")) / 100 for r in rows), 2)
 
 
-def mop_pay(v: dict, gross: float) -> tuple[float, float, float, int]:
-    """% МОП по решению HEAD 03.11: ступень по всей выручке без НДС, процент от всей выручки, бонус за план на 3-й ступени."""
-    net = gross / (1 + (v.get("vat") or 0) / 100)
-    steps = [(v.get(f"pay.mop.step{i}.from") or 0, v.get(f"pay.mop.step{i}.pct") or 0) for i in (1, 2, 3)]
-    step = max([i for i, (frm, _) in enumerate(steps, 1) if frm and net > frm] or [0])
-    pct = steps[step - 1][1] if step else 0
-    return round(net), round(net * pct / 100), (v.get("pay.mop.bonus_plan") or 0) if step == 3 else 0, step
+def mop_revenue(y: int, m: int) -> tuple[dict | None, str]:
+    """Выручка месяца без НДС по МОП: {bitrix_user_id: net}. HEAD 29.11: процент каждого — от его сданных сделок;
+    НДС вычитается только у ИП Яковлев. Тот же источник, что «Месяц» МОП (лист «Проекты» + сданные сделки Битрикса)."""
+    from . import bx
+    try:
+        deals, _, w = bx.month_deals(y, m, fresh=True)
+    except Exception as e:  # noqa: BLE001
+        return None, f"выручка месяца по МОП не прочитана ({e}) — % МОП не начислен"
+    vat = float(bx._vals().get("vat") or 0)
+    by: dict[int, list] = {}
+    for d in deals:
+        by.setdefault(d["manager_id"], []).append(d)
+    return {k: bx.deals_net(ds, vat) for k, ds in by.items()}, w
 
 
 def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
@@ -434,12 +440,12 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
     one = "" if who is None else " AND payee_id IN (SELECT id FROM fin_payees WHERE person_id = ANY(%s))"
     conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE period=%s AND status IN ('active','pending') AND kind <> 'manual'" + one,
                  (ym,) if who is None else (ym, who))
-    payees_ = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate FROM fin_payees f LEFT JOIN people pe ON pe.id=f.person_id
+    payees_ = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate, pe.bitrix_user_id FROM fin_payees f LEFT JOIN people pe ON pe.id=f.person_id
                               WHERE f.status='active'""" + ("" if who is None else " AND f.person_id = ANY(%s)"),
                            () if who is None else (who,)).fetchall()
     revenue, rev_warn = (None, "")
     if any(x["scheme"] == "mop" for x in payees_):
-        revenue, rev_warn = company_revenue(start.year, start.month)
+        revenue, rev_warn = mop_revenue(start.year, start.month)
         if rev_warn:
             warn.append(rev_warn)
 
@@ -506,9 +512,15 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
         elif f["scheme"] == "mop":
             acc(f["id"], "salary", v.get("pay.mop.salary") or 0, "оклад МОП")
             if revenue is not None:
-                net, pct_sum, plan, step = mop_pay(v, revenue)
-                acc(f["id"], "mop_pct", pct_sum, f"ступень {step}, выручка без НДС {net:,.0f} ₸".replace(",", " "))
-                acc(f["id"], "mop_bonus", plan, "бонус за план")
+                from .bx import mop_step
+                uid = f.get("bitrix_user_id")
+                if not uid:
+                    warn.append(f"{f['name']}: не связан с пользователем Битрикса — % МОП не начислен")
+                else:
+                    r = mop_step(v, revenue.get(int(uid), 0.0))
+                    acc(f["id"], "mop_pct", r["bonus"], (f"ступень {r['step']}, {r['pct']:g}%" if r["step"] else "ступень не взята")
+                        + f", свои сделки без НДС {r['net']:,.0f} ₸".replace(",", " "))
+                    acc(f["id"], "mop_bonus", r["plan_bonus"], "бонус за план")
         if role == "lead_designer" and f["person_id"] and units_by.get(f["person_id"]):
             u, norm, rate = units_by[f["person_id"]], v.get("pay.design.norm_units"), v.get("pay.design.unit_over") or 0
             if norm is None:

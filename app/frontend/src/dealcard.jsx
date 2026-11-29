@@ -632,7 +632,7 @@ export function DealCard({ id, back, place, openTools }) {
   </>
 }
 
-// «Мой месяц»: выигранные сделки месяца из Битрикса, выручка без НДС, ступень и % по «Значениям» (pay.mop.*). HEAD видит всех.
+// «Мой месяц»: сданные сделки месяца, выручка без НДС, ступень и % по «Значениям» (pay.mop.*) — у МОП по его сделкам (HEAD 29.11). HEAD видит всех.
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 const ymName = ym => { const [y, m] = ym.split('-'); return `${MONTHS[+m - 1]} ${y}` }
 const ymShift = (ym, k) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
@@ -653,7 +653,7 @@ function Plan({ m }) {
     </div>
     {co.next ? <p className="small">До ступени {co.next.step} ({steps[co.next.step - 1]?.pct}%) — ещё <b>{money(co.next.left)}</b> без НДС.</p>
       : <p className="small">Верхняя ступень взята{m.bonus_plan ? `, бонус за план ${money(m.bonus_plan)}` : ''}.</p>}
-    {pace && pace.day < pace.days && <p className="small muted">По темпу ({pace.day} из {pace.days} дней) к концу месяца ≈ {mln(pace.net)} → {pace.step ? `ступень ${pace.step}, ${pace.pct}%` : 'без ступени'}, заработок ≈ {money(pace.earn)}.</p>}
+    {pace && pace.day < pace.days && <p className="small muted">По темпу ({pace.day} из {pace.days} дней) к концу месяца ≈ {mln(pace.net)} → {pace.step ? `ступень ${pace.step}, ${pace.pct}%` : 'без ступени'}{pace.earn != null ? `, заработок ≈ ${money(pace.earn)}` : ''}.</p>}
   </div>
 }
 
@@ -673,7 +673,7 @@ function MopRecs({ m, openDeal, cur }) {
   const quiet = deals.filter(d => !WORK_ON.has(d.stage) && !KP_WAIT.has(d.stage) && idleDays(d) >= 3)
   const co = m.company, steps = m.steps.filter(s => s.from)
   const out = []
-  if (cur && co.next) out.push(['up', <>До ступени {co.next.step} ({steps[co.next.step - 1]?.pct}%) — ещё <b>{money(co.next.left)}</b> без НДС по компании.{agreed.length ? <> Ближе всего к деньгам — {agreed.length} {agreed.length === 1 ? 'сделка' : 'сделки'} с согласованным КП на {money(sum(agreed))}: {ids(agreed)}. Доведите до договора и аванса.</> : ''}</>])
+  if (cur && co.next) out.push(['up', <>До ступени {co.next.step} ({steps[co.next.step - 1]?.pct}%) — ещё <b>{money(co.next.left)}</b> без НДС по вашим сделкам.{agreed.length ? <> Ближе всего к деньгам — {agreed.length} {agreed.length === 1 ? 'сделка' : 'сделки'} с согласованным КП на {money(sum(agreed))}: {ids(agreed)}. Доведите до договора и аванса.</> : ''}</>])
   else if (agreed.length) out.push(['up', <>{agreed.length} с согласованным КП на {money(sum(agreed))}: {ids(agreed)} — доведите до договора и аванса.</>])
   if (kpOld.length) out.push(['wait', <>{kpOld.length} КП ждут ответа больше 10 дней: {ids(kpOld)}. Напомните о себе — скрипт «КП без ответа» в шаге «КП».</>])
   if (debt.length) out.push(['wait', <>Долг по проектам в работе — {money(debt.reduce((s, d) => s + (d.debt || 0), 0))}: {ids(debt)}. Напомните об оплате, скрипт в шаге «Оплата».</>])
@@ -702,20 +702,21 @@ export function Month({ openDeal, cabinet }) {
     <div className="card dark"><h2>{m.all ? 'Месяц команды' : ttl}</h2>{nav}
       <Plan m={m} />
       <div className="kv">
-        <div><span className="muted small">{cur ? 'Заработок сейчас' : 'Заработок за месяц'}</span><b>{money(co.earn)}</b></div>
+        {m.all ? <div><span className="muted small">Без НДС</span><b>{money(co.net)}</b></div>
+          : <div><span className="muted small">{cur ? 'Заработок сейчас' : 'Заработок за месяц'}</span><b>{money(co.earn)}</b></div>}
         {m.all ? <div><span className="muted small">С НДС{m.vat ? ` ${m.vat}%` : ''}</span><b>{money(co.gross)}</b></div>
           : <div><span className="muted small">Мой вклад</span><b>{money(m.mine.net)}{m.mine.share ? <span className="muted small"> · {m.mine.share}%</span> : null}</b></div>}
       </div>
       {m.warn && <p className="small" style={{ color: 'var(--warn)' }}>{m.warn}</p>}
       <details className="how"><summary className="small muted">Как считается</summary>
-        {!!m.salary && <p className="small muted">Заработок = оклад {money(m.salary)} + {co.pct || 0}% от выручки компании{co.plan_bonus ? ` + бонус за план ${money(co.plan_bonus)}` : ''}. Ступень считается по всей выручке компании за месяц без НДС. Выплаты отмечает HEAD.</p>}
+        {!!m.salary && <p className="small muted">{m.all ? 'Заработок МОП' : 'Заработок'} = оклад {money(m.salary)} + {m.all ? 'процент ступени' : `${co.pct || 0}%`} от {m.all ? 'своих' : 'ваших'} сданных сделок без НДС{co.plan_bonus ? ` + бонус за план ${money(co.plan_bonus)}` : ''}. Ступень — по {m.all ? 'своей' : 'вашей'} выручке за месяц. НДС вычитается только у ИП Яковлев. Выплаты отмечает HEAD.</p>}
         <p className="small muted">{m.source === 'sheet' ? 'Выручка — по листу «Проекты» финансовой таблицы (дата завершения работ, с НДС).' : 'Выручка — по дате закрытия сделок в Битриксе (пока в листе «Проекты» нет строк за этот месяц).'}</p>
       </details>
     </div>
     {cabinet && !m.all && <MopRecs m={m} openDeal={openDeal} cur={cur} />}
     {cur && !cabinet && <SalesSpend won={co.count} />}
     {m.all && m.managers.map(x => <div key={x.id} className="card"><h3>{x.name} <span className="muted small">{x.count}</span></h3>
-      <div className="kv"><div><span className="muted small">Без НДС</span><b>{money(x.net)}</b></div><div><span className="muted small">С НДС</span><b>{money(x.gross)}</b></div></div>
+      <div className="kv"><div><span className="muted small">Без НДС</span><b>{money(x.net)}</b></div><div><span className="muted small">{x.step ? `Ступень ${x.step}, ${x.pct}%` : 'Ступень не взята'}</span><b>{money(x.bonus + (x.plan_bonus || 0))}</b></div></div>
       {deals(x.deals, false)}</div>)}
     {!m.all && <div className="card"><h3>Мои закрытые сделки <span className="muted small">{m.mine.count}</span></h3>
       <div className="kv"><div><span className="muted small">Без НДС</span><b>{money(m.mine.net)}</b></div><div><span className="muted small">С НДС</span><b>{money(m.mine.gross)}</b></div></div>

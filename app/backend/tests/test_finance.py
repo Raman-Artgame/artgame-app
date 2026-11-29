@@ -30,12 +30,17 @@ def setup(client, monkeypatch):
     monkeypatch.setattr(drive, "save_photo", lambda *a, **k: "drv-obj")
     # выручка ноября по листу «Проекты 2026»: 11 600 000 с НДС → 10 000 000 без НДС → ступень 2 (4 %)
     monkeypatch.setattr(fin, "month_rows", lambda y, m, fresh=False: [{"id": 1, "sum": 11_600_000.0}])
+    from artgame import bx   # ответственный сделки — МОП P6000 (Битрикс 4565); Битрикса в тестах нет
+    real = bx.read_all
+    monkeypatch.setattr(bx, "read_all", lambda method, params, fresh=False: [{"ID": str(i), "ASSIGNED_BY_ID": "4565"} for i in params["filter"]["ID"]]
+                        if method == "crm.deal.list" and "ID" in params.get("filter", {}) else real(method, params, fresh=fresh))
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
     ids = {}
     for tg, role, zones in [(2000, "artist", ["mural"]), (3000, "lead_artist", ["mural"]), (6000, "mop", ["sales"]),
                             (8000, "carpenter", [])]:
         pid = client.post("/api/register", json={"full_name": f"P{tg}"}, headers=hdr(tg)).json()["id"]
-        client.post(f"/api/people/{pid}", json={"role_code": role, "zones": zones}, headers=hdr(1000))
+        client.post(f"/api/people/{pid}", json={"role_code": role, "zones": zones, **({"bitrix_user_id": 4565} if tg == 6000 else {})},
+                    headers=hdr(1000))
         ids[tg] = pid
     return ids
 
@@ -399,3 +404,23 @@ def test_summary_vat_only_for_yakovlev(client, monkeypatch):
     r = client.get("/api/fin/summary?ym=2026-11", headers=hdr(1000)).json()["revenue"]
     assert r["gross"] == 1_380_000 and r["vat"] == 160_000 and r["vat_free"] == 220_000 and r["tax"] == 3_000
     assert r["net"] == 1_000_000 + 120_000 + 97_000   # Яковлев без НДС + без документов целиком + Артамонов минус 3 %
+
+
+def test_mop_pct_own_deals(client, monkeypatch):
+    """HEAD 29.11: % МОП — от его сданных сделок, ступень по его выручке; НДС вычитаем только у ИП Яковлев."""
+    from artgame import bx
+    setup(client, monkeypatch)
+    pid = client.post("/api/register", json={"full_name": "P6100"}, headers=hdr(6100)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "mop", "zones": ["sales"], "bitrix_user_id": 15}, headers=hdr(1000))
+    monkeypatch.setattr(fin, "month_rows", lambda y, m, fresh=False: [
+        {"id": 1579, "sum": 420_000.0},                                            # Яковлев: 420 000 / 1,16
+        {"id": 1347, "sum": 1_710_000.0, "vat_free": True, "myco": "2069"},        # Артамонов — без НДС, как есть
+        {"id": 1557, "sum": 459_504.0, "vat_free": True, "myco": "2071"},          # без документов
+        {"id": 1693, "sum": 310_000.0, "vat_free": True, "myco": "2069"}])         # Анна
+    who = {1579: 4565, 1347: 4565, 1557: 4565, 1693: 15}
+    monkeypatch.setattr(bx, "read_all", lambda method, params, fresh=False: [{"ID": str(i), "ASSIGNED_BY_ID": str(who[i])} for i in params["filter"]["ID"]] if method == "crm.deal.list" else [])
+    r = client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()
+    by = {x["name"]: x for x in r["rows"]}
+    net = 420_000 / 1.16 + 1_710_000 + 459_504                                      # 2 531 573 → ступень 1, 3 %
+    assert by["P6000"]["accrued"] == 200000 + round(net * 3 / 100)
+    assert by["P6100"]["accrued"] == 200000                                          # 310 000 < 2 млн — ступень не взята

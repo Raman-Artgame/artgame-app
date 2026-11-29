@@ -345,7 +345,7 @@ def test_month(bxc):
     c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     m = c.get("/api/bx/month?ym=2026-11", headers=hdr(6000)).json()
     assert [d["id"] for d in m["mine"]["deals"]] == [1590] and m["mine"]["gross"] == 2900000 and m["mine"]["net"] == 2500000   # / 1,16
-    co = m["company"]   # ступень и % — по всей выручке компании (HEAD 03.11)
+    co = m["company"]   # у МОП — его блок: ступень и % по своим сделкам (HEAD 29.11)
     assert co["net"] == 2500000 and co["step"] == 1 and co["pct"] == 3 and co["bonus"] == 75000
     assert co["next"] == {"step": 2, "from": 7000000, "left": 4500000} and m["salary"] == 200000
     assert co["earn"] == 275000 and m["mine"]["share"] == 100 and m["bonus_plan"] == 100000
