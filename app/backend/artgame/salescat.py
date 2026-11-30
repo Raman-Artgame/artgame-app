@@ -1,7 +1,8 @@
 """Каталоги референсов у МОП (HEAD 30.11.2026).
 
 Файлы — PDF на общем Диске («07 КАТАЛОГИ РЕФЕРЕНСОВ»), доступ по ссылке «читатель»: открыть и скачать можно, изменить и удалить — нет.
-Приложение хранит только список (sales_catalogs) и отдаёт ссылки. Видят МОП, VIP МОП и HEAD; добавляет и прячет — HEAD.
+Приложение хранит только список (sales_catalogs) и отдаёт ссылки. Видят МОП, VIP МОП, дизайнеры (HEAD 30.11) и HEAD; добавляет и прячет — HEAD.
+status: ready — готов (у всех); rework — на переделке (видят дизайнеры и HEAD с замечанием, МОП — нет). «Готов» ставит HEAD.
 """
 import re
 
@@ -12,7 +13,8 @@ from . import db
 from .work import active
 
 router = APIRouter(prefix="/api")
-SEE = {"mop", "mop_vip", "head"}
+SEE = {"mop", "mop_vip", "head", "lead_designer", "designer_asst"}
+DESIGN = {"lead_designer", "designer_asst"}
 ID_RE = re.compile(r"(?:/d/|[?&]id=)([A-Za-z0-9_-]{20,})|^([A-Za-z0-9_-]{20,})$")
 
 
@@ -22,22 +24,23 @@ def links(file_id: str) -> dict:
 
 
 def _row(r: dict) -> dict:
-    return {**{k: r[k] for k in ("id", "title", "theme", "works", "hidden", "sort")},
+    return {**{k: r[k] for k in ("id", "title", "theme", "works", "hidden", "sort", "status", "note")},
             "prices_on": r["prices_on"].isoformat() if r["prices_on"] else None, **links(r["file_id"])}
 
 
 def _need(p: dict):
     if p["role_code"] not in SEE:
-        raise HTTPException(403, "Каталоги — у МОП и HEAD")
+        raise HTTPException(403, "Каталоги — у МОП, дизайнеров и HEAD")
 
 
 @router.get("/catalogs")
 def catalogs(p: dict = Depends(active)):
     _need(p)
-    head = p["role_code"] == "head"
+    head, dz = p["role_code"] == "head", p["role_code"] in DESIGN
     with db.pool.connection() as conn:
-        rows = conn.execute("SELECT * FROM sales_catalogs WHERE %s OR NOT hidden ORDER BY sort, id", (head,)).fetchall()
-    return {"rows": [_row(r) for r in rows], "is_head": head}
+        rows = conn.execute("""SELECT * FROM sales_catalogs WHERE %s OR (NOT hidden AND (status = 'ready' OR %s))
+                               ORDER BY sort, id""", (head, dz)).fetchall()
+    return {"rows": [_row(r) for r in rows], "is_head": head, "is_design": dz}
 
 
 class CatIn(BaseModel):
@@ -83,4 +86,17 @@ def catalog_hide(cid: int, b: HideIn, p: dict = Depends(active)):
         if not r:
             raise HTTPException(404, "Нет такого каталога")
         db.audit(conn, p["id"], "catalog_sales_hide" if b.hidden else "catalog_sales_show", "sales_catalogs", cid)
+    return _row(r)
+
+
+@router.post("/catalogs/{cid}/ready")
+def catalog_ready(cid: int, p: dict = Depends(active)):
+    """HEAD принял переделанный каталог — он появляется у МОП."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "Готовым каталог отмечает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        r = conn.execute("UPDATE sales_catalogs SET status='ready' WHERE id=%s RETURNING *", (cid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "Нет такого каталога")
+        db.audit(conn, p["id"], "catalog_sales_ready", "sales_catalogs", cid)
     return _row(r)
