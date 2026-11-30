@@ -1352,6 +1352,8 @@ button.gfold { display: flex !important; flex-direction: column; align-items: st
 .kpagree { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 10px 12px; border-radius: var(--r2); background: var(--dark2); }
 .kpagree.on { border-left: 3px solid var(--ok, #5fb04a); }
 .kpagree > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.manualsum { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line, rgba(255,255,255,.08)); }
+.manualsum > button { align-self: flex-start; }
 
 /* канбан сделок (HEAD 26.11 «нормальный канбан как в Битриксе», суммы крупно, напоминания «кто что ждёт») */
 .kbtotal { font-size: 18px; font-weight: 800; margin-left: 6px; }
