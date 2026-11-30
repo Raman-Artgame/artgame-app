@@ -210,7 +210,8 @@ const unitsOf = (u, size) => (u.sizes || {})[size] ?? ''
 export function Units() {
   const [m, setM] = useState(new Date().toISOString().slice(0, 7))
   const [u, setU] = useState(null)
-  const load = () => api('/design/units?ym=' + m).then(setU, () => setU({ rows: [], mine: 0 }))
+  // ошибка — не «0 единиц», а честное «не загрузилось» с повтором (HEAD 30.11: в Кабинете было 0, на доске 5)
+  const load = () => api('/design/units?ym=' + m).then(setU, e => setU({ rows: [], mine: 0, err: e.message || 'нет связи' }))
   useEffect(() => { setU(null); load() }, [m])
   const cancel = r => { const why = prompt('Почему снимаем единицу? (проект в работу не пошёл…)'); if (why && why.trim().length >= 3) api(`/design/units/${r.deal_id}/cancel`, { method: 'POST', body: { reason: why.trim() } }).then(load, ex => alert(ex.message)) }
   const decide = (x, approve) => { const reason = approve ? null : prompt('Что не так? Главный дизайнер увидит это в карточке проекта.')
@@ -227,14 +228,17 @@ export function Units() {
     </div>)}</div>}
   <div className="card">
     <div className="head"><h2>Единицы</h2><input type="month" value={m} onChange={e => setM(e.target.value)} style={{ width: 'auto' }} /></div>
-    {u && <><div className="kv"><div><span className="muted small">Мои за месяц</span><b>{String(u.mine).replace('.', ',')}</b></div>
-      <div><span className="muted small">Норма</span><b>{u.norm != null ? u.norm : 'ждёт решения HEAD'}</b></div></div>
+    {u?.err && <div className="warnbox"><p className="small why">Единицы не загрузились: {u.err}</p><button className="ghost mini" onClick={() => { setU(null); load() }}>Повторить</button></div>}
+    {u && !u.err && u.no_bx && <p className="small why">Ваш профиль не связан с Битриксом — единицы по сделкам к вам не приходят. HEAD: «Команда» → вы → Битрикс ID.</p>}
+    {u && !u.err && <><div className="kv"><div><span className="muted small">Мои за месяц</span><b>{String(u.mine).replace('.', ',')}</b></div>
+      <div><span className="muted small">Норма</span><b>{u.norm != null && u.norm !== '' ? u.norm : 'ждёт решения HEAD'}</b></div></div>
       <p className="small muted">Единица засчитывается, когда проект с твоим дизайном ушёл в работу или завершён: сделка на «Выполнении проекта», «Оплата+закрывающие» или «Оплата получена», и в ней ты — ответственный дизайнер. Месяц — по дню, когда проект ушёл в работу.</p>
       {u.nosize > 0 && <p className="small why">Без размера (XS–XL): {u.nosize} — единицы по ним 0, пока Главный дизайнер или HEAD не поставит сложность в карточке проекта.</p>}
       {u.unit_over && <p className="small muted">Сверх нормы — {money(u.unit_over)} за единицу (Главный дизайнер). Правки — счётчик кругов, без доплаты.</p>}
-      {u.rows.map(r => <div key={r.deal_id} className="row">
+      {u.rows.map(r => <div key={r.deal_id + '-' + r.person_id} className="row">
         <div><b>{r.title || 'Сделка ' + r.deal_id}</b>
           <div className="small muted">{[r.full_name || 'дизайнер не связан', r.size ? r.size.toUpperCase() : 'размер не указан', dmy(r.approved_at), r.rounds ? `кругов правок: ${r.rounds}` : 'без правок',
+            r.share != null && +r.share < 1 && `${r.lead ? 'дизайнер проекта' : 'второй дизайнер'}, доля из ${String(+r.units_total).replace('.', ',')} ед.`,
             r.status === 'cancelled' && 'снято: ' + r.reason].filter(Boolean).join(' · ')}</div></div>
         <div className="qbtns"><b className={r.status === 'cancelled' ? 'muted' : ''}>{String(+r.units).replace('.', ',')}</b>
           {u.can_cancel && r.status === 'active' && <button className="ghost mini" onClick={() => cancel(r)}>Снять</button>}</div>

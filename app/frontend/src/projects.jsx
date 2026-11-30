@@ -342,6 +342,7 @@ function DesignBox({ id, me, obj }) {
     <label className="muted">Сложность дизайна</label>
     <div className="chips">{d.sizes.map(s => <button key={s.code} disabled={!d.can_edit} className={d.size === s.code ? 'on' : 'ghost'} onClick={() => size(s.code)}>{s.code.toUpperCase()}</button>)}</div>
     {!d.size && <p className="small muted">{d.can_edit ? 'Не указана — выберите размер.' : 'Главный дизайнер ещё не указал.'}</p>}
+    <ProjectDesigners id={id} d={d} onSaved={load} />
     {f && <div className="warnbox">
       <div className="segf">{Object.entries(KIND).map(([k, t]) => <button key={k} className={f.kind === k ? 'on' : ''} onClick={() => setF({ ...f, kind: k })}>{t}</button>)}</div>
       <label className="muted">Кто делал</label>
@@ -362,6 +363,44 @@ function DesignBox({ id, me, obj }) {
     {d.can_edit && <p className="small muted">Правки и докидки на объекте вносите здесь. Единицы дизайнеру — после «утверждаю» HEAD.</p>}
     <h3 className="sub">Эскизы и файлы в печать</h3>
     <Gallery obj={obj} me={me} only={['design']} bare />
+  </div>
+}
+
+// Дизайнер проекта и второй дизайнер (HEAD 30.11, пожелание дизайнеров): кто ведёт задачу и делает итоговые макеты,
+// и с кем делится единица проекта — по умолчанию пополам. Ставят Главный дизайнер и HEAD, сумма долей — все единицы проекта.
+const n1 = x => String(Math.round(x * 100) / 100).replace('.', ',')
+function ProjectDesigners({ id, d, onSaved }) {
+  const cur = d.designers || [], lead = cur.find(x => x.lead), sec = cur.find(x => !x.lead)
+  const [f, setF] = useState(null)
+  const [msg, setMsg] = useState('')
+  const total = d.unit_total || 0
+  const open = () => setF({ lead: lead?.id || d.team[0]?.id || '', second: sec?.id || '', share: sec ? lead.share : 0.5 })
+  const save = () => api(`/design/object/${id}/designers`, { method: 'POST', body: { lead: +f.lead, second: +f.second || null, lead_share: f.share } })
+    .then(r => { setF(null); setMsg(r.bx.startsWith('error') ? 'Сохранено, но в Битрикс не записалось — попробуйте ещё раз' : ''); onSaved() }, e => setMsg(e.message))
+  const part = sh => total ? `${n1(total * sh)} ед.` : `${Math.round(sh * 100)}%`
+  // доли — шагом в полединицы (или 25%, если размер не указан); у каждого не меньше шага
+  const step = total ? 0.5 / total : 0.25, lo = Math.min(step, 0.5), hi = 1 - lo
+  const move = dir => setF({ ...f, share: Math.max(lo, Math.min(hi, Math.round((f.share + dir * step) * 1e4) / 1e4)) })
+  return <div className="dzdes">
+    <label className="muted">Дизайнер проекта</label>
+    {!f && <div className="row">
+      <div>{lead ? <><b>{lead.full_name}</b>{sec && <span className="small muted"> · {part(lead.share)}</span>}</> : <span className="small muted">не назначен</span>}
+        {sec && <div className="small"><span className="muted">Второй дизайнер:</span> <b>{sec.full_name}</b> <span className="muted">· {part(sec.share)}</span></div>}
+        {total > 0 && <div className="small muted">За проект {n1(total)} ед.{d.unit_got ? ' · засчитано' : ' · засчитается, когда проект уйдёт в производство'}</div>}</div>
+      {d.can_edit && <button className="ghost mini" onClick={open}>{lead ? 'Изменить' : 'Назначить'}</button>}</div>}
+    {f && <div className="warnbox">
+      <label className="muted">Ведёт задачу и делает итоговые макеты</label>
+      <select value={f.lead} onChange={e => setF({ ...f, lead: e.target.value, second: e.target.value === String(f.second) ? '' : f.second })}>{d.team.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}</select>
+      <label className="muted">Второй дизайнер (делит единицы)</label>
+      <select value={f.second} onChange={e => setF({ ...f, second: e.target.value })}><option value="">— нет —</option>
+        {d.team.filter(t => String(t.id) !== String(f.lead)).map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}</select>
+      {!!f.second && <div className="dzsplit">
+        <button className="ghost mini" aria-label="Меньше дизайнеру проекта" disabled={f.share <= lo} onClick={() => move(-1)}>−</button>
+        <span>{(d.team.find(t => String(t.id) === String(f.lead))?.full_name || '').split(' ')[0]} <b>{part(f.share)}</b> · {(d.team.find(t => String(t.id) === String(f.second))?.full_name || '').split(' ')[0]} <b>{part(1 - f.share)}</b></span>
+        <button className="ghost mini" aria-label="Больше дизайнеру проекта" disabled={f.share >= hi} onClick={() => move(1)}>+</button></div>}
+      <div className="seg"><button className="ghost" onClick={() => setF(null)}>Отмена</button><button disabled={!f.lead} onClick={save}>Сохранить</button></div>
+    </div>}
+    {msg && <p className="small why">{msg}</p>}
   </div>
 }
 

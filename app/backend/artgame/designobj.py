@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import bx, bxw, db
 from . import constants as consts
-from .design import DESIGNERS, F_SIZE, SIZE_ENUM, ENUM_SIZE, SIZES, unit_of
+from .design import DESIGNERS, F_DESIGNER, F_SIZE, SIZE_ENUM, ENUM_SIZE, SIZES, unit_of
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -37,17 +37,79 @@ def get(oid: int, p: dict = Depends(active)):
         _obj(conn, oid)
         local = conn.execute("SELECT size FROM design_sizes WHERE deal_id=%s", (oid,)).fetchone()
         size = (local or {}).get("size")
-        if not size:
-            try:
-                d = bx.read("crm.deal.get", {"id": oid})
-                size = ENUM_SIZE.get(str((d.get("result", d) if isinstance(d, dict) else {}).get(F_SIZE) or ""))
-            except Exception:  # noqa: BLE001 — Битрикс недоступен: размер просто не показываем
-                size = None
+        try:
+            d = bx.read("crm.deal.get", {"id": oid})
+            d = (d.get("result", d) if isinstance(d, dict) else {}) or {}
+        except Exception:  # noqa: BLE001 — Битрикс недоступен: размер и дизайнера из сделки просто не показываем
+            d = {}
+        size = size or ENUM_SIZE.get(str(d.get(F_SIZE) or ""))
         v = consts.latest(conn)
         team = conn.execute("SELECT id, full_name FROM people WHERE status='active' AND role_code = ANY(%s) ORDER BY full_name",
                             (sorted(DESIGNERS),)).fetchall() if p["role_code"] in EDIT else []
         return {"size": size, "rows": _rows(conn, oid) if p["role_code"] in SEE_ROWS else [], "can_edit": p["role_code"] in EDIT, "can_decide": p["role_code"] == "head",
-                "sizes": [{"code": s, "units": unit_of(v, s)} for s in SIZES], "team": team}
+                "sizes": [{"code": s, "units": unit_of(v, s)} for s in SIZES], "team": team,
+                "designers": designers(conn, oid, d.get(F_DESIGNER)), "unit_total": unit_of(v, size),
+                "unit_got": bool(conn.execute("SELECT 1 FROM design_units WHERE deal_id=%s AND status='active'", (oid,)).fetchone())}
+
+
+def designers(conn, oid: int, bx_user=None) -> list[dict]:
+    """Дизайнер проекта и второй дизайнер с долями (HEAD 30.11). Долей нет — дизайнер проекта тот, кому засчитана единица,
+    иначе тот, кто стоит в поле дизайнера сделки; доля 1."""
+    rows = conn.execute("""SELECT s.person_id AS id, pe.full_name, s.share, s.lead FROM design_unit_shares s JOIN people pe ON pe.id=s.person_id
+                           WHERE s.deal_id=%s ORDER BY s.lead DESC, s.person_id""", (oid,)).fetchall()
+    if rows:
+        return [{"id": r["id"], "full_name": r["full_name"], "share": float(r["share"]), "lead": r["lead"]} for r in rows]
+    r = conn.execute("""SELECT pe.id, pe.full_name FROM design_units u JOIN people pe ON pe.id=u.person_id WHERE u.deal_id=%s""", (oid,)).fetchone()
+    if not r and int(bx_user or 0):
+        r = conn.execute("SELECT id, full_name FROM people WHERE bitrix_user_id=%s AND status='active' ORDER BY id LIMIT 1", (int(bx_user),)).fetchone()
+    return [{"id": r["id"], "full_name": r["full_name"], "share": 1.0, "lead": True}] if r else []
+
+
+class DesignersIn(BaseModel):
+    lead: int                                       # дизайнер проекта: ведёт задачу и делает итоговые макеты
+    second: int | None = None                       # второй дизайнер (например, довёл эскизы и готовил файлы художникам)
+    lead_share: float = Field(default=0.5, gt=0, lt=1)   # доля дизайнера проекта, если дизайнеров двое; по умолчанию пополам
+
+
+@router.post("/design/object/{oid}/designers")
+def set_designers(oid: int, b: DesignersIn, p: dict = Depends(active)):
+    """Главный дизайнер или HEAD: кто дизайнер проекта и делится ли единица со вторым. Единица проекта идёт по долям
+    (Кабинет, ФОТ). Дизайнер проекта пишется и в поле «Дизайнер» сделки — по нему единица заводится, когда проект ушёл в работу."""
+    if p["role_code"] not in EDIT:
+        raise HTTPException(403, "Дизайнеров проекта ставят Главный дизайнер и HEAD")
+    if b.second == b.lead:
+        raise HTTPException(400, "Второй дизайнер — другой человек")
+    ids = [b.lead] + ([b.second] if b.second else [])
+    share = round(b.lead_share, 4) if b.second else 1.0
+    with db.pool.connection() as conn, conn.transaction():
+        _obj(conn, oid)
+        ok = conn.execute("SELECT id, full_name, bitrix_user_id FROM people WHERE id = ANY(%s) AND status='active' AND role_code = ANY(%s)",
+                          (ids, sorted(DESIGNERS))).fetchall()
+        if len(ok) != len(ids):
+            raise HTTPException(400, "Дизайнеры проекта — действующие дизайнеры")
+        lead = next(r for r in ok if r["id"] == b.lead)
+        conn.execute("DELETE FROM design_unit_shares WHERE deal_id=%s", (oid,))
+        conn.execute("INSERT INTO design_unit_shares (deal_id, person_id, share, lead, set_by) VALUES (%s,%s,%s,true,%s)", (oid, b.lead, share, p["id"]))
+        if b.second:
+            conn.execute("INSERT INTO design_unit_shares (deal_id, person_id, share, lead, set_by) VALUES (%s,%s,%s,false,%s)",
+                         (oid, b.second, round(1 - share, 4), p["id"]))
+        conn.execute("UPDATE design_units SET person_id=%s, bitrix_user_id=coalesce(%s, bitrix_user_id) WHERE deal_id=%s",
+                     (b.lead, lead["bitrix_user_id"], oid))
+        db.audit(conn, p["id"], "design_designers", "objects", oid, {"lead": b.lead, "second": b.second, "lead_share": share})
+        out = designers(conn, oid)
+    res = "local"
+    if lead["bitrix_user_id"] and bxw.enabled():
+        names = " и ".join(f"{r['full_name']} {round((share if r['id'] == b.lead else 1 - share) * 100):g}%" for r in sorted(ok, key=lambda r: r["id"] != b.lead))
+        try:
+            bxw.CALL("crm.deal.update", {"id": oid, "fields": {F_DESIGNER: lead["bitrix_user_id"]}})
+            bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": oid, "ENTITY_TYPE": "deal",
+                                                             "COMMENT": f"{p['full_name']} (приложение): дизайнер проекта {lead['full_name']}"
+                                                                        + (f"; единицы: {names}" if b.second else "")}})
+            bx._cache.clear()
+            res = "ok"
+        except Exception as ex:  # noqa: BLE001
+            res = "error: " + str(ex)[:200]
+    return {"ok": True, "designers": out, "bx": res}
 
 
 class SizeIn(BaseModel):

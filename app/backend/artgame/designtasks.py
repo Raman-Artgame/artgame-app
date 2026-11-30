@@ -25,9 +25,12 @@ STAGES = [("new", "Свежие заказы"), ("urgent", "СРОЧНО"), ("in
           ("wait", "Жду ответ клиента"), ("fix", "Правки"), ("mop", "Менеджеры"), ("done", "УТВЕРЖДЕНО")]
 NAME = dict(STAGES)
 ASK = {"mop", "mop_vip", "head"}    # кто может попросить дизайн из карточки сделки
+# «Неактуально» (HEAD 30.11, пожелание дизайнеров): задание снимается с доски и возвращается МОП с причиной
+DROP = {"lost": "Клиент слился", "stale": "Сделка неактуальна", "other": "Другое"}
 
 SQL = """SELECT t.*, d.full_name AS designer, c.full_name AS by_name, f.name AS file_name,
                 (SELECT full_name FROM people WHERE id=t.tz_by) AS tz_name,
+                (SELECT full_name FROM people WHERE id=t.dropped_by) AS drop_name,
                 (SELECT count(*) FROM files x WHERE x.object_id=t.deal_id AND x.kind='design' AND x.status='ready') AS n_sketch,
                 (SELECT count(*) FROM files x WHERE x.object_id=t.deal_id AND x.kind='design' AND x.status='ready' AND x.approved_at IS NOT NULL) AS n_ok,
                 (SELECT count(*) FROM files x WHERE x.object_id=t.deal_id AND x.kind='brief' AND x.status='ready') AS n_brief,
@@ -38,8 +41,13 @@ SQL = """SELECT t.*, d.full_name AS designer, c.full_name AS by_name, f.name AS 
 
 
 def _out(r: dict) -> dict:
+    gone = r["status"] == "dropped"     # снято «Неактуально»: на доске своя колонка, стадия до снятия — в stage_was
     return {"id": r["id"], "deal_id": r["deal_id"], "deal_title": r["deal_title"], "city": r["city"] or "", "title": r["title"],
-            "note": r["note"] or "", "stage": r["stage"], "stage_name": NAME.get(r["stage"], r["stage"]),
+            "note": r["note"] or "", "stage": "drop" if gone else r["stage"], "stage_name": "Неактуально" if gone else NAME.get(r["stage"], r["stage"]),
+            "stage_was": r["stage"], "status": r["status"],
+            "drop": {"reason": r.get("drop_reason"), "reason_name": DROP.get(r.get("drop_reason") or "", ""), "note": r.get("drop_note") or "",
+                     "by": r.get("drop_name") or "", "at": r["dropped_at"].isoformat() if r.get("dropped_at") else "",
+                     "seen": bool(r.get("drop_seen_at"))} if gone else None,
             "designer_id": r["designer_id"], "designer": r["designer"] or "", "size": r["size"] or "",
             "deadline": r["deadline"].isoformat() if r["deadline"] else "", "link": r["link"] or "",
             "file_id": r["file_id"], "file_name": r["file_name"] or "", "by": r["by_name"],
@@ -119,7 +127,9 @@ def deal_tasks(deal_id: int, p: dict = Depends(active)):
     else:
         need(p)
     with db.pool.connection() as conn:
-        rows = conn.execute(SQL + " WHERE t.deal_id=%s AND t.status='active' ORDER BY t.id", (deal_id,)).fetchall()
+        rows = conn.execute(SQL + """ WHERE t.deal_id=%s AND (t.status='active'
+                                          OR (t.status='dropped' AND (t.drop_seen_at IS NULL OR t.dropped_at > now() - interval '30 days')))
+                                      ORDER BY t.id""", (deal_id,)).fetchall()
     return {"items": [_out(r) for r in rows], "can_add": p["role_code"] in ASK}
 
 
@@ -145,7 +155,8 @@ def board(p: dict = Depends(active)):
     need(p)
     see_all = p["role_code"] in ALL
     with db.pool.connection() as conn:
-        rows = conn.execute(SQL + """ WHERE t.status='active' AND (t.stage<>'done' OR t.approved_at > now() - interval '30 days')
+        rows = conn.execute(SQL + """ WHERE ((t.status='active' AND (t.stage<>'done' OR t.approved_at > now() - interval '30 days'))
+                                             OR (t.status='dropped' AND t.dropped_at > now() - interval '30 days'))
                                         AND (%s OR t.designer_id=%s OR t.designer_id IS NULL)
                                       ORDER BY t.deadline NULLS LAST, t.id""", (see_all, p["id"])).fetchall()
         # единицы — прямо в задаче (HEAD 28.11): сколько даст проект по размеру и засчитана ли уже единица
@@ -154,7 +165,7 @@ def board(p: dict = Depends(active)):
             "SELECT deal_id, units FROM design_units WHERE status='active' AND deal_id = ANY(%s)", ([r["deal_id"] for r in rows],)).fetchall()}
     return {"items": [{**_out(r), "bitrix": _bitrix(r["deal_id"]), "unit": unit_of(v, r["size"]), "unit_got": r["deal_id"] in got} for r in rows],
             "stages": [{"id": k, "name": n} for k, n in STAGES], "all": see_all, "me": p["id"], "sizes": SIZES,
-            "units": {z: unit_of(v, z) for z in SIZES}}
+            "units": {z: unit_of(v, z) for z in SIZES}, "drop_reasons": [{"id": k, "name": n} for k, n in DROP.items()]}
 
 
 class TaskEdit(BaseModel):
@@ -288,6 +299,81 @@ def cancel(tid: int, p: dict = Depends(active)):
         conn.execute("UPDATE design_tasks SET status='cancelled', updated_at=now() WHERE id=%s", (tid,))
         db.audit(conn, p["id"], "design_task_cancel", "design_tasks", tid, {"deal": t["deal_id"]})
     return {"ok": True}
+
+
+class DropIn(BaseModel):
+    reason: str
+    note: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/design/tasks/{tid}/drop")
+def drop(tid: int, b: DropIn, p: dict = Depends(active)):
+    """«Неактуально» (HEAD 30.11): дизайнер своего задания, Главный дизайнер или HEAD. Задание уходит в колонку «Неактуально»,
+    МОП видит строку в «Сегодня» и решает сам: закрыть сделку проигранной или снова попросить дизайн. В Битрикс не пишем."""
+    need(p)
+    if b.reason not in DROP:
+        raise HTTPException(400, "Причина: клиент слился, сделка неактуальна или другое")
+    note = (b.note or "").strip() or None
+    if b.reason == "other" and not note:
+        raise HTTPException(400, "Напишите коротко, почему неактуально")
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status='active' FOR UPDATE", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такой задачи")
+        if p["role_code"] not in ALL and t["designer_id"] not in (None, p["id"]):
+            raise HTTPException(403, "Это задача другого дизайнера")
+        if t["stage"] == "done":
+            raise HTTPException(400, "Утверждённое задание неактуальным не делаем")
+        conn.execute("""UPDATE design_tasks SET status='dropped', drop_reason=%s, drop_note=%s, dropped_by=%s, dropped_at=now(),
+                               drop_seen_at=NULL, updated_at=now() WHERE id=%s""", (b.reason, note, p["id"], tid))
+        db.audit(conn, p["id"], "design_task_drop", "design_tasks", tid, {"deal": t["deal_id"], "reason": b.reason, "note": note})
+        row = conn.execute(SQL + " WHERE t.id=%s", (tid,)).fetchone()
+    return _out(row)
+
+
+@router.post("/design/tasks/{tid}/revive")
+def revive(tid: int, p: dict = Depends(active)):
+    """Вернуть снятое задание на доску: МОП своей сделки, дизайнер задания, Главный дизайнер или HEAD."""
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status='dropped' FOR UPDATE", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такого снятого задания")
+        if p["role_code"] in ASK and p["role_code"] != "head":
+            bx._deal(p, t["deal_id"])
+        else:
+            need(p)
+            if p["role_code"] not in ALL and t["designer_id"] not in (None, p["id"]):
+                raise HTTPException(403, "Это задача другого дизайнера")
+        stage = t["stage"] if t["stage"] != "done" else "work"
+        conn.execute("""UPDATE design_tasks SET status='active', stage=%s, drop_reason=NULL, drop_note=NULL, dropped_by=NULL,
+                               dropped_at=NULL, drop_seen_at=NULL, updated_at=now() WHERE id=%s""", (stage, tid))
+        db.audit(conn, p["id"], "design_task_revive", "design_tasks", tid, {"deal": t["deal_id"]})
+        row = conn.execute(SQL + " WHERE t.id=%s", (tid,)).fetchone()
+    return _out(row)
+
+
+@router.post("/design/tasks/{tid}/seen")
+def seen(tid: int, p: dict = Depends(active)):
+    """МОП нажал «Понял» — строка «дизайн снят» уходит из «Сегодня»."""
+    if p["role_code"] not in ASK:
+        raise HTTPException(403, "Отмечает МОП сделки")
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("SELECT deal_id FROM design_tasks WHERE id=%s AND status='dropped'", (tid,)).fetchone()
+        if not t:
+            raise HTTPException(404, "Нет такого снятого задания")
+        if p["role_code"] != "head":
+            bx._deal(p, t["deal_id"])
+        conn.execute("UPDATE design_tasks SET drop_seen_at=coalesce(drop_seen_at, now()) WHERE id=%s", (tid,))
+        db.audit(conn, p["id"], "design_task_drop_seen", "design_tasks", tid, {"deal": t["deal_id"]})
+    return {"ok": True}
+
+
+def dropped_for(conn, deal_ids: list[int]) -> list[dict]:
+    """Для «Сегодня» МОП: снятые дизайнером задания, которые МОП ещё не видел."""
+    return conn.execute("""SELECT t.id, t.deal_id, t.title, t.drop_reason, t.drop_note, pe.full_name FROM design_tasks t
+                           LEFT JOIN people pe ON pe.id=t.dropped_by
+                           WHERE t.status='dropped' AND t.drop_seen_at IS NULL AND t.deal_id = ANY(%s) ORDER BY t.dropped_at""",
+                        (deal_ids,)).fetchall()
 
 
 LATE_STAGES = ("new", "urgent", "work", "fix")   # срок идёт: «ждём клиента», «сбор информации» и «менеджеры» дизайнеру не горят

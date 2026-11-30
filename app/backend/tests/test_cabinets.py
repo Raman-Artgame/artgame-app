@@ -89,7 +89,7 @@ def fake(method, params):
         f = params["filter"]
         if "STAGE_ID" in f:   # сделки основной воронки в работе с дизайнером (единицы, HEAD 24.11)
             rows = [d for d in DEALS.values() if int(d["CATEGORY_ID"]) in f["CATEGORY_ID"] and d["STAGE_ID"] in f["STAGE_ID"]
-                    and d.get("UF_CRM_ARTGAME_DESIGNER")]
+                    and (d.get("UF_CRM_ARTGAME_DESIGNER") or "!UF_CRM_ARTGAME_DESIGNER" not in f)]
             return {"result": rows, "total": len(rows)}
         sem = lambda d: "S" if d["STAGE_ID"].endswith("WON") else "F" if d["STAGE_ID"].endswith("LOSE") else "P"  # noqa: E731
         rows = [d for d in DEALS.values() if sem(d) == f["STAGE_SEMANTIC_ID"] and int(d["CATEGORY_ID"]) in f["CATEGORY_ID"]]

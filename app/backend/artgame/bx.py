@@ -759,6 +759,18 @@ def _today(p: dict, fresh: bool = False) -> dict:
             if any((x["entity"], x["id"], x.get("action")) == ("deal", d["id"], "design_q") for x in q["today"]):
                 continue
             q["today"].insert(0, item("deal", d, f"дизайнер {a['full_name'].split()[0]} спрашивает: {a['text'][:80]}", action="design_q"))
+    # «Неактуально» (HEAD 30.11): дизайнер снял задание — МОП видит, пока не нажмёт «Понял» в блоке «Дизайн» сделки
+    if deals:
+        from .designtasks import DROP, dropped_for
+        with db.pool.connection() as conn:
+            gone = dropped_for(conn, [d["id"] for d in deals])
+        by_id = {d["id"]: d for d in deals}
+        for g in gone:
+            if any((x["entity"], x["id"], x.get("action")) == ("deal", g["deal_id"], "design_drop") for x in q["today"]):
+                continue
+            why = f"дизайн снят ({g['title']}): {(g['drop_note'] if g['drop_reason'] == 'other' else DROP.get(g['drop_reason'], '').lower())[:80]}"
+            who = (g["full_name"] or "").split()
+            q["today"].insert(0, item("deal", by_id[g["deal_id"]], why + (f" — {who[0]}" if who else ""), action="design_drop"))
     try:
         lst = got(f_leads, "лиды не загрузились", {"leads": []})["leads"]
     except HTTPException:

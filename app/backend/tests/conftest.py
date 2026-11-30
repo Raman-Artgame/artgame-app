@@ -76,3 +76,10 @@ def no_telegram(monkeypatch):
     from artgame import dm
     monkeypatch.setattr(dm, "SEND", lambda tg, text: None)
     monkeypatch.setattr(dm, "BOT", lambda m, **p: {"message_id": 1})
+
+
+@pytest.fixture(autouse=True)
+def design_sync_every_call(monkeypatch):
+    """Синхронизация единиц дизайна в тестах — при каждом вызове (на сервере не чаще раза в 2 минуты)."""
+    from artgame import design
+    monkeypatch.setattr(design, "SYNC_EVERY", 0)
