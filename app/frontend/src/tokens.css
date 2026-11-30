@@ -1854,3 +1854,6 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .replybox .dealbtns { display: flex; flex-wrap: wrap; gap: 8px; }
 .replybox .dealbtns > button { flex: 1 1 100%; }
 .replybox .dealbtns > button.mini { flex: 0 0 auto; width: auto; }
+
+/* Причины отказа в окне: длинная причина переносится, не уходит за край (30.11) */
+.sheetbox .chips button { white-space: normal; text-align: left; max-width: 100%; }

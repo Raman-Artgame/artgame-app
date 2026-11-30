@@ -106,8 +106,9 @@ function Scripts({ codes, title, onClose, algoStep, ctx, link }) {
 }
 
 // Перевод стадии: отказ — только с причиной из списка (HEAD 06.11, 8 причин) и строкой комментария; «Отложено» — с датой возврата.
-function StageSheet({ d, stages, onClose, onDone, onFill }) {
-  const [stage, setStage] = useState(d.stage)
+// lose (МОП Ануар 30.11 «как закрыть сделку неуспешно?»): та же форма, сразу на стадии отказа, без выбора стадии.
+function StageSheet({ d, stages, onClose, onDone, onFill, lose }) {
+  const [stage, setStage] = useState(lose ? loseStage(stages) : d.stage)
   const [code, setCode] = useState('')
   const [reason, setReason] = useState('')
   const [until, setUntil] = useState('')
@@ -121,9 +122,10 @@ function StageSheet({ d, stages, onClose, onDone, onFill }) {
   const ok = stage !== d.stage && (!fail || code) && (stage !== POSTPONED || until) && !miss.length
   const send = () => { setBusy(true); api(`/bx/deals/${d.id}/stage`, { method: 'POST', body: { stage, reason: reason || null, reason_code: fail ? code : null, until: stage === POSTPONED ? until : null } })
     .then(r => onDone(r.bx === 'off' ? 'Сохранено в журнал, в Битрикс не записано.' : 'Стадия записана в Битрикс.'), e => { setErr(e.message); setBusy(false) }) }
-  return <Sheet title="Стадия сделки" onClose={onClose}>
-    <select value={stage} onChange={e => setStage(e.target.value)}>{stages.filter(s => s.id !== 'WON' || s.id === d.stage).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-    {d.stage === READY && <p className="small muted">«Оплата получена» — через шаг «Закрытие»: «На закрытие», дальше решает HEAD.</p>}
+  return <Sheet title={lose ? 'Закрыть неуспешно' : 'Стадия сделки'} onClose={onClose}>
+    {lose ? <p className="small muted">Сделка закроется в Битриксе как проигранная. Выберите, почему клиент отказался. Вернуть её в работу можно через «Ещё действия» → «Стадия».</p>
+    : <select value={stage} onChange={e => setStage(e.target.value)}>{stages.filter(s => s.id !== 'WON' || s.id === d.stage).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
+    {!lose && d.stage === READY && <p className="small muted">«Оплата получена» — через шаг «Закрытие»: «На закрытие», дальше решает HEAD.</p>}
     {fail && <>
       <p className="small muted">Причина отказа — одна из списка, к ней строка комментария. «Прочее» нет нарочно: так отчёт покажет, что чинить.</p>
       <div className="chips">{reasons.map(r => <button key={r.code} className={code === r.code ? 'on' : ''} onClick={() => setCode(r.code)}>{r.name}</button>)}</div>
@@ -138,9 +140,13 @@ function StageSheet({ d, stages, onClose, onDone, onFill }) {
       <div>{miss.map(m => <span key={m} className="miss">{m}</span>)}</div>
       <button className="mini" onClick={onFill}>Заполнить карточку</button></div>}
     {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
-    <button disabled={!ok || busy} onClick={send}>Перевести</button>
+    <button disabled={!ok || busy} onClick={send}>{lose ? 'Закрыть неуспешно' : 'Перевести'}</button>
   </Sheet>
 }
+
+// Стадия отказа воронки: LOSE, иначе первая «failure».
+const loseStage = stages => (stages.find(s => s.id === 'LOSE') || stages.find(s => s.semantic === 'failure') || {}).id || 'LOSE'
+const isLost = (d, stages) => d.stage === 'LOSE' || ['failure', 'apology'].includes(stages.find(s => s.id === d.stage)?.semantic)
 
 function NoteSheet({ d, onClose, onDone, initial = '' }) {
   const [text, setText] = useState(initial)
@@ -596,6 +602,7 @@ export function DealCard({ id, back, place, openTools }) {
         <button className="ghost" onClick={() => setSheet({ kind: 'call' })}>Итог звонка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'wait' })}>Жду ответа</button>
         {!wide && <button className="ghost" onClick={say}>Ответить клиенту</button>}
+        {d.stage !== 'WON' && !isLost(d, stages) && <button className="ghost" onClick={() => setSheet({ kind: 'lose' })}>Закрыть неуспешно</button>}
         <button className={'ghost morebtn' + (moreActs ? ' on' : '')} aria-expanded={moreActs} onClick={() => setMoreActs(!moreActs)}>Ещё действия {moreActs ? '▴' : '▾'}</button>
       </div>
       {moreActs && <div className="dealbtns wrapbtns moreacts">
@@ -684,6 +691,7 @@ export function DealCard({ id, back, place, openTools }) {
     {sheet?.kind === 'call' && <Sheet title="Итог звонка" onClose={() => setSheet(null)}><CallOutcome path={`/bx/deals/${id}`} auto done={() => said('Итог звонка записан.')} /></Sheet>}
     {sheet?.kind === 'title' && <TitleSheet d={d} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'wait' && <WaitSheet api={api} path={`/bx/deals/${id}`} onClose={() => setSheet(null)} onDone={said} />}
+    {sheet?.kind === 'lose' && <StageSheet lose d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'stage' && <StageSheet d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'client' && <ClientSheet dealId={d.id} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'fill' && <FillSheet d={d} onClose={() => setSheet(null)} onDone={said}
