@@ -189,3 +189,46 @@ def test_deal_gip(bxc, monkeypatch):
         o = conn.execute("SELECT status, gip_person_id FROM objects WHERE id=1601").fetchone()
     assert o["status"] == "early" and o["gip_person_id"] == ids[2000]
     assert c.get("/api/bx/deals/1601/gip", headers=hdr(6000)).json()["gip_id"] == ids[2000]
+
+
+def test_new_deal_without_lead(bxc, monkeypatch):
+    """«+ Сделка» (HEAD 30.11): одна форма → лид за кадром → сделка; номер уже есть — сделка к тому же контакту."""
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    monkeypatch.setattr(bx, "READ", read(extra_contacts=[{"ID": "2223", "NAME": "Иван", "ASSIGNED_BY_ID": "15", "_p": "+77015554433"}]))
+    bx._cache.clear()
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/k/")
+    calls, n = [], [9300]
+
+    def call(m, p):
+        calls.append((m, p))
+        if m == "crm.lead.add":
+            LEADS["9301"] = {"ID": "9301", "STATUS_ID": "NEW", **p["fields"]}
+            return {"result": 9301}
+        if m == "crm.lead.update":
+            LEADS[str(p["id"])].update(p["fields"])
+        if m.endswith(".add"):
+            n[0] += 1
+            return {"result": n[0] + 100}
+        return {"result": True}
+    monkeypatch.setattr(bxw, "CALL", call)
+    body = {"name": "Айгерим", "phone": "8 701 555 44 33", "city": "5501", "object": "Кофейня Daily", "service": "19285", "area": 40}
+    try:
+        assert c.post("/api/bx/deals-new", json={**body, "object": " "}, headers=hdr(6000)).status_code == 400
+        assert c.post("/api/bx/deals-new", json={**body, "service": "1"}, headers=hdr(6000)).status_code == 400
+        assert c.post("/api/bx/deals-new", json={**body, "city": "999"}, headers=hdr(6000)).status_code == 400
+        r = c.post("/api/bx/deals-new", json=body, headers=hdr(6000))
+        assert r.status_code == 409 and r.json()["detail"]["dups"][0] == {"kind": "contact", "id": 2223, "name": "Иван", "manager": r.json()["detail"]["dups"][0]["manager"]}
+        assert not calls
+        r = c.post("/api/bx/deals-new", json={**body, "force": True}, headers=hdr(6000))
+        assert r.status_code == 200, r.text
+        r = r.json()
+        assert r["lead"] == 9301 and r["contact"] == 2223 and r["deal"]
+        ms = [m for m, _ in calls]
+        assert ms[:3] == ["crm.lead.add", "crm.timeline.comment.add", "crm.lead.update"] and "crm.contact.add" not in ms   # второго контакта нет
+        deal = next(p for m, p in calls if m == "crm.deal.add")["fields"]
+        assert deal["CONTACT_ID"] == 2223 and deal["TITLE"] == "КОФЕЙНЯ DAILY — АСТАНА" and deal["ASSIGNED_BY_ID"] == 4565
+        assert deal["UF_CRM_1753294730602"] == "19285" and deal["SOURCE_ID"] == "CALL" and deal["UF_CRM_ARTGAME_AREA_M2"] == 40
+        assert LEADS["9301"]["STATUS_ID"] == "CONVERTED"
+    finally:
+        LEADS.pop("9301", None)

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { DealCard } from './dealcard.jsx'
+import { NewDealSheet } from './mopforms.jsx'
 import { Skeleton, ageDays, cleanTitle, loadToday, money, useNarrow, useToday } from './crm.jsx'
 
 export const DEAL_ROLES = new Set(['mop', 'mop_vip', 'head'])
@@ -92,6 +93,7 @@ export function reminders(t) {
 
 export function Deals({ initial, place, tools }) {
   const [card, setCard] = useState(initial || null)
+  const [add, setAdd] = useState(false)             // «+ Сделка» — сразу, без лида (HEAD 30.11)
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
@@ -127,7 +129,9 @@ export function Deals({ initial, place, tools }) {
   const stageOf = d => moved[d.id] || d.stage
   const fact = list.filter(d => d.price === 'fact').reduce((a, d) => a + (d.sum || 0), 0), nosum = list.filter(d => !d.sum).length
   const head = <div className="card"><div className="head"><h2>{data.all ? 'Сделки' : 'Мои сделки'} <span className="kbtotal">{money(total)}</span> <span className="muted small">{list.length}</span></h2>
-      <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div>
+      <div className="dealbtns"><button className="mini" onClick={() => setAdd(true)}>+ Сделка</button>
+        <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div></div>
+    {add && <NewDealSheet onClose={() => setAdd(false)} onDone={id => { setAdd(false); setCard(id) }} />}
     <p className="small kbsplit">{fact ? <span className="ok">✓ {money(fact)} согласовано клиентом</span> : null}{total - fact ? <span>≈ {money(total - fact)} ориентир и расчёт</span> : null}
       {nosum ? <span className="warn">без суммы: {nosum}</span> : null}</p>
     <div className="segf kbseg">{funnels.map(([k, name, n]) => k === 0

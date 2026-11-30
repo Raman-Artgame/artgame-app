@@ -154,6 +154,67 @@ def api_new_lead(body: NewLeadIn, p: dict = Depends(active)):
     return {"bx": "ok", "lead": log["lead"]}
 
 
+# ---------- сделка сразу, без лида (HEAD 30.11 «а мы не можем сразу сделку создать без лида?») ----------
+
+class NewDealIn(BaseModel):
+    name: str
+    phone: str
+    source: str = "CALL"
+    city: str                     # ID пункта списка городов лида — обязателен: из города и объекта название сделки
+    object: str                   # «Школа №12», «Кофейня Daily»
+    service: str                  # ID пункта «Услуга» СДЕЛКИ
+    area: float | None = None
+    address: str | None = None
+    sum: float | None = None
+    note: str = ""
+    force: bool = False           # номер уже есть в Битриксе, МОП его увидел — сделка привяжется к этому клиенту
+
+
+@router.post("/bx/deals-new")
+def api_new_deal(body: NewDealIn, p: dict = Depends(active)):
+    """«+ Сделка» во вкладке «Сделки»: одна форма — и сделка открыта. Лид в Битриксе заводится за кадром и сразу
+    переводится в сделку тем же «В сделку»: статистика лидов и источников не теряется, правила названия, папки и
+    привязок — одни. Номер уже есть — показываем, чей; при «всё равно» сделка идёт к тому же контакту, второго не будет."""
+    from . import leads
+    bx.need_bx(p)
+    phone = norm_phone(body.phone)
+    if not body.name.strip():
+        raise HTTPException(400, "имя клиента")
+    if not phone:
+        raise HTTPException(400, "телефон: нужно 10–11 цифр")
+    if not body.object.strip():
+        raise HTTPException(400, "объект")
+    have = leads.fields()
+    if body.city not in leads._items(leads.L_CITY, have):
+        raise HTTPException(400, "город — выберите из списка")
+    svc = bx.enum_map(bx.SERVICE).get(body.service)
+    if not svc:
+        raise HTTPException(400, "услуга — выберите из списка")
+    lead_svc = None
+    if leads.L_SERVICE in have:   # у лида своё поле «Услуга» — находим тот же пункт по названию
+        lead_svc = next((k for k, v in leads._items(leads.L_SERVICE, have).items() if v.lower() == svc.lower()), None)
+        if not lead_svc:
+            raise HTTPException(400, f"услуги «{svc}» нет в списке лида в Битриксе — скажите HEAD")
+    _need_write()
+    found = dups(phone)
+    if found and not body.force:
+        raise HTTPException(409, {"dups": found, "message": "Этот номер уже есть в Битриксе"})
+    contact = next((x["id"] for x in found if x["kind"] == "contact"), 0)
+    lead_id = api_new_lead(NewLeadIn(name=body.name, phone=body.phone, city=body.city, service=lead_svc, source=body.source,
+                                     note=body.note, force=True), p)["lead"]
+    try:
+        if contact:   # тот же клиент: сделка — к его контакту, «В сделку» второго не создаст
+            bxw.CALL("crm.lead.update", {"id": lead_id, "fields": {"CONTACT_ID": contact}})
+            bx._cache.clear()
+        r = leads.api_convert(lead_id, leads.ConvertIn(service=body.service, area=body.area, address=body.address,
+                                                       object=body.object, sum=body.sum), p)
+    except HTTPException as ex:
+        raise HTTPException(ex.status_code, f"Лид № {lead_id} заведён, а сделка не создалась: {ex.detail}. Откройте его в «Лидах» и нажмите «В сделку».")
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(502, f"Лид № {lead_id} заведён, а сделка не создалась: {str(ex)[:200]}. Откройте его в «Лидах» и нажмите «В сделку».")
+    return {"bx": "ok", "deal": r["deal"], "lead": lead_id, "contact": contact or None}
+
+
 # ---------- клиент и реквизиты сделки ----------
 
 def _fm(e: dict, key: str) -> tuple[str, str | None]:

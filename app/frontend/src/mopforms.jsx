@@ -46,6 +46,54 @@ export function NewLeadSheet({ onClose, onDone }) {
   </Sheet>
 }
 
+// ---------- сделка сразу, без лида (HEAD 30.11) ----------
+// Одна форма: клиент + то, что нужно для «В сделку». Лид в Битриксе сервер заводит сам, за кадром — статистика лидов цела.
+export function NewDealSheet({ onClose, onDone }) {
+  const [dict, setDict] = useState(null)
+  const [f, setF] = useState({ name: '', phone: '', source: 'CALL', city: '', object: '', service: '', area: '', address: '', sum: '', note: '' })
+  const [dups, setDups] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => { Promise.all([api('/bx/leads-new/dict'), api('/bx/dict')]).then(([a, b]) => setDict({ sources: a.sources, cities: a.cities, services: b.services }), e => setErr(e.message)) }, [])
+  const set = (k, v) => setF({ ...f, [k]: v })
+  const miss = [!f.name.trim() && 'имя клиента', f.phone.replace(/\D/g, '').length < 10 && 'телефон', !f.city && 'город', !f.object.trim() && 'объект', !f.service && 'услуга'].filter(Boolean)
+  const send = force => {
+    setBusy(true); setErr('')
+    api('/bx/deals-new', { method: 'POST', body: { ...f, area: +f.area || null, sum: +f.sum || null, address: f.address.trim() || null, force } })
+      .then(r => onDone(r.deal), e => { if (e.status === 409 && e.detail?.dups) setDups(e.detail.dups); else { setDups(null); setErr(e.message) } })
+      .finally(() => setBusy(false))
+  }
+  const hasContact = dups?.some(x => x.kind === 'contact')
+  return <Sheet title="Новая сделка" onClose={onClose}>
+    {!dict ? <p className="muted small">{err || 'Загрузка…'}</p> : dups ? <div className="dealedit">
+      <p className="small why">Этот номер уже есть в Битриксе:</p>
+      {dups.map(x => <div key={x.kind + x.id} className="row"><span>{x.kind === 'lead' ? 'Лид' : 'Клиент'} № {x.id} · {x.name || 'без имени'}</span>
+        <span className="small muted">{x.manager}</span></div>)}
+      <p className="small muted">{dups.some(x => x.kind === 'lead') ? 'Если это тот же запрос — закройте окно и откройте его лид в «Лидах». ' : ''}
+        {hasContact ? 'Новая сделка привяжется к этому клиенту — второй раз он не заведётся.' : 'Новая сделка — только если это другой запрос.'}</p>
+      <div className="dealbtns"><button className="mini" disabled={busy} onClick={() => send(true)}>{busy ? 'Создаю сделку…' : 'Всё равно создать сделку'}</button>
+        <button className="ghost mini" onClick={() => setDups(null)}>Назад</button></div>
+    </div> : <div className="dealedit newlead newdeal">
+      <label><span>Имя клиента</span><input value={f.name} onChange={e => set('name', e.target.value)} placeholder="Как обращаться" /></label>
+      <label><span>Телефон</span><input value={f.phone} type="tel" inputMode="tel" onChange={e => set('phone', e.target.value)} placeholder="+7 7__ ___ __ __" /></label>
+      <span className="cplabel">Откуда клиент</span>
+      <div className="chips">{dict.sources.map(s => <button key={s.id} className={f.source === s.id ? 'on' : ''} onClick={() => set('source', s.id)}>{s.name}</button>)}</div>
+      <label><span>Объект</span><input value={f.object} onChange={e => set('object', e.target.value)} placeholder="Что за место: «Школа №12», «Кофейня Daily»" /></label>
+      <CityPicker cities={dict.cities} value={f.city} onPick={id => set('city', id)} />
+      <label><span>Услуга</span><select value={f.service} onChange={e => set('service', e.target.value)}>
+        <option value="">— выберите —</option>{dict.services.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+      <label><span>Площадь, м² <i className="muted small">можно позже</i></span><input type="number" min="1" inputMode="decimal" value={f.area} onChange={e => set('area', e.target.value)} /></label>
+      <label><span>Адрес объекта <i className="muted small">можно позже</i></span><input value={f.address} onChange={e => set('address', e.target.value)} placeholder="Улица, дом" /></label>
+      <label><span>Бюджет, ₸ <i className="muted small">можно позже</i></span><input type="number" min="0" inputMode="numeric" value={f.sum} onChange={e => set('sum', e.target.value)} /></label>
+      <label><span>Что хочет клиент</span><textarea rows={2} value={f.note} onChange={e => set('note', e.target.value)} placeholder="Что сказал клиент — сроки, пожелания" /></label>
+      {err && <p className="small why">{err}</p>}
+      <button disabled={busy || !!miss.length} onClick={() => send(false)}>{busy ? 'Создаю сделку…' : 'Создать сделку'}</button>
+      {miss.length ? <p className="small muted">🔒 Заполните: {miss.join(', ')}.</p>
+        : <p className="small muted">Сделка появится в Битриксе на вас и сразу откроется. Лид для статистики приложение заведёт само.</p>}
+    </div>}
+  </Sheet>
+}
+
 // ---------- клиент и реквизиты ----------
 const TYPES = ['Физлицо', 'ТОО', 'ИП']
 export function ClientSheet({ dealId, onClose, onDone }) {
