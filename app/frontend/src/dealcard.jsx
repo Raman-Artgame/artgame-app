@@ -12,6 +12,7 @@ import { ClosePanel, READY } from './closing.jsx'
 import { ClientSheet, SignedUpload } from './mopforms.jsx'
 import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
+import { ReplyBox, takeReply } from './reply.jsx'
 
 // Карточка сделки = единственное рабочее поле МОП (HEAD 06.11, вариант А). Тёмная шапка с шагами, нажатие на шаг открывает
 // его панель: Клиент → Расчёт → КП → Договор → Оплата → В работе. Расчёт считает сервер по «Значениям» и пишет в Битрикс;
@@ -485,6 +486,7 @@ export function DealCard({ id, back, place, openTools }) {
   const [msg, setMsg] = useState('')
   const portal = usePortal()
   const wide = useWide()
+  const [answer, setAnswer] = useState(() => takeReply('deal', id))   // из «Сегодня» — сразу готовый ответ клиенту (HEAD 30.11)
   const load = fresh => api(`/bx/deals/${id}/full${fresh ? '?fresh=1' : ''}`).then(setD, e => setErr(e.message))
   const loadCalc = () => api(`/bx/deals/${id}/calc`).then(c => setCalc(c && c.out ? c : null), () => setCalc(null))
   useEffect(() => { load(false); loadCalc(); api('/bx/stages').then(setStages, () => {}) }, [id])
@@ -543,6 +545,7 @@ export function DealCard({ id, back, place, openTools }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
+      {answer && <ReplyBox entity="deal" id={d.id} onClose={() => setAnswer(false)} onScripts={say} />}
       {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
