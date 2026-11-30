@@ -12,6 +12,7 @@ import { ClosePanel, READY } from './closing.jsx'
 import { ClientSheet, SignedUpload } from './mopforms.jsx'
 import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
+import { CatalogSend } from './catalogs.jsx'
 
 // Карточка сделки = единственное рабочее поле МОП (HEAD 06.11, вариант А). Тёмная шапка с шагами, нажатие на шаг открывает
 // его панель: Клиент → Расчёт → КП → Договор → Оплата → В работе. Расчёт считает сервер по «Значениям» и пишет в Битрикс;
@@ -614,6 +615,7 @@ export function DealCard({ id, back, place, openTools }) {
       <Qualify key={d.modified} d={d} onDone={() => load(true)} />
       <button className="ghost clientbtn" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты: {c.type || 'Физлицо'}{c.name ? ' · ' + c.name : ''}</button>
     </div>}
+    {cur === 'client' && <CatalogSend d={d} portal={portal} />}
     {cur === 'calc' && <CalcSum d={d} saved={calc} open={setTools} onDone={said} />}
     {cur === 'kp' && <>
       <div className="card">

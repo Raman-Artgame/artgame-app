@@ -1801,3 +1801,21 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .crewfull p { margin: 0 0 8px; } .crewfull textarea { margin: 8px 0; } .crewfull button.mini { width: auto; }
 .crewasks { display: grid; gap: 8px; margin: 0 0 10px; }
 .crewask { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px; } .crewask p { margin: 4px 0; } .crewask .seg { margin-top: 8px; }
+/* Каталоги референсов у МОП (HEAD 30.11): список на телефоне, плитки на компьютере */
+.skatgrid { display: grid; gap: 10px; margin-bottom: 12px; }
+.skat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.skat.off { opacity: .55; }
+.skatmain { display: flex; gap: 12px; align-items: center; color: var(--text); text-decoration: none; min-width: 0; }
+.skatmain > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.skatmain b { font-size: 16px; line-height: 1.25; }
+.skaticon { flex: none; width: 44px; height: 54px; border-radius: 8px; display: grid; place-items: center; font: 800 11px/1 Onest, system-ui; letter-spacing: .06em;
+  color: #fff; background: linear-gradient(160deg, var(--accent) 0%, #7a0022 100%); box-shadow: 4px 4px 0 rgba(230, 0, 65, .25); }
+.skatbtns { display: flex; gap: 6px; flex-wrap: wrap; }
+.skatbtns > button:first-child { flex: 1; }
+.skatmsg { color: var(--ok); margin: 8px 0 0; }
+@media (min-width: 1100px) {
+  .skatgrid { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .skat { padding: 16px; }
+}
+.skatlink { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--text); text-decoration: none; }
+@media (min-width: 1100px) { .skatchips.scroll { flex-wrap: wrap; overflow: visible; margin: 8px 0 0; padding: 0; } }
