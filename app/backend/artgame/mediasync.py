@@ -150,3 +150,92 @@ def sync_batch(limit: int = 15, p: dict = Depends(active)):
         left = conn.execute("""SELECT count(*) AS n FROM objects WHERE id <> 0 AND drive_folder IS NOT NULL
                                  AND (media_synced_at IS NULL OR media_synced_at < now() - %s)""", (FRESH,)).fetchone()["n"]
     return {"done": len(objs), "added": added, "left": left, "errors": errors}
+
+
+# ---------- «02 КОНТЕНТ» и «03 ВЫШЛО»: материал маркетинга не по сделкам (HEAD 30.11: «чтобы они работали только с приложения») ----------
+# Рубрики Диска (≈900 исходников) и готовые ролики (≈110) лежали только на Диске — агентству нужен был доступ к папкам.
+# Теперь приложение заводит на них карточки: 02 КОНТЕНТ → исходник (`src`) с меткой рубрики по имени папки,
+# 03 ВЫШЛО → готовое (`pub`). На Диске ничего не создаётся и не двигается. «00 В работе» и «Реклама» ведёт само приложение —
+# их не читаем (там файлы публикаций и копии креативов). Повтор ничего не дублирует: файл узнаётся по drive_id.
+SKIP_TOP = ("00 в работе", "реклама")
+UNITS_PER_CALL = 3
+MAX_DEPTH = 4
+
+
+def _units(d: drive.Drive) -> list[tuple[str, str, str, str]]:
+    """Части для подтяжки по порядку: (id папки, путь, вид, корень). Файлы прямо в корне «03 ВЫШЛО» — отдельная часть."""
+    out = []
+    for root, title, kind in ((drive.MKT_CONTENT_ID, "02 КОНТЕНТ", "src"), (drive.MKT_READY_ID, "03 ВЫШЛО", "pub")):
+        items = _ls(d, root)
+        for f in sorted(items, key=lambda x: x["name"]):
+            if f.get("mimeType") == drive.FOLDER and f["name"].strip().casefold() not in SKIP_TOP:
+                out.append((f["id"], f"{title}/{f['name']}", kind, root))
+        if any(f.get("mimeType") != drive.FOLDER for f in items):
+            out.append((root, title, kind, "files-only"))
+    return out
+
+
+def walk_unit(d: drive.Drive, fid: str, path: str, files_only: bool = False) -> list[tuple[dict, str]]:
+    """Все фото и видео части с подпапками (до MAX_DEPTH уровней): (файл Диска, путь папки)."""
+    out, queue = [], [(fid, path, 0)]
+    while queue:
+        cur, pth, depth = queue.pop(0)
+        for f in _ls(d, cur):
+            if f.get("mimeType") == drive.FOLDER:
+                if not files_only and depth < MAX_DEPTH:
+                    queue.append((f["id"], f"{pth}/{f['name']}", depth + 1))
+            elif media_type(f.get("mimeType") or "", None):
+                out.append((f, pth))
+        if files_only:
+            break
+    return out
+
+
+def sync_drive_unit(conn, kind: str, found: list) -> int:
+    """Завести карточки маркетинга на файлы части. Рубрика — первая папка пути, совпавшая с рубрикой приложения."""
+    from .mktlib import rubrics, same_rubric
+    who = _system_person(conn)
+    if not who:
+        return 0
+    rubs = rubrics(conn)
+    known = {r["drive_id"] for r in conn.execute(
+        "SELECT drive_id FROM files WHERE drive_id = ANY(%s) OR prod_drive_id = ANY(%s)",
+        ([f["id"] for f, _ in found], [f["id"] for f, _ in found])).fetchall()}
+    added = 0
+    for f, path in found:
+        if f["id"] in known:
+            continue
+        known.add(f["id"])
+        segs = path.split("/")[1:]
+        rub = next((r["id"] for s in segs for r in rubs if same_rubric(r["title"], s)), None)
+        t = media_type(f.get("mimeType") or "", "reels" if kind == "pub" else None)
+        row = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, note, status, uploaded_by,
+                                                 media_type, src_folder, created_at)
+                              VALUES (%s, 0, %s, %s, %s, %s, %s, %s, 'ready', %s, %s, %s, coalesce(%s, now()))
+                              ON CONFLICT (client_uid) DO NOTHING RETURNING id""",
+                           (uuid.uuid5(uuid.NAMESPACE_URL, "drive:" + f["id"]), kind, f["name"], f.get("mimeType"),
+                            int(f["size"]) if f.get("size") else None, f["id"], "Диск: " + path, who, t, path, _when(f))).fetchone()
+        if row and rub:
+            conn.execute("INSERT INTO file_tags (file_id, rubric_id, set_by) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (row["id"], rub, who))
+        added += 1 if row else 0
+    return added
+
+
+@router.post("/mkt/library/sync_drive")
+def sync_drive(cursor: int = 0, p: dict = Depends(active)):
+    """HEAD: подтянуть «02 КОНТЕНТ» и «03 ВЫШЛО» частями по UNITS_PER_CALL папок. Экран зовёт, пока next не пуст."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    d = drive.Drive()
+    units = _units(d)
+    cursor = max(0, cursor)
+    added, errors = 0, []
+    for fid, path, kind, root in units[cursor:cursor + UNITS_PER_CALL]:
+        try:
+            found = walk_unit(d, fid, path, files_only=root == "files-only")
+            with db.pool.connection() as conn, conn.transaction():
+                added += sync_drive_unit(conn, kind, found)
+        except Exception as ex:  # noqa: BLE001 — одна папка с ошибкой Диска не останавливает остальные
+            errors.append({"folder": path, "error": ex.__class__.__name__})
+    nxt = cursor + UNITS_PER_CALL
+    return {"added": added, "next": nxt if nxt < len(units) else None, "total": len(units), "errors": errors}
