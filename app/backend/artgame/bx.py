@@ -551,6 +551,7 @@ def deal_full(p: dict, deal_id: int, fresh: bool = False) -> dict:
     from .mophints import for_deal
     card["hints"] = for_deal(deal_id)   # подсказки ботов-аналитиков за сегодня (боковой блок на компьютере)
     card["fill"].update(required=fill.REQUIRED, step_of=fill.STAGE_STEP, free=p["role_code"] == "head")   # для замка в приложении
+    card["can_manager"] = p["role_code"] == "head"   # «МОП сделки» в «Ещё действия» (HEAD 30.11)
     return card
 
 

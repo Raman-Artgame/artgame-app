@@ -772,3 +772,29 @@ def test_mop_hints(bxc, tmp_path, monkeypatch):
     os.utime(tmp_path / ("MOP-HINTS-" + day.replace("-", "") + ".json"), (time.time() + 5, time.time() + 5))
     assert c.get("/api/bx/hints", headers=hdr(6000)).json()["items"] == []   # битый файл — пусто, экран не падает
     assert c.get("/api/bx/hints", headers=hdr(2000)).status_code == 403
+
+
+def test_deal_manager_head_only(bxc, monkeypatch):
+    """«МОП сделки» (HEAD 30.11): в Битриксе смену ответственного держат обязательные поля дизайна — из приложения без них."""
+    from artgame import bxw
+    from artgame.config import settings
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    c.post(f"/api/people/{ids[6100]}", json={"bitrix_user_id": 15}, headers=hdr(1000))
+    assert c.get("/api/bx/managers", headers=hdr(6000)).status_code == 403
+    assert c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(6000)).status_code == 403
+    assert {m["bx"] for m in c.get("/api/bx/managers", headers=hdr(1000)).json()} == {4565, 15}
+    assert c.get("/api/bx/deals/1601/full", headers=hdr(1000)).json()["can_manager"] is True
+    assert c.post("/api/bx/deals/1601/manager", json={"bx": 999}, headers=hdr(1000)).status_code == 400
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x.bitrix24.kz/rest/1/key/")
+    calls = []
+
+    def fake_call(method, params):
+        calls.append((method, params))
+        if method == "crm.deal.update":
+            DEALS["1601"].update(params["fields"])
+        return {"result": True}
+    monkeypatch.setattr(bxw, "CALL", fake_call)
+    r = c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(1000)).json()
+    assert r["bx"] == "ok" and calls[0] == ("crm.deal.update", {"id": 1601, "fields": {"ASSIGNED_BY_ID": 15}, "params": {"REGISTER_SONET_EVENT": "Y"}})
+    assert "МОП сделки — P6100" in calls[1][1]["fields"]["COMMENT"]

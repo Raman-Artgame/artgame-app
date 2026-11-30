@@ -1857,3 +1857,14 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 
 /* Причины отказа в окне: длинная причина переносится, не уходит за край (30.11) */
 .sheetbox .chips button { white-space: normal; text-align: left; max-width: 100%; }
+/* «Что ответить» (HEAD 30.11): реплики шага под ответом клиенту, RU/KZ */
+.steplines { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.steplines .slhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.steplines .slhead b { min-width: 0; }
+.steplines .slhead .segf { margin: 0; flex: none; }
+.steplines .slhead .segf button { padding: 6px 12px; }
+.steplines .scr:first-of-type { border-top: 0; }
+.scriptbook .slhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.scriptbook .slhead .segf { margin: 0; }
+.scriptbook .sbpart { margin: 18px 0 8px; }
+.scriptbook .card .scr:first-of-type { border-top: 0; }

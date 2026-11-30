@@ -4,6 +4,7 @@ import { CityPicker, WaitSheet, cityBase } from './ui.jsx'
 import { NewLeadSheet } from './mopforms.jsx'
 import { JobReply } from './jobreply.jsx'
 import { ReplyBox, takeReply, wantReply } from './reply.jsx'
+import { STEP_SCR } from './steplines.jsx'
 import './hrbase.css'
 
 // Общие куски блока МОП (HEAD 05.11): полоска месяца, связь с клиентом, итог звонка, лента, лиды, «Сегодня» очередью.
@@ -19,6 +20,11 @@ const tomorrow = () => new Date(Date.now() + 86400000).toISOString().slice(0, 10
 
 // Полоска месяца сверху: сколько закрыла компания и сколько до следующей ступени %. Один запрос на сеанс.
 let monthCache = null
+// реплики лида: первый контакт и квалификация (шаги 01 и 03 алгоритма); в реплику подставляются имя клиента и МОП
+const leadScr = () => [...new Set([...STEP_SCR['01'], ...STEP_SCR['03']])]
+const leadCtx = l => { const n = (l.name || '').trim().split(/\s+/)[0] || '', me = (l.manager || '').trim().split(/\s+/)[0] || ''
+  return { '[Имя]': n, '[Есімі]': n, '[Ваше имя]': me, '[Атыңыз]': me } }
+
 export function MonthStrip({ onOpen }) {
   const [m, setM] = useState(monthCache)
   useEffect(() => { if (!monthCache) api('/bx/month').then(r => { monthCache = r; setM(r) }, () => {}) }, [])
@@ -344,7 +350,7 @@ export function LeadCard({ id, back, openDeal }) {
   const [title, setTitle] = useState(null)   // правка названия лида
   const [wait, setWait] = useState(false)
   const [reasons, setReasons] = useState([])
-  const [answer, setAnswer] = useState(() => takeReply('lead', id))   // пришли из «Сегодня» — сразу готовый ответ (HEAD 30.11)
+  const [answer] = useState(() => takeReply('lead', id))   // пришли из «Сегодня» — сразу готовый ответ (HEAD 30.11)
   const load = fresh => api(`/bx/leads/${id}${fresh ? '?fresh=1' : ''}`).then(r => {
     setL(r); setF({ name: r.client_name || '', city: r.city_id, cityName: r.city, service: r.service_id, area: r.area || '', sum: r.sum || '' })
   }, e => setErr(e.message))
@@ -383,11 +389,11 @@ export function LeadCard({ id, back, openDeal }) {
       <span className="tag">{l.status_name}</span>{l.manager && <span className="tag">{l.manager}</span>}
       {title === null && <p className="small muted">{l.title && l.title !== l.name ? l.title : 'Название'} <button className="pencil" aria-label="Изменить название" onClick={() => setTitle(l.title || '')}>✎</button></p>}
       <Contact phone={l.phone} name={l.name} entity="lead" id={l.id} />
-      {!answer && <button className="ghost" onClick={() => setAnswer(true)}>Ответить клиенту</button>}
       <CallOutcome path={`/bx/leads/${id}`} done={() => load(true)} />
       <button className="ghost" onClick={() => setWait(true)}>Жду ответа</button>
     </div>
-    {answer && <ReplyBox entity="lead" id={id} onClose={() => setAnswer(false)} />}
+    {/* «Что ответить» у лида всегда (HEAD 30.11): готовый ответ + реплики первого контакта RU/KZ */}
+    <ReplyBox entity="lead" id={id} focus={answer ? 1 : 0} scripts={{ codes: leadScr(), algoStep: '01', ctx: leadCtx(l) }} />
     <Origin id={id} origin={l.origin} done={() => load(false)} />
     <div className="card"><h3>В сделку</h3>
       {miss.length ? <p className="small">Не хватает: {miss.map(m => <span key={m} className="miss">{m}</span>)}</p> : <p className="small ok">Всё есть — можно в сделку.</p>}

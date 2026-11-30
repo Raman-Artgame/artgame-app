@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from . import bx, db
 from .config import settings
 from .work import active
+from .deps import require_head
 
 router = APIRouter(prefix="/api")
 
@@ -29,7 +30,7 @@ F_START, F_END = "UF_CRM_ARTGAME_PROJECT_START_ACTUAL", "UF_CRM_ARTGAME_PROJECT_
 F_CONTRACT_NO = "UF_CRM_1753292354197"   # «Номер договора»
 F_END_FACT = "UF_CRM_ARTGAME_PROJECT_END_ACTUAL"   # «Окончание факт»: пишет приложение при закрытии сделки HEAD (12.11)
 WRITABLE = {"OPPORTUNITY", "STAGE_ID", F_START, F_END, F_END_FACT, bx.AREA, bx.SERVICE, bx.ADDR, bx.CITY, F_ADV, F_DAYS, F_WARR, F_INV_SUM, F_INV_PURPOSE, F_REASON,
-            F_KP, F_CONTRACT, F_INVOICES, F_ACTS, F_OTHER, bx.F_LEVEL, bx.F_SHIFTS, bx.F_CREW, bx.F_TERM, "TITLE", bx.OBJECT, "MYCOMPANY_ID", *bx.PROJECT}
+            F_KP, F_CONTRACT, F_INVOICES, F_ACTS, F_OTHER, bx.F_LEVEL, bx.F_SHIFTS, bx.F_CREW, bx.F_TERM, "TITLE", bx.OBJECT, "MYCOMPANY_ID", "ASSIGNED_BY_ID", *bx.PROJECT}
 KEEP_EMPTY = {k for k, (_, kind) in bx.PROJECT.items() if kind in ("bool", "users")}   # «нет» и пустой список — тоже значение
 MULTI_FILE = {F_KP, F_CONTRACT, F_INVOICES, F_ACTS, F_OTHER}
 # Переходы по документам: двигаем только вперёд и только из перечисленных стадий.
@@ -339,6 +340,37 @@ def api_calc(deal_id: int, body: CalcIn, p: dict = Depends(active)):
     out["calc"] = r
     out["norm_fields"] = bx.F_SHIFTS in fields
     return out
+
+
+# ---------- МОП сделки (HEAD 30.11) ----------
+# В карточке Битрикса смена «Ответственного» упирается в обязательные поля стадии (поле дизайна на ранних стадиях);
+# запись через приложение их не спрашивает. Только HEAD, только на МОП из «Команды» со связью с Битриксом.
+
+def managers() -> list:
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT bitrix_user_id AS bx, full_name AS name FROM people WHERE status='active'
+                               AND bitrix_user_id IS NOT NULL AND role_code IN ('mop', 'mop_vip') ORDER BY full_name""").fetchall()
+    return [dict(r) for r in rows]
+
+
+@router.get("/bx/managers")
+def api_managers(p: dict = Depends(require_head)):
+    return managers()
+
+
+class ManagerIn(BaseModel):
+    bx: int
+
+
+@router.post("/bx/deals/{deal_id}/manager")
+def api_manager(deal_id: int, body: ManagerIn, p: dict = Depends(require_head)):
+    m = next((x for x in managers() if x["bx"] == body.bx), None)
+    if not m:
+        raise HTTPException(400, "выберите МОП из списка")
+    r = write(p, deal_id, "МОП сделки", {"ASSIGNED_BY_ID": body.bx}, f"МОП сделки — {m['name']}")
+    if r["bx"] == "error":
+        raise HTTPException(502, r["error"])
+    return r
 
 
 class NoteIn(BaseModel):

@@ -14,6 +14,7 @@ import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
 import { CatalogSend } from './catalogs.jsx'
 import { ReplyBox, takeReply } from './reply.jsx'
+import { STEP_SCR } from './steplines.jsx'
 
 // Карточка сделки = единственное рабочее поле МОП (HEAD 06.11, вариант А). Тёмная шапка с шагами, нажатие на шаг открывает
 // его панель: Клиент → Расчёт → КП → Договор → Оплата → В работе. Расчёт считает сервер по «Значениям» и пишет в Битрикс;
@@ -29,9 +30,6 @@ const KP_ON = new Set(['PREPARATION', 'UC_VZFPUP', 'UC_YV66BV', 'UC_1EXUAC', 'FI
 const DOG_ON = new Set(['FINAL_INVOICE', 'UC_AV00QK', 'UC_BMKDS4'])
 const WORK_ON = new Set(['UC_AV00QK', 'UC_BMKDS4', 'WON'])
 const STEPS = [['client', 'Клиент'], ['calc', 'Расчёт'], ['kp', 'КП'], ['docs', 'Договор'], ['pay', 'Оплата'], ['work', 'В работе'], ['close', 'Закрытие']]
-// скрипты рабочего места по шагам алгоритма (rm_extra.js STEP_SCR) → панели карточки
-const STEP_SCR = { '01': ['С1', 'С2', 'С3', 'Ж1', 'Ж2'], '03': ['С4', 'С5', 'С8', 'Ж3', 'Ж4', 'Ж5'], '05': ['С6', 'С7', 'Д1', 'Д2', 'Д3'], '06': ['С8', 'С26', 'С13', 'Ж16'],
-  '07': ['Д4', 'Д5', 'Д6', 'Д7'], '08': ['Д7', 'Д8'], '09': ['С17', 'С23', 'С24', 'Ж17', 'Ж18'], '12': ['С25'] }
 const PANEL_ALGO = { client: ['01', '03'], calc: ['05'], kp: ['06'], docs: ['09', '07'], pay: ['09'], work: ['12'], close: ['12'], hist: ['12'] }
 const tomorrow = () => new Date(Date.now() + 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' })   // день по Алматы, не по UTC
 const autoDesign = m2 => m2 < 30 ? 'S' : m2 < 200 ? 'M' : m2 < 1000 ? 'L' : 'XL'
@@ -45,13 +43,6 @@ function steps(d, calc) {
     ['docs', DOG_ON.has(d.stage) || has('Договор')], ['pay', d.pay.received > 0], ['work', WORK_ON.has(d.stage)], ['close', d.stage === 'WON']]
 }
 
-let scriptsCache = null
-function useScripts() {
-  const [s, setS] = useState(scriptsCache)
-  useEffect(() => { if (!scriptsCache) api('/bx/scripts').then(r => { scriptsCache = r; setS(r) }, () => setS({ scr: { p1: [], p2: [] }, algo: { steps: [] } })) }, [])
-  return s
-}
-const allScr = s => [...(s?.scr?.p1 || []), ...(s?.scr?.p2 || [])].flatMap(([, items]) => items)
 
 // «Ответить клиенту» (HEAD 26.11): в реплики подставляются данные сделки — имя клиента, имя МОП, площадь, сумма, срок, объект.
 // Чего в сделке нет, остаётся в [скобках] и подсвечено — МОП дописывает сам. Суммы — из согласованного КП, иначе из расчёта, иначе ориентир.
@@ -74,36 +65,7 @@ export function scriptCtx(d, calc) {
     _design: v.dsum,   // Д4/Д5: [сумма] — цена дизайна, не проекта
   }
 }
-const DESIGN_SUM = new Set(['Д4', 'Д5'])
-function fillScript(t, ctx, code) {
-  const map = DESIGN_SUM.has(code) ? { ...ctx, '[сумма]': ctx._design, '[сома]': ctx._design } : ctx
-  const parts = (t || '').split(/(\[[^\]]{1,60}\])/)
-  const out = parts.map(x => /^\[.*\]$/.test(x) && map[x] ? { t: map[x], ok: true } : { t: x, gap: /^\[.*\]$/.test(x) })
-  return { text: out.map(x => x.t).join(''), parts: out, gaps: out.filter(x => x.gap).length }
-}
 
-// Скрипты шага во всплывающем окне: русский / казахский, каждая реплика копируется одной кнопкой; данные сделки уже подставлены.
-function Scripts({ codes, title, onClose, algoStep, ctx, link }) {
-  const s = useScripts()
-  const [lang, setLang] = useState(() => { try { return localStorage.getItem('ag-rm-lang') || 'ru' } catch { return 'ru' } })
-  const byCode = Object.fromEntries(allScr(s).map(x => [x.c, x]))
-  const list = codes.map(c => byCode[c]).filter(Boolean)
-  const step = s?.algo?.steps?.find(x => x.n === algoStep)
-  return <Sheet title={title} onClose={onClose}>
-    {step && <div className="hint"><div><b>Шаг {+step.n}. {step.title}</b><br />Результат: {step.result}{step.bx ? <><br />Битрикс: {step.bx}</> : null}</div></div>}
-    <div className="segf"><button className={lang === 'ru' ? 'on' : ''} onClick={() => { setLang('ru'); try { localStorage.setItem('ag-rm-lang', 'ru') } catch { /* */ } }}>Русский</button>
-      <button className={lang === 'kz' ? 'on' : ''} onClick={() => { setLang('kz'); try { localStorage.setItem('ag-rm-lang', 'kz') } catch { /* */ } }}>Қазақша</button></div>
-    {!s && <Skeleton n={3} />}
-    {ctx && <p className="small muted">Имя, сумма, площадь и срок уже из сделки. <mark className="gap">[В скобках]</mark> — допишите сами. Отправляйте клиенту через Битрикс.</p>}
-    {link && <div className="dealbtns"><a className="btn mini" href={link} target="_blank" rel="noreferrer">Открыть переписку в Битриксе</a></div>}
-    {s && !list.length && <p className="muted">Для этого шага готовых реплик нет — см. учебник во вкладке «Учёба».</p>}
-    {list.map(x => { const t = lang === 'kz' && x.kz ? x.kz : x.ru
-      const f = ctx ? fillScript(t, ctx, x.c) : { text: t, parts: [{ t }], gaps: 0 }
-      return <div key={x.c} className="scr"><div><span className="code">{x.c}</span><b>{x.s}</b></div>
-        <div className="st">{f.parts.map((p, i) => p.ok ? <b key={i} className="fill">{p.t}</b> : p.gap ? <mark key={i} className="gap">{p.t}</mark> : <React.Fragment key={i}>{p.t}</React.Fragment>)}</div>
-        {x.n && <div className="sn">{x.n}</div>}<div className="dealbtns"><Copy text={f.text} />{f.gaps > 0 && <span className="small muted">дописать: {f.gaps}</span>}{lang === 'kz' && !x.kz && <span className="small muted">только на русском</span>}</div></div> })}
-  </Sheet>
-}
 
 // Перевод стадии: отказ — только с причиной из списка (HEAD 06.11, 8 причин) и строкой комментария; «Отложено» — с датой возврата.
 // lose (МОП Ануар 30.11 «как закрыть сделку неуспешно?»): та же форма, сразу на стадии отказа, без выбора стадии.
@@ -147,6 +109,26 @@ function StageSheet({ d, stages, onClose, onDone, onFill, lose }) {
 // Стадия отказа воронки: LOSE, иначе первая «failure».
 const loseStage = stages => (stages.find(s => s.id === 'LOSE') || stages.find(s => s.semantic === 'failure') || {}).id || 'LOSE'
 const isLost = (d, stages) => d.stage === 'LOSE' || ['failure', 'apology'].includes(stages.find(s => s.id === d.stage)?.semantic)
+
+// «МОП сделки» (HEAD 30.11): в Битриксе смену ответственного держат обязательные поля стадии (дизайн), из приложения — без них.
+function ManagerSheet({ d, onClose, onDone }) {
+  const [list, setList] = useState(null)
+  const [bxId, setBx] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => { api('/bx/managers').then(setList, e => setErr(e.message)) }, [])
+  const send = () => { setBusy(true); api(`/bx/deals/${d.id}/manager`, { method: 'POST', body: { bx: +bxId } })
+    .then(r => onDone(r.bx === 'off' ? 'Сохранено в журнал, в Битрикс не записано.' : 'МОП сделки записан в Битрикс.'), e => { setErr(e.message); setBusy(false) }) }
+  return <Sheet title="МОП сделки" onClose={onClose}>
+    <p className="small muted">Сейчас: {d.manager || '—'}. Поля дизайна для этого заполнять не нужно.</p>
+    {!list && !err && <Skeleton n={1} />}
+    {list && <select value={bxId} onChange={e => setBx(e.target.value)}><option value="">Выберите МОП</option>
+      {list.map(m => <option key={m.bx} value={m.bx}>{m.name}{m.name === d.manager ? ' · сейчас' : ''}</option>)}</select>}
+    {list && !list.length && <p className="small muted">В «Команде» нет МОП со связью с Битриксом.</p>}
+    {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
+    <button disabled={!bxId || busy} onClick={send}>Записать</button>
+  </Sheet>
+}
 
 function NoteSheet({ d, onClose, onDone, initial = '' }) {
   const [text, setText] = useState(initial)
@@ -546,7 +528,7 @@ export function DealCard({ id, back, place, openTools }) {
   const [msg, setMsg] = useState('')
   const portal = usePortal()
   const wide = useWide()
-  const [answer, setAnswer] = useState(() => takeReply('deal', id))   // из «Сегодня» — сразу готовый ответ клиенту (HEAD 30.11)
+  const [answer, setAnswer] = useState(() => takeReply('deal', id) ? 1 : 0)   // из «Сегодня» — сразу готовый ответ клиенту (HEAD 30.11)
   const load = fresh => api(`/bx/deals/${id}/full${fresh ? '?fresh=1' : ''}`).then(setD, e => setErr(e.message))
   const loadCalc = () => api(`/bx/deals/${id}/calc`).then(c => setCalc(c && c.out ? c : null), () => setCalc(null))
   useEffect(() => { load(false); loadCalc(); api('/bx/stages').then(setStages, () => {}) }, [id])
@@ -560,7 +542,7 @@ export function DealCard({ id, back, place, openTools }) {
   const name = k => STEPS.find(s => s[0] === k)?.[1] || 'История'
   const NEXT = { client: 'Заполнить и позвонить', calc: 'Посчитать цену и срок', kp: 'Собрать КП', docs: 'Договор и счёт', pay: 'Оплата', work: 'Проект',
     close: d.stage === READY ? 'На закрытие' : 'Что нужно' }
-  const say = () => setSheet({ kind: 'say' })
+  const say = () => setAnswer(n => n + 1)   // «Что ответить» наверх карточки (30.11: вместо окна скриптов)
   const algo = PANEL_ALGO[cur] || ['01']
   const codes = [...new Set(algo.flatMap(n => STEP_SCR[n] || []))]
   const kpItem = calc?.kp
@@ -590,7 +572,7 @@ export function DealCard({ id, back, place, openTools }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
-      {answer && <ReplyBox entity="deal" id={d.id} onClose={() => setAnswer(false)} onScripts={say} />}
+      {answer > 0 && <ReplyBox entity="deal" id={d.id} focus={answer} onClose={() => setAnswer(0)} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
       {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
@@ -610,6 +592,7 @@ export function DealCard({ id, back, place, openTools }) {
         <button className="ghost" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'note' })}>Заметка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'stage' })}>Стадия</button>
+        {d.can_manager && <button className="ghost" onClick={() => setSheet({ kind: 'manager' })}>МОП сделки</button>}
         <button className={'ghost' + (cur === 'hist' ? ' on' : '')} onClick={() => setPanel('hist')}>История</button>
       </div>}
     </div>
@@ -620,7 +603,7 @@ export function DealCard({ id, back, place, openTools }) {
     <DealDesign dealId={d.id} />
 
     {cur === 'client' && <div className="card">
-      <div className="panelhead"><h3>Клиент</h3><button className="ghost mini" onClick={say}>Скрипты шага</button></div>
+      <div className="panelhead"><h3>Клиент</h3><button className="ghost mini" onClick={say}>Что ответить</button></div>
       <div className="hint"><div><b>Шаг 1–3.</b> Ответить в течение 30 минут, узнать помещение, город, площадь и фото стены; назвать ориентир по лестнице цены; договориться о следующем касании.</div></div>
       <Qualify key={d.modified} d={d} onDone={() => load(true)} />
       <button className="ghost clientbtn" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты: {c.type || 'Физлицо'}{c.name ? ' · ' + c.name : ''}</button>
@@ -629,7 +612,7 @@ export function DealCard({ id, back, place, openTools }) {
     {cur === 'calc' && <CalcSum d={d} saved={calc} open={setTools} onDone={said} />}
     {cur === 'kp' && <>
       <div className="card">
-        <div className="panelhead"><h3>Коммерческое предложение</h3><button className="ghost mini" onClick={say}>Скрипты шага</button></div>
+        <div className="panelhead"><h3>Коммерческое предложение</h3><button className="ghost mini" onClick={say}>Что ответить</button></div>
         {calc ? <p className="small muted">Позиция из расчёта ({money(calc.out.total)}) уже в КП, клиент и сделка подставлены. Проверьте, скачайте PDF — файл ляжет в сделку Битрикса, стадия сменится на «Отправка КП».</p>
           : <p className="small why">Сначала сделайте расчёт — тогда КП соберётся без ввода цифр. <a onClick={() => setPanel('calc')}>К расчёту</a></p>}
         {lockKP.length ? <Locked what="КП" miss={lockKP} onFill={fillIt} onCalc={() => setPanel('calc')} />
@@ -640,7 +623,7 @@ export function DealCard({ id, back, place, openTools }) {
     </>}
     {cur === 'docs' && <>
       <div className="card">
-        <div className="panelhead"><h3>Договор, счёт, акт</h3><button className="ghost mini" onClick={say}>Скрипты шага</button></div>
+        <div className="panelhead"><h3>Договор, счёт, акт</h3><button className="ghost mini" onClick={say}>Что ответить</button></div>
         <p className="small muted">{calc ? `Сумма ${money(calc.out.total)} и аванс ${money(calc.out.pay.prepay)} — из расчёта; ` : ''}клиент и реквизиты — из карточки клиента. Скачанный файл ложится в сделку, стадия — «Отправка счёта/договора».</p>
         <button className="ghost mini" onClick={() => setSheet({ kind: 'client' })}>{d.requisites?.cbin || c.type === 'Физлицо' ? 'Клиент и реквизиты' : 'Внести реквизиты клиента'}</button>
         {lockDocs.length ? <Locked what="Договор и счёт" miss={lockDocs} onFill={fillIt} onCalc={() => setPanel('calc')} />
@@ -669,7 +652,7 @@ export function DealCard({ id, back, place, openTools }) {
               одна кнопка вместо «Перевести в работу» и «Передать куратору ГИП» */}
           {(d.pay.received > 0 || d.pay.on_check > 0) && !WORK_ON.has(d.stage) &&
             <button className="mini" onClick={() => setSheet({ kind: 'prod' })}>В производство</button>}
-          <button className="ghost mini" onClick={say}>Скрипты шага</button>
+          <button className="ghost mini" onClick={say}>Что ответить</button>
         </div>
       </div>
       <SignedUpload d={d} onDone={(r, t) => said(t)} />
@@ -679,6 +662,7 @@ export function DealCard({ id, back, place, openTools }) {
     {cur === 'close' && <><ClosePanel d={d} onDone={said} />
       {/* HEAD 30.11 (Анна: «у других завершённых объектов нет этой функции»): итог с клиентом — и здесь, без перехода в «Расчёт» */}
       {d.stage !== 'WON' && <div className="card"><h3>Сумма сделки</h3><SumLine d={d} /><KpAgree d={d} saved={calc} onDone={said} /></div>}</>}
+    {!answer && cur !== 'hist' && <ReplyBox entity="deal" id={d.id} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
     {wide && cur !== 'hist' && <Feed items={d.feed} title="Лента: звонки и переписка" limit={6} more={() => setPanel('hist')} />}
     {cur === 'hist' && <>
       {d.comments && <div className="card"><h3>Комментарий сделки</h3><p className="small">{strip(d.comments)}</p></div>}
@@ -691,6 +675,7 @@ export function DealCard({ id, back, place, openTools }) {
     {sheet?.kind === 'call' && <Sheet title="Итог звонка" onClose={() => setSheet(null)}><CallOutcome path={`/bx/deals/${id}`} auto done={() => said('Итог звонка записан.')} /></Sheet>}
     {sheet?.kind === 'title' && <TitleSheet d={d} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'wait' && <WaitSheet api={api} path={`/bx/deals/${id}`} onClose={() => setSheet(null)} onDone={said} />}
+    {sheet?.kind === 'manager' && <ManagerSheet d={d} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'lose' && <StageSheet lose d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'stage' && <StageSheet d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'client' && <ClientSheet dealId={d.id} onClose={() => setSheet(null)} onDone={said} />}
@@ -700,7 +685,6 @@ export function DealCard({ id, back, place, openTools }) {
     {sheet?.kind === 'prod' && <ProductionSheet dealId={d.id} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'note' && <NoteSheet d={d} initial={sheet.text} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'pay' && <PaySheet d={d} slot={sheet.slot} onClose={() => setSheet(null)} onDone={said} />}
-    {sheet?.kind === 'say' && <Scripts codes={codes} algoStep={algo[0]} title={`Ответить клиенту: ${name(cur)}`} ctx={scriptCtx(d, calc)} link={portal ? bxLink(portal, 'deal', d.id) : ''} onClose={() => setSheet(null)} />}
   </>
 }
 

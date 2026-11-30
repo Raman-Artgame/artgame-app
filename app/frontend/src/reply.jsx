@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Skeleton, bxLink, usePortal } from './crm.jsx'
+import { StepLines } from './steplines.jsx'
 
 // «Ответ клиенту» (HEAD 30.11 «при написании или открытии он открывал эту сделку и было уже сразу сообщение»).
 // Кнопки «Сегодня» открывают карточку с этим блоком сверху: что написал клиент и готовый ответ по скрипту от имени МОП.
@@ -12,7 +13,8 @@ export const takeReply = (entity, id) => { const ok = intent === entity + ':' + 
 const CH = { whatsapp: 'WhatsApp', instagram: 'Instagram' }
 const hm = s => s ? new Date(s).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
 
-export function ReplyBox({ entity, id, onClose, onScripts }) {
+// scripts = {codes, algoStep, ctx}: реплики шага под ответом (RU/KZ), «В ответ» — в поле; focus — прокрутить к блоку (из «Сегодня» / «Что ответить»).
+export function ReplyBox({ entity, id, onClose, scripts, focus, title = 'Что ответить' }) {
   const portal = usePortal()
   const [r, setR] = useState(null)
   const [err, setErr] = useState('')
@@ -21,7 +23,8 @@ export function ReplyBox({ entity, id, onClose, onScripts }) {
   const [done, setDone] = useState('')
   const box = useRef(null)
   const load = fresh => api(`/bx/reply/${entity}/${id}${fresh ? '?fresh=1' : ''}`).then(x => { setR(x); setText(x.text || '') }, e => setErr(e.message))
-  useEffect(() => { load(false); box.current?.scrollIntoView({ block: 'start' }) }, [entity, id])
+  useEffect(() => { load(false) }, [entity, id])
+  useEffect(() => { if (focus) box.current?.scrollIntoView({ block: 'start' }) }, [focus])
   const link = bxLink(portal, entity, id)
   const copyOpen = () => {
     const go = () => { if (link) window.open(link, '_blank', 'noreferrer') }
@@ -33,7 +36,7 @@ export function ReplyBox({ entity, id, onClose, onScripts }) {
       .then(() => setDone(`Отправлено клиенту${r?.channel ? ' в ' + CH[r.channel] : ''}. Переписка — в Битриксе.`), e => setErr(e.message))
       .finally(() => setBusy(false)) }
   return <div className="card replybox" ref={box}>
-    <div className="head"><h3>Ответ клиенту{r?.channel ? <span className="muted small"> · {CH[r.channel] || r.channel}</span> : null}</h3>
+    <div className="head"><h3>{title}{r?.channel ? <span className="muted small"> · {CH[r.channel] || r.channel}</span> : null}</h3>
       {onClose && <button className="ghost mini" onClick={onClose}>Скрыть</button>}</div>
     {!r && !err && <Skeleton n={2} />}
     {r && <>
@@ -42,7 +45,7 @@ export function ReplyBox({ entity, id, onClose, onScripts }) {
         <span className="small muted">{m.who === 'client' ? 'Клиент' : m.who === 'bot' ? 'Бот' : 'Вы'} · {hm(m.at)}</span><div>{m.text}</div></div>)}</div>
         : <p className="small muted">{r.chat ? 'В переписке пока пусто.' : entity === 'deal' ? 'Переписки в WhatsApp или Instagram нет — позвоните клиенту или возьмите готовую реплику своего шага.'
           : 'Переписки в WhatsApp или Instagram нет — текст для первого сообщения или звонка.'}</p>}
-      {!r.chat && entity === 'deal' && onScripts && <div className="dealbtns"><button onClick={onScripts}>Готовые реплики по шагу</button></div>}
+      {!(r.chat || entity === 'lead') && link && <div className="dealbtns"><a className="btn ghost mini" href={link} target="_blank" rel="noreferrer">Открыть переписку в Битриксе</a></div>}
       {r.handover && !r.text && <p className="small hint">Тут решаете вы: скидка, договор, оплата или большой объект — готового текста нет.{r.next ? ' ' + r.next : ''}</p>}
       {r.next && r.text && <p className="small muted">💡 {r.next}</p>}
       {done ? <p className="small ok">{done}</p> : (r.chat || entity === 'lead') && <>
@@ -55,5 +58,6 @@ export function ReplyBox({ entity, id, onClose, onScripts }) {
         </div></>}
     </>}
     {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
+    {scripts && <StepLines {...scripts} onPick={r && (r.chat || entity === 'lead') && !done ? t => setText(t) : null} />}
   </div>
 }

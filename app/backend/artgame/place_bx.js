@@ -2,7 +2,7 @@
    Режимы (параметр ?mode= в адресе фрейма):
      study — вкладка «Учёба»: только учебник, тест, правила игры; рабочие вкладки (Расчёт, КП, Документы, Скрипты, Сделка, Клиентам) спрятаны.
      embed — панель внутри карточки сделки: без шапки, один раздел (#kp или #docs), сделка и расчёт подставлены сами.
-     tools — блок «Расчёт · КП · Документы · Скрипты» целиком (HEAD 26.11: «все калькуляторы и генераторы КП — в одном месте»;
+     tools — блок «Расчёт · КП · Документы» целиком (30.11 HEAD: скрипты отсюда убраны — «Что ответить» в карточке, свод в «Учёбе») (HEAD 26.11: «все калькуляторы и генераторы КП — в одном месте»;
              30.11: вкладки разделов видны сверху, шапка без логотипа и поиска):
              из сделки — окном поверх карточки, сделка подставлена в каждый раздел; из меню «Расчёт» — без сделки.
    Данные для панели: localStorage 'artgame.bx.open' = {id, view: 'kp'|'docs', kp: позиция КП из расчёта, ds: {total, area}}.
@@ -23,10 +23,10 @@
     '.agbx-st{font-size:.9em;opacity:.85;flex-basis:100%}' +
     (MODE === 'study' ? '#tabs .tab[data-v=calc],#tabs .tab[data-v=kp],#tabs .tab[data-v=docs],#tabs .tab[data-v=scripts],#tabs .tab[data-v=a],#tabs .tab[data-v=mat]{display:none!important}' +
       '.btns a[href="#calc"],.btns a[href="#kp"],.btns a[href="#docs"],.btns a[href="#scripts"],.btns a[href="#algo"],.btns a[href="#mat"]{display:none!important}' : '') +
-    // HEAD 30.11 «я же сказал сделать это полноценным блоком»: вкладки Расчёт · КП · Документы · Скрипты на виду (раньше прятались
+    // HEAD 30.11 «я же сказал сделать это полноценным блоком»: вкладки Расчёт · КП · Документы на виду (раньше прятались
     // вместе с шапкой — была видна только первая); из шапки убраны логотип и поиск по учебнику
     (MODE === 'tools' ? 'header.top>.wrap>a[href="#home"],header.top #qs,#vals-foot{display:none!important}header.top .wrap{padding-block:8px}' +
-      '#tabs .tab:not([data-v=calc]):not([data-v=kp]):not([data-v=docs]):not([data-v=scripts]){display:none!important}' +
+      '#tabs .tab:not([data-v=calc]):not([data-v=kp]):not([data-v=docs]){display:none!important}' +
       '.agdeal .agbx,.agdeal #tokp{display:none!important}#agsave{font-weight:700}#agsavest{margin-top:8px}#agsavest.ok{color:#3DDC97}#agsavest.err{color:#FF5C72}' : '') +
     (MODE === 'embed' ? 'header.top,#vals-foot,#tabs{display:none!important}body{padding-top:0!important}.agbx{display:none!important}' +
       '#tokp{display:none!important}#agsave{font-weight:700}#agsavest{margin-top:8px}#agsavest.ok{color:#3DDC97}#agsavest.err{color:#FF5C72}' : '')
@@ -37,7 +37,7 @@
   function guard() { if (MODE === 'study' && WORK.test(location.hash)) location.replace('#ucheb') }
   if (MODE === 'study') { window.addEventListener('hashchange', guard); if (!location.hash || location.hash === '#home') location.replace('#ucheb'); guard() }
   // «Расчёт»: только рабочие разделы — всё остальное (учебник, тест) ведёт в расчёт
-  var TOOLS = /^#?(calc|kp|docs|scripts|sc-.*)$/
+  var TOOLS = /^#?(calc|kp|docs)$/   // 30.11: «Скрипты» — в карточке («Что ответить») и в «Учёбе»
   function guardT() { if (MODE === 'tools' && !TOOLS.test(location.hash)) location.replace('#calc') }
   if (MODE === 'tools') { window.addEventListener('hashchange', guardT); guardT() }
   // суммы не рвутся на две строки (узкий экран): «1 000 ₸» — неразрывные пробелы внутри числа и перед ₸

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import './study.css'
+import { ScriptBook } from './steplines.jsx'
 
 // «Учёба» МОП (HEAD 28.11: «учебник — шляпа, сделать очень стильно»; «тестов очень много — пойдут в геймификацию»).
 // Учебник — раздел приложения в тёмном стиле книги бренда: на компьютере три колонки (оглавление · глава · тест и прогресс),
@@ -66,7 +67,7 @@ export function Study({ place, isHead, code = 'mop' }) {
   const img = s => (book.img_base && s ? book.img_base + s : '')
   const read = new Set(prog?.read || [])
   const lv = book.levels
-  const tabs = [['book', 'Учебник'], ['test', 'Тесты'], ['tasks', 'Задачи'], ['dict', 'Словарь'], ...(isHead ? [['team', 'Команда']] : [])]
+  const tabs = [['book', 'Учебник'], ['test', 'Тесты'], ['tasks', 'Задачи'], ['dict', 'Словарь'], ...(code === 'mop' ? [['scripts', 'Скрипты']] : []), ...(isHead ? [['team', 'Команда']] : [])]
   const passed = prog ? Object.values(prog.chapters).filter(c => c.passed).length : 0
   return <div className="stu" ref={top}>
     <div className="stu-bar">
@@ -81,6 +82,7 @@ export function Study({ place, isHead, code = 'mop' }) {
     {q.trim().length > 1 ? <Search mods={mods} q={q.trim()} open={open} /> :
       tab === 'test' ? <Tests mods={mods} book={book} L={L} B={B} prog={prog} reload={load} open={open} /> :
       tab === 'tasks' ? <Tasks tasks={book.tasks || []} ch={L.tasksCh} open={open} /> :
+      tab === 'scripts' && code === 'mop' ? <ScriptBook /> :
       tab === 'dict' ? <Dict mod={mods.find(m => m.n === L.dict)} /> :
       tab === 'team' ? <Team B={B} total={Object.values(book.qcount).reduce((a, b) => a + b, 0)} chapters={mods.length} /> :
       ch && mods.some(m => m.n === ch) ? <Chapter key={ch} m={mods.find(m => m.n === ch)} mods={mods} book={book} L={L} img={img} prog={prog} read={read}
