@@ -401,22 +401,41 @@ function Crew({ id }) {
   const [d, setD] = useState(null)
   const [add, setAdd] = useState(0)
   const [msg, setMsg] = useState('')
+  const [more, setMore] = useState(null)
   const load = () => api(`/objects/${id}/crew`).then(setD, () => setD({ crew: [], can_edit: false }))
   useEffect(() => { load() }, [id])
   if (!d || (!d.crew.length && !d.can_edit)) return null
   const set = (pid, on) => api(`/objects/${id}/crew`, { method: 'POST', body: { person_id: pid, on } })
-    .then(r => { setD({ ...d, crew: r.crew }); setAdd(0); setMsg(on ? 'Поставлен на объект, ему пришло сообщение.' : 'Снят с объекта.') }, e => setMsg(e.message))
+    .then(r => { setD({ ...d, crew: r.crew, limit: r.limit || d.limit }); setAdd(0); setMsg(on ? 'Поставлен на объект, ему пришло сообщение.' : 'Снят с объекта.') }, e => setMsg(e.message))
   const free = (d.candidates || []).filter(c => !d.crew.some(x => x.id === c.id))
+  // Лимит людей (HEAD 30.11): состав по норме из согласованного КП + одобренное HEAD; сверх лимита куратор просит «Нужно больше»
+  const L = d.limit, full = L && L.limit != null && L.used >= L.limit && !d.head, num = n => String(n).replace('.', ',')
+  const ask = () => api(`/objects/${id}/crew-more`, { method: 'POST', body: { n: more.n, reason: more.reason.trim() } })
+    .then(() => { setMore(null); setMsg('Запрос ушёл HEAD. Ответ придёт в бот.'); load() }, e => setMsg(e.message))
   return <div className="crew"><label className="muted">Назначены на объект</label>
+    {L && (d.can_edit || d.crew.length > 0) && <div className="crewlim">
+      <span className={'tag' + (L.limit != null && L.used > L.limit ? ' hott' : full ? ' none' : '')}>Люди {L.used} из {L.limit ?? '—'}</span>
+      {L.shifts.norm ? <span className={'tag' + (L.shifts.over ? ' hott' : '')}>Смены {L.shifts.done} из {num(L.shifts.norm)}</span> : null}
+      {L.extra > 0 && <span className="small muted">в том числе +{L.extra} одобрил HEAD</span>}
+      {L.limit == null && d.can_edit && <span className="small muted">Лимит появится, когда МОП отметит «Клиент согласовал КП».</span>}</div>}
     {d.crew.length ? <div className="who">{d.crew.map(c => <span key={c.id}>{c.full_name} <i className="small muted">· {c.role_title}</i>
       {d.can_edit && <a className="x" aria-label="снять" onClick={() => confirm(`Снять ${c.full_name} с объекта?`) && set(c.id, false)}> ✕</a>}</span>)}</div>
       : <p className="small muted">Пока никого не поставили.</p>}
-    {d.can_edit && <div className="seg"><select value={add} onChange={e => setAdd(+e.target.value)}>
+    {d.can_edit && full && <div className="crewfull">
+      {L.ask ? <p className="small">Запрос у HEAD: ещё {L.ask.n} чел. · {L.ask.reason}</p>
+        : more ? <><label>Сколько ещё человек</label>
+          <div className="chips">{[1, 2, 3, 4].map(n => <button key={n} className={more.n === n ? 'on' : ''} onClick={() => setMore({ ...more, n })}>{n}</button>)}</div>
+          <textarea rows={2} maxLength={300} placeholder="Почему не хватает: срок сдвинули, площадь выросла…" value={more.reason} onChange={e => setMore({ ...more, reason: e.target.value })} />
+          <div className="seg"><button className="ghost mini" onClick={() => setMore(null)}>Отмена</button><button className="mini" disabled={more.reason.trim().length < 5} onClick={ask}>Отправить HEAD</button></div></>
+          : <><p className="small">Лимит людей на объекте набран. Больше поставить нельзя.</p>
+            {L.last?.status === 'declined' && <p className="small why">HEAD отказал: {L.last.note}</p>}
+            <button className="ghost mini" onClick={() => setMore({ n: 1, reason: '' })}>Нужно больше</button></>}</div>}
+    {d.can_edit && !full && <div className="seg"><select value={add} onChange={e => setAdd(+e.target.value)}>
       <option value={0}>— кого поставить —</option>
       {free.map(c => <option key={c.id} value={c.id}>{c.full_name} · {c.role_title}</option>)}</select>
       <button className="mini" disabled={!add} onClick={() => set(add, true)}>Поставить</button></div>}
     {msg && <p className="small muted">{msg}</p>}
-    {d.can_edit && <NeedPeople id={id} reload={load} />}</div>
+    {d.can_edit && !full && <NeedPeople id={id} reload={load} />}</div>
 }
 
 // Командировка (HEAD 10.11): галочка в проекте → пункты расходов (проживание, дорога, транспорт на месте, прочее).

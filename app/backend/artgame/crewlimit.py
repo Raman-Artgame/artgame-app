@@ -1,0 +1,140 @@
+"""Лимит людей на объекте (HEAD 30.11: «Давай сейчас лимитом людей займёмся… давай делаем»).
+
+Руками лимит никто не ставит: это «состав по норме», который приложение считает по площади и сложности из norm.* в «Значениях»
+и фиксирует в «Клиент согласовал КП» (kp_agreed.data.crew / shifts); если КП ещё не согласовано — из последнего расчёта сделки.
+Куратор ГИП набирает команду в пределах лимита; сверх — «Нужно больше» с причиной, HEAD одобряет или отказывает на Пульте,
+одобренное прибавляется к лимиту этого объекта. HEAD ставит людей без лимита. Нормы нет — лимита нет, ничего не блокируем.
+Смены не блокируются: перерасход смен только виден (карточка проекта, Пульт).
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from . import db
+from .work import active
+
+router = APIRouter(prefix="/api")
+
+
+def _num(x) -> float:
+    try:
+        return float(x or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def norm(conn, oid: int) -> dict:
+    """Состав и смены по норме: согласованное КП, иначе последний расчёт сделки."""
+    r = conn.execute("SELECT data FROM kp_agreed WHERE deal_id=%s AND undone_at IS NULL", (oid,)).fetchone()
+    d = (r and r["data"]) or {}
+    if not _num(d.get("crew")):
+        c = conn.execute("SELECT data FROM deal_calc WHERE deal_id=%s", (oid,)).fetchone()
+        d = (((c and c["data"]) or {}).get("out") or {}).get("norm") or d
+    return {"crew": int(_num(d.get("crew"))), "shifts": _num(d.get("shifts"))}
+
+
+def state(conn, oid: int) -> dict:
+    n = norm(conn, oid)
+    extra = conn.execute("SELECT coalesce(sum(n), 0) AS n FROM crew_more WHERE object_id=%s AND status='approved'", (oid,)).fetchone()["n"]
+    used = conn.execute("""SELECT count(*) AS n FROM object_crew c JOIN people pe ON pe.id=c.person_id
+                           WHERE c.object_id=%s AND pe.status='active'""", (oid,)).fetchone()["n"]
+    done = conn.execute("SELECT count(*) AS n FROM shifts WHERE object_id=%s AND status <> 'rejected'", (oid,)).fetchone()["n"]
+    ask = conn.execute("""SELECT m.id, m.n, m.reason, m.created_at, pe.full_name AS by FROM crew_more m JOIN people pe ON pe.id=m.by_id
+                          WHERE m.object_id=%s AND m.status='pending'""", (oid,)).fetchone()
+    last = conn.execute("""SELECT m.status, m.n, m.note, m.decided_at FROM crew_more m
+                           WHERE m.object_id=%s AND m.status<>'pending' ORDER BY m.decided_at DESC LIMIT 1""", (oid,)).fetchone()
+    limit = n["crew"] + int(extra) if n["crew"] else None
+    return {"limit": limit, "norm": n["crew"] or None, "extra": int(extra), "used": int(used),
+            "free": None if limit is None else max(0, limit - int(used)),
+            "shifts": {"norm": n["shifts"] or None, "done": int(done), "over": bool(n["shifts"]) and done > n["shifts"]},
+            "ask": ask, "last": last}
+
+
+def is_head(p: dict) -> bool:
+    return p["role_code"] == "head" and not p.get("_view_as")
+
+
+def check_add(conn, p: dict, oid: int, n: int = 1) -> None:
+    """Можно ли поставить ещё n человек. HEAD лимит не держит."""
+    if is_head(p):
+        return
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (7_300_000_000 + oid,))   # двое кураторов одновременно лимит не обойдут
+    s = state(conn, oid)
+    if s["limit"] is not None and s["used"] + n > s["limit"]:
+        raise HTTPException(409, f"Лимит людей на объекте: {s['limit']}, уже стоит {s['used']}. Нужно больше — кнопка «Нужно больше», решит HEAD.")
+
+
+class MoreIn(BaseModel):
+    n: int = Field(ge=1, le=10)
+    reason: str = Field(min_length=5, max_length=300)
+
+
+@router.post("/objects/{oid}/crew-more")
+def more(oid: int, b: MoreIn, p: dict = Depends(active)):
+    from .gip import can_crew
+    with db.pool.connection() as conn, conn.transaction():
+        if not can_crew(conn, p, oid):
+            raise HTTPException(403, "Людей сверх лимита просит куратор ГИП этого объекта")
+        o = conn.execute("SELECT id, title FROM objects WHERE id=%s", (oid,)).fetchone()
+        if not o:
+            raise HTTPException(404, "Нет такого объекта")
+        if conn.execute("SELECT 1 FROM crew_more WHERE object_id=%s AND status='pending'", (oid,)).fetchone():
+            raise HTTPException(409, "Запрос уже у HEAD — дождитесь решения")
+        r = conn.execute("INSERT INTO crew_more (object_id, n, reason, by_id) VALUES (%s,%s,%s,%s) RETURNING id",
+                         (oid, b.n, b.reason.strip(), p["id"])).fetchone()
+        db.audit(conn, p["id"], "crew_more_ask", "objects", oid, {"n": b.n, "reason": b.reason.strip()})
+        s = state(conn, oid)
+        heads = conn.execute("SELECT tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall()
+    from .gip import _send
+    for h in heads:
+        _send(h["tg_id"], f"👥 № {oid} «{o['title']}»: {p['full_name']} просит ещё {b.n} чел. сверх лимита ({s['limit'] or '—'}). "
+                          f"Причина: {b.reason.strip()}. Решение — на Пульте.")
+    return {"id": r["id"], "limit": s}
+
+
+def pending(conn) -> list[dict]:
+    rows = conn.execute("""SELECT m.id, m.object_id, o.title, m.n, m.reason, m.created_at, pe.full_name AS by
+                           FROM crew_more m JOIN objects o ON o.id=m.object_id JOIN people pe ON pe.id=m.by_id
+                           WHERE m.status='pending' ORDER BY m.created_at""").fetchall()
+    out = []
+    for r in rows:
+        s = state(conn, r["object_id"])
+        out.append({**r, "limit": s["limit"], "used": s["used"], "shifts": s["shifts"]})
+    return out
+
+
+def shifts_over(conn) -> list[dict]:
+    """Объекты в работе, где отработанных смен больше нормы (HEAD 30.11) — только показать, смены не блокируем."""
+    out = []
+    for o in conn.execute("""SELECT o.id, o.title, count(s.id) AS done FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status <> 'rejected'
+                             WHERE o.status='active' AND o.id > 0 GROUP BY o.id, o.title
+                             HAVING max(s.started_at) > now() - interval '30 days'""").fetchall():
+        n = norm(conn, o["id"])["shifts"]
+        if n and o["done"] > n:
+            out.append({"id": o["id"], "title": f"{o['title']} · смен {o['done']} из {n:g}"})
+    return out
+
+
+class DecideIn(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=300)
+
+
+@router.post("/crew-more/{mid}/decide")
+def decide(mid: int, b: DecideIn, p: dict = Depends(active)):
+    if not is_head(p):
+        raise HTTPException(403, "Людей сверх лимита одобряет HEAD")
+    if not b.approve and len(b.note.strip()) < 3:
+        raise HTTPException(400, "Напишите, почему отказ — куратор увидит")
+    with db.pool.connection() as conn, conn.transaction():
+        r = conn.execute("""UPDATE crew_more SET status=%s, decided_by=%s, decided_at=now(), note=%s WHERE id=%s AND status='pending'
+                            RETURNING object_id, n, by_id""", ("approved" if b.approve else "declined", p["id"], b.note.strip() or None, mid)).fetchone()
+        if not r:
+            raise HTTPException(409, "Запрос уже решён")
+        db.audit(conn, p["id"], "crew_more_decide", "objects", r["object_id"], {"approve": b.approve, "n": r["n"], "note": b.note.strip()})
+        o = conn.execute("SELECT title FROM objects WHERE id=%s", (r["object_id"],)).fetchone()
+        by = conn.execute("SELECT tg_id FROM people WHERE id=%s", (r["by_id"],)).fetchone()
+        s = state(conn, r["object_id"])
+    from .gip import _send
+    _send(by and by["tg_id"], (f"✅ HEAD одобрил ещё {r['n']} чел. на № {r['object_id']} «{o['title']}». Лимит теперь {s['limit']}." if b.approve
+                               else f"HEAD не одобрил людей сверх лимита на № {r['object_id']} «{o['title']}»: {b.note.strip()}"))
+    return {"ok": True, "limit": s}

@@ -59,10 +59,16 @@ export function Pulse({ me, pulse, go }) {
   const r = p.review
   // Сторож папок (HEAD 27.11): папку сделки создать не удалось или «Объект» пуст — видно сразу, не через неделю
   const noFolder = (p.folders || []).filter(x => x.no_folder), noObj = (p.folders || []).filter(x => !x.no_folder && x.no_object)
+  // Лимит людей на объекте (HEAD 30.11): запрос куратора ГИП решается здесь же
+  const crewDecide = (x, approve) => { const note = approve ? '' : (prompt('Почему отказ? Куратор ГИП увидит.') || '').trim()
+    if (!approve && note.length < 3) return
+    api(`/crew-more/${x.id}/decide`, { method: 'POST', body: { approve, note } }).then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
   const noSubs = (p.folders || []).filter(x => !x.no_folder && x.no_subs)
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
+    p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
+    p.shifts_over?.length && { list: p.shifts_over, t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем по норме · нажмите — список объектов', hot: true },
     noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
     noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
     r.shifts && { k: 'review:shifts', t: `Смены на утверждение: ${r.shifts}`, s: [r.rated_good ? `${r.rated_good} с оценкой 4–5★ — одним нажатием` : '',
@@ -107,7 +113,7 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
         <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
@@ -117,6 +123,12 @@ export function Pulse({ me, pulse, go }) {
             setRemind([who && 'Отправлено: ' + who, lost && `не дошло по ${lost} сделкам — МОП нет в приложении или в боте, напишите ему сами`].filter(Boolean).join(' · ') || 'Отправлять некому') },
           e => setRemind('Не отправилось: ' + e.message)) }}>{remind === 'busy' ? 'Отправляю…' : 'Напомнить МОП сейчас'}</button>
         <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
+      {a.act === 'crew' && askOpen === a.t && <div className="crewasks">{p.crew_more.map(x => <div key={x.id} className="crewask">
+        <b>№ {x.object_id} · {x.title.replace(/^\d+\s*·\s*/, '')}</b>
+        <p className="small">{x.by} просит ещё <b>{x.n} чел.</b> Сейчас {x.used} из {x.limit ?? '—'}{x.shifts?.norm ? ` · смен ${x.shifts.done} из ${String(x.shifts.norm).replace('.', ',')}` : ''}</p>
+        <p className="small muted">Причина: {x.reason}</p>
+        <div className="seg"><button className="mini" onClick={() => crewDecide(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => crewDecide(x, false)}>Отказать</button></div>
+      </div>)}</div>}
       {a.list && askOpen === a.t && <div className="asklist">{a.list.map(x => <button key={x.id} className="ghost" onClick={() => go('deal:' + x.id)}>
         <span>№ {x.id}{x.title ? ' · ' + x.title.replace(/^\d+\s*·\s*/, '') : ''}</span><span className="muted">›</span></button>)}</div>}</React.Fragment>)}
       {curating && <p className="small muted">{curating}</p>}

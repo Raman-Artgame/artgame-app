@@ -1794,3 +1794,10 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .sdcause button.red { background: #3a1520; color: #ff5c86; }
 .sdlost { cursor: default; }
 .qtip { margin-top: 2px; }
+
+/* лимит людей на объекте (HEAD 30.11) */
+.crewlim { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 6px 0 8px; } .crewlim .tag { margin: 0; }
+.crewfull { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px; margin: 8px 0; }
+.crewfull p { margin: 0 0 8px; } .crewfull textarea { margin: 8px 0; } .crewfull button.mini { width: auto; }
+.crewasks { display: grid; gap: 8px; margin: 0 0 10px; }
+.crewask { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px; } .crewask p { margin: 4px 0; } .crewask .seg { margin-top: 8px; }

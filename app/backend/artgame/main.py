@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+from . import crewlimit
 from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
@@ -89,6 +90,7 @@ app.include_router(kpagree.router)   # «Клиент согласовал КП�
 app.include_router(designtasks.router)   # задачи на дизайн при сделке — доска дизайнера (HEAD 25.11)
 app.include_router(hr.router)   # кандидаты: анкета по ссылке, «Команда → Кандидаты» (HEAD 26.11)
 app.include_router(hrtrial.router)   # пробный день кандидата: оценка куратора ГИП (HEAD 28.11)
+app.include_router(crewlimit.router)   # лимит людей на объекте (HEAD 30.11)
 app.include_router(staffing.router)   # «Нужны люди» из проекта (HEAD 28.11)
 app.include_router(talent.router)   # HR → База: люди и подрядчики, рейтинг из комментариев (HEAD 28.11)
 app.include_router(study.router)   # учебник и тесты в «Учёбе» (HEAD 28.11)
