@@ -1,0 +1,133 @@
+"""Бот продаж (HEAD 30.11): ночью отвечает клиенту по скрипту, днём подсказывает МОП, вакансии — сам и в колонку «Вакансии»."""
+from datetime import datetime
+
+import pytest
+
+from artgame import salesbot as sb
+
+TZ = sb.TZ
+V = {**sb.DEF, "mural.easy.a": 17000, "mural.hard.a": 27000, "min_order": 120000}
+WZ = "[URL]https://app.wazzup24.com/1726-7112/chat/whatsapp/77001112233/1e44e80f-3d38-4212-95b9-68b76524b525[/URL]"
+
+
+def t(d, h, m=0):
+    return datetime(2026, 11, d, h, m, tzinfo=TZ)
+
+
+def hist(msgs, line="3"):
+    """msgs: [(кто, текст, время, файлы)] — client | mop | system."""
+    m = {}
+    for i, (who, text, at, *rest) in enumerate(msgs, 1):
+        m[str(i)] = {"id": str(i), "senderid": {"client": "1717", "mop": "4565", "system": "0"}[who], "date": at.isoformat(),
+                     "text": text, "params": {"fileId": rest[0]} if rest else []}
+    return {"chatId": 2411, "message": m,
+            "users": {"1717": {"id": "1717", "name": "Аскар", "connector": True, "type": "extranet"},
+                      "4565": {"id": "4565", "name": "Ануар", "connector": False, "type": "employee"}},
+            "files": {"9": {"id": 9, "type": "image"}},
+            "chat": {"2411": {"entityId": f"wz_whatsapp_x|{line}|84ce|1717"}}}
+
+
+def test_work_time_and_next_open():
+    assert sb.work_time(V, t(30, 13))                 # понедельник 13:00
+    assert not sb.work_time(V, t(30, 21))
+    assert not sb.work_time(V, t(29, 13))             # воскресенье
+    assert sb.next_open(V, t(30, 21)) == "завтра в 10:00"
+    assert sb.next_open(V, t(30, 7)) == "сегодня в 10:00"
+    assert sb.next_open(V, t(28, 20)) == "в понедельник в 10:00"   # суббота вечер → пн
+
+
+def test_parse_facts_and_price():
+    h = hist([("system", "Переданы данные: " + WZ, t(30, 21)),
+              ("client", "Здравствуйте, роспись в детской 3 на 2,5 м, Астана, к 20.12", t(30, 21, 1)),
+              ("client", "", t(30, 21, 2), [9])])
+    p = sb.parse(h)
+    assert p["wz"] == {"chatType": "whatsapp", "chatId": "77001112233", "channelId": "1e44e80f-3d38-4212-95b9-68b76524b525"}
+    f = sb.facts(p["msgs"])
+    assert f["city"] == "Астана" and f["service"] == "mural" and f["area"] == 7.5 and f["photos"] == 1 and f["deadline"]
+    ph = sb.price_phrase(f, V)
+    assert "от 17 до 27 тысяч за м²" in ph and "120 000 ₸" in ph and "На 7.5 м²" in ph
+    assert "от 20 до 30 тысяч" in sb.price_phrase(f, {**V, "mural.easy.a": 20000, "mural.hard.a": 30000})   # цены — из «Значений»
+
+
+def test_rules_reply_follows_script():
+    now = t(30, 22)
+    p = sb.parse(hist([("client", "Здравствуйте, сколько стоит роспись?", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, True)
+    assert txt.startswith("Здравствуйте! Это ARTGAME") and "В каком городе" in txt and not hand
+    p = sb.parse(hist([("client", "Хочу скидку и договор", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, False)
+    assert hand and "завтра в 10:00" in txt
+    p = sb.parse(hist([("client", "Роспись фасада 1500 м2 в Шымкенте", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, False)
+    assert hand and "руководитель" in txt
+
+
+@pytest.fixture
+def env(client, monkeypatch):
+    from artgame import db, notify
+    from artgame.config import settings
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status) VALUES (1000, 'HEAD', 'head', 'active') ON CONFLICT (tg_id) DO NOTHING")
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status, bitrix_user_id) VALUES (6000, 'Ануар', 'mop', 'active', 4565)")
+    tgs, sent = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: tgs.append((tg, text)))
+    monkeypatch.setattr(sb, "SEND_CLIENT", lambda wz, text: sent.append((wz["chatId"], text)))
+    monkeypatch.setattr(settings, "wazzup_key", "k")
+    monkeypatch.setattr(settings, "anthropic_key", "")
+    return tgs, sent
+
+
+def go(h, now, sid=8265, eid=6773):
+    from artgame import db
+    with db.pool.connection() as c:
+        by_bx, heads = sb._people(c)
+        return sb.handle({"sid": sid, "entity": "lead", "eid": eid, "bx_user": 4565}, h, V, now, c, by_bx, heads)
+
+
+def test_night_bot_answers_once(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте! Сколько стоит роспись?", t(30, 21, 40))])
+    assert go(h, t(30, 21, 40, )) == []                      # клиент ещё печатает
+    assert go(h, t(30, 21, 42)) == ["sent"]
+    assert sent[-1][0] == "77001112233" and "В каком городе" in sent[-1][1]
+    assert go(h, t(30, 21, 44)) == []                        # второй раз на то же сообщение не отвечает
+    old = hist([("system", WZ, t(30, 18)), ("client", "Добрый вечер", t(30, 19, 30))])
+    assert go(old, t(30, 21, 44), sid=1) == []               # старое неотвеченное — не бот, а МОП утром
+    assert not tgs
+
+
+def test_night_waits_while_mop_still_talking(env):
+    h = hist([("system", WZ, t(30, 18)), ("client", "Роспись в кафе", t(30, 18, 50)), ("mop", "Здравствуйте! Какой город?", t(30, 19, 5)),
+              ("client", "Астана", t(30, 19, 10))])
+    assert go(h, t(30, 19, 12)) == []                        # МОП писал 7 минут назад — не перебиваем
+    assert go(h, t(30, 19, 40)) == ["sent"]                  # МОП замолчал после конца дня — бот продолжает
+
+
+def test_day_hints_to_mop(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["hint:n"]                 # новый диалог — сразу расклад и черновик
+    assert tgs[-1][0] == 6000 and "Новый диалог" in tgs[-1][1] and "Ответ по скрипту" in tgs[-1][1]
+    assert go(h, t(30, 12, 5)) == []
+    assert go(h, t(30, 12, 31))[0] == "hint:r"               # 30 мин — «горит»
+    assert "Горит" in tgs[-1][1]
+    assert go(h, t(30, 14, 1)) == ["hint:h", "head"]         # 2 часа — МОП и HEAD
+    assert tgs[-1][0] == 1000 and not sent                   # клиенту днём бот не пишет
+
+
+def test_vacancy_any_time_to_column(env, monkeypatch):
+    from artgame import bxw, leads
+    from artgame.config import settings
+    tgs, sent = env
+    calls = []
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/y")
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: calls.append((m, p)) or {"result": True})
+    monkeypatch.setattr(leads, "statuses", lambda: {"UC_YHM21B": {"name": "Вакансии Астана", "semantic": "process", "sort": 40},
+                                                   "UC_F2Y3S1": {"name": "Вакансии", "semantic": "failure", "sort": 170},
+                                                   "NEW": {"name": "Ждем фото|размеры", "semantic": "process", "sort": 30}})
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, ищу работу художником в Астане", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["vacancy"]                # днём тоже сам
+    assert "?job=art&src=wa" in sent[-1][1]
+    upd = next(p for m, p in calls if m == "crm.lead.update")
+    assert upd["fields"] == {"STATUS_ID": "UC_YHM21B", "TITLE": "Вакансия — Аскар — Астана — Художник"}
+    assert go(h, t(30, 12, 10)) == [] and not tgs            # второй раз не шлёт, МОП не дёргает

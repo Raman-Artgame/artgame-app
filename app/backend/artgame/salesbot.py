@@ -1,0 +1,665 @@
+"""Бот продаж в WhatsApp и Instagram (HEAD 30.11.2026).
+
+HEAD 30.11: «пусть пишет вне рабочего времени МОП и подсказывает во время рабочего»; «кто написал относительно вакансии —
+всё через бота, и в Instagram, и в WhatsApp, эти люди автоматически попадают в лидах в вакансии в столбец».
+Правила и тексты — Claude Doc «Ночной бот ARTGAME — тексты и правила» (версия 2 по «Алгоритму ОП 2026», «да» HEAD 30.11).
+
+Как работает (таймер каждые 2 минуты, artgame-salesbot@):
+  • читает открытые диалоги линий Ваззапа (3 — WhatsApp, 5 — Instagram) за двое суток — как chats.py;
+  • ВНЕ рабочих часов МОП (mop.work_from–mop.work_to, дни mop.work_days): клиент написал последним → бот отвечает по
+    скрипту (ИИ по правилам, без ключа — по шагам). Жалоба, скидка, договор, оплата, звонок, >1000 м², VIP → одно
+    «передал менеджеру, он ответит утром», дальше молчит. Утром МОП получает расклад;
+  • В рабочие часы бот клиенту не пишет, а подсказывает МОП в Telegram: новый диалог → расклад и черновик ответа;
+    клиент ждёт bot.mop_nudge_min (10) мин → напоминание с черновиком; mop.reply_min (30) → «горит»;
+    bot.head_min (120) → МОП и HEAD;
+  • ВАКАНСИИ — в любое время: бот шлёт анкету HR (ссылка по направлению), лид → колонка «Вакансии…»,
+    название «Вакансия — Имя — Город — Специализация», в продажи не идёт.
+Клиенту пишет через API Ваззапа (ARTGAME_WAZZUP_KEY); без ключа ответы клиенту не уходят — бот шлёт их МОП как черновик.
+Цены — только из «Значений» (через price.*_DEF по умолчанию, как калькулятор), итоговую сумму бот не называет.
+"""
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import httpx
+
+from . import bx, chats, constants, db
+from .config import settings
+from .price import FIX_DEF, LEVEL_DEF, PRINT_DEF
+
+TZ = ZoneInfo("Asia/Almaty")
+LINES = {"3": "whatsapp", "5": "instagram"}
+DAYS = 2
+MAX_DIALOGS = 40
+FRESH_MIN = 45            # на старые неотвеченные сообщения (до запуска бота) не отвечаем — только подсказка МОП
+TYPING_SEC = 60           # клиент часто пишет двумя-тремя сообщениями подряд: ждём минуту тишины
+MAX_BOT_MSGS = 10         # сколько раз бот пишет в один диалог за ночь
+WZ_LINK = re.compile(r"app\.wazzup24\.com/[\w-]+/chat/(\w+)/([^/\s\]\[\"<]+)/([0-9a-f-]{36})")
+DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.work_from": 10, "mop.work_to": 19,
+       "mop.work_days": "1-6"}
+JOB_URL = {"art": "art", "print": "print", "design": "design", "video": "video", "mop": "mop"}
+HANDOVER = re.compile(r"скидк|дешевл\w* можно|договор|счёт|счет на|оплат|рассрочк|наличн|без ндс|жалоб|гаранти|"
+                      r"позвон|перезвон|созвон|встрет|встреч|верните|претензи|обман|ужас", re.I)
+JOB = re.compile(r"ваканси|ищу работу|ищете (?:художник|сотрудник|мастер)|возьмёте на работу|возьмете на работу|"
+                 r"требуются|нужны (?:художник|сотрудник)|хочу (?:у вас )?работать|резюме|портфолио.*работ|подработ", re.I)
+
+
+# ---------- значения и время ----------
+
+def vals() -> dict:
+    with db.pool.connection() as conn:
+        v = constants.latest(conn)
+    return {**DEF, **v}
+
+
+def _days(spec) -> set[int]:
+    """«1-6» → пн–сб (isoweekday), «1-5,7» тоже понимаем."""
+    out = set()
+    for part in str(spec or "1-6").replace(" ", "").split(","):
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if a.isdigit() and b.isdigit():
+                out |= set(range(int(a), int(b) + 1))
+        elif part.isdigit():
+            out.add(int(part))
+    return out or set(range(1, 7))
+
+
+def _hour(v) -> float:
+    s = str(v)
+    if ":" in s:
+        h, m = s.split(":", 1)
+        return int(h) + int(m or 0) / 60
+    return float(s)
+
+
+def work_time(v: dict, now: datetime) -> bool:
+    now = now.astimezone(TZ)
+    h = now.hour + now.minute / 60
+    return now.isoweekday() in _days(v.get("mop.work_days")) and _hour(v["mop.work_from"]) <= h < _hour(v["mop.work_to"])
+
+
+def next_open(v: dict, now: datetime) -> str:
+    """Когда менеджер ответит: «сегодня в 10:00» / «завтра в 10:00» / «в понедельник в 10:00»."""
+    now = now.astimezone(TZ)
+    fh = _hour(v["mop.work_from"])
+    hm = f"{int(fh)}:{int(round((fh % 1) * 60)):02d}"
+    days = _days(v.get("mop.work_days"))
+    for add in range(0, 8):
+        d = (now + timedelta(days=add)).date()
+        if d.isoweekday() not in days:
+            continue
+        if add == 0 and now.hour + now.minute / 60 >= fh:
+            continue
+        word = "сегодня" if add == 0 else "завтра" if add == 1 else \
+            ["в понедельник", "во вторник", "в среду", "в четверг", "в пятницу", "в субботу", "в воскресенье"][d.isoweekday() - 1]
+        return f"{word} в {hm}"
+    return f"утром в {hm}"
+
+
+# ---------- диалог ----------
+
+def _users(hist: dict) -> dict:
+    us = hist.get("users")
+    return {str(k): u for k, u in us.items()} if isinstance(us, dict) else \
+        {str(u.get("id")): u for u in chats._vals(us) if isinstance(u, dict)}
+
+
+def parse(hist: dict) -> dict:
+    """Сообщения по порядку: who = client | out (МОП или бот) | system; канал Ваззапа из системной ссылки."""
+    users = _users(hist)
+    msgs, wz, files = [], None, {}
+    for f in chats._vals(hist.get("files")):
+        if isinstance(f, dict):
+            files[str(f.get("id"))] = f.get("type") or "file"
+    for m in chats._vals(hist.get("message")):
+        if not isinstance(m, dict):
+            continue
+        text = str(m.get("text") or "")
+        sid = str(m.get("senderid") or "0")
+        if sid == "0":
+            who = "system"
+            hit = WZ_LINK.search(text)
+            if hit and not wz:
+                wz = {"chatType": hit.group(1), "chatId": hit.group(2), "channelId": hit.group(3)}
+        else:
+            u = users.get(sid) or {}
+            client = (u.get("connector") or u.get("type") == "extranet") and not text.startswith(chats.OUT_MARK)
+            who = "client" if client else "out"
+        params = m.get("params") if isinstance(m.get("params"), dict) else {}
+        kinds = [files.get(str(i), "file") for i in (params.get("fileId") or [])]
+        msgs.append({"id": int(m["id"]) if str(m.get("id") or "").isdigit() else 0, "at": chats._dt(m.get("date")),
+                     "who": who, "text": clean(text), "files": kinds})
+    msgs.sort(key=lambda x: (x["at"] or datetime.min.replace(tzinfo=timezone.utc), x["id"]))
+    name = next((u.get("name") for u in users.values() if u.get("connector")), "") or ""
+    return {"msgs": msgs, "wz": wz, "name": name.strip()}
+
+
+def clean(text: str) -> str:
+    t = text.replace(chats.OUT_MARK, "").strip(" =\n")
+    t = re.sub(r"\[/?(?:b|i|u|s|br|url[^\]]*|user[^\]]*)\]", "", t, flags=re.I)
+    return t.strip()
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\W+", "", (s or "").lower())[:60]
+
+
+def tag_bot(msgs: list, bot_texts: list[str]) -> None:
+    """Наши сообщения приходят в Битрикс исходящими от Ваззапа — узнаём их по тексту и помечаем who=bot."""
+    mine = {_norm(t) for t in bot_texts if t}
+    for m in msgs:
+        if m["who"] == "out" and _norm(m["text"]) in mine:
+            m["who"] = "bot"
+
+
+def waiting_since(msgs: list) -> datetime | None:
+    w = None
+    for m in reversed(msgs):
+        if m["who"] == "system":
+            continue
+        if m["who"] != "client":
+            break
+        w = m["at"] or w
+    return w
+
+
+# ---------- что сказал клиент (правила; ИИ — ниже) ----------
+
+SERVICES = [("роспис", "mural"), ("рисун", "mural"), ("печат", "print"), ("принт", "print"), ("картин", "picture"),
+            ("покрас", "paint"), ("покраск", "paint"), ("фикс", "fix"), ("каталог", "fix"), ("дизайн", "design")]
+CITY = [("астан", "Астана"), ("нур-султан", "Астана"), ("шымкент", "Шымкент"), ("алмат", "Алматы"), ("караганд", "Караганда"),
+        ("кокшет", "Кокшетау"), ("павлодар", "Павлодар"), ("актоб", "Актобе"), ("атырау", "Атырау"), ("тараз", "Тараз"),
+        ("туркестан", "Туркестан"), ("костана", "Костанай"), ("усть-камен", "Усть-Каменогорск"), ("семей", "Семей"),
+        ("актау", "Актау"), ("кызылорд", "Кызылорда"), ("петропавл", "Петропавловск"), ("уральск", "Уральск"),
+        ("талдыкорг", "Талдыкорган"), ("бурабай", "Бурабай"), ("щучинск", "Щучинск")]
+
+
+def facts(msgs: list) -> dict:
+    texts = [m["text"] for m in msgs if m["who"] == "client"]
+    low = " \n".join(texts).lower()
+    f: dict = {"photos": sum(1 for m in msgs if m["who"] == "client" for k in m["files"] if k == "image")}
+    f["city"] = next((c for k, c in CITY if k in low), "")
+    f["service"] = next((s for k, s in SERVICES if k in low), "")
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:м2|м²|кв\.?\s*м|квадрат|метр\w* квадрат)", low) or \
+        re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м|метр)", low)
+    if m:
+        f["area"] = round(float(m.group(1).replace(",", ".")) * (float(m.group(2).replace(",", ".")) if m.lastindex == 2 else 1), 1)
+    m = re.search(r"(?:к|до)\s+(\d{1,2}[./]\d{1,2}|\d{1,2}\s+\w+бр\w*|нов\w+ год\w*|концу \w+|\w+ недел\w*)", low)
+    if m or re.search(r"срочн|как можно скорее|завтра|на этой неделе", low):
+        f["deadline"] = m.group(0) if m else "срочно"
+    m = re.search(r"бюджет\D{0,20}(\d[\d\s]{2,})|(\d[\d\s]{2,})\s*(?:тг|тенге|₸|тыс)", low)
+    if m:
+        f["budget"] = (m.group(1) or m.group(2)).strip()
+    m = re.search(r"(?:\+7|8)[\s(-]*7\d{2}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}", " ".join(texts))
+    if m:
+        f["phone"] = m.group(0)
+    if re.search(r"потол", low):
+        f["ceiling"] = True
+    if re.search(r"(?:высот\w*|на высоте)\s*\D{0,10}(\d+)", low) or re.search(r"фасад|улиц", low):
+        f["height"] = True
+    f["job"] = bool(JOB.search(low))
+    f["handover"] = bool(HANDOVER.search(texts[-1] if texts else ""))
+    return {k: x for k, x in f.items() if x not in ("", None, False) or k == "photos"}
+
+
+def job_kind(low: str) -> str:
+    if re.search(r"печат|принт|оператор", low):
+        return "print"
+    if re.search(r"дизайн", low):
+        return "design"
+    if re.search(r"видео|монтаж|съёмк|съемк|smm|рилс", low):
+        return "video"
+    if re.search(r"продаж|менеджер|моп", low):
+        return "mop"
+    return "art"
+
+
+JOB_TITLE = {"art": "Художник", "print": "Печать", "design": "Дизайнер", "video": "Видео", "mop": "Продажи"}
+
+
+def job_link(kind: str, channel: str) -> str:
+    base = settings.public_origin.rstrip("/") + "/"
+    return f"{base}?job={JOB_URL.get(kind, 'art')}&src={'instagram' if channel == 'instagram' else 'wa'}"
+
+
+# ---------- цены (Алгоритм ОП 3.3) ----------
+
+def _k(n: float) -> str:
+    return f"{n / 1000:g}".replace(".", ",")
+
+
+def _money(n: float) -> str:
+    return f"{int(round(n)):,}".replace(",", " ") + " ₸"
+
+
+def price_phrase(f: dict, v: dict) -> str:
+    """Фраза ориентира из алгоритма. Цифры — из «Значений», по умолчанию — как в калькуляторе."""
+    g = lambda k, d: float(v.get(k) or d)   # noqa: E731
+    lo, hi = g("mural.easy.a", LEVEL_DEF["easy"][0]), g("mural.hard.a", LEVEL_DEF["hard"][0])
+    mn = g("min_order", 120000)
+    s = f.get("service")
+    if s == "print":
+        pts = [(g(f"print.calc.p{i}.m2", PRINT_DEF[i - 1][0]), g(f"print.calc.p{i}.rate", PRINT_DEF[i - 1][1])) for i in range(1, 6)]
+        steps = ", ".join(f"до {pts[i + 1][0]:g} м² — {_k(r)} тыс." if i + 1 < len(pts) else f"от {m:g} м² — {_k(r)} тыс."
+                          for i, (m, r) in enumerate(pts))
+        return (f"Печать на стене считаем за м², чем больше площадь, тем дешевле: {steps} ₸ за м². Доработка художниками "
+                f"входит. Минимальный заказ — {_money(mn)}. Точную сумму пришлём в коммерческом предложении.")
+    if s == "paint":
+        return (f"Покраска — от {_money(g('paint.rate_from', 5000))} за м² вместе с материалом, берём объекты от "
+                f"{g('paint.min_m2', 200):g} м². Точную сумму пришлём в коммерческом предложении.")
+    if s == "picture":
+        return "Картины — от 35 000 ₸ за небольшой формат, дальше цена зависит от размера и материала. Менеджер посчитает точно."
+    if s == "fix":
+        fx = [g(f"fix.{k}", FIX_DEF[k][1]) for k in ("lite", "hard", "excl")]
+        return (f"Готовые рисунки из каталога по фиксированной цене: {' / '.join(_money(x) for x in fx)} "
+                f"(лёгкий, сложный, эксклюзив), в Астане и Шымкенте. Менеджер пришлёт каталог.")
+    out = (f"Расчёт у нас индивидуальный: он зависит от детализации, сроков, работы на высоте и площади. Чтобы вы могли "
+           f"сориентироваться: роспись стоит от {_k(lo)} до {_k(hi)} тысяч за м² в зависимости от сложности, а на площади "
+           f"от 100 м² ставка ниже. Минимальный заказ — {_money(mn)}. Точную сумму пришлём в коммерческом предложении.")
+    a = f.get("area")
+    if a and 0 < a < 100:
+        out += f" На {a:g} м² это примерно {_k(max(mn, a * lo))}–{_k(max(mn, a * hi))} тысяч ₸."
+    return out
+
+
+def big(f: dict) -> bool:
+    return bool((f.get("area") or 0) > 1000 or f.get("ceiling") and f.get("service") == "mural")
+
+
+# ---------- ответ клиенту ----------
+
+def step_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, first: bool) -> tuple[str, bool]:
+    """Ответ по шагам скрипта (без ИИ): следующий недостающий вопрос. → (текст, передать МОП)."""
+    when = next_open(v, now)
+    hello = "Здравствуйте! Это ARTGAME, я ассистент, помогу сориентироваться по цене, менеджер подключится следом. " if first else ""
+    if f.get("handover"):
+        return (hello + f"Передал ваш вопрос менеджеру, он ответит {when}."), True
+    if big(f):
+        return (hello + f"Такие проекты у нас считает руководитель лично, он свяжется с вами {when}."), True
+    asked = " ".join(m["text"].lower() for m in p["msgs"] if m["who"] in ("bot", "out"))
+    if not f.get("city") and "в каком городе" not in asked:
+        return hello + "В каком городе объект?", False
+    if not f.get("service") and "что хотите сделать" not in asked:
+        return hello + ("Что хотите сделать: роспись стены, печать на стене, картину, покраску или готовый рисунок из "
+                        "каталога? Для какого помещения?"), False
+    if not f.get("deadline") and "к какому сроку" not in asked:
+        return hello + "К какому сроку нужно?", False
+    if not f.get("area") and f.get("service") != "picture" and "примерно площадь" not in asked:
+        return hello + "Какая примерно площадь? Можно на глаз: ширина × высота.", False
+    if not f.get("photos") and "пришлите, пожалуйста, фото" not in asked:
+        return hello + "Пришлите, пожалуйста, фото стены и, если есть, пример того, что нравится.", False
+    if "расчёт у нас индивидуальный" not in asked and "считаем за м²" not in asked and "покраска — от" not in asked \
+            and "картины — от" not in asked and "готовые рисунки из каталога" not in asked:
+        return hello + price_phrase(f, v), False
+    if channel == "instagram" and not f.get("phone") and "номер whatsapp" not in asked:
+        return "Оставите номер WhatsApp? Менеджер пришлёт туда каталог и расчёт.", False
+    if "передаю менеджеру" not in asked:
+        return (f"Спасибо! Передаю менеджеру, он напишет вам {when}, пришлёт каталог работ под ваше помещение и точный "
+                f"расчёт."), True
+    return "", True
+
+
+SYSTEM = """Ты — ассистент студии росписи ARTGAME (Казахстан) в WhatsApp и Instagram. Пишешь клиенту, пока менеджер не на месте.
+Строго по скрипту отдела продаж («Алгоритм ОП 2026»):
+- Язык клиента (русский или казахский). Коротко, на «вы», один вопрос в сообщении, без смайликов. Что клиент уже сказал — не переспрашивай.
+- Порядок: город объекта → что хочет (роспись, печать на стене, картина, покраска, готовый рисунок из каталога) и для какого помещения → срок → примерная площадь (ширина × высота) и работа выше 3 м → фото стены и пример того, что нравится, есть ли готовый дизайн → ориентир цены (фраза ниже) и бюджет → в Instagram номер WhatsApp → финал: «передаю менеджеру, он напишет {when}, пришлёт каталог и точный расчёт».
+- Ориентир цены — ТОЛЬКО эта фраза, своими цифрами не дополняй: «{price}»
+- Готовые рисунки по фикс-цене — дешёвый вариант, если «дорого». Замер в Астане и Шымкенте бесплатный. Другой город: до 150–200 км от Астаны и Шымкента — от 350 000 ₸ и +15 % на дорогу; дальше — выезжаем от 70 м² и при бюджете от 1 000 000 ₸.
+- Не называй итоговую сумму, не давай скидок, не обсуждай наличные и цену без НДС, не обещай дату начала, не давай реквизиты.
+- Передай менеджеру (handover=true, ответ: «передал менеджеру, он ответит {when}»), если: просят звонок или встречу, скидку, договор, счёт, оплату, точную сумму; жалоба или гарантия; клиент злится; площадь больше 1000 м²; сложный рисунок на потолке; повторный клиент; вопрос не про наши услуги.
+- Если пишут про работу или вакансию — handover=false, job=true, ответ не пиши (его отправит система).
+- Если клиент не знает, что рисовать — предложи 2–3 идеи под его помещение.
+- Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
+- Если клиент уже получил финал и пишет «спасибо/ок» — reply пустой.
+Ответ — JSON по схеме. В facts — только то, что клиент прямо сказал."""
+
+SCHEMA = {"type": "object", "additionalProperties": False,
+          "required": ["reply", "handover", "reason", "job", "summary", "next", "facts"],
+          "properties": {
+              "reply": {"type": "string", "description": "сообщение клиенту; пусто — не писать"},
+              "handover": {"type": "boolean"}, "reason": {"type": "string"}, "job": {"type": "boolean"},
+              "summary": {"type": "string", "description": "одной строкой для менеджера: кто, что хочет, что уже сказано"},
+              "next": {"type": "string", "description": "совет менеджеру, что сделать дальше"},
+              "facts": {"type": "object", "additionalProperties": False,
+                        "required": ["city", "service", "room", "area", "deadline", "budget", "height", "design"],
+                        "properties": {"city": {"type": "string"}, "service": {"type": "string"}, "room": {"type": "string"},
+                                       "area": {"type": "number"}, "deadline": {"type": "string"}, "budget": {"type": "string"},
+                                       "height": {"type": "boolean"}, "design": {"type": "string"}}}}}
+
+
+def transcript(p: dict, limit: int = 40) -> str:
+    who = {"client": "Клиент", "out": "Менеджер", "bot": "Ассистент"}
+    lines = []
+    for m in p["msgs"][-limit:]:
+        if m["who"] == "system":
+            continue
+        t = m["text"] or ""
+        if m["files"]:
+            t = (t + " " + " ".join(f"[{k}]" for k in m["files"])).strip()
+        lines.append(f"{who[m['who']]}: {t}")
+    return "\n".join(lines)
+
+
+def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime) -> dict:
+    import anthropic
+    client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=60, max_retries=1)
+    system = SYSTEM.replace("{when}", next_open(v, now)).replace("{price}", price_phrase(f, v))
+    r = client.messages.create(
+        model="claude-opus-5-5", max_tokens=2000,
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        system=system + f"\nКанал: {channel}. Клиент: {p.get('name') or 'без имени'}.",
+        messages=[{"role": "user", "content": transcript(p)[:15000]}],
+    )
+    if r.stop_reason == "refusal":
+        raise RuntimeError("refusal")
+    return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
+
+
+def compose(p: dict, f: dict, v: dict, channel: str, now: datetime) -> dict:
+    """→ {reply, handover, summary, next, facts, source}. ИИ, если есть ключ; иначе (или при сбое) — шаги скрипта."""
+    first = not any(m["who"] in ("bot", "out") for m in p["msgs"])
+    if settings.anthropic_key:
+        try:
+            j = ai_reply(p, f, v, channel, now)
+            ff = {**f, **{k: x for k, x in (j.get("facts") or {}).items() if x not in ("", 0, None, False)}}
+            if big(ff) and not j.get("handover"):   # правило 3.2 сильнее ИИ
+                raise RuntimeError("big")
+            return {**j, "facts": ff, "source": "ai"}
+        except Exception as ex:  # noqa: BLE001
+            print("salesbot ai:", str(ex)[:120])
+    text, hand = step_reply(p, f, v, channel, now, first)
+    return {"reply": text, "handover": hand, "reason": "", "job": bool(f.get("job")), "facts": f, "source": "rules",
+            "summary": "", "next": ""}
+
+
+# ---------- отправка ----------
+
+def wz_send(wz: dict, text: str) -> None:
+    r = httpx.post("https://api.wazzup24.com/v3/message", timeout=30,
+                   headers={"Authorization": f"Bearer {settings.wazzup_key}"},
+                   json={"channelId": wz["channelId"], "chatType": wz["chatType"], "chatId": wz["chatId"], "text": text})
+    if r.status_code >= 300:
+        raise RuntimeError(f"Ваззап {r.status_code}: {r.text[:150]}")
+
+
+SEND_CLIENT = wz_send   # тесты подменяют
+
+
+def tg(tg_id: int | None, text: str, rows: list | None = None) -> bool:
+    if not tg_id:
+        return False
+    from . import notify
+    try:
+        notify.SEND(tg_id, text, rows)
+        return True
+    except Exception as ex:  # noqa: BLE001
+        print("salesbot tg:", ex)
+        return False
+
+
+def card(p: dict, f: dict, ent: str, eid: int, channel: str, c: dict | None = None) -> str:
+    """Расклад для МОП одной карточкой."""
+    ch = {"whatsapp": "WhatsApp", "instagram": "Instagram"}.get(channel, channel)
+    svc = {"mural": "роспись", "print": "печать", "picture": "картина", "paint": "покраска", "fix": "готовый рисунок",
+           "design": "дизайн"}.get(f.get("service"), f.get("service") or "")
+    parts = [x for x in (svc, (f.get("room") or ""), f"~{f['area']:g} м²" if f.get("area") else "",
+                         "высота" if f.get("height") else "", f"срок: {f['deadline']}" if f.get("deadline") else "",
+                         f"бюджет: {f['budget']}" if f.get("budget") else "", f"{f['photos']} фото" if f.get("photos") else "")
+             if x]
+    head = f"<b>{p.get('name') or 'Клиент'} — {f.get('city') or 'город ?'} · {ch}</b> · {'лид' if ent == 'lead' else 'сделка'} № {eid}"
+    out = head + ("\n" + " · ".join(parts) if parts else "")
+    if c and c.get("summary"):
+        out += f"\n{c['summary']}"
+    if c and c.get("next"):
+        out += f"\n<b>Дальше:</b> {c['next']}"
+    return out
+
+
+# ---------- Битрикс ----------
+
+def lead_to_vacancy(lead_id: int, name: str, city: str, kind: str) -> str:
+    """Лид соискателя → колонка «Вакансии…» и название по шаблону 02 (HEAD 30.11). Возвращает название колонки."""
+    from . import bxw, leads
+    st = leads.vacancy(leads.statuses())
+    pick = next((k for k, s in st.items() if city and city.lower()[:5] in s["name"].lower()), None) \
+        or next((k for k, s in st.items() if s["semantic"] == "process"), None) or next(iter(st), None)
+    if not pick or not bxw.enabled():
+        return ""
+    title = f"Вакансия — {name or 'Без имени'} — {city or 'Город ?'} — {JOB_TITLE.get(kind, 'Художник')}"
+    bxw.CALL("crm.lead.update", {"id": lead_id, "fields": {"STATUS_ID": pick, "TITLE": title}})
+    bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead",
+                                                     "COMMENT": f"🤖 Бот: соискатель, отправлена анкета HR ({kind}). В продажи не идёт."}})
+    with db.pool.connection() as conn:
+        db.audit(conn, None, "bx_write", "lead", lead_id, {"what": "salesbot_vacancy", "status": pick, "title": title})
+    return st[pick]["name"]
+
+
+def timeline(ent: str, eid: int, text: str) -> None:
+    from . import bxw
+    if not bxw.enabled():
+        return
+    try:
+        bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": eid, "ENTITY_TYPE": ent, "COMMENT": text}})
+    except Exception as ex:  # noqa: BLE001
+        print("salesbot timeline:", ex)
+
+
+# ---------- один проход ----------
+
+def _dialogs() -> list[dict]:
+    since = (datetime.now(timezone.utc) - timedelta(days=DAYS)).isoformat(timespec="seconds")
+    acts = bx.read_all("crm.activity.list", {"filter": {"PROVIDER_ID": "IMOPENLINES_SESSION", "COMPLETED": "N",
+                                                        ">=LAST_UPDATED": since}, "order": {"LAST_UPDATED": "DESC"},
+                                             "select": ["ID", "OWNER_TYPE_ID", "OWNER_ID", "ASSOCIATED_ENTITY_ID", "RESPONSIBLE_ID"]},
+                       fresh=True)
+    out, seen = [], set()
+    for a in acts:
+        tid, oid, sid = str(a.get("OWNER_TYPE_ID")), str(a.get("OWNER_ID")), str(a.get("ASSOCIATED_ENTITY_ID") or "")
+        if tid not in chats.ENTITY or not sid.isdigit() or not oid.isdigit() or sid in seen:
+            continue
+        seen.add(sid)
+        out.append({"sid": int(sid), "entity": chats.ENTITY[tid], "eid": int(oid), "bx_user": int(a.get("RESPONSIBLE_ID") or 0)})
+        if len(out) >= MAX_DIALOGS:
+            break
+    return out
+
+
+def _people(conn) -> tuple[dict, list]:
+    by_bx = {int(r["bitrix_user_id"]): dict(r) for r in conn.execute(
+        "SELECT id, tg_id, bitrix_user_id, role_code FROM people WHERE status='active' AND bitrix_user_id IS NOT NULL").fetchall()}
+    heads = [dict(r) for r in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' "
+                                           "AND tg_id IS NOT NULL ORDER BY id").fetchall()]
+    return by_bx, heads
+
+
+def _once(conn, person_id: int | None, key: str) -> bool:
+    """True, если событие ещё не отправляли (и помечает отправленным)."""
+    if not person_id:
+        return False
+    r = conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING key",
+                     (person_id, key)).fetchone()
+    return bool(r)
+
+
+def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads: list) -> list[str]:
+    """Один диалог: что сделали (для лога и тестов)."""
+    from psycopg.types.json import Jsonb
+
+    from . import notify
+    done = []
+    ent_id = str((hist.get("chat") or {}).get(str(hist.get("chatId")), {}).get("entityId") or "")
+    line = ent_id.split("|")[1] if ent_id.count("|") >= 2 else ""
+    if line and line not in LINES:
+        return done
+    channel = LINES.get(line, "")
+    p = parse(hist)
+    if not channel and p["wz"]:
+        channel = "instagram" if p["wz"]["chatType"] == "instagram" else "whatsapp"
+    mine = conn.execute("SELECT text, sent, sent_at FROM salesbot_msgs WHERE session_id=%s ORDER BY sent_at", (d["sid"],)).fetchall()
+    tag_bot(p["msgs"], [r["text"] for r in mine if r["sent"]])
+    st = conn.execute("SELECT * FROM salesbot_dialogs WHERE session_id=%s", (d["sid"],)).fetchone()
+    f = facts(p["msgs"])
+    wait = waiting_since(p["msgs"])
+    last_client = next((m["at"] for m in reversed(p["msgs"]) if m["who"] == "client"), None)
+    mop = by_bx.get(d["bx_user"]) or (heads[0] if heads else None)
+    head_ids = [h for h in heads if not mop or h["id"] != mop["id"]]
+
+    def save(**kw):
+        cur = dict(st) if st else {}
+        cur.update(kw)
+        conn.execute("""INSERT INTO salesbot_dialogs (session_id, entity, entity_id, bx_user, channel, facts, summary, next_step, stopped)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                        ON CONFLICT (session_id) DO UPDATE SET facts=EXCLUDED.facts, summary=EXCLUDED.summary, next_step=EXCLUDED.next_step,
+                        stopped=EXCLUDED.stopped, bx_user=EXCLUDED.bx_user, updated_at=now()""",
+                     (d["sid"], d["entity"], d["eid"], d["bx_user"], channel, Jsonb(cur.get("facts") or f),
+                      cur.get("summary") or "", cur.get("next_step") or "", bool(cur.get("stopped"))))
+
+    def client_send(text: str) -> bool:
+        ok, err = False, None
+        if settings.wazzup_key and settings.salesbot_send and p["wz"]:
+            try:
+                SEND_CLIENT(p["wz"], text)
+                ok = True
+            except Exception as ex:  # noqa: BLE001
+                err = str(ex)[:300]
+        else:
+            err = "нет ключа Ваззапа" if not settings.wazzup_key else "отправка выключена" if not settings.salesbot_send else "нет чата Ваззапа"
+        conn.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent, error) VALUES (%s,%s,%s,%s,%s)",
+                     (d["sid"], now, text, ok, err))
+        return ok
+
+    if not wait or not last_client:
+        # клиент не ждёт. Утром — расклад МОП по диалогам, которые бот вёл ночью
+        if work_time(v, now) and st and any(m["who"] == "bot" for m in p["msgs"][-6:]) and mop and \
+                _once(conn, mop["id"], f"sb:morning:{d['sid']}:{now.astimezone(TZ).date()}"):
+            tg(mop["tg_id"], "☀️ Ночью бот вёл диалог:\n" + card(p, st["facts"] or f, d["entity"], d["eid"], channel,
+                                                                {"summary": st["summary"], "next": st["next_step"]}),
+               [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None)
+            done.append("morning")
+        return done
+
+    fresh = (now - last_client).total_seconds()
+    work = work_time(v, now)
+    last_mop = next((m["at"] for m in reversed(p["msgs"]) if m["who"] == "out"), None)
+    if st and st["stopped"] and last_mop and st["updated_at"] and last_mop > st["updated_at"]:
+        st = {**dict(st), "stopped": False}   # МОП подключился после передачи — со следующей ночи бот снова помогает
+
+    # ВАКАНСИЯ — всегда сам (HEAD 30.11)
+    if f.get("job") and st and (st["facts"] or {}).get("job"):
+        return done   # соискателю анкета уже ушла
+    if f.get("job"):
+        low = " ".join(m["text"].lower() for m in p["msgs"] if m["who"] == "client")
+        kind = job_kind(low)
+        if fresh >= TYPING_SEC and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine):
+            text = ("Здравствуйте! Спасибо за интерес к работе в ARTGAME. Заполните, пожалуйста, анкету — 5–7 минут, с фото "
+                    f"ваших работ: {job_link(kind, channel)} Мы посмотрим и ответим в течение 2 дней.")
+            client_send(text)
+            col = ""
+            if d["entity"] == "lead":
+                try:
+                    col = lead_to_vacancy(d["eid"], p["name"], f.get("city", ""), kind)
+                except Exception as ex:  # noqa: BLE001
+                    print("salesbot vacancy:", ex)
+            save(facts={**f, "job": kind}, summary=f"соискатель ({JOB_TITLE.get(kind)}), анкета отправлена" +
+                 (f", лид в «{col}»" if col else ""), stopped=True)
+            done.append("vacancy")
+        return done
+
+    if not work:
+        # НОЧЬ / ВЫХОДНОЙ: бот отвечает сам
+        if st and st["stopped"] or fresh < TYPING_SEC or fresh > FRESH_MIN * 60:
+            return done
+        if last_mop and (now - last_mop).total_seconds() < float(v["mop.reply_min"]) * 60:
+            return done   # МОП ещё в разговоре после конца рабочего дня — не перебиваем
+        if any(r["sent_at"] and r["sent_at"] >= last_client for r in mine):
+            return done   # на это сообщение уже ответили (или черновик уже у МОП)
+        if sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) >= MAX_BOT_MSGS:
+            return done
+        c = compose(p, f, v, channel, now)
+        if c.get("job"):
+            return done   # следующий проход отправит анкету
+        if c.get("reply"):
+            ok = client_send(c["reply"])
+            done.append("sent" if ok else "draft")
+            if not ok and mop and _once(conn, mop["id"], f"sb:draft:{d['sid']}:{int(last_client.timestamp())}"):
+                tg(mop["tg_id"], "🤖 Бот ответил бы клиенту (ответ не ушёл: " +
+                   ("нет ключа Ваззапа" if not settings.wazzup_key else "ошибка отправки") + "):\n" +
+                   card(p, c["facts"], d["entity"], d["eid"], channel) + f"\n\n«{c['reply']}»")
+        save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(c.get("handover")))
+        if c.get("handover"):
+            timeline(d["entity"], d["eid"], "🤖 Бот: " + re.sub(r"<[^>]+>", "", card(p, c["facts"], d["entity"], d["eid"], channel, c)))
+        return done
+
+    # РАБОЧЕЕ ВРЕМЯ: подсказки МОП
+    if not mop:
+        return done
+    start = max(wait, now.astimezone(TZ).replace(hour=int(_hour(v["mop.work_from"])), minute=0, second=0, microsecond=0))
+    mins = (now - start).total_seconds() / 60
+    new = not any(m["who"] in ("out", "bot") for m in p["msgs"])
+    key_w = int(wait.timestamp())
+    steps = [(0 if new else float(v["bot.mop_nudge_min"]), "n"), (float(v["mop.reply_min"]), "r"), (float(v["bot.head_min"]), "h")]
+    due = [s for t, s in steps if mins >= t]
+    if not due or fresh < TYPING_SEC:
+        return done
+    stage = due[-1]
+    if not _once(conn, mop["id"], f"sb:{stage}:{d['sid']}:{key_w}"):
+        return done
+    for s in due[:-1]:   # пропущенные ступени не шлём вдогонку
+        _once(conn, mop["id"], f"sb:{s}:{d['sid']}:{key_w}")
+    c = compose(p, f, v, channel, now)
+    save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(st and st["stopped"]))
+    last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
+    m = int(mins)
+    title = ("🆕 Новый диалог" if new and stage == "n" else
+             f"⏳ Клиент ждёт ответа {m} мин" if stage == "n" else
+             f"🔥 Горит: клиент ждёт {m} мин" if stage == "r" else f"🚨 Клиент ждёт {m // 60} ч")
+    body = f"{title}\n{card(p, c['facts'], d['entity'], d['eid'], channel, c)}"
+    if last:
+        body += f"\nКлиент: «{last[:200]}»"
+    if c.get("reply"):
+        body += f"\n\n<b>Ответ по скрипту:</b>\n{c['reply']}"
+    rows = [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None
+    tg(mop["tg_id"], body, rows)
+    done.append(f"hint:{stage}")
+    if stage == "h":
+        for h in head_ids:
+            if _once(conn, h["id"], f"sb:h:{d['sid']}:{key_w}"):
+                tg(h["tg_id"], body, rows)
+                done.append("head")
+    return done
+
+
+def run(now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    v = vals()
+    ds = _dialogs()
+    res, err = bx.read_many("imopenlines.session.history.get", {f"s{d['sid']}": {"SESSION_ID": d["sid"]} for d in ds}, fresh=True)
+    if err:
+        print("salesbot history:", err[:200])
+    out = {"dialogs": len(ds), "done": {}}
+    with db.pool.connection() as conn:
+        by_bx, heads = _people(conn)
+        for d in ds:
+            j = res.get(f"s{d['sid']}")
+            hist = (j or {}).get("result") if isinstance(j, dict) else None
+            if not isinstance(hist, dict):
+                continue
+            try:
+                r = handle(d, hist, v, now, conn, by_bx, heads)
+            except Exception as ex:  # noqa: BLE001 — один сломанный диалог не мешает остальным
+                print(f"salesbot {d['sid']}: {ex}")
+                continue
+            if r:
+                out["done"][d["sid"]] = r
+    return out
+
+
+def main():
+    db.open_pool()
+    print(json.dumps(run(), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
