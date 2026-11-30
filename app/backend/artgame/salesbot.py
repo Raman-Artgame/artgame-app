@@ -555,7 +555,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         if fresh >= TYPING_SEC and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine):
             text = ("Здравствуйте! Спасибо за интерес к работе в ARTGAME. Заполните, пожалуйста, анкету — 5–7 минут, с фото "
                     f"ваших работ: {job_link(kind, channel)} Мы посмотрим и ответим в течение 2 дней.")
-            client_send(text)
+            if not client_send(text) and mop and _once(conn, mop["id"], f"sb:job:{d['sid']}"):
+                tg(mop["tg_id"], f"👷 Соискатель {p['name'] or ''} ({channel}): анкета не ушла сама, отправьте ему:\n\n{text}")
             col = ""
             if d["entity"] == "lead":
                 try:
