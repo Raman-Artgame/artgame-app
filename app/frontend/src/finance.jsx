@@ -27,6 +27,8 @@ function Summary({ m, d }) {
   const [e, setE] = useState('')
   const [exp, setExp] = useState('')
   const [pay, setPay] = useState(null)
+  const [add, setAdd] = useState(false)
+  const [bulk, setBulk] = useState(false)
   const load = () => api('/fin/summary?ym=' + m).then(setS, err(setE))
   useEffect(() => { setS(null); load() }, [m])
   if (e) return <p className="small muted">{e}</p>
@@ -54,19 +56,67 @@ function Summary({ m, d }) {
         <span className="small muted">{money(+s.cash.opening.find(x => x.code === b.code)?.balance)} → <b>{money(+b.balance)}</b></span></div>)}
       {s.cash.company_paid_receipts > 0 && <p className="small muted">Чеки «деньги компании»: {money(s.cash.company_paid_receipts)} — внесите их списание со счёта в «Деньги».</p>}</div>
     {s.budget.length > 0 && <div className="card"><h3>Бюджет: план и факт</h3>
-      <p className="small muted">Оплатили — нажмите на строку: сумма, дата, чек.</p>
+      {/* HEAD 30.11 23:00: «как добавить сюда то» — крупная кнопка сверху и «Отметить оплату» прямо в строке */}
+      <button className="bigadd" onClick={() => setAdd(true)}>+ Добавить расход</button>
+      {m <= ym() && unpaid(s.budget).length > 1 && <button className="ghost bulkpaid" onClick={() => setBulk(true)}>
+        ✓ Уже оплачено — отметить всё ({unpaid(s.budget).length})</button>}
       {s.budget.map(b => { const u = (b.bills || []).find(x => !x.paid), p = (b.bills || []).find(x => x.paid)
+        const mark = m <= ym() && isUnpaid(b)
         const wait = u && u.auto && u.status !== 'overdue'   // автосписание ещё впереди — запишется само
         const hot = u && !wait && (m === ym() || u.status === 'overdue')
         return <div key={b.code} className={'row brow' + (hot ? ' unpaid' : '')} role="button" onClick={() => setPay(b)}>
           <span>{b.title}<div className="small muted">{hot ? <span className={['overdue', 'today', 'soon'].includes(u.status) ? 'why' : ''}>не оплачено · {u.status === 'overdue' ? 'срок был ' : 'до '}{dm(u.due)}</span>
             : wait ? <>спишется само {dm(u.due)}</>
             : p && !u ? <span className="ok">{p.auto ? 'списано' : 'оплачено'} {dm(p.paid.date)}</span> : KIND[b.kind]}</div></span>
-          <span className="small nowrap">{money(b.fact)}{b.estimate ? ' (оценка)' : ''} <span className="muted">/ {b.plan ? money(b.plan) : 'план не задан'}</span> <span className="muted">›</span></span></div> })}</div>}
+          <span className="bamt"><span className="small nowrap">{money(b.fact)}{b.estimate ? ' (оценка)' : ''} <span className="muted">/ {b.plan ? money(b.plan) : 'план не задан'}</span> <span className="muted">›</span></span>
+            {mark && <button className="mini markpay" onClick={e => { e.stopPropagation(); setPay(b) }}>Отметить оплату</button>}</span></div> })}</div>}
     {pay && <BudgetPay b={pay} m={m} d={d} onClose={() => setPay(null)} onDone={() => { setPay(null); load() }} />}
+    {add && <Sheet title="Новый расход" onClose={() => setAdd(false)}><p className="small muted">{MONTH(m)} · чек по желанию</p>
+      <LedgerForm d={d} spend period={m} cancel={() => setAdd(false)} done={() => { setAdd(false); load() }} /></Sheet>}
+    {bulk && <BulkPaid rows={unpaid(s.budget)} m={m} d={d} onClose={() => setBulk(false)} onDone={() => { setBulk(false); load() }} />}
     {s.warn.map(w => <p key={w} className="small why">{w}</p>)}
     <div className="card"><button className="ghost" onClick={sync}>Обновить Google Таблицу</button>{exp && <p className="small muted">{exp}</p>}</div>
   </>
+}
+
+// Строка бюджета без оплаты за месяц: постоянная статья с планом, не раз в год, автосписание не ждём, ничего не внесено.
+const isUnpaid = b => b.kind === 'fixed' && b.plan > 0 && !b.yearly && !(b.fact > 0) && !b.estimate && !(b.bills || []).some(x => x.paid || x.auto)
+const unpaid = list => list.filter(isUnpaid)
+// дата по умолчанию — число оплаты из графика в этом месяце, но не позже сегодня
+const dayIn = (m, day) => { const t = today(), x = `${m}-${String(Math.min(day || 1, 28)).padStart(2, '0')}`; return x > t ? (m === ym() ? t : x) : x }
+
+// HEAD 30.11: «по ноябрю это нужно заполнить, так как это всё уже мы оплатили давно» — одним действием, по плану,
+// датой оплаты из графика, без чека (в строке журнала пометка «без чека»). Что отмечаем — видно списком до записи.
+function BulkPaid({ rows, m, d, onClose, onDone }) {
+  const bank = d.accounts.filter(a => a.code !== 'cash')
+  const [on, setOn] = useState(rows.map(b => b.code))
+  const [acc, setAcc] = useState((bank[0] || d.accounts[0])?.code)
+  const [busy, setBusy] = useState(false)
+  const [e, setE] = useState('')
+  const pick = rows.filter(b => on.includes(b.code))
+  const sum = pick.reduce((a, b) => a + b.plan, 0)
+  const send = async () => {
+    setBusy(true); setE('')
+    try {
+      for (const b of pick) {
+        const bill = (b.bills || []).find(x => !x.paid)
+        const base = { client_uid: uuid(), op_date: bill ? (bill.due > today() ? today() : bill.due) : dayIn(m, b.day), account: acc, amount: b.plan, receipt: null }
+        await (bill ? api(`/fin/recurring/${bill.id}/pay`, { method: 'POST', body: { ...base, cycle: bill.cycle, no_receipt: true } })
+          : api('/fin/ledger', { method: 'POST', body: { ...base, article: b.code, period: m, note: 'без чека' } }))
+      }
+      onDone()
+    } catch (x) { setE(x.message); setBusy(false) }
+  }
+  return <Sheet title={'Оплачено за ' + MONTH(m)} onClose={onClose}>
+    <p className="small muted">Отмечу по плану, датой оплаты, с пометкой «без чека». Чек можно приложить потом в «Деньгах». Лишнее — снимите галочку.</p>
+    {rows.map(b => <label key={b.code} className="check bulkrow"><input type="checkbox" checked={on.includes(b.code)}
+      onChange={() => setOn(on.includes(b.code) ? on.filter(c => c !== b.code) : [...on, b.code])} />
+      <span>{b.title}<span className="small muted"> · {dm((b.bills || []).find(x => !x.paid)?.due || dayIn(m, b.day))}</span></span><b className="nowrap">{money(b.plan)}</b></label>)}
+    {bank.length > 1 && <select value={acc} onChange={x => setAcc(x.target.value)}>{bank.map(a => <option key={a.code} value={a.code}>Со счёта: {a.title}</option>)}</select>}
+    {e && <p className="small why">{e}</p>}
+    <div className="dealbtns"><button disabled={busy || !pick.length} onClick={send}>{busy ? 'Записываю…' : `Оплачено: ${pick.length} на ${money(sum)}`}</button>
+      <button className="ghost" onClick={onClose}>Отмена</button></div>
+  </Sheet>
 }
 
 // HEAD 26.11: «как мне сюда внести или подтвердить, что я уже что-то оплатил?» — нажатие на строку бюджета.
@@ -77,16 +127,17 @@ function BudgetPay({ b, m, d, onClose, onDone }) {
   const was = (b.bills || []).filter(x => x.paid)
   const bank = d.accounts.filter(a => a.code !== 'cash'), hasCash = d.accounts.some(a => a.code === 'cash')
   const [more, setMore] = useState(false)
-  const [v, set] = useState({ amount: b.plan && !(bill && b.bills.length > 1) ? String(Math.max(Math.round(b.plan - (bill ? 0 : b.fact)), 0) || '') : '', op_date: today(), cash: false, account: (bank[0] || d.accounts[0])?.code, receipt: '' })
+  const [v, set] = useState({ amount: b.plan && !(bill && b.bills.length > 1) ? String(Math.max(Math.round(b.plan - (bill ? 0 : b.fact)), 0) || '') : '', op_date: bill ? (bill.due > today() ? today() : bill.due) : dayIn(m, b.day), cash: false, account: (bank[0] || d.accounts[0])?.code, receipt: '', noR: false })
   const [busy, setBusy] = useState(false)
   const [e, setE] = useState('')
   const done = !bill && b.fact > 0 && !more   // по статье уже внесено — сначала показать это
-  const needR = !v.cash && !(bill && bill.auto)
+  const needR = !v.cash && !(bill && bill.auto) && !v.noR
   const send = () => {
     setBusy(true); setE('')
     const base = { client_uid: uuid(), op_date: v.op_date, account: v.cash ? 'cash' : v.account, amount: +v.amount, receipt: v.receipt || null }
-    ;(bill ? api(`/fin/recurring/${bill.id}/pay`, { method: 'POST', body: { ...base, cycle: bill.cycle } })
-      : api('/fin/ledger', { method: 'POST', body: { ...base, article: b.code, period: m } })).then(onDone, err(setE)).finally(() => setBusy(false))
+    const noR = v.noR && !v.receipt
+    ;(bill ? api(`/fin/recurring/${bill.id}/pay`, { method: 'POST', body: { ...base, cycle: bill.cycle, no_receipt: noR } })
+      : api('/fin/ledger', { method: 'POST', body: { ...base, article: b.code, period: m, note: noR ? 'без чека' : null } })).then(onDone, err(setE)).finally(() => setBusy(false))
   }
   return <Sheet title={b.title} onClose={onClose}>
     <p className="small muted">{MONTH(m)} · план {b.plan ? money(b.plan) : 'не задан'} · внесено {money(b.fact)}</p>
@@ -101,6 +152,7 @@ function BudgetPay({ b, m, d, onClose, onDone }) {
           {hasCash && <button className={v.cash ? '' : 'ghost'} onClick={() => set({ ...v, cash: true })}>Наличными</button>}</div>
         {!v.cash && bank.length > 1 && <select value={v.account} onChange={x => set({ ...v, account: x.target.value })}>{bank.map(a => <option key={a.code} value={a.code}>Со счёта: {a.title}</option>)}</select>}
         <Receipt value={v.receipt} need={needR} pick={async f => set({ ...v, receipt: await shrink(f) })} />
+        {!v.cash && !(bill && bill.auto) && !v.receipt && <label className="check"><input type="checkbox" checked={v.noR} onChange={() => set({ ...v, noR: !v.noR })} /> Чека нет — отметить без чека</label>}
         {e && <p className="small why">{e}</p>}
         <div className="dealbtns"><button disabled={busy || !(+v.amount > 0) || !v.op_date || (needR && !v.receipt)} onClick={send}>Оплачено {+v.amount > 0 ? money(+v.amount) : ''}</button>
           <button className="ghost" onClick={onClose}>Отмена</button></div></div>}
@@ -108,8 +160,8 @@ function BudgetPay({ b, m, d, onClose, onDone }) {
 }
 
 // spend — «+ Расход» с Пульта (HEAD 12.11: «где мне вносить расходы … не особо удобно»): только расходные статьи
-export function LedgerForm({ d, done, cancel, spend }) {
-  const [v, set] = useState({ op_date: today(), account: d.accounts[0]?.code, article: spend ? 'other_expense' : 'client_payment', amount: '', to_account: '', deal_id: '', note: '', period: '', receipt: '' })
+export function LedgerForm({ d, done, cancel, spend, period }) {
+  const [v, set] = useState({ op_date: period && period < ym() ? dayIn(period, 28) : today(), account: d.accounts[0]?.code, article: spend ? 'other_expense' : 'client_payment', amount: '', to_account: '', deal_id: '', note: '', period: period || '', receipt: '' })
   const [busy, setBusy] = useState(false)
   const [e, setE] = useState('')
   const arts = d.articles.filter(a => a.kind !== 'payroll' && (!spend || (['fixed', 'variable', 'tax'].includes(a.kind) && !a.auto)))

@@ -836,6 +836,8 @@ def summary(ym: str | None = None, p: dict = Depends(require_head)):
         opening, closing = balances(conn, start), balances(conn, end)
         plans = conn.execute("SELECT code, title, kind, plan_key FROM fin_articles WHERE plan_key IS NOT NULL AND active ORDER BY sort").fetchall()
         bills = month_bills(conn, ym)
+        days = {r["article_code"]: r["day"] for r in conn.execute(
+            "SELECT article_code, min(day) AS day FROM fin_recurring WHERE active AND every='month' GROUP BY 1").fetchall()}
         hist = start < HIST_CUT   # до ноября 2026: расходы проектов — оценки старой таблицы «Проекты 2026»
         hist_mat = _f(conn.execute("""SELECT coalesce(sum(materials + transport + other), 0) AS s FROM fin_projects
                                       WHERE year=%s AND month=%s""", (start.year, start.month)).fetchone()["s"]) if hist else 0.0
@@ -853,6 +855,7 @@ def summary(ym: str | None = None, p: dict = Depends(require_head)):
         plan = v.get(a["plan_key"])
         if plan and a["plan_key"].endswith("_year"):
             plan = round(plan / 12)
+            b["yearly"] = True   # платим раз в год — в «отметить месяц оплаченным» не берём
         elif plan and a["plan_key"].endswith("_day"):      # ₸ в день × дней в месяце
             plan = round(plan * (end - start).days)
         b["plan"] = plan
@@ -862,6 +865,9 @@ def summary(ym: str | None = None, p: dict = Depends(require_head)):
         for code, b in budget.items():
             if b["plan"] and not b["fact"] and code != "ads":   # «ads» (% от выручки) — не поверх отдельных статей рекламы
                 b["fact"], b["estimate"] = float(b["plan"]), True
+    for code, day in days.items():   # HEAD 30.11: число оплаты из графика — дата по умолчанию в «Отметить оплату»
+        if code in budget:
+            budget[code]["day"] = day
     for code, rows in bills.items():   # платежи графика за этот месяц: дата и «оплачено» прямо в строке бюджета
         if code in budget:
             budget[code]["bills"] = rows

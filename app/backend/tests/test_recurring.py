@@ -60,6 +60,14 @@ def test_pay_with_receipt_and_cash(client, monkeypatch):
     assert client.post(f"/api/fin/recurring/{rid}/pay", json={**body, "receipt": JPEG}, headers=hdr(1000)).json()["repeat"]
     again = {**body, "client_uid": str(uuid.uuid4()), "account": "cash"}
     assert client.post(f"/api/fin/recurring/{rid}/pay", json=again, headers=hdr(1000)).status_code == 409    # период уже оплачен
+    # HEAD 30.11: «это всё уже оплатили давно» — переводом без чека можно, если явно «Чека нет»; в журнале пометка
+    with db.pool.connection() as c:
+        other = c.execute("SELECT id FROM fin_recurring WHERE title LIKE 'Интернет%%'").fetchone()["id"]
+    nr = {**body, "client_uid": str(uuid.uuid4()), "no_receipt": True}
+    r2 = client.post(f"/api/fin/recurring/{other}/pay", json=nr, headers=hdr(1000)).json()
+    assert r2["ok"]
+    with db.pool.connection() as c:
+        assert "без чека" in c.execute("SELECT note FROM fin_ledger WHERE id=%s", (r2["ledger"],)).fetchone()["note"]
     with db.pool.connection() as c:
         row = c.execute("SELECT * FROM fin_ledger WHERE id=%s", (r["ledger"],)).fetchone()
         assert row["article_code"] == "telephony" and row["direction"] == "out" and float(row["amount"]) == 17500 and row["receipt_file_id"]

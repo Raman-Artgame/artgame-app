@@ -207,6 +207,7 @@ class RecPayIn(BaseModel):
     amount: float = Field(gt=0, le=1_000_000_000)   # в этот раз сумма может отличаться (телефон) — HEAD правит при оплате
     receipt: str | None = Field(default=None, max_length=8_000_000)
     note: str | None = Field(default=None, max_length=300)
+    no_receipt: bool = False   # HEAD 30.11: «это всё уже оплатили давно» — чека нет, строка с пометкой «без чека»
 
 
 @router.post("/fin/recurring/{rid}/pay")
@@ -221,8 +222,8 @@ def recurring_pay(rid: int, b: RecPayIn, p: dict = Depends(require_head)):
             raise HTTPException(400, "не тот период платежа")
         if not conn.execute("SELECT 1 FROM fin_accounts WHERE code=%s AND active", (b.account,)).fetchone():
             raise HTTPException(400, "нет такого счёта")
-        if b.account != "cash" and not b.receipt and not r["auto"]:
-            raise HTTPException(400, "Переводом — приложите чек")   # HEAD 12.11
+        if b.account != "cash" and not b.receipt and not r["auto"] and not b.no_receipt:
+            raise HTTPException(400, "Переводом — приложите чек или отметьте «Чека нет»")   # HEAD 12.11
         ref = _ref(rid, b.cycle)
         if _paid(conn)(r, b.cycle):
             raise HTTPException(409, "Уже оплачено за этот период — второй раз не вносим")
@@ -231,7 +232,8 @@ def recurring_pay(rid: int, b: RecPayIn, p: dict = Depends(require_head)):
             fid = _receipt(conn, p, f"{b.op_date} {r['title']} {b.amount:.0f}", b.receipt) if b.receipt else None
             row = add_ledger(conn, p, client_uid=b.client_uid, op_date=b.op_date, account=b.account, direction="out", amount=b.amount,
                              article=r["article_code"], period=period,
-                             note=f"Постоянная оплата: {r['title']} за {b.cycle}" + (f" · {b.note}" if b.note else ""),
+                             note=f"Постоянная оплата: {r['title']} за {b.cycle}" + (" · без чека" if b.no_receipt and not b.receipt else "")
+                             + (f" · {b.note}" if b.note else ""),
                              receipt_file_id=fid, source="app", source_ref=ref)
             db.audit(conn, p["id"], "fin_recurring_pay", "fin_recurring", rid, {"cycle": b.cycle, "amount": b.amount, "ledger": row["id"]})
     return {"ok": True, "ledger": row["id"]}
