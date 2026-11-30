@@ -3,7 +3,7 @@ import { DealPath } from './relay.jsx'
 import { Receipt, StatusMark } from './ui.jsx'
 import { api, uuid } from './api.js'
 import { Skeleton, cleanTitle, money } from './crm.jsx'
-import { Gallery } from './objects.jsx'
+import { Gallery, ProdTips, uploadBig } from './objects.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
 import { DoneBox } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
@@ -113,6 +113,43 @@ function BxSync() {
   </div>
 }
 
+// Продакшн объекта (HEAD 30.11 «давим на куратора ГИП, бригаде — пряник»): сколько ждём после сдачи, загрузка от любого из бригады,
+// куратор подтверждает. У Главного, Про, Мастера печати и Главного дизайнера своя вкладка «Продакшн» — здесь только ожидание и подтверждение.
+const PROD_ROLES = new Set(['lead_artist', 'artist_pro', 'print_master', 'lead_designer', 'head'])
+function ProdBox({ id, me }) {
+  const [x, setX] = useState(null)
+  const [busy, setBusy] = useState('')
+  const load = () => api(`/objects/${id}/prod-wait`).then(setX, () => setX(null))
+  useEffect(() => { load() }, [id])
+  if (!x) return null
+  const st = x.state || {}
+  const up = x.can_upload && !PROD_ROLES.has(me?.role_code) && !me?._view_as
+  if (!st.waiting && !x.files.length && !up && !busy) return null
+  const add = async (files, type) => {
+    for (const [i, f] of [...files].entries()) {
+      try { await uploadBig(id, 'media', f, p => setBusy(`Загружаю ${i + 1} из ${files.length}: ${Math.round(p * 100)}%`), { media_type: type }) }
+      catch (e) { setBusy(`Не загрузилось «${f.name}»: ${e.message}`); return }
+    }
+    setBusy('Загружено — куратор ГИП подтвердит.'); load()
+  }
+  const ok = fid => api(`/files/${fid}/gip-ok`, { method: 'POST' }).then(r => { setBusy(r.bonus ? `Подтверждено. Бонус бригаде записан: ${r.bonus} чел.` : 'Подтверждено.'); load() }, e => setBusy(e.message))
+  return <div className="card prodbox">
+    <h3>Продакшн</h3>
+    {st.waiting && <p className={'small' + (st.late ? ' prodwarn' : '')}><b>Ждём продакшн · {Math.floor(st.hours)} ч после сдачи</b>{st.gip ? ` · куратор ГИП ${st.gip}` : ''}
+      {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки.</>}</p>}
+    {!st.waiting && up && <p className="small muted">Фото и видео готового объекта: загрузить может любой из бригады, куратор ГИП подтверждает.</p>}
+    {up && <div className="seg snapbtns">
+      <label className="btnlike">📷 Фото в Продакшн<input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f, 'photo') }} /></label>
+      <label className="btnlike ghost">🎥 Видео<input type="file" accept="video/*" hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f, 'video') }} /></label></div>}
+    {(up || st.waiting) && <ProdTips open={!!st.waiting} />}
+    {x.files.length > 0 && <div className="prodwait">
+      <p className="small muted">Ждут куратора ГИП: {x.files.length}</p>
+      {x.files.map(f => <div key={f.id} className="srow"><span className="small">{f.media_type === 'video' ? '▶ ' : ''}{f.name} · {f.by}</span>
+        {x.can_ok && <button className="mini" onClick={() => ok(f.id)}>Подтвердить</button>}</div>)}</div>}
+    {busy && <p className="small">{busy}</p>}
+  </div>
+}
+
 function ProjectCard({ x, me, back, openDeal }) {
   const [chat, setChat] = useState(false)
   const [st, cls] = STATE[x.state]
@@ -142,6 +179,7 @@ function ProjectCard({ x, me, back, openDeal }) {
       {openDeal && <button className="ghost" onClick={() => openDeal(x.id)}>Открыть сделку</button>}
     </div>
     {!mkt && <TeamBox x={x} me={me} />}
+    {!mkt && x.id > 0 && <ProdBox id={x.id} me={me} />}
     {me && x.id > 0 && (mkt || me.role_code === 'head' || isGip(x, me)) && <ShootsBox id={x.id} />}
     {!mkt && <>
     {me && x.id > 0 && <DesignBox id={x.id} me={me} obj={{ id: x.id, title: x.title }} />}

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
-import { Viewer, download, uploadBig } from './objects.jsx'
+import { ProdTips, Viewer, download, uploadBig } from './objects.jsx'
 import { Sheet } from './ui.jsx'
 
 // «Продакшн» (HEAD 08.11): Главный художник, Художник-Про, Мастер настенной печати грузят полноценный материал с объекта —
@@ -99,6 +99,7 @@ function Add({ onDone, initial }) {
     {mode === 'reels' ? (rate?.rate ? <p className="small">Готовый рилс: <b>+{money(rate.rate)}</b> после утверждения HEAD{rate.max ? `, до ${rate.max} в месяц` : ''}.</p>
       : <p className="small muted">Готовый смонтированный рилс. HEAD утверждает.</p>)
       : <p className="small muted">Можно выбрать сразу много: фото готового объекта, процесс, таймлапс, до и после. Приложение само разложит фото и видео.</p>}
+    {mode !== 'reels' && <ProdTips />}
     <label className="photo big"><span>{mode === 'reels' ? '🎬 Выбрать рилс' : '📷 Выбрать фото и видео'}</span>
       <input type="file" accept={mode === 'reels' ? 'video/*' : 'image/*,video/*'} multiple hidden onChange={e => { const f = e.target.files; f.length && pick(f); e.target.value = '' }} /></label>
     {q.length > 0 && <div className="upq">

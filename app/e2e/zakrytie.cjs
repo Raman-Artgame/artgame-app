@@ -120,10 +120,9 @@ async function closeStep(p) {
   const box = g.locator('.card', { has: g.locator('h3', { hasText: 'Сдача объекта' }) })
   await box.waitFor()
   assert.strictEqual(await box.locator('input[type=date]').inputValue(), day(-2), 'по умолчанию — день последней смены')
-  // HEAD 24.11: пока в «Продакшн» по объекту пусто, ГИП сдачу не отметит
-  await box.getByText('Продакшн не загружен.', { exact: false }).waitFor()
-  assert.ok(await box.getByRole('button', { name: 'Работы сданы' }).isDisabled(), 'без Продакшна сдача закрыта')
-  assert.strictEqual((await req(3000, '/objects/1710/done', { day: day(-1) })).status, 409)
+  // HEAD 30.11 (меняет 24.11): продакшна нет — сдачу отметить можно, дальше напоминания куратору ГИП
+  await box.getByText('Сдачу отметить можно', { exact: false }).waitFor()
+  assert.ok(!(await box.getByRole('button', { name: 'Работы сданы' }).isDisabled()), 'без Продакшна сдача открыта')
   await shot(g, 'close-gip-net-prodakshna')
   const vid = psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, review)
                     SELECT gen_random_uuid(), 1710, 'media', 'Процесс школа.mp4', 'video/mp4', 9000000, drive_id, ${people[3000]}, 'ready', 'video', 'pending'
@@ -146,14 +145,13 @@ async function closeStep(p) {
   let c = await closeStep(p)
   assert.strictEqual(await p.locator('.hero .steps > div').count(), 7)
   assert.match(await p.locator('.nextstep').textContent(), /Следующий шагЗакрытие.*На закрытие/)
-  assert.match(await c.locator('.panelhead .badge').textContent(), /^8 из 12$/)
-  assert.deepStrictEqual(await c.locator('.lockbox .miss').allTextContents(), ['Долг 0', 'АВР', 'Продакшн', 'Смены'])
+  assert.match(await c.locator('.panelhead .badge').textContent(), /^9 из 12$/)
+  assert.deepStrictEqual(await c.locator('.lockbox .miss').allTextContents(), ['Долг 0', 'АВР', 'Смены'])   // HEAD 30.11: продакшн закрытие не держит
   assert.deepStrictEqual(await c.locator('.ck.bad b').allTextContents(), ['Долг 0: поступило = сумме сделки', 'Подписанный акт (АВР)',
-    'Продакшн: фото или видео, утверждённые HEAD', 'Ни одной открытой или непроверенной смены'], 'сверху — что не выполнено')
-  assert.match(await c.locator('.ck', { hasText: 'Продакшн:' }).textContent(), /ждут HEAD: 1«Продакшн» → «Загрузить» фото или видео с объекта, HEAD — «Утверждаю» · ГИП или Главный дизайнер$/)
+    'Ни одной открытой или непроверенной смены'], 'сверху — что не выполнено')
   assert.strictEqual(await c.getByRole('button', { name: 'На закрытие' }).count(), 0, 'пока не всё — кнопки нет')
   assert.match(await c.locator('.ck', { hasText: 'Долг 0' }).textContent(), /долг 580\s000\s₸шаг «Оплата»/)
-  assert.strictEqual(await c.locator('.cklist').getByRole('button', { name: 'Выполнено: 8 · показать' }).count(), 1)
+  assert.strictEqual(await c.locator('.cklist').getByRole('button', { name: 'Выполнено: 9 · показать' }).count(), 1)
   assert.strictEqual(await c.locator('input[type=date]').count(), 0, 'дата сдачи есть — второй раз не спрашиваем')
   assert.ok(!(await c.textContent()).match(/Прибыль|маржа/i), 'МОП прибыль и маржу не видит')
   await fits(p, 'шаг «Закрытие» у МОП')
@@ -320,14 +318,14 @@ async function closeStep(p) {
   // HEAD 20.11: невыполненные пункты видны прямо в строке «Закрыты мимо вас»
   const brow = h.locator('.card.bypass .qrow', { hasText: '№ 1720' })
   await brow.locator('.bymiss', { hasText: /Не выполнено \d+ из 12/ }).waitFor()
-  assert.ok(await brow.locator('.miss', { hasText: 'Продакшн' }).count(), 'в строке — какие пункты')
+  assert.ok(await brow.locator('.miss', { hasText: 'Долг 0' }).count(), 'в строке — какие пункты')
   await h.locator('.card.bypass').screenshot({ path: `${process.env.SHOTS || '/var/tmp'}/close-bypass-list.png` })
   await brow.click()
   await h.locator('.passhero .tag.hott', { hasText: 'закрыта в Битриксе мимо паспорта' }).waitFor()
   assert.ok(!/норм|модел/i.test(await h.locator('.passhero').textContent()), 'без нормы маржи — ни сравнения, ни пояснения')
   const dc = h.locator('.card.decide')
   await dc.locator('.lockbox').waitFor()
-  assert.match(await dc.locator('.lockbox').textContent(), /^🔒 «Принять закрытие» откроется, когда будут выполнены все пунктыНе выполнено \d+ из 12:.*Долг 0.*Фото объекта.*Продакшн/)
+  assert.match(await dc.locator('.lockbox').textContent(), /^🔒 «Принять закрытие» откроется, когда будут выполнены все пунктыНе выполнено \d+ из 12:.*Долг 0/)
   assert.strictEqual(await dc.getByRole('button', { name: /Принять|Закрыть/ }).count(), 0, 'без всех пунктов кнопки закрытия нет')
   const force = await req(1000, '/head/closing/1720/close', {})
   assert.strictEqual(force.status, 409, 'сервер тоже не закрывает'); assert.match(force.body.detail, /только когда выполнены все пункты\. Не выполнено: Долг 0/)
@@ -353,7 +351,7 @@ async function closeStep(p) {
   await h.locator('.closepanel .cklist').waitFor()
   await h.locator('.closepanel').getByRole('button', { name: 'Паспорт сделки', exact: true }).click()
   await dc.locator('.lockbox').waitFor()
-  assert.match(await dc.locator('.lockbox').textContent(), /^🔒 «Закрыть» откроется, когда будут выполнены все пунктыНе выполнено \d+ из 12:.*Окончание работ \(факт\).*Фото объекта.*Продакшн/)
+  assert.match(await dc.locator('.lockbox').textContent(), /^🔒 «Закрыть» откроется, когда будут выполнены все пунктыНе выполнено \d+ из 12:.*Окончание работ \(факт\)/)
   assert.strictEqual(await dc.getByRole('button', { name: /Закрыть/ }).count(), 0, '«Закрыть всё равно» нет')
   await dc.getByRole('button', { name: 'Вернуть', exact: true }).waitFor()
   assert.strictEqual((await req(1000, '/head/closing/1730/close', {})).status, 409)
@@ -368,7 +366,7 @@ async function closeStep(p) {
   await vp.getByRole('button', { name: 'Без ИП, без документов' }).click()
   await vp.locator('button.on', { hasText: 'Без ИП, без документов' }).waitFor()
   const left = await dc.locator('.lockbox').textContent()
-  assert.ok(!/договор|Счёт|АВР|Окончание работ/.test(left) && /Продакшн/.test(left), 'без документов: ' + left)
+  assert.ok(!/договор|Счёт|АВР|Окончание работ/.test(left) && /Долг 0/.test(left), 'без документов: ' + left)   // продакшн закрытие не держит (HEAD 30.11)
   assert.deepStrictEqual((await e2e('/bx_calls')).filter(x => x.params.id === 1730 && x.method === 'crm.deal.update').map(x => x.params.fields),
     [{ MYCOMPANY_ID: '2071' }], 'выбор записан в сделку')
   await h.locator('.passnums div', { hasText: /^Выручка300\s000/ }).waitFor()   // без ИП — вся сумма, НДС не вычитаем

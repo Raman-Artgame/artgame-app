@@ -105,8 +105,10 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
         "«Проекты» → объект → «Работы сданы» (или здесь, ниже)", "ГИП", skip=no_docs)
     ph = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')
                          AND coalesce(mime,'') LIKE 'image/%%'""", (did,)).fetchone()["n"] if o else 0
-    add("photos", "Фото готового объекта", ph > 0, f"фото: {ph}" if ph else "фото нет",
-        "фото «после» в смене или «Продакшн» → загрузить (ляжет в «МЕДИА / Отчёты»)", "ГИП")
+    # HEAD 30.11 «МОП будет страдать из-за того, что он сделку закрыть не может»: фото и продакшн закрытие не держат —
+    # проект ждёт их отдельно, давим на куратора ГИП (prodladder)
+    add("photos", "Фото готового объекта", ph > 0, f"фото: {ph}" if ph else "фото нет — ждём от куратора ГИП, закрытие не держит",
+        "фото «после» в смене или «Продакшн» → загрузить (ляжет в «МЕДИА / Отчёты»)", "ГИП", skip=True)
     # HEAD 12.11: «без продакшн нельзя было закрыть сделку» — считаем то, что HEAD утвердил в приложении (поштучно), а не папку Диска
     pr = conn.execute("""SELECT count(*) FILTER (WHERE review='approved' AND coalesce(media_type, 'photo')='photo') AS photo,
                                 count(*) FILTER (WHERE review='approved' AND media_type='video') AS video,
@@ -115,8 +117,9 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
                          FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')""", (did,)).fetchone() if o else {}
     got = [f"{t} {pr[k]}" for k, t in (("photo", "фото"), ("video", "видео"), ("reels", "рилс")) if pr.get(k)]
     add("prod", "Продакшн: фото или видео, утверждённые HEAD", bool(got),
-        "в Продакшн: " + ", ".join(got) if got else f"ждут HEAD: {pr['wait']}" if pr.get("wait") else "ничего не загружено",
-        "«Продакшн» → «Загрузить» фото или видео с объекта, HEAD — «Утверждаю»", "ГИП или Главный дизайнер")
+        "в Продакшн: " + ", ".join(got) if got else f"ждут HEAD: {pr['wait']}" if pr.get("wait") else
+        f"ждём продакшн от {o.get('gip') or 'куратора ГИП'} — закрытие не держит",
+        "«Продакшн» → «Загрузить» фото или видео с объекта, HEAD — «Утверждаю»", "ГИП или Главный дизайнер", skip=True)
     # Эстафета (HEAD 26.11): утверждён тот файл, что дизайнер отметил «Утверждено» («В работу»), или «Утвержденные дизайны»
     # с Диска. Ссылка в поле «Эскиз» (там почти всегда папка) засчитывается только старым сделкам без задач на дизайн.
     ds = conn.execute("""SELECT count(*) AS n, count(*) FILTER (WHERE approved_at IS NOT NULL OR note ILIKE '%%утвержд%%') AS ok,
@@ -431,11 +434,7 @@ def done_get(oid: int, p: dict = Depends(active)):
         return {"done_on": o["done_on"].isoformat() if o.get("done_on") else "", "done_by": o.get("done_by") or "",
                 "closed": bool(o.get("closed_at")), "can_edit": _can_done(conn, p, oid) and not o.get("closed_at"),
                 "last_shift": last.isoformat() if last else "", "prod": pr,
-                "need_prod": not pr["has"] and p["role_code"] != "head"}
-
-
-NO_PROD = ("Сначала загрузите Продакшн: фото и видео готового объекта («Продакшн» → «Загрузить» — у Главного художника, "
-           "Художника-Про, Мастера печати и Главного дизайнера). Без материала сдачу отмечает только HEAD.")
+                "need_prod": False}   # HEAD 30.11: сдачу отмечают и без продакшна
 
 
 def prod_state(conn, oid: int) -> dict:
@@ -443,7 +442,8 @@ def prod_state(conn, oid: int) -> dict:
     r = conn.execute("""SELECT count(*) FILTER (WHERE coalesce(media_type,'photo')='photo') AS photo,
                                count(*) FILTER (WHERE media_type='video') AS video, count(*) FILTER (WHERE media_type='reels') AS reels,
                                count(*) FILTER (WHERE review='pending') AS wait, count(*) FILTER (WHERE review='approved') AS approved
-                        FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND review IS DISTINCT FROM 'rejected'""", (oid,)).fetchone()
+                        FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND review IS DISTINCT FROM 'rejected'
+                          AND gip_ok IS DISTINCT FROM false""", (oid,)).fetchone()   # загрузку бригады сначала подтверждает куратор (30.11)
     return {**r, "has": bool(r["photo"] or r["video"] or r["reels"])}
 
 
@@ -460,10 +460,11 @@ def done_set(oid: int, b: DoneIn, p: dict = Depends(active)):
             raise HTTPException(403, "сдачу отмечают ГИП объекта, МОП и HEAD")
         if o.get("closed_at"):
             raise HTTPException(409, "сделка закрыта HEAD — дату не меняем")
-        # HEAD 24.11: «как ребята завершают проекты, если не загрузили продакшн» — без материала в «Продакшн» сдачу отмечает только HEAD
-        if b.day and p["role_code"] != "head" and not prod_state(conn, oid)["has"]:
-            raise HTTPException(409, NO_PROD)
+        # HEAD 30.11 (меняет 24.11): сдачу отмечают и без продакшна — с этой минуты лестница куратору ГИП (prodladder)
         conn.execute("UPDATE objects SET done_on=%s, done_by=%s WHERE id=%s", (b.day, p["id"] if b.day else None, oid))
+        if b.day:
+            from . import prodladder
+            prodladder.start(conn, oid)
         db.audit(conn, p["id"], "object_done", "objects", oid, {"day": b.day.isoformat() if b.day else None})
     from . import bxsync   # HEAD 30.11: «Работы сданы» — сразу в «Окончание факт», не только при закрытии
     bxsync.push(oid, p)
@@ -582,6 +583,8 @@ def closing_close(deal_id: int, bg: BackgroundTasks, p: dict = Depends(require_h
                                   VALUES (%s,%s,%s,'closed',%s,%s,now(),%s,%s) RETURNING id""",
                                (deal_id, d.get("TITLE") or "", bx._money(d.get("OPPORTUNITY")), via, p["id"], Jsonb(pas), r["bx"])).fetchone()
         conn.execute("UPDATE objects SET closed_at=now() WHERE id=%s AND closed_at IS NULL", (deal_id,))
+        from . import prodladder   # закрыли без продакшна — проект ждёт его дальше (HEAD 30.11)
+        prodladder.start(conn, deal_id)
         db.audit(conn, p["id"], "deal_close", "deal", deal_id, {"request": row["id"], "via": via, "bx": r["bx"], "fields": list(fields)})
         text = (f"✅ Сделка № {deal_id} «{_name(d)}» закрыта. Паспорт сохранён; смены и расходы на объект больше не вносятся.")
         for pid in _people_of(conn, d, o):

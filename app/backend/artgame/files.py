@@ -206,7 +206,17 @@ class UploadIn(BaseModel):
 @router.post("/objects/{object_id}/uploads")
 def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Depends(active)):
     """Большой файл (дизайн, документ, видео): сервер выдаёт ссылку, телефон грузит прямо в Google."""
-    if body.kind not in KINDS or not can_upload(p, body.kind):
+    crew = False
+    if body.kind == "media" and not can_upload(p, body.kind) and not p.get("_view_as"):
+        # HEAD 30.11: продакшн может загрузить любой из бригады объекта — файл ждёт подтверждения куратора ГИП (prodladder)
+        with db.pool.connection() as conn:
+            crew = bool(conn.execute("SELECT 1 FROM object_crew WHERE object_id=%s AND person_id=%s", (object_id, p["id"])).fetchone()
+                        or db.is_gip(conn, object_id, p["id"]))
+            gip = crew and db.is_gip(conn, object_id, p["id"])
+        if not crew:
+            raise HTTPException(403, "no access")
+        crew = not gip
+    elif body.kind not in KINDS or not can_upload(p, body.kind):
         raise HTTPException(403, "no access")
     media = body.kind == "media"
     if media and body.media_type not in ("photo", "video", "reels"):
@@ -216,10 +226,10 @@ def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Dep
     origin = request.headers.get("origin") or settings.public_origin
     with db.pool.connection() as conn, conn.transaction():
         obj = get_object(conn, object_id)
-        f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, note, status, uploaded_by, media_type, review)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,'uploading',%s,%s,%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
+        f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, note, status, uploaded_by, media_type, review, gip_ok)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,'uploading',%s,%s,%s,%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
                          (body.client_uid, object_id, body.kind, body.name, body.mime, body.size, body.note, p["id"],
-                          body.media_type if media else None, "pending" if media else None)).fetchone()
+                          body.media_type if media else None, "pending" if media else None, False if crew else None)).fetchone()
         if not f:
             f = conn.execute("SELECT * FROM files WHERE client_uid=%s", (body.client_uid,)).fetchone()
             if f["status"] == "ready":
@@ -257,6 +267,9 @@ def finish_upload(file_id: int, body: DoneIn, p: dict = Depends(active)):
         f = conn.execute("UPDATE files SET drive_id=%s, status='ready', mime=%s WHERE id=%s RETURNING *",
                          (body.drive_id, m.get("mimeType") or f["mime"], file_id)).fetchone()
         db.audit(conn, p["id"], "file_add", "files", file_id, {"kind": f["kind"], "object": f["object_id"]})
+        if f["kind"] == "media" and f.get("gip_ok") is not False:   # продакшн пришёл — лестница куратору стоп (HEAD 30.11)
+            from . import prodladder
+            prodladder.arrived(conn, f["object_id"])
         return links({**f, "by": p["full_name"]})
 
 

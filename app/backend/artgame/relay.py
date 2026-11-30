@@ -102,7 +102,7 @@ def path(conn, deal_id: int, stage: str | None = None) -> dict:
     if in_work and not done_on:   # HEAD 30.11: без продакшна сдачу отмечает только HEAD — подсказка, что делать
         from .closing import prod_state
         if not prod_state(conn, deal_id)["has"]:
-            no_prod = "Нет фото/видео в «Продакшн» — загрузите или сдачу отметит HEAD"
+            no_prod = "Нет фото/видео в «Продакшн»: загрузить может любой из бригады, куратор ГИП подтверждает"
     steps = [
         {"key": "design", "title": "Дизайн", "state": st(had_design and (approved or not t["open"]) and bool(nfiles or approved),
                                                           bool(t["open"]) or (not had_design and not in_work), no_design),
