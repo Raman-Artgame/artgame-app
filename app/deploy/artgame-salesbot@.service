@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: бот продаж WhatsApp/Instagram — ответы вне рабочего времени, подсказки МОП, вакансии (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.salesbot
+TimeoutStartSec=300
