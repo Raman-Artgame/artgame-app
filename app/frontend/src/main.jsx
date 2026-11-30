@@ -92,7 +92,8 @@ const STUDY = {
   // «Фотозадание» убрано (HEAD 09.11)
   // «Подготовка к печати» (HEAD 09.11) — инструкция производителя по шагам с фото, рядом с учебником
   print: () => ({ home: 'ucheb', hide: ['start', 'kit', 'exam', 'test', 'foto'], sections: [['ucheb', 'Учебник'], ['prep', 'Подготовка к печати'], ['mat', 'Клиентам']] }),
-  dz: () => ({ home: 'learn', hide: ['board', 'handoff', 'test'] }),
+  // дизайн (HEAD 30.11): «Обучение» и старый «Тест» места заменил учебник дизайнера с тестами (study.jsx, чип «Учебник и тесты»)
+  dz: () => ({ home: 'stages', hide: ['board', 'handoff', 'test', 'learn'], sections: [['stages', 'Этапы'], ['check', 'Проверка'], ['files', 'Файлы'], ['catalog', 'Каталог XS'], ['brand', 'Бренд']] }),
   mop: () => ({ home: 'ucheb', hide: ['test', 'job'] }),
   chief: () => ({ home: 'top' }),   // Книга главного художника (HEAD 11.11): своя страница, без вкладок места   // «Правила игры» — только в «Кабинете» (HEAD 09.11)
 }
@@ -103,6 +104,7 @@ const PLAIN = new Set(['today', 'leads', 'deals', 'projects', 'month', 'pays'])
 function Main({ me, onMe, web, logout }) {
   const places = usePlaces()
   const mopPlace = places.find(p => p.code === 'mop')
+  const dzPlace = places.find(p => p.code === 'dz')
   const other = places.filter(p => p.code !== 'mop')
   const role = me.role_code
   const art = ART.has(role), dz = DZ.has(role), prn = PRINT.has(role), cab = art || dz || prn
@@ -204,11 +206,14 @@ function Main({ me, onMe, web, logout }) {
   if (tab === 'place' || tab === 'study') return <>
     {me.roles?.length > 1 && <div className="wrap"><RoleSwitch me={me} /></div>}
     {cab ? <Places key={tab} list={studyList} mode="study" opts={Object.fromEntries(studyList.map(p => [p.code, studyOpts(p.code)]))}
-      extra={[(art || prn) && { code: 'tb', title: 'ТБ', render: () => <Safety print={prn} /> }].filter(Boolean)} /> :
+      first={dz && !art && !prn ? 'dzbook' : ''}
+      extra={[dz && !art && !prn && { code: 'dzbook', title: 'Учебник и тесты', lead: true, render: () => <Study code="dz" place={dzPlace} /> },
+        (art || prn) && { code: 'tb', title: 'ТБ', render: () => <Safety print={prn} /> }].filter(Boolean)} /> :
     tab === 'study' && !isHead ? <Study place={mopPlace} /> :   // HEAD 28.11: учебник и тесты МОП — раздел приложения (study.jsx)
     <Places key={tab} list={tab === 'study' ? [mopPlace, ...other].filter(Boolean) : other}   // HEAD 09.11: «Место» убрано — места ролей у HEAD в «Учёбе»
       mode="" opts={tab === 'study' ? { mop: STUDY.mop() } : {}}
-      extra={tab === 'study' && mopPlace ? [{ code: 'mopbook', title: 'Учебник МОП', render: () => <Study place={mopPlace} isHead /> }] : []} />}
+      extra={tab === 'study' ? [mopPlace && { code: 'mopbook', title: 'Учебник МОП', render: () => <Study place={mopPlace} isHead /> },
+        dzPlace && { code: 'dzbook', title: 'Учебник дизайнера', render: () => <Study code="dz" place={dzPlace} isHead /> }].filter(Boolean) : []} />}
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
   </>
   return <>

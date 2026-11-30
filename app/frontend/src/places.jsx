@@ -4,9 +4,10 @@ import { api } from './api.js'
 // Рабочие места ролей (бывшие артефакты) во фрейме по подписанной ссылке.
 // mode='study' (HEAD 06.11): место МОП как «Учёба» — только учебник, тест, правила игры; рабочие разделы живут в карточке сделки.
 // opts[code] = { hide: [...], home } — скрыть разделы места (place_shim.js), extra — своя вкладка-чип (должностная).
-export function Places({ list, mode, opts = {}, extra: ex }) {
+// first — чип, открытый первым в «Учёбе» (дизайн, HEAD 30.11: учебник с тестами); extra[].lead — чип стоит в начале ряда.
+export function Places({ list, mode, opts = {}, extra: ex, first = '' }) {
   const extras = (Array.isArray(ex) ? ex : ex ? [ex] : []).filter(Boolean)
-  const [code, setCode] = useState(() => { try { return localStorage.getItem('artgame.place') || '' } catch { return '' } })
+  const [code, setCode] = useState(() => { if (first) return first; try { return localStorage.getItem('artgame.place') || '' } catch { return '' } })
   const [hash, setHash] = useState('')
   const cur = list.find(p => p.code === code) || list[0]
   const frame = useRef(null)
@@ -30,10 +31,10 @@ export function Places({ list, mode, opts = {}, extra: ex }) {
   const src = cur ? cur.url + (q ? '?' + q : '') + (hash || (o.home ? '#' + o.home : mode === 'study' ? '#ucheb' : '')) : ''
   const curSec = (hash || '#' + (o.home || 'ucheb')).slice(1).split('-')[0]
   return <div className="place">
-    {(list.length > 1 || extras.length > 0 || secs) && <div className="chips placechips">{secs ? secs.map(([h, t, c]) =>   // c — раздел другого места (HEAD 11.11: Главным и Про — учебник печати рядом со своим)
+    {(list.length > 1 || extras.length > 0 || secs) && <div className="chips placechips">{extras.filter(x => x.lead).map(x => <button key={x.code} className={code === x.code ? 'on' : ''} onClick={() => setCode(x.code)}>{x.title}</button>)}{secs ? secs.map(([h, t, c]) =>   // c — раздел другого места (HEAD 11.11: Главным и Про — учебник печати рядом со своим)
       <button key={(c || '') + h} className={!onExtra && curSec === h && (c || cur.code) === cur.code ? 'on' : ''} onClick={() => { setCode(c || cur.code); setHash('#' + h) }}>{t}</button>) : list.map(p =>
       <button key={p.code} className={!onExtra && p.code === cur.code ? 'on' : ''} onClick={() => { setCode(p.code); setHash('') }}>{p.title}</button>)}
-      {extras.map(x => <button key={x.code} className={code === x.code ? 'on' : ''} onClick={() => setCode(x.code)}>{x.title}</button>)}</div>}
+      {extras.filter(x => !x.lead).map(x => <button key={x.code} className={code === x.code ? 'on' : ''} onClick={() => setCode(x.code)}>{x.title}</button>)}</div>}
     {onExtra || !cur ? <div className="placeextra">{(extra || extras[0]).render()}</div> : <iframe ref={frame} key={cur.code + hash + (mode || '')} title={cur.title} src={src} className="placeframe" allow="fullscreen" allowFullScreen />}
   </div>
 }
