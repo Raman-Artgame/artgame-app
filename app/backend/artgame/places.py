@@ -175,11 +175,12 @@ def mop_scripts(p: dict = Depends(active)):
     """Скрипты сообщений и шаги алгоритма МОП для карточки сделки (из зашифрованного places/mop/scripts.json)."""
     if p["role_code"] not in PLACES["mop"]["roles"]:
         raise HTTPException(403, "только МОП и HEAD")
-    f = ROOT / "mop" / "scripts.json.enc"
-    if not f.exists():
+    from . import scriptprop   # принятые HEAD правки — поверх свода (HEAD 30.11)
+    with db.pool.connection() as conn:
+        data = scriptprop.scripts_for(conn)
+    if data is None:
         raise HTTPException(404, "скрипты не загружены")
-    return Response(decrypt(f.read_bytes(), "mop/scripts.json"), media_type="application/json",
-                    headers={"Cache-Control": "private, max-age=3600"})
+    return Response(json.dumps(data, ensure_ascii=False), media_type="application/json", headers={"Cache-Control": "private, no-cache"})
 
 
 @router.get("/p/_shim.js")

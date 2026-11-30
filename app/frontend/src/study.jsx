@@ -82,7 +82,7 @@ export function Study({ place, isHead, code = 'mop' }) {
     {q.trim().length > 1 ? <Search mods={mods} q={q.trim()} open={open} /> :
       tab === 'test' ? <Tests mods={mods} book={book} L={L} B={B} prog={prog} reload={load} open={open} /> :
       tab === 'tasks' ? <Tasks tasks={book.tasks || []} ch={L.tasksCh} open={open} /> :
-      tab === 'scripts' && code === 'mop' ? <ScriptBook /> :
+      tab === 'scripts' && code === 'mop' ? <ScriptBook propose={!isHead} /> :
       tab === 'dict' ? <Dict mod={mods.find(m => m.n === L.dict)} /> :
       tab === 'team' ? <Team B={B} total={Object.values(book.qcount).reduce((a, b) => a + b, 0)} chapters={mods.length} /> :
       ch && mods.some(m => m.n === ch) ? <Chapter key={ch} m={mods.find(m => m.n === ch)} mods={mods} book={book} L={L} img={img} prog={prog} read={read}

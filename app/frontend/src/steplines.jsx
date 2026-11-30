@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Copy } from './ui.jsx'
+import { ProposeEdit, ScriptProps } from './scriptprop.jsx'
 
 // «Что ответить» (HEAD 30.11 «блок скрипты… внедрим в лиды?» → «Давай»): реплики текущего шага воронки рядом с перепиской,
 // русский / казахский, данные сделки подставлены. «В ответ» кладёт реплику в поле ответа, дальше «Отправить клиенту».
@@ -10,9 +11,10 @@ export const STEP_SCR = { '01': ['С1', 'С2', 'С3', 'Ж1', 'Ж2'], '03': ['С4
   '07': ['Д4', 'Д5', 'Д6', 'Д7'], '08': ['Д7', 'Д8'], '09': ['С17', 'С23', 'С24', 'Ж17', 'Ж18'], '12': ['С25'] }
 
 let scriptsCache = null
-export function useScripts() {
+export const resetScripts = () => { scriptsCache = null }
+export function useScripts(tick = 0) {
   const [s, setS] = useState(scriptsCache)
-  useEffect(() => { if (!scriptsCache) api('/bx/scripts').then(r => { scriptsCache = r; setS(r) }, () => setS({ scr: { p1: [], p2: [] }, algo: { steps: [] } })) }, [])
+  useEffect(() => { if (!scriptsCache || tick) api('/bx/scripts').then(r => { scriptsCache = r; setS(r) }, () => setS({ scr: { p1: [], p2: [] }, algo: { steps: [] } })) }, [tick])
   return s
 }
 const allScr = s => [...(s?.scr?.p1 || []), ...(s?.scr?.p2 || [])].flatMap(([, items]) => items)
@@ -53,24 +55,30 @@ export function StepLines({ codes, algoStep, ctx, onPick }) {
 
 // Полный свод скриптов — справочник во вкладке «Скрипты» «Учёбы» МОП (HEAD 30.11: из «Расчёт и документы» сюда, ничего не удаляя).
 // Цифры цен здесь не показываем: они меняются в «Значениях», считаются в «Расчёт и документы».
-export function ScriptBook() {
-  const s = useScripts()
+// propose — МОП предлагает правку реплики (Было / Стало / Почему → HEAD, 30.11); head — над сводом блок предложений.
+export function ScriptBook({ propose = false, head = false }) {
+  const [tick, setTick] = useState(0)
+  const s = useScripts(tick)
   const [lang, setLang] = useState(() => { try { return localStorage.getItem(LANG) || 'ru' } catch { return 'ru' } })
   const pickLang = l => { setLang(l); try { localStorage.setItem(LANG, l) } catch { /* */ } }
   if (!s) return <div className="card"><p className="small muted">Загружаю скрипты…</p></div>
   const x = s.scr || {}
   const item = it => { const t = lang === 'kz' && it.kz ? it.kz : it.ru
     return <div key={it.c} className="scr"><div><span className="code">{it.c}</span><b>{it.s}</b></div><div className="st">{t}</div>
-      {it.n && <div className="sn">{it.n}</div>}<div className="dealbtns"><Copy text={t} />{lang === 'kz' && !it.kz && <span className="small muted">только на русском</span>}</div></div> }
+      {it.n && <div className="sn">{it.n}</div>}<div className="dealbtns"><Copy text={t} />{lang === 'kz' && !it.kz && <span className="small muted">только на русском</span>}
+        {it.upd && <span className="tag st-approved">обновлено {it.upd.slice(8, 10)}.{it.upd.slice(5, 7)}</span>}</div>
+      {propose && lang === 'ru' && <ProposeEdit it={it} onSent={() => setTick(tick + 1)} />}</div> }
   const rules = (title, list) => list?.length ? <div className="card"><h3>{title}</h3>{list.map((r, i) => <p key={i} className="small">{r}</p>)}</div> : null
   const part = (title, secs) => secs?.length ? <><h2 className="sbpart">{title}</h2>{secs.map(([t, items]) => <div key={t} className="card"><h3>{t}</h3>{items.map(item)}</div>)}</> : null
   return <div className="scriptbook">
+    {(head || propose) && <ScriptProps head={head} tick={tick} onDone={() => { resetScripts(); setTick(tick + 1) }} />}
     <div className="card">
       <div className="slhead"><h2>Скрипты</h2><div className="segf"><button className={lang === 'ru' ? 'on' : ''} onClick={() => pickLang('ru')}>Русский</button>
         <button className={lang === 'kz' ? 'on' : ''} onClick={() => pickLang('kz')}>Қазақша</button></div></div>
       {x.how && <p className="small muted">{x.how}</p>}
       {x.rule && <div className="hint"><div><b>Главное правило.</b> {x.rule}</div></div>}
       <p className="small muted">В сделке и лиде реплики своего шага — в блоке «Что ответить», там же «Отправить клиенту». Цифры цен — в «Расчёт и документы».</p>
+      {propose && <p className="small muted">Знаете, как сказать лучше? «Предложить правку» у реплики — HEAD увидит Было / Стало / Почему и примет в скрипт.</p>}
     </div>
     {rules('Правила переписки', x.msgRules)}
     {part('Переписка: WhatsApp, Instagram', x.p1)}

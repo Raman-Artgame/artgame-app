@@ -86,6 +86,7 @@ export function Pulse({ me, pulse, go }) {
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
     p.catalogs && { k: 'design:cat', t: `Каталоги дизайна на утверждение: ${p.catalogs}`, s: 'утвердить или вернуть' },
     p.design_wait && { k: 'design:units', t: `Дизайн с объектов на утверждение: ${p.design_wait}`, s: 'правки и докидки → единицы дизайнеру' },
+    p.script_props && { k: 'scripts', t: `Предложения по скриптам: ${p.script_props}`, s: 'от МОП · Было / Стало / Почему — принять в скрипт или отклонить' },
     p.dm?.unread && { k: 'chat', t: `Чат: новых ${p.dm.unread}`, s: `от ${p.dm.people} чел. · ответить`, hot: true, red: true },
     p.media && { k: 'prod', t: `Материал с объектов на утверждение: ${p.media}`, s: 'в «Продакшн» и рилс к оплате' },
     p.adrep && { k: 'mkt:adrep', t: `Отчёты таргетолога: ${p.adrep}`, s: 'сверка с Meta и Битриксом — «Принято» или «Вернуть с вопросом»' },

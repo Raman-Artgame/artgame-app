@@ -1896,3 +1896,19 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .replybox .losehint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
 .crewnext { flex: 1 1 100%; margin: 2px 0 0; }
 .skatnote { color: var(--text); opacity: .85; margin-top: 2px; }
+
+/* Обращения: длинный текст переносится, не уходит за экран (HEAD 30.11 «почему так коряво») */
+.fb .fbrow { grid-template-columns: minmax(0, 1fr); }
+.fb .fbrow > div { justify-self: stretch; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Предложения по скриптам: Было / Стало / Почему (HEAD 30.11) */
+.sprops .sprop { padding: 12px; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line); display: grid; gap: 8px; margin-top: 10px; min-width: 0; }
+.sprop .tag { margin-left: 6px; }
+.sprop .spblk { display: grid; gap: 4px; min-width: 0; }
+.sprop .spblk > div { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; padding: 10px 12px; border-radius: 10px; }
+.sprop .spblk.was > div { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
+.sprop .spblk.now > div { background: var(--okbg); }
+.sprop .spblk.spwhy > div { padding: 0 2px; }
+.scr .dealbtns .tag { align-self: center; }
+.spedit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.sprop textarea, .spform textarea { width: 100%; }
+.spform { display: grid; gap: 6px; width: 100%; margin-top: 6px; }

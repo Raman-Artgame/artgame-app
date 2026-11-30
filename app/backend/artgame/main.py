@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
-from . import bxsync, crewlimit, prodladder, replydraft
+from . import bxsync, crewlimit, prodladder, replydraft, scriptprop
 from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
@@ -102,6 +102,7 @@ app.include_router(designbrief.router)   # вопрос дизайнера к М
 app.include_router(shiftmove.router)   # перенос смены на другой объект, HEAD (14.11)
 app.include_router(projcard.router)   # карточка проекта: контакт на объекте, деньги проекта (HEAD 14.11)
 app.include_router(salescat.router)   # каталоги референсов у МОП (HEAD 30.11)
+app.include_router(scriptprop.router)   # предложения по скриптам: Было / Стало / Почему, «Принять в скрипт» (HEAD 30.11)
 app.include_router(replydraft.router)   # «Ответ клиенту»: готовый ответ по скрипту из «Сегодня», отправка МОП (HEAD 30.11)
 app.include_router(closing.router)   # закрытие сделки через HEAD: паспорт, «Закрыть» и «Вернуть» (HEAD 12.11)
 viewas.install(app)
