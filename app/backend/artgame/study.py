@@ -8,7 +8,7 @@
 верный вариант на телефон не уходит. Каждый ответ — строка study_answers; вопрос «освоен», если последний ответ верный.
 Глава засчитана, если освоено от PASS всех её вопросов. Ошибка возвращается в раунд на следующий день.
 
-Уровни вопросов — ступени роста МОП («Мой путь»): 1 МОП, 2 VIP МОП, 3 Руководитель продаж. Очки — верные ответы × вес
+Уровни вопросов — ступени роста («Мой путь»): МОП — 1 МОП, 2 VIP МОП, 3 Руководитель продаж; дизайн (HEAD 30.11) — 1 Дизайнер, 2 Главный дизайнер. Очки — верные ответы × вес
 уровня; это только счёт знаний, игровых наград и ключей game.* здесь нет (ждут «да» HEAD по геймификации).
 """
 import hashlib
@@ -32,7 +32,9 @@ router = APIRouter(prefix="/api/study")
 
 DIR = ROOT / "_study"
 # книга → место, у которого она берёт картинки, и лестница уровней
-BOOKS = {"mop": {"place": "mop", "levels": ["МОП", "VIP МОП", "Руководитель продаж"], "roles": PLACES["mop"]["roles"]}}
+BOOKS = {"mop": {"place": "mop", "levels": ["МОП", "VIP МОП", "Руководитель продаж"], "roles": PLACES["mop"]["roles"], "senior": {"mop_vip"}},
+         # учебник дизайнера (HEAD 30.11): ступени — дизайнер и Главный дизайнер
+         "dz": {"place": "dz", "levels": ["Дизайнер", "Главный дизайнер"], "roles": PLACES["dz"]["roles"], "senior": {"lead_designer"}}}
 WEIGHT = {1: 10, 2: 20, 3: 30}
 PASS = 0.8
 ROUND = 10
@@ -71,8 +73,8 @@ def _stats(conn, pid: int, book: str) -> dict:
     return {r["qid"]: (r["ok"], r["at"]) for r in rows}
 
 
-def _rank(p: dict) -> int:
-    return 2 if p["role_code"] == "mop_vip" else 1
+def _rank(p: dict, book: str = "mop") -> int:
+    return 2 if p["role_code"] in BOOKS[book]["senior"] else 1
 
 
 @router.get("/{book}")
@@ -116,7 +118,7 @@ def my_progress(book: str, p: dict = Depends(active)):
     for c in chs.values():
         c["passed"] = c["total"] > 0 and c["ok"] >= PASS * c["total"]
     return {"read": read, "chapters": chs, "points": points, "due": due, "answers": total["n"], "right": total["ok"],
-            "rank": _rank(p), "levels": b["levels"]}
+            "rank": _rank(p, book), "levels": b["levels"]}
 
 
 @router.get("/{book}/round")
@@ -205,7 +207,7 @@ def team(book: str, p: dict = Depends(active)):
 
 # ---------- сборка (локально, с ключом) ----------
 
-def build(book_json: Path, quiz_py: list[Path], key: str, konst: str) -> tuple[int, int]:
+def build(book_json: Path, quiz_py: list[Path], key: str, konst: str, book: str = "mop") -> tuple[int, int]:
     """Главы из D места (book_json) + вопросы из файлов Q[глава] = [(уровень, вид, вопрос, [верный, …], почему, якорь)]."""
     from .places import encrypt
     d = json.loads(book_json.read_text(encoding="utf-8"))
@@ -221,8 +223,8 @@ def build(book_json: Path, quiz_py: list[Path], key: str, konst: str) -> tuple[i
                 assert len(opts) == 4 and len(set(opts)) == 4, (ch, n, q)
                 qs.append({"id": f"{ch}-{n:02d}", "ch": ch, "lvl": lvl, "kind": kind, "q": q, "opts": opts, "why": why, "ref": ref})
     DIR.mkdir(exist_ok=True)
-    (DIR / "mop_book.json.enc").write_bytes(encrypt(json.dumps(d, ensure_ascii=False).encode(), "_study/mop_book.json", key))
-    (DIR / "mop_quiz.json.enc").write_bytes(encrypt(json.dumps({"q": qs}, ensure_ascii=False).encode(), "_study/mop_quiz.json", key))
+    (DIR / f"{book}_book.json.enc").write_bytes(encrypt(json.dumps(d, ensure_ascii=False).encode(), f"_study/{book}_book.json", key))
+    (DIR / f"{book}_quiz.json.enc").write_bytes(encrypt(json.dumps({"q": qs}, ensure_ascii=False).encode(), f"_study/{book}_quiz.json", key))
     return len(d.get("mods", [])), len(qs)
 
 
@@ -230,4 +232,6 @@ if __name__ == "__main__":
     import os
     import sys
     k = os.environ.get("ARTGAME_CONTENT_KEY", "")
-    print(build(Path(sys.argv[1]), [Path(x) for x in sys.argv[3:]], k, sys.argv[2]))
+    a = sys.argv[1:]
+    bk = a.pop(0) if a and a[0] in BOOKS else "mop"   # python -m artgame.study [dz] <D.json> <дата констант> <файлы вопросов>
+    print(build(Path(a[0]), [Path(x) for x in a[2:]], k, a[1], bk))

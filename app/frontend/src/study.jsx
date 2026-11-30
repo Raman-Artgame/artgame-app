@@ -9,7 +9,11 @@ import './study.css'
 
 const PARTS = [['Продукт', ['01', '02', '03', '04']], ['Цены', ['05']], ['Клиент и дизайн', ['06', '07', '08']],
   ['Диалог', ['09', '10']], ['CRM и допуск', ['11', '12', '13']]]
-const PART_OF = Object.fromEntries(PARTS.flatMap(([t, l], i) => l.map(n => [n, [i + 1, t]])))
+const partOf = parts => Object.fromEntries(parts.flatMap(([t, l], i) => l.map(n => [n, [i + 1, t]])))
+// оформление книги: у МОП — по умолчанию, у других книг (дизайн, HEAD 30.11) — из самой книги (parts, lines, cover, dict, lvl_desc)
+const look = b => ({ parts: b.parts || PARTS, lines: b.lines || LINE, dict: b.dict || '13', tasksCh: b.tasks_ch || '05',
+  cover: { crumb: 'ARTGAME · ОТДЕЛ ПРОДАЖ · 2026', title: 'Учебник МОП', script: 'продаём результат, а не краску', img: 'img/cover_team.jpg', ...(b.cover || {}) },
+  lvl: b.lvl_desc || ['Факты и правила: цены, этапы, что можно и нельзя', 'Ситуации с клиентом и расчёты', 'Сложные случаи, поиск ошибок, как учить других'] })
 const LINE = { '01': 'снимаем у клиента хаос', '02': 'знай, что продаёшь', '03': 'из чего рождается стена', '04': 'стена решает всё',
   '05': 'цифры без страха', '06': 'пойми, кто перед тобой', '07': 'от брифа к эскизу', '08': 'покажи — и поверят',
   '09': 'слова, которые продают', '10': 'ответ на каждое «но»', '11': 'нет в CRM — значит, не было', '12': 'готов к допуску',
@@ -20,7 +24,7 @@ const KIND = { fact: 'факт', case: 'ситуация', calc: 'расчёт',
 const strip = s => String(s || '').replace(/<[^>]+>/g, '')
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c }
 const fmt = n => Number(n || 0).toLocaleString('ru-RU')
-const KEY = 'artgame.study'
+let KEY = 'artgame.study'   // у каждой книги своя память (МОП — прежний ключ)
 const mem = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') } catch { return {} } }
 const remember = o => { try { localStorage.setItem(KEY, JSON.stringify({ ...mem(), ...o })) } catch { /* без памяти */ } }
 
@@ -40,7 +44,9 @@ function target(href) {
   return null
 }
 
-export function Study({ place, isHead }) {
+export function Study({ place, isHead, code = 'mop' }) {
+  KEY = code === 'mop' ? 'artgame.study' : 'artgame.study.' + code
+  const B = '/study/' + code
   const [book, setBook] = useState(null)
   const [err, setErr] = useState('')
   const [prog, setProg] = useState(null)
@@ -49,13 +55,14 @@ export function Study({ place, isHead }) {
   const [jump, setJump] = useState('')
   const [q, setQ] = useState('')
   const top = useRef(null)
-  const load = () => api('/study/mop/me').then(setProg, () => {})
-  useEffect(() => { api('/study/mop').then(setBook, e => setErr(e.message)); load() }, [])
+  const load = () => api(B + '/me').then(setProg, () => {})
+  useEffect(() => { api(B).then(setBook, e => setErr(e.message)); load() }, [code])
   useEffect(() => { remember({ tab, ch }) }, [tab, ch])
   const open = (n, id = '') => { setTab('book'); setCh(n); setJump(id); setQ(''); if (!id) top.current?.scrollIntoView?.({ block: 'start' }) }
   if (err) return <div className="stu"><div className="stu-empty">Учебник не открылся: {err}</div></div>
   if (!book) return <div className="stu"><div className="stu-empty">Загрузка учебника…</div></div>
   const mods = book.mods
+  const L = look(book)
   const img = s => (book.img_base && s ? book.img_base + s : '')
   const read = new Set(prog?.read || [])
   const lv = book.levels
@@ -72,13 +79,13 @@ export function Study({ place, isHead }) {
       </div>
     </div>
     {q.trim().length > 1 ? <Search mods={mods} q={q.trim()} open={open} /> :
-      tab === 'test' ? <Tests mods={mods} book={book} prog={prog} reload={load} open={open} /> :
-      tab === 'tasks' ? <Tasks tasks={book.tasks || []} open={open} /> :
-      tab === 'dict' ? <Dict mod={mods.find(m => m.n === '13')} /> :
-      tab === 'team' ? <Team total={Object.values(book.qcount).reduce((a, b) => a + b, 0)} chapters={mods.length} /> :
-      ch && mods.some(m => m.n === ch) ? <Chapter key={ch} m={mods.find(m => m.n === ch)} mods={mods} book={book} img={img} prog={prog} read={read}
-        jump={jump} open={open} toTest={() => { setTab('test'); setCh(ch); remember({ quiz: ch }) }} onRead={n => api('/study/mop/read', { method: 'POST', body: { ch: n } }).then(load, () => {})} /> :
-      <Cover book={book} img={img} prog={prog} read={read} open={open} />}
+      tab === 'test' ? <Tests mods={mods} book={book} L={L} B={B} prog={prog} reload={load} open={open} /> :
+      tab === 'tasks' ? <Tasks tasks={book.tasks || []} ch={L.tasksCh} open={open} /> :
+      tab === 'dict' ? <Dict mod={mods.find(m => m.n === L.dict)} /> :
+      tab === 'team' ? <Team B={B} total={Object.values(book.qcount).reduce((a, b) => a + b, 0)} chapters={mods.length} /> :
+      ch && mods.some(m => m.n === ch) ? <Chapter key={ch} m={mods.find(m => m.n === ch)} mods={mods} book={book} L={L} img={img} prog={prog} read={read}
+        jump={jump} open={open} toTest={() => { setTab('test'); setCh(ch); remember({ quiz: ch }) }} onRead={n => api(B + '/read', { method: 'POST', body: { ch: n } }).then(load, () => {})} /> :
+      <Cover book={book} L={L} img={img} prog={prog} read={read} open={open} />}
   </div>
 }
 
@@ -87,16 +94,16 @@ function Ring({ v = 0, size = 24 }) {
 }
 
 // ---------- обложка учебника: все главы по частям ----------
-function Cover({ book, img, prog, read, open }) {
+function Cover({ book, L, img, prog, read, open }) {
   const mods = book.mods
   const total = Object.values(book.qcount).reduce((a, b) => a + b, 0)
   return <>
     <section className="stu-hero cover">
-      {img('img/cover_team.jpg') && <img src={img('img/cover_team.jpg')} alt="" />}
+      {img(L.cover.img) && <img src={img(L.cover.img)} alt="" />}
       <div className="in">
-        <div className="crumb">ARTGAME · ОТДЕЛ ПРОДАЖ · 2026</div>
-        <h1>Учебник МОП</h1>
-        <p className="script">продаём результат, а не краску</p>
+        <div className="crumb">{L.cover.crumb}</div>
+        <h1>{L.cover.title}</h1>
+        <p className="script">{L.cover.script}</p>
         <p className="about">{strip(book.about)}</p>
         <div className="meta"><span className="chip red">{mods.length} глав</span><span className="chip">{total} вопросов в тестах</span>
           <span className="chip">цифры по константам</span></div>
@@ -105,7 +112,7 @@ function Cover({ book, img, prog, read, open }) {
     </section>
     <div className="stu-page">
       {book.rule && <div className="stu-rule"><div className="lb">Главное правило</div><p dangerouslySetInnerHTML={{ __html: book.rule }} /></div>}
-      {PARTS.map(([t, list], i) => <section key={t} className="stu-part">
+      {L.parts.map(([t, list], i) => <section key={t} className="stu-part">
         <h2 className="stu-h"><em>Часть {i + 1}</em>{t}</h2>
         <div className="stu-cards">{list.map(n => { const m = mods.find(x => x.n === n); if (!m) return null
           const c = prog?.chapters?.[n]
@@ -121,11 +128,11 @@ function Cover({ book, img, prog, read, open }) {
 }
 
 // ---------- глава ----------
-function Chapter({ m, mods, book, img, prog, read, jump, open, toTest, onRead }) {
+function Chapter({ m, mods, book, L, img, prog, read, jump, open, toTest, onRead }) {
   const art = useRef(null)
   const idx = mods.findIndex(x => x.n === m.n)
   const prev = mods[idx - 1], next = mods[idx + 1]
-  const [pn, pt] = PART_OF[m.n] || [1, '']
+  const [pn, pt] = partOf(L.parts)[m.n] || [1, '']
   const heads = m.blocks.filter(b => b.t === 'h2')
   const c = prog?.chapters?.[m.n]
   const nq = book.qcount[m.n] || 0
@@ -149,14 +156,14 @@ function Chapter({ m, mods, book, img, prog, read, jump, open, toTest, onRead })
       <div className="in">
         <div className="crumb"><a onClick={() => open('')}>Учебник</a> · ЧАСТЬ {pn} · {pt.toUpperCase()} · <b>ГЛАВА {Number(m.n)} ИЗ {mods.length}</b></div>
         <h1>{m.title}</h1>
-        {LINE[m.n] && <p className="script">{LINE[m.n]}</p>}
+        {L.lines[m.n] && <p className="script">{L.lines[m.n]}</p>}
         <div className="meta"><span className="chip red">~{minutes(m)} мин</span>{heads.length > 1 && <span className="chip">{heads.length} {plural(heads.length, 'тема', 'темы', 'тем')}</span>}
           {nq > 0 && <span className="chip">тест: {nq} вопросов</span>}{read.has(m.n) && <span className="chip ok">✓ прочитано</span>}</div>
       </div>
       <div className="num">{m.n}</div>
     </section>
     <div className="stu-cols">
-      <div className="stu-toc">{PARTS.map(([t, list], i) => <React.Fragment key={t}>
+      <div className="stu-toc">{L.parts.map(([t, list], i) => <React.Fragment key={t}>
         <div className="part">ЧАСТЬ {i + 1} · {t.toUpperCase()}</div>
         {list.map(n => { const x = mods.find(y => y.n === n); if (!x) return null
           return <a key={n} className={(n === m.n ? 'on ' : '') + (read.has(n) ? 'done' : '')} onClick={() => open(n)}>
@@ -283,11 +290,11 @@ function Search({ mods, q, open }) {
 }
 
 // ---------- задачи ----------
-function Tasks({ tasks, open }) {
+function Tasks({ tasks, ch, open }) {
   const [shown, setShown] = useState({})
   return <div className="stu-page narrow">
     <h2 className="stu-h"><em>Практика</em>Задачи на расчёт</h2>
-    <p className="muted">Посчитай в голове или на бумаге, потом открой ответ. Итог клиенту всегда — из калькулятора, разбор — в <a onClick={() => open('05')}>главе 5</a>.</p>
+    <p className="muted">Посчитай в голове или на бумаге, потом открой ответ. Итог клиенту всегда — из калькулятора, разбор — в <a onClick={() => open(ch)}>главе {Number(ch)}</a>.</p>
     <div className="stu-tasks">{tasks.map((t, i) => <div key={i} className={'stu-task' + (shown[i] ? ' open' : '')}>
       <b>{String(i + 1).padStart(2, '0')}</b><p dangerouslySetInnerHTML={{ __html: t.q }} />
       {shown[i] ? <div className="a" dangerouslySetInnerHTML={{ __html: t.a }} /> : <button className="ghost" onClick={() => setShown({ ...shown, [i]: 1 })}>Показать ответ</button>}
@@ -300,24 +307,25 @@ function Dict({ mod }) {
   const [q, setQ] = useState('')
   const t = mod?.blocks.find(b => b.t === 'table')
   if (!t) return <div className="stu-page narrow muted">Словаря пока нет.</div>
+  const n = Number(mod.n)
   const rows = t.rows.filter(r => !q || strip(r.join(' ')).toLowerCase().includes(q.toLowerCase()))
   return <div className="stu-page narrow">
-    <h2 className="stu-h"><em>Глава 13</em>Словарь терминов</h2>
+    <h2 className="stu-h"><em>Глава {n}</em>Словарь терминов</h2>
     <input className="stu-find" placeholder="Найти термин…" value={q} onChange={e => setQ(e.target.value)} />
     <div className="stu-dict">{rows.map((r, i) => <div key={i}><b dangerouslySetInnerHTML={{ __html: r[0] }} /><p dangerouslySetInnerHTML={{ __html: r.slice(1).join(' · ') }} /></div>)}</div>
   </div>
 }
 
 // ---------- тесты ----------
-function Tests({ mods, book, prog, reload, open }) {
+function Tests({ mods, book, L, B, prog, reload, open }) {
   const [run, setRun] = useState(null)   // { ch, mode, q: [...] }
   const [busy, setBusy] = useState(false)
   const start = (ch, mode = '') => {
     setBusy(true)
-    api(`/study/mop/round?ch=${ch || ''}&mode=${mode}`).then(r => { setRun({ ch, mode, q: r.q }); window.scrollTo?.(0, 0) }, () => {}).finally(() => setBusy(false))
+    api(`${B}/round?ch=${ch || ''}&mode=${mode}`).then(r => { setRun({ ch, mode, q: r.q }); window.scrollTo?.(0, 0) }, () => {}).finally(() => setBusy(false))
   }
   useEffect(() => { const c = mem().quiz; if (c && book.qcount[c]) { remember({ quiz: '' }); start(c) } }, [])
-  if (run) return <Round run={run} mods={mods} levels={book.levels} done={() => { setRun(null); reload() }} again={() => start(run.ch, run.mode)} open={open} />
+  if (run) return <Round run={run} B={B} mods={mods} levels={book.levels} done={() => { setRun(null); reload() }} again={() => start(run.ch, run.mode)} open={open} />
   const chs = prog?.chapters || {}
   const ok = Object.values(chs).reduce((a, c) => a + c.ok, 0), all = Object.values(book.qcount).reduce((a, b) => a + b, 0)
   return <div className="stu-page">
@@ -332,7 +340,7 @@ function Tests({ mods, book, prog, reload, open }) {
       </div>
     </section>
     <div className="stu-lvls">{book.levels.map((t, i) => <div key={t} className={prog?.rank === i + 1 ? 'me' : ''}><em>Уровень {i + 1}</em><b>{t}</b>
-      <span>{['Факты и правила: цены, этапы, что можно и нельзя', 'Ситуации с клиентом и расчёты', 'Сложные случаи, поиск ошибок, как учить других'][i]}</span></div>)}</div>
+      <span>{L.lvl[i]}</span></div>)}</div>
     <div className="stu-qgrid">{mods.map(m => { const n = book.qcount[m.n] || 0, c = chs[m.n]
       return <div key={m.n} className={'stu-qch' + (!n ? ' soon' : '') + (c?.passed ? ' passed' : '')}>
         <div className="h"><span className="n">{m.n}</span><b>{m.title}</b>{c?.passed && <i>★ сдан</i>}</div>
@@ -345,7 +353,7 @@ function Tests({ mods, book, prog, reload, open }) {
   </div>
 }
 
-function Round({ run, mods, levels, done, again, open }) {
+function Round({ run, B, mods, levels, done, again, open }) {
   const [i, setI] = useState(0)
   const [res, setRes] = useState({})   // id → {pick, ok, right, why, ref, points}
   const [err, setErr] = useState('')
@@ -370,7 +378,7 @@ function Round({ run, mods, levels, done, again, open }) {
   const pick = k => {
     if (a) return
     setErr('')
-    api('/study/mop/answer', { method: 'POST', body: { qid: q.id, k } }).then(r => {
+    api(B + '/answer', { method: 'POST', body: { qid: q.id, k } }).then(r => {
       setRes({ ...res, [q.id]: { ...r, pick: k } }); setStreak(r.ok ? streak + 1 : 0)
     }, e => setErr(e.status === 403 ? 'Режим просмотра: ответы не проверяются и не сохраняются.' : e.message))
   }
@@ -394,12 +402,12 @@ function Round({ run, mods, levels, done, again, open }) {
 }
 
 // ---------- HEAD: кто учится ----------
-function Team({ total, chapters }) {
+function Team({ B, total, chapters }) {
   const [d, setD] = useState(null)
-  useEffect(() => { api('/study/mop/team').then(setD, () => setD({ people: [] })) }, [])
+  useEffect(() => { api(B + '/team').then(setD, () => setD({ people: [] })) }, [])
   if (!d) return <div className="stu-page narrow muted">Загрузка…</div>
   return <div className="stu-page narrow"><h2 className="stu-h"><em>HEAD</em>Кто учится</h2>
-    {!d.people.length && <p className="muted">МОП пока нет.</p>}
+    {!d.people.length && <p className="muted">Учеников пока нет.</p>}
     <div className="stu-team">{d.people.map(p => <div key={p.id}><b>{p.name}</b>
       <span>Прочитано {p.read} из {chapters}</span><span>Освоено {p.ok} из {d.total} вопросов</span>
       <i className="bar"><i style={{ width: Math.round(p.ok / Math.max(1, d.total) * 100) + '%' }} /></i>

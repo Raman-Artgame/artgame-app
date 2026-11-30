@@ -62,3 +62,30 @@ def test_round_answer_progress(book):
     t = book.get("/api/study/mop/team", headers=hdr(1000)).json()
     assert t["people"][0]["read"] == 1 and t["people"][0]["ok"] == 2
     assert book.get("/api/study/mop/team", headers=hdr(2300)).status_code == 403
+
+
+def test_designer_book(book, tmp_path):
+    """Учебник дизайнера (HEAD 30.11): своя книга dz, уровни «Дизайнер → Главный дизайнер», МОП и художнику закрыта."""
+    src = tmp_path / "dz.json"
+    src.write_text(json.dumps({"mods": [{"n": "01", "title": "Роль дизайнера", "img": "img/s05.jpg", "blocks": [
+        {"t": "p", "x": "Пример по константам от 30.11.2026: S = 1 ед."}]}], "tasks": [], "dict": "09"}, ensure_ascii=False), encoding="utf-8")
+    q = tmp_path / "qdz.py"
+    q.write_text('Q = {"01": [(1, "fact", "Единиц за S?", ["1", "2", "0,5", "4"], "S = 1", "p1-1")]}', encoding="utf-8")
+    assert study.build(src, [q], KEY, "30.11.2026", "dz") == (1, 1)
+    assert (study.DIR / "dz_quiz.json.enc").exists() and (study.DIR / "mop_quiz.json.enc").exists()
+    for tg, role in [(2400, "lead_designer"), (2401, "designer_asst")]:
+        pid = book.post("/api/register", json={"full_name": f"D{tg}"}, headers=hdr(tg)).json()["id"]
+        book.post(f"/api/people/{pid}", json={"role_code": role, "zones": ["design"]}, headers=hdr(1000))
+    b = book.get("/api/study/dz", headers=hdr(2401)).json()
+    assert b["levels"] == ["Дизайнер", "Главный дизайнер"] and b["dict"] == "09" and b["qcount"] == {"01": 1}
+    assert "/api/p/dz/" in b["img_base"]
+    assert book.get("/api/study/dz/me", headers=hdr(2400)).json()["rank"] == 2
+    assert book.get("/api/study/dz/me", headers=hdr(2401)).json()["rank"] == 1
+    assert book.get("/api/study/dz", headers=hdr(2300)).status_code == 403
+    assert book.get("/api/study/mop", headers=hdr(2401)).status_code == 403
+    r = book.get("/api/study/dz/round", headers=hdr(2401)).json()["q"]
+    k = next(o["k"] for o in r[0]["opts"] if o["t"] == "1")
+    assert book.post("/api/study/dz/answer", json={"qid": r[0]["id"], "k": k}, headers=hdr(2401)).json()["ok"] is True
+    assert book.get("/api/study/mop/me", headers=hdr(2300)).json()["answers"] == 0
+    t = book.get("/api/study/dz/team", headers=hdr(1000)).json()
+    assert {p["name"] for p in t["people"]} == {"D2400", "D2401"}
