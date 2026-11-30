@@ -29,7 +29,7 @@ def test_library_tags_search(client, team):
     d = client.get("/api/mkt/library", headers=hdr(2000)).json()
     assert [x["id"] for x in d["items"]] == [900, 901] and d["years"] == [2026, 2025] and d["cities"] == ["Астана", "Шымкент"] and d["can_tag"]
     rub = {r["title"]: r["id"] for r in d["rubrics"]}
-    assert len(rub) == 12 and "До/после" in rub and "Процесс росписи" in rub
+    assert len(rub) == 14 and "До/после" in rub and "Отсъемы в процессе" in rub and "Процесс росписи" in rub
     assert client.post("/api/mkt/files/900/tags", json={"rubric_ids": [rub["До/после"], rub["Готовые работы"], 99999]}, headers=hdr(2000)).json()["tags"] == [rub["До/после"], rub["Готовые работы"]]
     assert client.post("/api/mkt/files/900/tags", json={"rubric_ids": [rub["До/после"]]}, headers=hdr(3000)).status_code == 403
     q = lambda s: [x["id"] for x in client.get("/api/mkt/library?" + s, headers=hdr(2000)).json()["items"]]  # noqa: E731
@@ -172,6 +172,50 @@ def test_library_sync_from_drive(client, team, monkeypatch):
     with db.pool.connection() as c:
         c.execute("UPDATE objects SET media_synced_at=NULL")
     assert client.post("/api/mkt/library/sync", headers=hdr(1000)).json()["added"] == 0       # повтор ничего не дублирует
+
+
+def test_library_sync_content_and_ready(client, team, monkeypatch):
+    """HEAD 30.11: «чтобы они работали только с приложения» — рубрики «02 КОНТЕНТ» и «03 ВЫШЛО» видны в «Медиа» с меткой рубрики."""
+    from artgame import mediasync
+    F = drive.FOLDER
+    C, R = drive.MKT_CONTENT_ID, drive.MKT_READY_ID
+    tree = {
+        C: [{"id": "r9", "name": "09 Акции, события и коллаборации", "mimeType": F}, {"id": "r6", "name": "06 Обучение", "mimeType": F},
+            {"id": "wk", "name": "00 В работе", "mimeType": F}, {"id": "r10", "name": "10 Отсъемы в процессе", "mimeType": F}],
+        "r9": [{"id": "a1", "name": "акция.jpg", "mimeType": "image/jpeg", "size": "3"}],
+        "r6": [{"id": "mk", "name": "Мастер-классы", "mimeType": F}, {"id": "txt", "name": "план.docx", "mimeType": "application/msword"}],
+        "mk": [{"id": "a2", "name": "DJI_1.mp4", "mimeType": "video/mp4", "size": "9"}],
+        "wk": [{"id": "a3", "name": "монтаж.mp4", "mimeType": "video/mp4", "size": "9"}],          # ведёт приложение — не читаем
+        "r10": [{"id": "a4", "name": "943_IMG_4160.MOV", "mimeType": "video/quicktime", "size": "9"}],
+        R: [{"id": "gr", "name": "Готовые ролики (проверить, выходили ли)", "mimeType": F}, {"id": "ad", "name": "Реклама", "mimeType": F},
+            {"id": "b0", "name": "Art Game (logo).mp4", "mimeType": "video/mp4", "size": "7"}],
+        "gr": [{"id": "e5", "name": "05 Эксперт", "mimeType": F}, {"id": "b1", "name": "игротека.MOV", "mimeType": "video/quicktime", "size": "8"}],
+        "e5": [{"id": "b2", "name": "Захар мы продаем эмоции.MOV", "mimeType": "video/quicktime", "size": "8"}],
+        "ad": [{"id": "b3", "name": "Баннер.jpg", "mimeType": "image/jpeg", "size": "1"}],
+    }
+    monkeypatch.setattr(mediasync, "_ls", lambda d, parent: tree.get(parent, []))
+    assert client.post("/api/mkt/library/sync_drive", headers=hdr(2000)).status_code == 403
+    added, cur = 0, 0
+    while cur is not None:
+        r = client.post(f"/api/mkt/library/sync_drive?cursor={cur}", headers=hdr(1000)).json()
+        assert not r["errors"]
+        added, cur = added + r["added"], r["next"]
+    assert added == 6
+    with db.pool.connection() as c:
+        got = {x["drive_id"]: x for x in c.execute("""SELECT f.*, (SELECT array_agg(r.title) FROM file_tags t JOIN mkt_rubrics r ON r.id=t.rubric_id
+                                                       WHERE t.file_id=f.id) AS rub FROM files f WHERE f.note LIKE 'Диск: 0%%'""").fetchall()}
+    assert set(got) == {"a1", "a2", "a4", "b0", "b1", "b2"}  # a3 и b3 — папки приложения, их не читаем
+    assert (got["a1"]["kind"], got["a1"]["media_type"], got["a1"]["rub"]) == ("src", "photo", ["Акции, события, коллаборации"])
+    assert (got["a2"]["kind"], got["a2"]["media_type"], got["a2"]["rub"], got["a2"]["src_folder"]) == \
+        ("src", "video", ["Обучение"], "02 КОНТЕНТ/06 Обучение/Мастер-классы")
+    assert got["a4"]["rub"] == ["Отсъемы в процессе"]
+    assert (got["b2"]["kind"], got["b2"]["media_type"], got["b2"]["rub"]) == ("pub", "reels", ["Эксперт"])
+    assert got["b0"]["rub"] is None and got["b1"]["rub"] is None
+    names = lambda s: {x["name"] for x in client.get("/api/mkt/library?" + s, headers=hdr(2000)).json()["items"]}  # noqa: E731
+    assert {"Захар мы продаем эмоции.MOV", "игротека.MOV", "Art Game (logo).mp4"} <= names("type=reels&vid=ready")
+    assert "DJI_1.mp4" in names("type=video&vid=raw&q=мастер")
+    r = client.post("/api/mkt/library/sync_drive", headers=hdr(1000)).json()
+    assert r["added"] == 0                                                                   # повтор ничего не дублирует
 
 
 def test_post_parts_and_media_state(client, team):

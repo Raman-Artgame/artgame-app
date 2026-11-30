@@ -30,11 +30,16 @@ def _safe(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', " ", s)).strip()[:80] or "Без названия"
 
 
+def same_rubric(title: str, folder: str) -> bool:
+    """Папка Диска — это рубрика? Номер впереди и «и» не в счёт: «09 Акции, события и коллаборации» = «Акции, события, коллаборации»."""
+    want = set(_n(title).split()) - {"и"}
+    return bool(want) and want <= set(_n(folder).split())
+
+
 def rubric_folder(d, title: str) -> str:
     """Папка рубрики в «02 КОНТЕНТ»: у папок на Диске бывают номера впереди («01 Процесс росписи») — ищем по названию."""
-    want = _n(title)
     for f in d.ls(CONTENT_ID):
-        if f.get("mimeType") == drive.FOLDER and want and want in _n(f["name"]):
+        if f.get("mimeType") == drive.FOLDER and same_rubric(title, f["name"]):
             return f["id"]
     return d.child(CONTENT_ID, title)
 
@@ -142,7 +147,7 @@ class TagsIn(BaseModel):
 def tags_set(file_id: int, b: TagsIn, p: dict = Depends(active)):
     _mkt(p)
     with db.pool.connection() as conn, conn.transaction():
-        if not conn.execute("SELECT 1 FROM files WHERE id=%s AND kind IN ('media','src')", (file_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM files WHERE id=%s AND kind IN ('media','src','pub')", (file_id,)).fetchone():
             raise HTTPException(404)
         ok = [r["id"] for r in conn.execute("SELECT id FROM mkt_rubrics WHERE id = ANY(%s)", (b.rubric_ids,)).fetchall()]
         conn.execute("DELETE FROM file_tags WHERE file_id=%s AND NOT (rubric_id = ANY(%s))", (file_id, ok))

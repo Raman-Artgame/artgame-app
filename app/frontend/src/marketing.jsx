@@ -593,6 +593,13 @@ function Media({ picked, onPick, canUp, head }) {
         setSync({ added, left: r.left, busy: r.left > 0 })
         if (!r.left || !r.done) break
       }
+      // HEAD 30.11: рубрики «02 КОНТЕНТ» и готовое «03 ВЫШЛО» — тоже в «Медиа», чтобы агентству не нужен был Диск
+      for (let c = 0, i = 0; c != null && i < 100; i++) {
+        setSync({ added, left: null, busy: true, drive: true })
+        const r = await api('/mkt/library/sync_drive?cursor=' + c, { method: 'POST' })
+        added += r.added; c = r.next
+      }
+      setSync({ added, left: 0, busy: false })
     } catch (e) { setSync(s => ({ ...s, busy: false, err: e.message })) }
     setSync(s => ({ ...s, busy: false })); setTick(t => t + 1)
   }
@@ -631,7 +638,7 @@ function Media({ picked, onPick, canUp, head }) {
   }
   return <div className={onPick ? '' : 'card'}>
     {!onPick && <p className="small muted">Материал с объектов и исходники по рубрикам. Ищи по проекту, городу, году или метке. «Лучшее» — то, что HEAD утвердил в «Продакшн».</p>}
-    {!onPick && head && <div className="small">{sync?.busy ? <span className="muted">Читаю папки сделок… добавлено {sync.added}{sync.left != null ? `, осталось сделок ${sync.left}` : ''}</span>
+    {!onPick && head && <div className="small">{sync?.busy ? <span className="muted">{sync.drive ? 'Читаю рубрики и «Вышло»…' : 'Читаю папки сделок…'} добавлено {sync.added}{sync.left != null ? `, осталось сделок ${sync.left}` : ''}</span>
       : <><button className="ghost" onClick={pull}>⟳ Подтянуть с Диска</button>{sync && <span className="muted"> {sync.err || `Добавлено файлов: ${sync.added}`}</span>}</>}</div>}
     {!onPick && canUp && !up && <button className="ghost" onClick={() => { setUp({ mode: 'rub', obj: '', rub: '', title: '', type: 'video', pct: null, msg: '' }); if (!objsAll) api('/objects').then(setObjsAll, () => setObjsAll([])) }}>⬆ Загрузить снятое</button>}
     {up && <div className="mktupbox">
@@ -675,7 +682,7 @@ function Media({ picked, onPick, canUp, head }) {
       items.map(x => <div key={x.id} className={'mitem' + (onPick && on(x) ? ' picked' : '')}>
         <button className="mthumb" onClick={() => onPick ? flip(x) : setOpen(x)}>{x.thumb ? <img src={x.thumb} alt="" loading="lazy" /> : <span>{onPick && on(x) ? '✓' : '▶'}</span>}</button>
         <div className="mbody"><a onClick={() => onPick ? flip(x) : setOpen(x)}><b>{x.name}</b></a>
-          <div className="small muted">{x.state && x.state !== 'free' && <span className={'badge ' + MSTATE[x.state][1]} style={{ marginLeft: 0, marginRight: 6 }}>{MSTATE[x.state][0]}</span>}{x.kind === 'src' ? `Исходники · ${x.src_folder}` : x.kind === 'pub' ? 'Готовое · из публикации' : `№${x.object_id} ${x.object_title}`} · {x.by} · {new Date(x.created_at).toLocaleDateString('ru-RU')}{x.review === 'approved' ? ' · в Продакшн' : ''}</div>
+          <div className="small muted">{x.state && x.state !== 'free' && <span className={'badge ' + MSTATE[x.state][1]} style={{ marginLeft: 0, marginRight: 6 }}>{MSTATE[x.state][0]}</span>}{x.kind === 'src' ? `Исходники · ${x.src_folder}` : x.kind === 'pub' ? (x.src_folder ? `Готовое · ${x.src_folder}` : 'Готовое · из публикации') : `№${x.object_id} ${x.object_title}`} · {(x.note || '').startsWith('Диск:') ? 'с Диска' : x.by} · {new Date(x.created_at).toLocaleDateString('ru-RU')}{x.review === 'approved' ? ' · в Продакшн' : ''}</div>
           {(x.tags.length > 0 || (d.can_tag && !onPick)) && <div className="mtags">{x.tags.map(t => <span key={t}>{rname(t)}</span>)}
             {d.can_tag && !onPick && <a onClick={() => setTagsOf(x)}>{x.tags.length ? 'изменить' : '+ метка'}</a>}</div>}</div>
         {onPick ? <button className={'mini' + (on(x) ? '' : ' ghost')} aria-label="Выбрать" onClick={() => flip(x)}>{on(x) ? '✓' : '+'}</button>

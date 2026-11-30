@@ -87,6 +87,36 @@ class FakeDrive:
 
 drive.Drive = FakeDrive
 
+# «Медиа» ← «02 КОНТЕНТ» и «03 ВЫШЛО» (HEAD 30.11, e2e/media_drive.cjs): кусок настоящей раскладки, картинки — из ассетов
+from artgame import mediasync as _ms  # noqa: E402
+_IMG = "/mnt/project-files/design-kit/client-docs/assets/"
+_F = drive.FOLDER
+
+
+def _img(i, name, src):
+    try:
+        data = open(_IMG + src, "rb").read()
+    except OSError:
+        data = open(__file__.replace("fake_api.py", "chek.png"), "rb").read()
+    STORE.setdefault(i, {"name": name, "size": str(len(data)), "mimeType": "image/jpeg", "data": data})
+    return {"id": i, "name": name, "mimeType": "image/jpeg", "size": str(len(data)), "createdTime": "2026-10-26T05:00:00Z"}
+
+
+def _mkt_ls(d, parent):
+    if parent == drive.MKT_CONTENT_ID:
+        return [{"id": "e2eR1", "name": "01 Процесс росписи", "mimeType": _F}, {"id": "e2eR2", "name": "02 Печать на стене", "mimeType": _F},
+                {"id": "e2eR10", "name": "10 Отсъемы в процессе", "mimeType": _F}, {"id": "e2eW", "name": "00 В работе", "mimeType": _F}]
+    if parent == drive.MKT_READY_ID:
+        return [{"id": "e2eGR", "name": "Готовые ролики (проверить, выходили ли)", "mimeType": _F}]
+    return {"e2eR1": [_img("e2eM1", "391_IMG_0574.jpg", "wall1.jpg"), _img("e2eM2", "БН-2024-01_IMG_9596.jpg", "do_mural.jpg")],
+            "e2eR2": [_img("e2eM3", "19_57EAD89A.jpg", "print_horses.jpg"), _img("e2eM4", "IMG_0546.jpg", "print_balasagun.jpg")],
+            "e2eR10": [_img("e2eM5", "943_IMG_4160.jpg", "s03.jpg")],
+            "e2eGR": [{"id": "e2eE", "name": "05 Эксперт", "mimeType": _F}],
+            "e2eE": [_img("e2eM6", "Захар мы продаем эмоции.jpg", "team.jpg")]}.get(parent, [])
+
+
+_ms._ls = _mkt_ls
+
 # Битрикс: те же ответы шлюза, что в tests/test_bx.py (только чтение)
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend", "tests"))
