@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     fin_sheet_id: str = "1-beqAb-w27ZJnLepsdCZBbxIRQYWSUFDsJMdoBneS-s"
     fin_sheet_year: int = 2026   # год витрины; новый год — новый файл и новый ARTGAME_FIN_SHEET_ID/_YEAR
     anthropic_key: str = ""             # ARTGAME_ANTHROPIC_KEY: ИИ-помощник карточки сделки; пусто — разбор правилами
+    wazzup_key: str = ""                # ARTGAME_WAZZUP_KEY: API-ключ Ваззапа — бот продаж пишет клиентам (salesbot.py), только в env сервера
+    salesbot_send: bool = True          # ARTGAME_SALESBOT_SEND=0 — бот только подсказывает МОП, клиентам не пишет
     content_key: str = ""               # hex 32 байта: расшифровка рабочих мест (places/*.enc)
 
 
