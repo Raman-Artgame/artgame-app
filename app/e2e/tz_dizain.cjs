@@ -195,7 +195,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await w.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   await w.goto('http://127.0.0.1:4173/')
   await w.locator('.dtkb .dtcol').nth(4).waitFor()
-  assert.deepStrictEqual(await w.locator('.dtkb .khead span').allTextContents(), ['Новые', 'В работе', 'Жду клиента', 'Правки', 'Утверждено'])
+  assert.deepStrictEqual(await w.locator('.dtkb .khead span').allTextContents(), ['Новые', 'В работе', 'Жду клиента', 'Правки', 'Утверждено', 'Неактуально'])
   const kcard = w.locator('.dtcol.work .kc', { hasText: 'Школа' })
   assert.match(await kcard.textContent(), /S · 1 ед\./)
   await w.screenshot({ path: `${shots}/ed-4-kanban.png`, fullPage: true })

@@ -527,13 +527,14 @@ export function Mine() {
   const [m, setM] = useState(null)
   const [re, setRe] = useState(0)        // обращение подано — обновить список обращений
   const [note, setNote] = useState('')
-  const load = () => api('/my').then(setM, () => {})
+  const [err, setErr] = useState('')
+  const load = () => api('/my').then(x => { setErr(''); setM(x) }, e => setErr(e.message || 'нет связи'))
   useEffect(() => {
     flush(); load()
     window.addEventListener('artgame:queue', load)
     return () => window.removeEventListener('artgame:queue', load)
   }, [])
-  if (!m) return <div className="card muted">Загрузка…</div>
+  if (!m) return <div className="card muted">{err ? <>Мои смены и расходы не загрузились: {err} <button className="ghost mini" onClick={load}>Повторить</button></> : 'Загрузка…'}</div>
   const cancel = (k, id) => api(`/${k}/${id}/cancel`, { method: 'POST' }).then(load)
   return <>
     {pending() > 0 && <div className="card">Ждут сети: {pending()}{unsaved() && <><br /><b>Не закрывай приложение, пока не уйдёт: память телефона заполнена.</b></>}</div>}

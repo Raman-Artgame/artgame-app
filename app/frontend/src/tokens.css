@@ -1599,7 +1599,16 @@ button.dttile.on { border-color: var(--text); }
 button.dtbackb { width: auto; margin: 0 0 10px; }
 .dtkmeta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 6px 0 4px; } .dtkmeta .tag { margin: 0; }
 .dtcol.done .khead span { color: var(--ok); }
-@media (min-width: 1100px) { .wrap[data-tab=design] .dtkb { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 0 8px; padding: 0; overflow: visible; } .wrap[data-tab=design] .dtkb .kcol { flex: none; min-width: 0; } }
+/* «Неактуально» (HEAD 30.11): свёрнутая колонка справа, раскрывается по нажатию; карточки приглушены */
+.dtcol.drop { opacity: .85; border-style: dashed; }
+.dtcol.drop.fold { width: 112px; }
+.dtcol.drop:not(.fold) { width: 240px; }
+.dtcol.drop .dtfold { width: 100%; background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; }
+.dtcol.drop .kc.gone { opacity: .7; }
+.dtcol.drop.over { opacity: 1; border-color: var(--hot); }
+.dtstage.drop .dtfold { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; font: inherit; width: 100%; text-align: left; }
+.dtdrop { border-left: 3px solid var(--muted); }
+@media (min-width: 1100px) { .wrap[data-tab=design] .dtkb { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto; margin: 0 0 8px; padding: 0; overflow: visible; } .wrap[data-tab=design] .dtkb .kcol { flex: none; min-width: 0; } }
 
 /* сделка на широком компьютере: паспорт | шаг | показатели и подсказки */
 @media (min-width: 1440px) {
@@ -1801,3 +1810,8 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .crewfull p { margin: 0 0 8px; } .crewfull textarea { margin: 8px 0; } .crewfull button.mini { width: auto; }
 .crewasks { display: grid; gap: 8px; margin: 0 0 10px; }
 .crewask { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px; } .crewask p { margin: 4px 0; } .crewask .seg { margin-top: 8px; }
+
+/* Дизайнер проекта и доли (HEAD 30.11) */
+.dzdes { margin: 10px 0 4px; }
+.dzsplit { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.dzsplit span { flex: 1; text-align: center; }

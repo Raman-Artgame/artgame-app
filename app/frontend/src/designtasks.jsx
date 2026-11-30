@@ -11,13 +11,15 @@ import { CamLabel } from './camera.jsx'
 const openUrl = u => { const t = window.Telegram?.WebApp; if (t?.openLink && t.initData) t.openLink(u); else window.open(u, '_blank', 'noopener') }
 const dm = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : ''
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' })   // день по Алматы: toISOString давал UTC, с 0 до 5 утра срок сбивался на день
-const tone = st => st === 'done' ? ' okt' : st === 'urgent' ? ' hott' : st === 'new' ? ' none' : ''
+const tone = st => st === 'done' ? ' okt' : st === 'urgent' ? ' hott' : st === 'new' || st === 'drop' ? ' none' : ''
+// снятое «Неактуально» (HEAD 30.11) и утверждённое — уже не в работе
+const closed = t => t.stage === 'done' || t.stage === 'drop'
 const who = t => [t.designer || 'дизайнер не назначен', t.deadline ? 'эскиз к ' + dm(t.deadline) : '', t.start_on ? 'старт ' + dm(t.start_on) : ''].filter(Boolean).join(' · ')
 const left = s => s ? Math.round((new Date(s) - new Date(today())) / 864e5) : null
 const days = n => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'день' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'дня' : 'дней'}`
 // Срок на карточке (HEAD 26.11): «осталось 2 дня», просроченное горит; на паузе «жду клиента» срок не горит.
 function dueOf(t) {
-  if (t.stage === 'done') return null
+  if (closed(t)) return null
   if (t.stage === 'wait') return { text: 'пауза', cls: ' wait' }
   const n = left(t.deadline)
   if (n == null) return null
@@ -30,13 +32,15 @@ const unitText = t => t.unit_got ? `${num(t.unit)} ед. засчитано` : t
 // Канбан на компьютере (HEAD 28.11): пять колонок вместо восьми стадий; перенос ставит первую стадию колонки
 const COLS = [['new', 'Новые', ['urgent', 'new']], ['work', 'В работе', ['work', 'info']], ['wait', 'Жду клиента', ['wait', 'mop']], ['fix', 'Правки', ['fix']], ['done', 'Утверждено', ['done']]]
 const SUB = { urgent: 'срочно', info: 'сбор информации', mop: 'у менеджера' }
+// «Неактуально» (HEAD 30.11): отдельная свёрнутая колонка справа — сюда тянут слившихся клиентов и неактуальные сделки
+const dropWhy = t => t.drop ? (t.drop.reason === 'other' ? t.drop.note : t.drop.reason_name + (t.drop.note ? ' · ' + t.drop.note : '')) : ''
 function useWide() {
   const q = '(min-width: 1100px)'
   const [w, setW] = useState(() => window.matchMedia(q).matches)
   useEffect(() => { const m = window.matchMedia(q), f = () => setW(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f) }, [])
   return w
 }
-const burns = t => t.stage !== 'done' && t.stage !== 'wait' && (t.stage === 'urgent' || (left(t.deadline) != null && left(t.deadline) <= 1) || t.rounds >= 2)
+const burns = t => !closed(t) && t.stage !== 'wait' && (t.stage === 'urgent' || (left(t.deadline) != null && left(t.deadline) <= 1) || t.rounds >= 2)
 // Лёгкий бриф (HEAD 26.11): МОП отвечает нажатиями. Те же варианты проверяет сервер (designtasks.BRIEF).
 const BRIEF = [['who', 'Для кого', ['Дети', 'Взрослые', 'Сотрудники', 'Гости']],
   ['style', 'Стиль', ['Графика', 'Реализм', 'Минимализм', 'Абстракция', 'Граффити', 'Каллиграфия']],
@@ -183,6 +187,7 @@ export function DealDesign({ dealId }) {
   useEffect(() => { load() }, [dealId])
   if (!d || d.off || (!d.can_add && !d.items.length)) return null
   const drop = t => api(`/design/tasks/${t.id}/cancel`, { method: 'POST' }).then(load, e => setErr(e.message))
+  const act = (t, what) => api(`/design/tasks/${t.id}/${what}`, { method: 'POST' }).then(() => { load(); loadToday(true).catch(() => {}) }, e => setErr(e.message))
   const reply = t => { setErr(''); api(`/bx/deals/${dealId}/design-tasks/${t.id}/answer`, { method: 'POST', body: { text: (ans[t.id] || '').trim() } })
     .then(() => { setAns({ ...ans, [t.id]: '' }); load(); loadToday(true).catch(() => {}) }, e => setErr(e.message)) }
   return <div className="card dtdeal">
@@ -195,12 +200,15 @@ export function DealDesign({ dealId }) {
           <span className={'tag' + tone(t.stage)}>{t.stage_name}</span>
           {d.can_add && t.stage === 'new' && <button className="pencil" aria-label="Убрать задачу" onClick={() => drop(t)}>✕</button>}
         </div>
+        {t.drop && <div className="dtask dtdrop"><p className="dtcap">Дизайнер снял задание · {t.drop.by} · {dm(t.drop.at.slice(0, 10))}</p><p>{dropWhy(t)}</p>
+          {d.can_add && <div className="dttwo">{!t.drop.seen ? <button className="ghost mini" onClick={() => act(t, 'seen')}>Понял</button> : <span className="small muted">Отмечено. Сделку закройте сами, если клиент ушёл.</span>}
+            <button className="mini" onClick={() => act(t, 'revive')}>Снова нужен дизайн</button></div>}</div>}
         {(t.client_brief || t.sketches > 0) && <p className="small muted dtsub">{[t.client_brief ? `клиент заполнил бриф ${dm(t.client_brief_at)} · ${filled(t.client_brief)} ответов` : '',
           t.sketches ? `эскизы: утверждено ${t.sketches_ok} из ${t.sketches}` : ''].filter(Boolean).join(' · ')}</p>}
         {q && <div className="dtask"><p className="dtcap">Вопрос от дизайнера · {q.by}</p><p>«{q.text}»</p>
           {d.can_add && <><textarea rows={2} maxLength={1000} placeholder="Ответ дизайнеру" value={ans[t.id] || ''} onChange={e => setAns({ ...ans, [t.id]: e.target.value })} />
             <button className="mini" disabled={(ans[t.id] || '').trim().length < 2} onClick={() => reply(t)}>Ответить</button></>}</div>}
-        {d.can_add && t.stage !== 'done' && !t.client_brief && <button className="ghost mini dtbl" onClick={() => setLink(t)}>🔗 {t.brief_sent ? 'Ссылка на бриф клиенту' : 'Бриф клиенту ссылкой'}</button>}
+        {d.can_add && !closed(t) && !t.client_brief && <button className="ghost mini dtbl" onClick={() => setLink(t)}>🔗 {t.brief_sent ? 'Ссылка на бриф клиенту' : 'Бриф клиенту ссылкой'}</button>}
       </div> })}
     {!d.items.length && <p className="small muted">Задач на дизайн по этой сделке пока нет.</p>}
     <SeeFiles dealId={dealId} />
@@ -215,13 +223,13 @@ export function DealDesign({ dealId }) {
 // Сколько открытых задач у дизайнера — чтобы «Дизайн» сразу открывал доску, когда на ней что-то есть.
 export function useTaskCount() {
   const [n, setN] = useState(null)
-  useEffect(() => { api('/design/tasks').then(d => setN(d.items.filter(t => t.stage !== 'done').length), () => setN(0)) }, [])
+  useEffect(() => { api('/design/tasks').then(d => setN(d.items.filter(t => !closed(t)).length), () => setN(0)) }, [])
   return n
 }
 
 const fresh = s => s && (Date.now() - new Date(s)) < 3 * 864e5
 // «Ответили»: МОП ответил на вопрос или клиент заполнил бриф за последние три дня
-const answered = t => t.stage !== 'done' && ((t.msgs?.length && t.msgs[t.msgs.length - 1].kind === 'answer' && fresh(t.msgs[t.msgs.length - 1].at)) || fresh(t.client_brief_at))
+const answered = t => !closed(t) && ((t.msgs?.length && t.msgs[t.msgs.length - 1].kind === 'answer' && fresh(t.msgs[t.msgs.length - 1].at)) || fresh(t.client_brief_at))
 
 // Место дизайнера (HEAD 26.11): сверху «Сегодня» — что горит, кого ждём, новые, единицы месяца; ниже доска со сроками.
 // Дизайнер видит свои и неразобранные, Главный и HEAD — все.
@@ -233,14 +241,16 @@ export function TaskBoard({ team, me, onUnits }) {
   const [open, setOpen] = useState(null)
   const [over, setOver] = useState('')
   const [msg, setMsg] = useState('')
+  const [showDrop, setShowDrop] = useState(false)
+  const [dropAsk, setDropAsk] = useState(null)   // перенос в «Неактуально» мышью — сперва причина
   const drag = useRef(null), wide = useWide()
   const load = () => { api('/design/units').then(setU, () => setU(null)); return api('/design/tasks').then(setD, e => setErr(e.message)) }
   useEffect(() => { load() }, [])
   if (err) return <div className="card"><p className="small why">{err}</p></div>
   if (!d) return <div className="card"><p className="muted">Загружаю…</p></div>
-  const live = d.items.filter(t => t.stage !== 'done')
+  const live = d.items.filter(t => !closed(t)), gone = d.items.filter(t => t.stage === 'drop')
   const mine = live.filter(t => t.designer_id === d.me), free = live.filter(t => !t.designer_id)
-  const scope = only === 'mine' ? mine : only === 'free' ? free : only === 'wait' ? live.filter(t => t.stage === 'wait') : only === 'new' ? live.filter(t => t.stage === 'new' || t.stage === 'urgent') : d.items
+  const scope = only === 'mine' ? mine : only === 'free' ? free : only === 'wait' ? live.filter(t => t.stage === 'wait') : only === 'new' ? live.filter(t => t.stage === 'new' || t.stage === 'urgent') : d.items.filter(t => t.stage !== 'drop')
   const order = ['urgent', 'work', 'fix', 'info', 'new', 'wait', 'mop', 'done']
   const name = Object.fromEntries(d.stages.map(s => [s.id, s.name]))
   const groups = order.map(k => [k, scope.filter(t => t.stage === k)]).filter(([, rows]) => rows.length)
@@ -250,8 +260,10 @@ export function TaskBoard({ team, me, onUnits }) {
     .map(([n, [c, l]]) => [n, c, l]).sort((a, b) => b[1] - a[1])
   const canMove = t => d.all || !t.designer_id || t.designer_id === d.me
   const drop = col => { const t = d.items.find(x => x.id === drag.current); drag.current = null; setOver('')
-    const [id, title, stages] = COLS.find(c => c[0] === col)
+    const [id, title, stages] = [...COLS, ['drop', 'Неактуально', ['drop']]].find(c => c[0] === col)
     if (!t || stages.includes(t.stage)) return
+    if (id === 'drop') { if (t.stage !== 'done') setDropAsk(t); return }
+    if (t.stage === 'drop') { setOpen(t); return }    // из «Неактуально» возвращают кнопкой в карточке
     if (id === 'done' && !window.confirm(`№ ${t.deal_id}: дизайн утверждён клиентом?`)) return
     api(`/design/tasks/${t.id}`, { method: 'POST', body: { stage: id } }).then(() => { setMsg(`№ ${t.deal_id} → «${title}»`); load() }, e => setMsg(`№ ${t.deal_id} не перенесена: ${e.message}`)) }
   const waitN = live.filter(t => t.stage === 'wait').length, newN = live.filter(t => t.stage === 'new' || t.stage === 'urgent').length
@@ -301,14 +313,27 @@ export function TaskBoard({ team, me, onUnits }) {
                 d.all ? (t.designer ? t.designer.split(' ')[0] : 'не назначен') : (t.designer_id ? '' : 'свободна')].filter(Boolean).join(' · ')}</div>
             </div> })}
           {!rows.length && <div className="kempty">Пусто</div>}
-        </div> })}</div>
-      <p className="small muted kbhint">Карточку тяните мышью в другую колонку. «Утверждено» спросит подтверждение. На телефоне эта доска — списком.</p>
+        </div> })}
+        <div className={'kcol dtcol drop' + (over === 'drop' ? ' over' : '') + (showDrop ? '' : ' fold')}
+          onDragOver={e => { e.preventDefault(); if (over !== 'drop') setOver('drop') }} onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOver('') }}
+          onDrop={e => { e.preventDefault(); drop('drop') }}>
+          <button className="khead dtfold" onClick={() => setShowDrop(!showDrop)} title="Слившиеся клиенты и неактуальные сделки"><span>Неактуально</span><b>{gone.length}</b></button>
+          {showDrop ? gone.map(t => <div key={t.id} className="kc gone" onClick={() => setOpen(t)}>
+            <div className="kn">№ {t.deal_id}{t.city ? ` · ${t.city}` : ''}</div>
+            <div className="kt">{cleanTitle(t.deal_title, t.deal_id)} · {t.title}</div>
+            <div className="kw">{dropWhy(t)}</div></div>) : <div className="kempty">{over === 'drop' ? 'Отпустите — спрошу причину' : 'Сюда — слившихся'}</div>}
+        </div></div>
+      <p className="small muted kbhint">Карточку тяните мышью в другую колонку. «Утверждено» спросит подтверждение, «Неактуально» — причину; задание вернётся МОП. На телефоне эта доска — списком.</p>
     </> : groups.map(([k, rows]) => <div key={k} className={'card dtstage ' + k}>
       <p className="dtcap">{name[k]} · {rows.length}</p>
       {rows.map(t => <Row key={t.id} t={t} k={k} />)}
     </div>)}
+    {!wide && !!gone.length && !only && <div className="card dtstage drop">
+      <button className="dtcap dtfold" onClick={() => setShowDrop(!showDrop)}>Неактуально · {gone.length} {showDrop ? '▾' : '▸'}</button>
+      {showDrop && gone.map(t => <Row key={t.id} t={t} tag="снято" />)}</div>}
     {!scope.length && <div className="card"><p className="small muted">{d.items.length ? 'Здесь пусто.' : 'Задач пока нет. Они появятся здесь, когда МОП нажмёт «Нужен дизайн» в карточке сделки.'}</p></div>}
     {open && <TaskSheet t={open} d={d} team={team} me={me} onClose={() => setOpen(null)} onDone={x => { setOpen(x || null); load() }} />}
+    {dropAsk && <DropSheet t={dropAsk} reasons={d.drop_reasons} onClose={() => setDropAsk(null)} onDone={() => { setMsg(`№ ${dropAsk.deal_id} → «Неактуально», МОП увидит`); setDropAsk(null); load() }} />}
   </>
 }
 
@@ -318,9 +343,17 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
   const [ask, setAsk] = useState(null)
   const [tz, setTz] = useState(null)
   const [link, setLink] = useState(false)
+  const [off, setOff] = useState(false)
   const post = (path, body, close) => { setErr(''); return api(path, { method: 'POST', body }).then(x => { setAsk(null); setTz(null); onDone(close ? null : x) }, e => setErr(e.message)) }
   const save = (body, close) => post(`/design/tasks/${t.id}`, body, close)
   const mine = d.all || !t.designer_id || t.designer_id === d.me
+  if (t.stage === 'drop') return <Sheet title={`№ ${t.deal_id} · ${t.title}`} onClose={onClose}>
+    <p className="small muted">{cleanTitle(t.deal_title, t.deal_id)} · задача от {t.by}</p>
+    <div className="dtbox dtdrop"><p className="dtcap">Неактуально · {t.drop.by} · {dm(t.drop.at.slice(0, 10))}</p><p>{dropWhy(t)}</p>
+      <p className="small muted">{t.drop.seen ? 'МОП видел.' : 'МОП видит это у себя в «Сегодня».'} Если клиент вернулся — верните задание на доску.</p></div>
+    {err && <p className="small why">{err}</p>}
+    {mine && <button onClick={() => post(`/design/tasks/${t.id}/revive`, {}, false)}>Вернуть в работу</button>}
+  </Sheet>
   const designers = (team || []).filter(x => x.id)
   const due = dueOf(t), tags = briefTags(t.brief)
   return <Sheet title={`№ ${t.deal_id} · ${t.title}`} onClose={onClose}>
@@ -370,8 +403,27 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
       {t.stage !== 'wait' ? <button className="ghost" onClick={() => save({ stage: 'wait' })}>Жду клиента</button> : <button className="ghost" onClick={() => save({ stage: 'work' })}>Клиент ответил</button>}
       {t.stage !== 'fix' ? <button className="ghost" onClick={() => save({ stage: 'fix' })}>Правки</button> : <span />}
     </div>}
-    {mine && t.stage !== 'done' && <button className="okbtn" onClick={() => save({ stage: 'done' }, true)}>Утверждено</button>}
+    {mine && t.stage !== 'done' && <div className="dttwo dtacts"><button className="ghost" onClick={() => setOff(true)}>Неактуально</button>
+      <button className="okbtn" onClick={() => save({ stage: 'done' }, true)}>Утверждено</button></div>}
     <p className="small muted">«Жду клиента» ставит срок на паузу. После «Утверждено» МОП видит строку «передай в производство». Единица одна за проект и засчитывается, когда проект ушёл в производство.</p>
     {link && <BriefLink task={t} onClose={() => { setLink(false); onDone(t) }} />}
+    {off && <DropSheet t={t} reasons={d.drop_reasons} onClose={() => setOff(false)} onDone={() => { setOff(false); onDone(null) }} />}
+  </Sheet>
+}
+
+// «Неактуально» (HEAD 30.11, пожелание дизайнеров): причина в одно касание; задание уходит с доски, МОП видит в «Сегодня»
+function DropSheet({ t, reasons, onClose, onDone }) {
+  const [why, setWhy] = useState('')
+  const [note, setNote] = useState('')
+  const [err, setErr] = useState('')
+  const send = () => { setErr(''); api(`/design/tasks/${t.id}/drop`, { method: 'POST', body: { reason: why, note: note.trim() || null } }).then(onDone, e => setErr(e.message)) }
+  return <Sheet title={`Неактуально · № ${t.deal_id}`} onClose={onClose}>
+    <p className="small muted">{cleanTitle(t.deal_title, t.deal_id)} · {t.title}</p>
+    <label>Почему</label>
+    <div className="chips">{(reasons || []).map(r => <button key={r.id} type="button" className={why === r.id ? 'on' : ''} onClick={() => setWhy(r.id)}>{r.name}</button>)}</div>
+    <textarea rows={2} maxLength={500} placeholder={why === 'other' ? 'Коротко, почему (обязательно)' : 'Комментарий для МОП (по желанию)'} value={note} onChange={e => setNote(e.target.value)} />
+    <p className="small muted">Задание уйдёт в «Неактуально», МОП увидит строку в «Сегодня». Клиент вернулся — задание можно вернуть в работу.</p>
+    {err && <p className="small why">{err}</p>}
+    <button disabled={!why || (why === 'other' && note.trim().length < 3)} onClick={send}>Снять задание</button>
   </Sheet>
 }
