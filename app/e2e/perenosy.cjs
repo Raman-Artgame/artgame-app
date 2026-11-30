@@ -31,6 +31,8 @@ const broken = () => {
   // кнопки, вылезшие за край карточки или экрана (HEAD 09.11: ✓/✕ в «Проверке»)
   for (const btn of document.querySelectorAll('.card button, .row button')) {
     if (!btn.offsetParent) continue
+    // лента чипов с прокруткой вбок (.chips.scroll) — кнопки за краем задуманы, их листают
+    if ((() => { for (let e = btn.parentElement; e && e !== document.body; e = e.parentElement) { const o = getComputedStyle(e).overflowX; if ((o === 'auto' || o === 'scroll') && e.scrollWidth > e.clientWidth) return true } return false })()) continue
     const r = btn.getBoundingClientRect(), c = (btn.closest('.card') || document.body).getBoundingClientRect()
     if (r.width && (r.right > c.right + 1 || r.right > innerWidth + 1)) out.push(`кнопка «${btn.textContent.trim().slice(0, 12)}» за краем`)
   }
