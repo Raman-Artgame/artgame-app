@@ -168,6 +168,7 @@ class NewDealIn(BaseModel):
     sum: float | None = None
     note: str = ""
     force: bool = False           # номер уже есть в Битриксе, МОП его увидел — сделка привяжется к этому клиенту
+    manager: int | None = None    # ответственный МОП (ID в Битриксе), по умолчанию — кто создаёт (HEAD 30.11)
 
 
 @router.post("/bx/deals-new")
@@ -195,6 +196,12 @@ def api_new_deal(body: NewDealIn, p: dict = Depends(active)):
         lead_svc = next((k for k, v in leads._items(leads.L_SERVICE, have).items() if v.lower() == svc.lower()), None)
         if not lead_svc:
             raise HTTPException(400, f"услуги «{svc}» нет в списке лида в Битриксе — скажите HEAD")
+    me = bx.bx_id(p)
+    mop = None
+    if body.manager and body.manager != me:   # МОП сделки — сразу при создании (HEAD 30.11): через API Битрикс не держит поля дизайна
+        mop = next((m for m in bxw.managers() if m["bx"] == body.manager), None)
+        if not mop:
+            raise HTTPException(400, "МОП — выберите из списка")
     _need_write()
     found = dups(phone)
     if found and not body.force:
@@ -212,7 +219,18 @@ def api_new_deal(body: NewDealIn, p: dict = Depends(active)):
         raise HTTPException(ex.status_code, f"Лид № {lead_id} заведён, а сделка не создалась: {ex.detail}. Откройте его в «Лидах» и нажмите «В сделку».")
     except Exception as ex:  # noqa: BLE001
         raise HTTPException(502, f"Лид № {lead_id} заведён, а сделка не создалась: {str(ex)[:200]}. Откройте его в «Лидах» и нажмите «В сделку».")
-    return {"bx": "ok", "deal": r["deal"], "lead": lead_id, "contact": contact or None}
+    if mop:
+        try:
+            bxw.CALL("crm.deal.update", {"id": r["deal"], "fields": {"ASSIGNED_BY_ID": mop["bx"]}, "params": {"REGISTER_SONET_EVENT": "Y"}})
+            bxw.CALL("crm.lead.update", {"id": lead_id, "fields": {"ASSIGNED_BY_ID": mop["bx"]}})
+            bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": r["deal"], "ENTITY_TYPE": "deal",
+                                                             "COMMENT": f"{p['full_name']} (приложение): МОП сделки — {mop['name']}"}})
+            bx._cache.clear()
+        except Exception as ex:  # noqa: BLE001
+            raise HTTPException(502, f"Сделка № {r['deal']} создана на вас, а МОП не поставился: {str(ex)[:200]}. HEAD поменяет в карточке: «Ещё действия» → «МОП сделки».")
+        _audit(p, "deal", r["deal"], {"what": "МОП сделки", "fields": {"ASSIGNED_BY_ID": mop["bx"]}})
+    return {"bx": "ok", "deal": r["deal"], "lead": lead_id, "contact": contact or None,
+            "manager": mop["name"] if mop else None, "mine": not mop or p["role_code"] == "head"}
 
 
 # ---------- клиент и реквизиты сделки ----------

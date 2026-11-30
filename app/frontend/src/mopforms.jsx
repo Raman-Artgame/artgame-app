@@ -50,22 +50,27 @@ export function NewLeadSheet({ onClose, onDone }) {
 // Одна форма: клиент + то, что нужно для «В сделку». Лид в Битриксе сервер заводит сам, за кадром — статистика лидов цела.
 export function NewDealSheet({ onClose, onDone }) {
   const [dict, setDict] = useState(null)
-  const [f, setF] = useState({ name: '', phone: '', source: 'CALL', city: '', object: '', service: '', area: '', address: '', sum: '', note: '' })
+  const [f, setF] = useState({ name: '', phone: '', source: 'CALL', city: '', object: '', service: '', area: '', address: '', sum: '', note: '', manager: '' })
+  const [mops, setMops] = useState([])          // МОП сделки (HEAD 30.11): сразу при создании, по умолчанию — кто создаёт
+  const [given, setGiven] = useState(null)      // сделку отдали другому МОП — у себя она не откроется
   const [dups, setDups] = useState(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  useEffect(() => { Promise.all([api('/bx/leads-new/dict'), api('/bx/dict')]).then(([a, b]) => setDict({ sources: a.sources, cities: a.cities, services: b.services }), e => setErr(e.message)) }, [])
+  useEffect(() => { Promise.all([api('/bx/leads-new/dict'), api('/bx/dict')]).then(([a, b]) => setDict({ sources: a.sources, cities: a.cities, services: b.services }), e => setErr(e.message))
+    api('/bx/managers').then(setMops, () => {}) }, [])
   const set = (k, v) => setF({ ...f, [k]: v })
   const miss = [!f.name.trim() && 'имя клиента', f.phone.replace(/\D/g, '').length < 10 && 'телефон', !f.city && 'город', !f.object.trim() && 'объект', !f.service && 'услуга'].filter(Boolean)
   const send = force => {
     setBusy(true); setErr('')
-    api('/bx/deals-new', { method: 'POST', body: { ...f, area: +f.area || null, sum: +f.sum || null, address: f.address.trim() || null, force } })
-      .then(r => onDone(r.deal), e => { if (e.status === 409 && e.detail?.dups) setDups(e.detail.dups); else { setDups(null); setErr(e.message) } })
+    api('/bx/deals-new', { method: 'POST', body: { ...f, area: +f.area || null, sum: +f.sum || null, address: f.address.trim() || null, manager: +f.manager || null, force } })
+      .then(r => r.mine === false ? setGiven(r) : onDone(r.deal), e => { if (e.status === 409 && e.detail?.dups) setDups(e.detail.dups); else { setDups(null); setErr(e.message) } })
       .finally(() => setBusy(false))
   }
   const hasContact = dups?.some(x => x.kind === 'contact')
   return <Sheet title="Новая сделка" onClose={onClose}>
-    {!dict ? <p className="muted small">{err || 'Загрузка…'}</p> : dups ? <div className="dealedit">
+    {given ? <div className="dealedit"><p className="ok">Сделка № {given.deal} создана, МОП — {given.manager}.</p>
+      <p className="small muted">Она теперь в его «Сделках», у вас в списке её не будет.</p><button onClick={onClose}>Готово</button></div> :
+    !dict ? <p className="muted small">{err || 'Загрузка…'}</p> : dups ? <div className="dealedit">
       <p className="small why">Этот номер уже есть в Битриксе:</p>
       {dups.map(x => <div key={x.kind + x.id} className="row"><span>{x.kind === 'lead' ? 'Лид' : 'Клиент'} № {x.id} · {x.name || 'без имени'}</span>
         <span className="small muted">{x.manager}</span></div>)}
@@ -86,10 +91,13 @@ export function NewDealSheet({ onClose, onDone }) {
       <label><span>Адрес объекта <i className="muted small">можно позже</i></span><input value={f.address} onChange={e => set('address', e.target.value)} placeholder="Улица, дом" /></label>
       <label><span>Бюджет, ₸ <i className="muted small">можно позже</i></span><input type="number" min="0" inputMode="numeric" value={f.sum} onChange={e => set('sum', e.target.value)} /></label>
       <label><span>Что хочет клиент</span><textarea rows={2} value={f.note} onChange={e => set('note', e.target.value)} placeholder="Что сказал клиент — сроки, пожелания" /></label>
+      {mops.length > 0 && <label><span>МОП сделки</span><select value={f.manager} onChange={e => set('manager', e.target.value)}>
+        <option value="">{mops.find(m => m.me) ? mops.find(m => m.me).name + ' · я' : 'На меня'}</option>
+        {mops.filter(m => !m.me).map(m => <option key={m.bx} value={m.bx}>{m.name}</option>)}</select></label>}
       {err && <p className="small why">{err}</p>}
       <button disabled={busy || !!miss.length} onClick={() => send(false)}>{busy ? 'Создаю сделку…' : 'Создать сделку'}</button>
       {miss.length ? <p className="small muted">🔒 Заполните: {miss.join(', ')}.</p>
-        : <p className="small muted">Сделка появится в Битриксе на вас и сразу откроется. Лид для статистики приложение заведёт само.</p>}
+        : <p className="small muted">{+f.manager ? `Сделка появится в Битриксе на МОП ${mops.find(m => m.bx === +f.manager)?.name || ''}.` : 'Сделка появится в Битриксе на вас и сразу откроется.'} Лид для статистики приложение заведёт само.</p>}
     </div>}
   </Sheet>
 }

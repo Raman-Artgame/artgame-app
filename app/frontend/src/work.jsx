@@ -565,6 +565,7 @@ export function Mine() {
           {e.receipt_url && <a href={e.receipt_url} target="_blank" rel="noreferrer"> чек</a>}
           {e.reason && <div className="small">Причина: {e.reason}</div>}
           <CurMark x={e} />
+          {(e.status === 'rejected' || e.status === 'submitted' && !e.receipt_url) && <ReceiptFix e={e} done={t => { setNote(t); load() }} />}
           {['submitted', 'approved', 'rejected'].includes(e.status) && <FixAppeal k="expense" x={e} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={e.status} />
         {e.status === 'submitted' && <a onClick={() => cancel('expense', e.id)}>отменить</a>}
@@ -597,6 +598,37 @@ function FixShift({ x, done }) {
 // ---------- Проверка в две ступени и обращения (HEAD 11.11) ----------
 // Куратор (ГИП объекта или старший по зоне) ставит 1–5★ и комментарий, расходу — «верно / есть вопрос». Утверждает HEAD.
 const STARS = n => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n)
+// «Прикрепить чек и отправить снова» (30.11: траты отклонили без чека). Фото, скрин или PDF — квитанция Kaspi,
+// история доставки. Трата снова уходит на проверку, прежняя причина отказа остаётся в журнале.
+function ReceiptFix({ e, done }) {
+  const [open, setOpen] = useState(false)
+  const [file, setFile] = useState(null)   // {url, name, pdf}
+  const [note, setNoteT] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const pick = f => { setErr('')
+    if (!f) return
+    if (f.type === 'application/pdf') {
+      if (f.size > 8e6) return setErr('PDF больше 8 МБ — сделайте скриншот')
+      const r = new FileReader(); r.onload = () => setFile({ url: r.result, name: f.name, pdf: true }); r.readAsDataURL(f)
+    } else shrink(f).then(url => setFile({ url, name: f.name }), () => setErr('Не открылось фото — попробуйте скриншот'))
+  }
+  const send = () => { setBusy(true); setErr('')
+    api(`/expenses/${e.id}/receipt`, { method: 'POST', body: { receipt: file.url, note: note.trim() || null } })
+      .then(() => done(`Чек к трате ${money(e.amount)} прикреплён — снова на проверке.`), x => setErr(x.message)).finally(() => setBusy(false)) }
+  if (!open) return <button className="mini" onClick={() => setOpen(true)}>🧾 Прикрепить чек и отправить снова</button>
+  return <div className="receipt need">
+    <div className="rhead"><b>🧾 ЧЕК</b>{file ? <span className="rok">✓ {file.pdf ? file.name : 'приложен'}</span> : <span className="rmust">обязательно</span>}</div>
+    {file && !file.pdf && <img src={file.url} alt="чек" />}
+    <label className="btnlike">{file ? 'Другой файл' : 'Фото, скрин или PDF'}<input type="file" accept="image/*,application/pdf" hidden onChange={ev => { const f = ev.target.files[0]; ev.target.value = ''; pick(f) }} /></label>
+    <p className="small muted">Нет чека — квитанция или скрин из Kaspi (перешлите себе и сделайте скрин), история доставки, переписка с суммой.</p>
+    <input value={note} onChange={ev => setNoteT(ev.target.value)} placeholder="Пояснение (по желанию): что это за трата" />
+    {err && <p className="small why">{err}</p>}
+    <div className="dealbtns"><button className="mini" disabled={!file || busy} onClick={send}>{busy ? 'Отправляю…' : 'Отправить снова'}</button>
+      <button className="ghost mini" onClick={() => { setOpen(false); setFile(null) }}>Отмена</button></div>
+  </div>
+}
+
 export function CurMark({ x }) {
   if (!x.cur_at) return null
   const bad = x.cur_stars ? x.cur_stars <= 2 : x.cur_ok === false

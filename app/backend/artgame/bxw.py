@@ -354,8 +354,11 @@ def managers() -> list:
 
 
 @router.get("/bx/managers")
-def api_managers(p: dict = Depends(require_head)):
-    return managers()
+def api_managers(p: dict = Depends(active)):
+    """Список МОП для «+ Сделка» (все, кто видит сделки) и «МОП сделки» в карточке (меняет только HEAD)."""
+    bx.need_bx(p)
+    me = bx.bx_id(p)
+    return [{**m, "me": m["bx"] == me} for m in managers()]
 
 
 class ManagerIn(BaseModel):

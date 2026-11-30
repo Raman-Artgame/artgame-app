@@ -781,7 +781,8 @@ def test_deal_manager_head_only(bxc, monkeypatch):
     c, ids = bxc
     c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     c.post(f"/api/people/{ids[6100]}", json={"bitrix_user_id": 15}, headers=hdr(1000))
-    assert c.get("/api/bx/managers", headers=hdr(6000)).status_code == 403
+    assert c.get("/api/bx/managers", headers=hdr(2000)).status_code == 403
+    assert [m["me"] for m in c.get("/api/bx/managers", headers=hdr(6000)).json() if m["bx"] == 4565] == [True]
     assert c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(6000)).status_code == 403
     assert {m["bx"] for m in c.get("/api/bx/managers", headers=hdr(1000)).json()} == {4565, 15}
     assert c.get("/api/bx/deals/1601/full", headers=hdr(1000)).json()["can_manager"] is True
@@ -795,6 +796,11 @@ def test_deal_manager_head_only(bxc, monkeypatch):
             DEALS["1601"].update(params["fields"])
         return {"result": True}
     monkeypatch.setattr(bxw, "CALL", fake_call)
-    r = c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(1000)).json()
-    assert r["bx"] == "ok" and calls[0] == ("crm.deal.update", {"id": 1601, "fields": {"ASSIGNED_BY_ID": 15}, "params": {"REGISTER_SONET_EVENT": "Y"}})
-    assert "МОП сделки — P6100" in calls[1][1]["fields"]["COMMENT"]
+    old = DEALS["1601"].get("ASSIGNED_BY_ID")
+    try:
+        r = c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(1000)).json()
+        assert r["bx"] == "ok" and calls[0] == ("crm.deal.update", {"id": 1601, "fields": {"ASSIGNED_BY_ID": 15}, "params": {"REGISTER_SONET_EVENT": "Y"}})
+        assert "МОП сделки — P6100" in calls[1][1]["fields"]["COMMENT"]
+    finally:
+        DEALS["1601"]["ASSIGNED_BY_ID"] = old
+        bx._cache.clear()

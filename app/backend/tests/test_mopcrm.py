@@ -230,5 +230,16 @@ def test_new_deal_without_lead(bxc, monkeypatch):
         assert deal["CONTACT_ID"] == 2223 and deal["TITLE"] == "КОФЕЙНЯ DAILY — АСТАНА" and deal["ASSIGNED_BY_ID"] == 4565
         assert deal["UF_CRM_1753294730602"] == "19285" and deal["SOURCE_ID"] == "CALL" and deal["UF_CRM_ARTGAME_AREA_M2"] == 40
         assert LEADS["9301"]["STATUS_ID"] == "CONVERTED"
+        # МОП сделки сразу при создании (HEAD 30.11): чужой ID — нельзя; МОП из «Команды» — сделка и лид на него
+        assert r["mine"] is True and r["manager"] is None
+        assert c.post("/api/bx/deals-new", json={**body, "force": True, "manager": 777}, headers=hdr(6000)).status_code == 400
+        c.post(f"/api/people/{ids[6100]}", json={"bitrix_user_id": 15}, headers=hdr(1000))
+        LEADS.pop("9301", None); calls.clear()
+        r = c.post("/api/bx/deals-new", json={**body, "force": True, "manager": 15}, headers=hdr(6000))
+        assert r.status_code == 200, r.text
+        r = r.json()
+        assert r["mine"] is False and r["manager"] == "P6100"
+        assert ("crm.deal.update", {"id": r["deal"], "fields": {"ASSIGNED_BY_ID": 15}, "params": {"REGISTER_SONET_EVENT": "Y"}}) in calls
+        assert ("crm.lead.update", {"id": 9301, "fields": {"ASSIGNED_BY_ID": 15}}) in calls
     finally:
         LEADS.pop("9301", None)

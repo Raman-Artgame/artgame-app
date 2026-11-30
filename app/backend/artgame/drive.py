@@ -313,7 +313,7 @@ def decode_data_url(data_url: str) -> tuple[bytes, str]:
 
 
 def _ext(mime: str) -> str:
-    return ".png" if mime == "image/png" else ".jpg"
+    return ".png" if mime == "image/png" else ".pdf" if mime == "application/pdf" else ".jpg"
 
 
 def _own_conn(conn, fn):

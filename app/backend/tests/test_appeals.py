@@ -205,3 +205,28 @@ def test_expense_needs_receipt_and_note(client, monkeypatch):
     assert ask(client, 2000, **late, receipt=None, note="кисти").status_code == 400
     assert ask(client, 2000, **late, receipt=JPG, note="").status_code == 400
     assert ask(client, 2000, **late, receipt=JPG, note="кисти").status_code == 200
+
+
+def test_receipt_to_rejected_expense(client, monkeypatch):
+    """30.11: трату отклонили без чека — сотрудник прикрепляет чек (фото, скрин, PDF Kaspi) и отправляет снова."""
+    from conftest import JPG
+    setup(client, monkeypatch)
+    base = {"object_id": 731, "zone_code": "mural", "category": "paint", "amount": 3880, "paid_by": "own", "note": "доставка"}
+    e = client.post("/api/expenses", json={**base, "client_uid": uid(), "receipt": JPG}, headers=hdr(2000)).json()
+    url = f"/api/expenses/{e['id']}/receipt"
+    pdf = "data:application/pdf;base64,JVBERi0xLjQK"
+    assert client.post(url, json={"receipt": pdf}, headers=hdr(2000)).status_code == 409   # на проверке и чек уже есть
+    with db.pool.connection() as c:
+        c.execute("UPDATE expenses SET status='rejected', reason='Не понятно, что это за расход и где чек!', checked_by=1 WHERE id=%s", (e["id"],))
+    assert client.post(url, json={"receipt": pdf}, headers=hdr(3000)).status_code == 404   # чужая трата
+    assert client.post(url, json={"receipt": "data:text/plain;base64,eA=="}, headers=hdr(2000)).status_code == 400
+    r = client.post(url, json={"receipt": pdf, "note": "история доставки Kaspi"}, headers=hdr(2000))
+    assert r.status_code == 200, r.text
+    r = r.json()
+    assert r["status"] == "submitted" and r["reason"] is None and r["checked_by"] is None and r["receipt_url"]
+    assert r["note"] == "доставка · история доставки Kaspi"
+    with db.pool.connection() as c:
+        f = c.execute("SELECT f.mime FROM files f JOIN expenses x ON x.receipt_file_id=f.id WHERE x.id=%s", (e["id"],)).fetchone()
+        assert f["mime"] == "application/pdf"
+        a = c.execute("SELECT data FROM audit_log WHERE action='expense_receipt' AND entity_id=%s", (str(e["id"]),)).fetchone()
+        assert a and a["data"]["reason"].startswith("Не понятно")

@@ -231,6 +231,17 @@ async function tab(p, name) {
   assert.strictEqual(my.shifts[0].complexity, 'medium')   // из сделки, не с телефона
   assert.ok(my.shifts[0].at_height && my.shifts[0].hard_surface)
   assert.match(my.expenses[0].receipt_url, /^\/api\/files\/\d+\/content\?exp=/)
+  // 30.11: отклонённая трата — «Прикрепить чек и отправить снова» (PDF квитанции Kaspi тоже можно) → снова на проверке
+  await a.reload(); await tab(a, 'Кабинет')
+  await a.getByRole('button', { name: '🧾 Прикрепить чек и отправить снова' }).click()
+  await a.locator('.receipt.need input[type=file]').setInputFiles({ name: 'kaspi.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%kaspi\n') })
+  await a.locator('.receipt.need .rok', { hasText: 'kaspi.pdf' }).waitFor()
+  await a.locator('.receipt.need input[placeholder^="Пояснение"]').fill('квитанция Kaspi')
+  await a.screenshot({ path: `${shots}/7-chek-snova.png`, fullPage: true })
+  await a.getByRole('button', { name: 'Отправить снова' }).click()
+  await a.getByText('прикреплён — снова на проверке').first().waitFor()
+  const again = (await call(2000, '/my')).expenses[0]
+  assert.strictEqual(again.status, 'submitted'); assert.strictEqual(again.reason, null)
   console.log('E2E OK')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })

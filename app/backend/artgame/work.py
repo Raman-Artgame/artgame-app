@@ -750,6 +750,45 @@ def add_expense(e: ExpenseIn, p: dict = Depends(active)):
         return with_receipt(row)
 
 
+class ReceiptIn(BaseModel):
+    receipt: str = Field(max_length=12_000_000)   # фото/скрин (jpeg, png) или PDF — квитанция Kaspi, история доставки
+    note: str | None = None
+
+
+RECEIPT_TYPES = ("data:image/jpeg;base64,", "data:image/png;base64,", "data:application/pdf;base64,")
+
+
+@router.post("/expenses/{expense_id}/receipt")
+def expense_receipt(expense_id: int, body: ReceiptIn, p: dict = Depends(active)):
+    """«Прикрепить чек и отправить снова» (30.11, траты отклонены без чека): своя отклонённая трата или трата без чека
+    на проверке — чек на Диск, трата снова «на проверке». Прежняя причина отказа остаётся в журнале."""
+    if not body.receipt.startswith(RECEIPT_TYPES):
+        raise HTTPException(400, "Чек — фото, скриншот или PDF")
+    with db.pool.connection() as conn:
+        e = conn.execute("SELECT * FROM expenses WHERE id=%s", (expense_id,)).fetchone()
+    if not e or e["person_id"] != p["id"]:
+        raise HTTPException(404, "Нет такой траты")
+    if not (e["status"] == "rejected" or e["status"] == "submitted" and not e["receipt_file_id"]):
+        raise HTTPException(409, "Чек добавляют к отклонённой трате или к трате без чека")
+    note = (body.note or "").strip()
+    name = f"Чек {datetime.now():%Y-%m-%d %H-%M} {p['full_name']} {float(e['amount']):.0f} к трате {expense_id}"
+    try:
+        drive_id = drive.save_receipt(None, e["zone_code"], name, body.receipt, deal_id=e["object_id"] or None)
+    except Exception as ex:  # Диск недоступен — повторить позже
+        raise drive.fail(ex)
+    data, mime = drive.decode_data_url(body.receipt)
+    with db.pool.connection() as conn, conn.transaction():
+        f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by)
+                            VALUES (gen_random_uuid(), %s, 'receipt', %s, %s, %s, %s, %s) RETURNING id""",
+                         (e["object_id"], name, mime, len(data), drive_id, p["id"])).fetchone()
+        row = conn.execute("""UPDATE expenses SET receipt_file_id=%s, status='submitted', reason=NULL, checked_by=NULL, checked_at=NULL, cur_by=NULL, cur_at=NULL, submitted_at=now(),
+                                note=CASE WHEN %s <> '' THEN coalesce(note || ' · ', '') || %s ELSE note END
+                              WHERE id=%s AND person_id=%s RETURNING *""", (f["id"], note, note, expense_id, p["id"])).fetchone()
+        db.audit(conn, p["id"], "expense_receipt", "expenses", expense_id,
+                 {"was": e["status"], "reason": e["reason"], "note": note or None})
+        return with_receipt(row)
+
+
 def self_approve(conn, p: dict, row: dict) -> dict:
     """Трата самого HEAD (HEAD 08.11: «расход на планшет никуда не подгрузился») не ждёт проверки у него же:
     сразу «принято», свои деньги — «к выплате», и она сразу в «Финансах»."""
