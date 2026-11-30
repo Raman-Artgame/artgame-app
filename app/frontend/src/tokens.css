@@ -1353,6 +1353,13 @@ button.gfold { display: flex !important; flex-direction: column; align-items: st
 /* Бюджет: строка нажимается; неоплаченное в этом месяце — с красной меткой слева (HEAD 26.11) */
 .row.brow { cursor: pointer; }
 .row.brow.unpaid { border-left: 3px solid var(--hot); padding-left: 10px; margin-left: -13px; }
+/* HEAD 30.11: «как добавить сюда то» — крупная кнопка над списком, «Отметить оплату» в строке, «всё оплачено» одним действием */
+.bigadd { width: 100%; min-height: 52px; font-size: 17px; font-weight: 700; margin: 4px 0 8px; }
+.bulkpaid { width: 100%; margin-bottom: 6px; }
+.row.brow .bamt { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.row.brow .markpay { white-space: nowrap; }
+label.check.bulkrow { justify-content: space-between; border-bottom: 1px solid var(--line2); }
+label.check.bulkrow > span { flex: 1; }
 /* карточка сделки (схема HEAD 26.11): откуда приходит значение шага */
 .fillsec .srctag { font-style: normal; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--dark2); border-radius: 8px; padding: 1px 7px; margin-left: 8px; }
 .fillinfo .dealbtns { margin-top: 4px; } .fillinfo .dealbtns button { margin-top: 0; }
