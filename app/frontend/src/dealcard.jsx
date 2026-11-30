@@ -471,6 +471,53 @@ function DealSide({ d, calc }) {
   </aside>
 }
 
+// Данные сделки для блока «Расчёт · КП · Документы · Скрипты» — общие для карточки сделки и меню «Расчёт и документы» (HEAD 30.11)
+function toolsData(d, calc, tm, saved) {
+  let anketa = ''
+  try { anketa = localStorage.getItem(anketaKey(d.id)) || '' } catch { /* без памяти */ }
+  // HEAD 30.11: договор и счёт — от итога с клиентом, если он закреплён; иначе от расчёта
+  const agreedSum = d?.kp_agreed?.total, advPct = calc?.out.pay?.prepay_pct
+  const ds = calc || anketa || agreedSum ? { ...(calc ? { total: calc.out.total, area: +calc.in.area || 0, prepay: calc.out.pay?.prepay, adv: advPct, days: calc.out.norm?.client } : {}),
+    ...(agreedSum ? { total: agreedSum, prepay: advPct ? Math.round(agreedSum * advPct / 100) : undefined } : {}), anketa } : null
+  const onCalc = (m, reply) => {   // «Записать в сделку» из блока: сервер пересчитывает по «Значениям» и пишет в Битрикс
+    if (d.kp_agreed) return reply(false, `КП согласовано клиентом на ${money(d.kp_agreed.total)}. Новую цену — после «Снять согласование» в шаге «КП».`)
+    if (!TAB_SVC[m.state.tab]) return reply(false, 'Картины пока считаются здесь только для клиента: в сделку их запишем после обновления калькулятора картин.')
+    api(`/bx/deals/${d.id}/price/save`, { method: 'POST', body: priceIn(m.state, tm) }).then(x => {
+      const got = x.calc?.total || 0, diff = Math.round(got) !== Math.round(m.total)
+      const text = (x.bx === 'off' ? 'Расчёт сохранён, в Битрикс не записан (ключ записи не задан).' : `Записано в сделку: ${money(got)}, площадь, смены и срок.`)
+        + (diff ? ` Внимание: блок показал ${money(m.total)}, по «Значениям» на сервере — ${money(got)}; записано ${money(got)}. Скажите HEAD.` : '')
+      reply(true, text); saved(text)
+    }, e => reply(false, 'Не записалось: ' + e.message))
+  }
+  return { ds, onCalc }
+}
+
+const TeamBar = ({ tm, setTeam }) => <div className="calcteam"><span className="small muted">Для нормы смен:</span>
+  <button className={'mini' + (tm.outdoor ? '' : ' ghost')} onClick={() => setTeam({ ...tm, outdoor: !tm.outdoor })}>Улица</button>
+  <button className={'mini' + (tm.surface ? '' : ' ghost')} onClick={() => setTeam({ ...tm, surface: !tm.surface })}>Сложная поверхность</button></div>
+
+// Меню «Расчёт и документы» (HEAD 30.11 «сделать это полноценным блоком»): выбрали сделку — блок открывается окном с её данными
+// прямо здесь, без перехода в карточку; вкладки разделов — сверху в самом блоке
+export function DealToolsWin({ id, place, view, close, openDeal }) {
+  const [d, setD] = useState(null)
+  const [calc, setCalc] = useState(undefined)
+  const [team, setTeam] = useState(null)
+  const [err, setErr] = useState('')
+  const load = () => api(`/bx/deals/${id}/full?fresh=1`).then(setD, e => setErr(e.message))
+  const loadCalc = () => api(`/bx/deals/${id}/calc`).then(c => setCalc(c && c.out ? c : null), () => setCalc(null))
+  useEffect(() => { load(); loadCalc() }, [id])
+  if (err) return <div className="toolsov"><div className="toolsbar"><button className="ghost mini" onClick={close}>← Назад</button><span className="muted">{err}</span></div></div>
+  if (!d || calc === undefined) return <div className="toolsov"><div className="toolsbar"><button className="ghost mini" onClick={close}>← Назад</button><span className="muted small">Загружаю сделку № {id}…</span></div></div>
+  const tm = team || { outdoor: !!calc?.in?.outdoor, surface: !!calc?.in?.surface }
+  const { ds, onCalc } = toolsData(d, calc, tm, () => { loadCalc(); load() })
+  const miss = [...new Set([...lockFor(d.fill, LOCK_KP), ...lockFor(d.fill, LOCK_DOCS)])]   // замок шагов карточки — здесь подсказкой
+  return <Tools place={place} dealId={d.id} title={`№ ${d.id} · ${cleanTitle(d.title, d.id)}`} view={view} calc={calcState(d, calc)} kp={calc?.kp} ds={ds}
+    onDoc={() => load()} onCalc={onCalc} close={close} back="← Без сделки"
+    bar={<><TeamBar tm={tm} setTeam={setTeam} />
+      {miss.length > 0 && <span className="small muted tdmiss">Для КП и договора в карточке не хватает: {miss.join(', ')}</span>}
+      <button className="ghost mini" onClick={() => openDeal(d.id)}>Открыть сделку ›</button></>} />
+}
+
 export function DealCard({ id, back, place, openTools }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
@@ -505,23 +552,8 @@ export function DealCard({ id, back, place, openTools }) {
   const lockKP = lockFor(d.fill, LOCK_KP), lockDocs = lockFor(d.fill, LOCK_DOCS)
   const fillIt = () => setSheet({ kind: 'fill' })
   const onDoc = x => { load(true); if (x?.held?.length) { setMsg('Файл в сделке, но стадия не сменилась — не хватает: ' + x.held.join(', ')); setTimeout(() => setMsg(''), 8000) } }
-  let anketa = ''
-  try { anketa = localStorage.getItem(anketaKey(d.id)) || '' } catch { /* без памяти */ }
-  // HEAD 30.11: договор и счёт — от итога с клиентом, если он закреплён; иначе от расчёта
-  const agreedSum = d?.kp_agreed?.total, advPct = calc?.out.pay?.prepay_pct
-  const ds = calc || anketa || agreedSum ? { ...(calc ? { total: calc.out.total, area: +calc.in.area || 0, prepay: calc.out.pay?.prepay, adv: advPct, days: calc.out.norm?.client } : {}),
-    ...(agreedSum ? { total: agreedSum, prepay: advPct ? Math.round(agreedSum * advPct / 100) : undefined } : {}), anketa } : null
   const tm = team || { outdoor: !!calc?.in?.outdoor, surface: !!calc?.in?.surface }
-  const onCalc = (m, reply) => {   // «Записать в сделку» из блока: сервер пересчитывает по «Значениям» и пишет в Битрикс
-    if (d.kp_agreed) return reply(false, `КП согласовано клиентом на ${money(d.kp_agreed.total)}. Новую цену — после «Снять согласование» в шаге «КП».`)
-    if (!TAB_SVC[m.state.tab]) return reply(false, 'Картины пока считаются здесь только для клиента: в сделку их запишем после обновления калькулятора картин.')
-    api(`/bx/deals/${d.id}/price/save`, { method: 'POST', body: priceIn(m.state, tm) }).then(x => {
-      const got = x.calc?.total || 0, diff = Math.round(got) !== Math.round(m.total)
-      const text = (x.bx === 'off' ? 'Расчёт сохранён, в Битрикс не записан (ключ записи не задан).' : `Записано в сделку: ${money(got)}, площадь, смены и срок.`)
-        + (diff ? ` Внимание: блок показал ${money(m.total)}, по «Значениям» на сервере — ${money(got)}; записано ${money(got)}. Скажите HEAD.` : '')
-      reply(true, text); loadCalc(); load(true); setMsg(text); setTimeout(() => setMsg(''), 8000)
-    }, e => reply(false, 'Не записалось: ' + e.message))
-  }
+  const { ds, onCalc } = toolsData(d, calc, tm, text => { loadCalc(); load(true); setMsg(text); setTimeout(() => setMsg(''), 8000) })
   const titleH = <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
   const tags = <><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}</>
   return <>
@@ -567,10 +599,7 @@ export function DealCard({ id, back, place, openTools }) {
     {wide && <DealSide d={d} calc={calc} />}
     {msg && <div className="toast">{msg}</div>}
     {tools && <Tools place={place} dealId={d.id} title={`№ ${d.id} · ${cleanTitle(d.title, d.id)}`} view={tools} calc={calcState(d, calc)} kp={kpItem} ds={ds}
-      onDoc={onDoc} onCalc={onCalc} close={() => { setTools(null); load(true); loadCalc() }}
-      bar={<div className="calcteam"><span className="small muted">Для нормы смен:</span>
-        <button className={'mini' + (tm.outdoor ? '' : ' ghost')} onClick={() => setTeam({ ...tm, outdoor: !tm.outdoor })}>Улица</button>
-        <button className={'mini' + (tm.surface ? '' : ' ghost')} onClick={() => setTeam({ ...tm, surface: !tm.surface })}>Сложная поверхность</button></div>} />}
+      onDoc={onDoc} onCalc={onCalc} close={() => { setTools(null); load(true); loadCalc() }} bar={<TeamBar tm={tm} setTeam={setTeam} />} />}
     <DealDesign dealId={d.id} />
 
     {cur === 'client' && <div className="card">

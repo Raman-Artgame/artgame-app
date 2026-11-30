@@ -135,7 +135,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   const tiles = (await p.locator('.tiles').textContent()).match(/^1Горит(\d+)Сегодня(\d+)Можно позже/)
   assert.ok(tiles, 'плитки: 1 горит, затем сегодня и позже')
   assert.match(await p.locator('nav button', { hasText: 'Сегодня' }).textContent(), new RegExp(`${1 + +tiles[1]}$`), 'счётчик в меню')
-  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11)')
+  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт и документы', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11)')
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot a.btn', { hasText: 'Ответить' }).getAttribute('href'), 'https://fake.bitrix24.kz/crm/lead/details/3001/')
   await p.locator('.strip').waitFor()
@@ -222,7 +222,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await p.waitForFunction(() => /загружена/.test(document.querySelector('.toolsov iframe')?.contentDocument?.getElementById('crmStatus')?.textContent || ''), null, { timeout: 20000 })
   await p.waitForFunction(() => document.querySelector('.toolsov iframe')?.contentWindow?.KPGEN?.count() === 1, null, { timeout: 10000 })
   const kp = await cf.evaluate(() => ({ client: document.getElementById('client').value, item: document.querySelector('#items [data-f=name]').value, qty: document.querySelector('#items [data-f=qty]').value, header: getComputedStyle(document.querySelector('header.top')).display }))
-  assert.deepStrictEqual(kp, { client: 'ТОО «Ромашка»', item: 'Художественная роспись стен', qty: '60', header: 'none' })
+  assert.deepStrictEqual(kp, { client: 'ТОО «Ромашка»', item: 'Художественная роспись стен', qty: '60', header: 'block' }, 'HEAD 30.11: вкладки разделов видны и в окне сделки')
   await p.screenshot({ path: `${shots}/mop-kp.png` })
   await p.locator('.toolsbar').getByRole('button', { name: '← В сделку' }).click()
   await p.locator('.toolsov').waitFor({ state: 'detached' })
@@ -376,29 +376,37 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await tab(p, 'Учёба')
   await p.locator('.stu-hero').first().waitFor()
   await p.screenshot({ path: `${shots}/mop-study.png` })
-  // «Расчёт» в меню МОП (HEAD 26.11): тот же блок без сделки — расчёт, КП, документы, скрипты; учебник туда не пускает
-  await tab(p, 'Расчёт')
+  // «Расчёт и документы» в меню МОП (HEAD 26.11; 30.11 «полноценным блоком»): вкладки Расчёт · КП · Документы · Скрипты видны; учебник туда не пускает
+  await tab(p, 'Расчёт и документы')
   await p.waitForFunction(() => { const w = document.querySelector('iframe.placeframe')?.contentWindow; return w && /mode=tools/.test(w.location.search) && w.location.hash === '#calc' && w.document.getElementById('cform') }, null, { timeout: 20000 })
-  const menu = await mopFrame(p).evaluate(() => ({ m: getComputedStyle(document.querySelector('#tabs .tab[data-v=m]')).display, kp: getComputedStyle(document.querySelector('#tabs .tab[data-v=kp]')).display, save: !!document.getElementById('agsave'), tokp: getComputedStyle(document.getElementById('tokp')).display !== 'none' }))
-  assert.deepStrictEqual(menu, { m: 'none', kp: 'block', save: false, tokp: true }, 'без сделки — «Добавить в КП», без «Записать в сделку»')
+  const menu = await mopFrame(p).evaluate(() => { const v = el => !!el && getComputedStyle(el).display !== 'none'
+    return { head: v(document.querySelector('header.top')), tabs: [...document.querySelectorAll('#tabs .tab')].filter(v).map(x => x.textContent.trim()),
+      logo: v(document.querySelector('header.top .wrap > a[href="#home"]')), save: !!document.getElementById('agsave'), tokp: v(document.getElementById('tokp')) } })
+  assert.deepStrictEqual(menu, { head: true, tabs: ['Расчёт', 'КП', 'Документы', 'Скрипты'], logo: false, save: false, tokp: true }, 'вкладки разделов на виду; без сделки — «Добавить в КП», без «Записать в сделку»')
   await mopFrame(p).evaluate(() => { location.hash = '#ucheb' })
   await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#calc', null, { timeout: 5000 })
+  await mopFrame(p).locator('#tabs .tab[data-v=docs]').click()
+  await p.waitForFunction(() => (document.querySelector('iframe.placeframe')?.contentWindow?.location.hash || '') === '#docs', null, { timeout: 5000 })
+  await p.screenshot({ path: `${shots}/mop-menu-dokumenty.png` })
+  await mopFrame(p).locator('#tabs .tab[data-v=calc]').click()
   await p.screenshot({ path: `${shots}/mop-menu-raschet.png` })
-  // HEAD 28.11 «где договора и оформление КП?»: сверху «Для какой сделки» — выбрали сделку, расчёт открывается окном этой сделки
+  // выбрали сделку — блок открывается окном с её данными прямо здесь, без перехода в карточку
   await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).waitFor({ state: 'attached' })
   assert.ok(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'полоска выбора не добавляет прокрутку')
   await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
-  assert.deepStrictEqual(await p.locator('.toolsdeal .dealbtns button').allTextContents(), ['Расчёт', 'КП', 'Договор и счёт'])
-  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(300)
+  await p.locator('.toolsov .toolsbar', { hasText: '№ 1601' }).waitFor()
+  await p.waitForFunction(() => { const w = document.querySelector('.toolsov iframe')?.contentWindow; return w && w.document.getElementById('agsave') }, null, { timeout: 20000 })
+  assert.match(await p.locator('.toolsov iframe').evaluate(f => f.contentDocument.getElementById('agsave').textContent), /Записать в сделку № 1601/)
+  await p.locator('.toolsov iframe').evaluate(f => { f.contentWindow.location.hash = '#kp' })
+  await p.waitForFunction(() => document.querySelector('.toolsov iframe')?.contentWindow?.location.hash === '#kp', null, { timeout: 5000 })
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(500)
   await p.screenshot({ path: `${shots}/mop-menu-raschet-sdelka.png` })
   await p.setViewportSize({ width: 390, height: 844 })
-  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Договор и счёт' }).click()
-  await p.locator('.hero .steps .cur', { hasText: 'Договор' }).waitFor()   // «Договор» — шагом карточки сделки, с замком «что заполнить»
-  await tab(p, 'Расчёт')
+  await p.locator('.toolsov').getByRole('button', { name: '← Без сделки' }).click()
+  await p.locator('.toolsov').waitFor({ state: 'detached' })
+  assert.strictEqual(await p.locator('.toolsdeal select').inputValue(), '')
   await p.locator('.toolsdeal select').selectOption({ label: (await p.locator('.toolsdeal select option', { hasText: '№ 1601' }).textContent()).trim() })
-  await p.locator('.toolsdeal .dealbtns button', { hasText: 'Расчёт' }).click()
-  await p.locator('.toolsov .toolsbar', { hasText: '№ 1601' }).waitFor()   // расчёт — сразу окном этой сделки
-  await p.locator('.toolsov').getByRole('button', { name: '← В сделку' }).click()
+  await p.locator('.toolsov').getByRole('button', { name: 'Открыть сделку ›' }).click()
   await p.locator('.hero .steps').waitFor()
 
   // «Кабинет» (HEAD 28.11: один вместо «Месяц» + «Кабинет»): деньги и ступень в тёмной карточке, рекомендации без красного

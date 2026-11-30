@@ -82,7 +82,7 @@ export function usePlaces() {
 // Блок «Расчёт · КП · Документы · Скрипты» целиком (HEAD 26.11: «все калькуляторы, генераторы КП — в одном месте,
 // а фокус — на сделке»). Из сделки — окном поверх карточки, данные сделки подставлены в каждый раздел; закрыли — снова сделка.
 // view — раздел, с которого открыть; onCalc / onDoc — «Записать в сделку» и скачанный документ (как у Embed).
-export function Tools({ place, dealId, title, view, kp, ds, calc, onDoc, onCalc, close, bar }) {
+export function Tools({ place, dealId, title, view, kp, ds, calc, onDoc, onCalc, close, bar, back = '← В сделку' }) {
   useEffect(() => {
     const on = e => {
       if (e.origin !== location.origin) return
@@ -103,7 +103,7 @@ export function Tools({ place, dealId, title, view, kp, ds, calc, onDoc, onCalc,
   useEffect(() => { fr.current?.contentWindow?.postMessage({ type: 'artgame:deal-data', id: dealId, kp, ds }, location.origin) }, [kp, ds, dealId])
   return <div className="toolsov" role="dialog" aria-label="Расчёт и КП">
     <div className="toolsbar">
-      <button className="ghost mini" onClick={close}>← В сделку</button>
+      <button className="ghost mini" onClick={close}>{back}</button>
       <b>{title}</b>
       {bar}
     </div>

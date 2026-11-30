@@ -122,7 +122,6 @@ function Main({ me, onMe, web, logout }) {
   const [reviewView, setReviewView] = useState(null)   // HEAD 28.11: строка Пульта открывает свой раздел «Проверки»
   const [dealTools, setDealTools] = useState(null)   // «Расчёт» из меню со сделкой (HEAD 28.11): карточка откроется сразу с окном расчёта
   const openDeal = id => { setDealId(id); setDealTools(null); setTab('deals') }
-  const openDealTools = (id, v) => { setDealId(id); setDealTools(v || 'calc'); setTab('deals') }
   const openLead = id => { setLeadId(id); setTab('leads') }
   const openMonth = () => setTab(['mop', 'mop_vip'].includes(me.role_code) ? 'mine' : 'month')   // МОП: деньги месяца — в «Кабинете» (HEAD 28.11)
   const [finView, setFinView] = useState(null)   // «Оплатить сегодня» с Пульта — сразу в «Финансы → Деньги» (HEAD 12.11)
@@ -164,7 +163,7 @@ function Main({ me, onMe, web, logout }) {
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     dz ? [['design', 'Дизайн'], ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
    [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
-    ...(mopPlace && sales && role !== 'head' ? [['tools', 'Расчёт']] : []),   // блок «Расчёт · КП · Документы · Скрипты» без сделки (HEAD 26.11)
+    ...(mopPlace && sales && role !== 'head' ? [['tools', 'Расчёт и документы']] : []),   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
     ...(mopPlace ? [['study', 'Учёба']] : []),
     ...(other.length ? [['place', 'Место']] : []),
     ...(mop || carp ? [] : [['shift', 'Смена'], ['expense', 'Расход']]), ...pays,
@@ -197,7 +196,7 @@ function Main({ me, onMe, web, logout }) {
   const team = !guest && MENTOR.has(role) && !me._view_as ? <TeamPath /> : null
   const folds = dcodes.map(r => <DutyFold key={r} code={r} d={DUTIES[r]} g={path && r === pathCode ? null : GROW[r]} me={me} />)
   if (tab === 'tools' && mopPlace) return <>
-    <div className="toolspage"><ToolsDeal open={openDealTools} />
+    <div className="toolspage"><ToolsDeal place={mopPlace} openDeal={openDeal} />
       <Places key="tools" list={[mopPlace]} mode="tools" /></div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
   </>

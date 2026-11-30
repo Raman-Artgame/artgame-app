@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
-import { DealCard } from './dealcard.jsx'
+import { DealCard, DealToolsWin } from './dealcard.jsx'
 import { NewDealSheet } from './mopforms.jsx'
 import { Skeleton, ageDays, cleanTitle, loadToday, money, useNarrow, useToday } from './crm.jsx'
 
@@ -253,8 +253,9 @@ function FunnelList({ list, all, st, setSt, s, open }) {
 
 // «Расчёт» из меню (HEAD 28.11 «где договора и оформление КП?»): сверху — для какой сделки. Выбрали — открывается её карточка сразу
 // с окном «Расчёт · КП · Договор»: клиент, сумма и реквизиты подставлены, «Записать в сделку». Не выбрали — считаем для клиента, как раньше.
-const TOOL_VIEWS = [['calc', 'Расчёт'], ['kp', 'КП'], ['docs', 'Договор и счёт']]
-export function ToolsDeal({ open }) {
+// «Расчёт и документы» (HEAD 30.11 «сделать это полноценным блоком»): сверху выбор сделки; выбрали — блок открывается окном
+// с её клиентом и суммой прямо здесь (КП, договор и счета заполнены, расчёт пишется в сделку), сделка — кнопкой «Открыть сделку»
+export function ToolsDeal({ place, openDeal }) {
   const [list, setList] = useState(null)
   const [id, setId] = useState('')
   useEffect(() => { api('/bx/deals').then(x => setList((x.deals || []).filter(d => d.category === 0 && d.stage !== 'WON')), () => setList([])) }, [])
@@ -265,9 +266,9 @@ export function ToolsDeal({ open }) {
           <option value="">{list ? 'Без сделки — просто посчитать' : 'Загружаю сделки…'}</option>
           {(list || []).map(d => <option key={d.id} value={d.id}>№ {d.id} · {cleanTitle(d.title, d.id)}{d.sum ? ' · ' + money(d.sum) : ''}</option>)}
         </select></label>
-      {id ? <div className="dealbtns">{TOOL_VIEWS.map(([v, t], i) => <button key={v} className={i ? 'ghost' : ''} onClick={() => open(+id, v)}>{t}</button>)}</div>
-        : <p className="small muted tdhint">Выберите сделку — КП и договор соберутся с её клиентом и суммой, расчёт запишется в сделку.</p>}
+      <p className="small muted tdhint">Без сделки — расчёт, КП, договор и счета вручную. Выберите сделку — всё заполнится её клиентом и суммой, расчёт запишется в сделку.</p>
     </div>
+    {id && <DealToolsWin key={id} id={+id} place={place} view="calc" close={() => setId('')} openDeal={openDeal} />}
   </div>
 }
 
