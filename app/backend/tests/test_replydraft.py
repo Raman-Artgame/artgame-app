@@ -17,8 +17,10 @@ def hist(msgs):
                       "4565": {"id": "4565", "name": "Ануар", "connector": False}}}
 
 
-def setup(client, monkeypatch, h, session=8255):
+def setup(client, monkeypatch, h, session=8255, dialog=None):
     def fake(method, params):
+        if method == "im.dialog.messages.get":
+            return {"result": dialog or {"messages": [], "users": [], "files": []}}
         if method == "crm.lead.get":
             return {"result": {**LEAD, "ID": str(params["id"]), "ASSIGNED_BY_ID": "4565" if params["id"] == 3001 else "1"}}
         if method == "crm.activity.list":
@@ -39,8 +41,9 @@ def setup(client, monkeypatch, h, session=8255):
 def test_draft_and_send(client, monkeypatch):
     setup(client, monkeypatch, hist([("1717", "Здравствуйте, сколько стоит роспись в детской?", 42)]))
     r = client.get("/api/bx/reply/lead/3001", headers=hdr(6000)).json()
-    # от имени МОП, по скрипту: первый вопрос — город; не «ассистент»
-    assert r["text"].startswith("Здравствуйте, Дана! Это Ануар, ARTGAME.") and "В каком городе" in r["text"] and "ассистент" not in r["text"]
+    # от имени МОП; спросила цену — сначала ориентир, потом вопрос скрипта (город); не «ассистент» (30.11 «топорно»)
+    assert r["text"].startswith("Здравствуйте, Дана! Это Ануар, ARTGAME.") and "роспись стоит от" in r["text"]
+    assert "в каком городе" in r["text"] and "ассистент" not in r["text"] and r["intent"] == "price"
     assert r["channel"] == "whatsapp" and r["chat"] and r["waiting_min"] >= 41 and r["last"][0]["who"] == "client"
     assert client.get("/api/bx/reply/lead/3002", headers=hdr(6000)).status_code == 403   # чужой лид
     # без ключа записи кнопки нет
@@ -90,3 +93,25 @@ def test_deal_known_facts(client, monkeypatch):
     r = client.get("/api/bx/reply/deal/1601", headers=hdr(6000)).json()
     # город, услуга и площадь есть в сделке — не спрашиваем, следующий вопрос скрипта — срок
     assert "К какому сроку" in r["text"] and "В каком городе" not in r["text"] and r["can_send"] is False
+
+
+def test_old_client_cancel_reads_whole_chat(client, monkeypatch):
+    """Скрин HEAD 30.11 (сделка 1733): в последнем диалоге только «заказчик отменил проект», раньше — расчёт и «думаем».
+    Было: «Здравствуйте, Alex! Это Raman, ARTGAME. К какому сроку нужно?». Стало: по смыслу + «Закрыть неуспешно»."""
+    ago = lambda d: (NOW - timedelta(days=d)).isoformat()   # noqa: E731
+    dialog = {"messages": [
+        {"id": 10, "author_id": 1717, "date": ago(17), "text": "Здравствуйте, вы занимаетесь муралами? 600 м2, сколько будет стоить?", "params": {}},
+        {"id": 11, "author_id": 1717, "date": ago(14), "text": "=== Исходящее сообщение, автор: Битрикс24 (Минкеев Ануар) ===\nПо стоимости выходит 7.2 млн с НДС", "params": {}},
+        {"id": 12, "author_id": 1717, "date": ago(11), "text": "Добрый день, ещё пока думаем, стены ещё не готовы", "params": {}},
+        {"id": 13, "author_id": 4565, "date": ago(1), "text": "Добрый день! Есть новости для нас?", "params": {}}],
+        "users": [{"id": 1717, "connector": True, "type": "extranet"}, {"id": 4565, "connector": False}], "files": []}
+    setup(client, monkeypatch, hist([("1717", "Здравствуйте, заказчик отменил проект", 5)]), dialog=dialog)
+    deal = {"ID": "1733", "ASSIGNED_BY_ID": "4565", "STAGE_ID": "NEW", "OPPORTUNITY": "0"}
+    real = bx.READ
+    monkeypatch.setattr(bx, "READ", lambda m, p: {"result": deal} if m == "crm.deal.get" else
+                        {"result": {}} if m == "crm.deal.fields" else real(m, p))
+    bx._cache.clear()
+    r = client.get("/api/bx/reply/deal/1733", headers=hdr(6000)).json()
+    assert r["intent"] == "lost" and r["lose"] and r["reason"] == "postponed" and r["label"] == "Клиент отказывается"
+    assert "жаль" in r["text"] and "Это Ануар" not in r["text"] and "К какому сроку" not in r["text"]
+    assert r["said"] == "Здравствуйте, заказчик отменил проект"

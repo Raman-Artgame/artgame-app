@@ -142,6 +142,34 @@ def plan() -> list[dict]:
     return out
 
 
+BACKFILL = "bx_backfill_3011"
+
+
+def backfill_once(send=None) -> dict | None:
+    """HEAD 30.11 «Дозаписывай все» (про старые проекты в «Проектах»): один раз дописать в сделки Битрикса куратора ГИП,
+    художников и «Окончание факт» по всем проектам, где в Битриксе не так, как в приложении. Это то же, что кнопка
+    «Дозаписать в Битрикс», только без нажатия; пустые поля Битрикса не стираем. Второй раз не запускается (журнал)."""
+    if not bxw.enabled():
+        return None
+    with db.pool.connection() as conn:
+        if conn.execute("SELECT 1 FROM audit_log WHERE action=%s LIMIT 1", (BACKFILL,)).fetchone():
+            return None
+        head = conn.execute("""SELECT id, full_name, tg_id FROM people WHERE status='active' AND role_code='head'
+                               ORDER BY (tg_id IS NULL), id LIMIT 1""").fetchone()
+    if not head:
+        return None
+    ids = [r["deal_id"] for r in plan() if r["changes"]][:300]
+    res = {i: push(i, dict(head)) for i in ids}
+    out = {"ok": sum(1 for v in res.values() if v == "ok"), "same": sum(1 for v in res.values() if v == "same"),
+           "error": [i for i, v in res.items() if v == "error"]}
+    with db.pool.connection() as conn:
+        db.audit(conn, head["id"], BACKFILL, "deal", "all", {**out, "ids": ids})
+    if send and head["tg_id"]:
+        err = f", не записались: {', '.join(map(str, out['error']))} — повторите кнопкой в «Проектах»" if out["error"] else ""
+        send(head["tg_id"], f"Дозаписал в Битрикс старые проекты: {out['ok']} сделок (куратор ГИП, художники, окончание факт){err}.")
+    return out
+
+
 @router.get("/head/bx-sync")
 def sync_plan(p: dict = Depends(require_head)):
     rows = plan()

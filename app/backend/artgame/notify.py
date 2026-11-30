@@ -469,6 +469,11 @@ def main():
         print(f"prod={prod_remind()}")
     except Exception as ex:  # noqa: BLE001
         print(f"prod: {ex}")
+    try:   # HEAD 30.11 «Дозаписывай все»: один раз, дальше пишется сразу при каждом изменении
+        from . import bxsync
+        print(f"bx_backfill={bxsync.backfill_once(SEND)}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"bx_backfill: {ex}")
     try:
         print(f"stage_outside={stage_outside()}")
     except Exception as ex:  # noqa: BLE001

@@ -82,7 +82,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await inp.fill('1450000')
   await box.locator('label', { hasText: 'Почему другая сумма' }).waitFor()
   assert.ok(await box.getByRole('button', { name: /^Записать/ }).isDisabled(), 'без причины не записать')
-  await box.locator('input[placeholder^="Скидка"]').fill('сумма по договору, согласована до калькулятора')
+  await box.locator('input[placeholder^="Напишите причину"]').fill('сумма по договору, согласована до калькулятора')
   await box.locator('p', { hasText: 'разница' }).waitFor()
   await p.waitForTimeout(300); await p.screenshot({ path: `${shots}/itog-1-forma.png`, fullPage: true })
   const n0 = (await bxCalls()).length

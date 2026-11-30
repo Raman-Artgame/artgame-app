@@ -69,10 +69,10 @@ export function scriptCtx(d, calc) {
 
 // Перевод стадии: отказ — только с причиной из списка (HEAD 06.11, 8 причин) и строкой комментария; «Отложено» — с датой возврата.
 // lose (МОП Ануар 30.11 «как закрыть сделку неуспешно?»): та же форма, сразу на стадии отказа, без выбора стадии.
-function StageSheet({ d, stages, onClose, onDone, onFill, lose }) {
+function StageSheet({ d, stages, onClose, onDone, onFill, lose, code0 = '', said = '' }) {
   const [stage, setStage] = useState(lose ? loseStage(stages) : d.stage)
-  const [code, setCode] = useState('')
-  const [reason, setReason] = useState('')
+  const [code, setCode] = useState(code0)
+  const [reason, setReason] = useState(said ? 'Клиент: ' + said.slice(0, 200) : '')
   const [until, setUntil] = useState('')
   const [reasons, setReasons] = useState([])
   const [busy, setBusy] = useState(false)
@@ -180,10 +180,10 @@ function KpAgree({ d, saved, onDone }) {
   const start = () => { setSum(String(Math.round(a?.total || calcTotal || d.sum || 0) || '')); setWhy(''); setEdit(true) }
   const form = <>
     <label>Итог с клиентом, ₸ <span className="muted">· с НДС, как в договоре</span></label>
-    <input inputMode="numeric" value={sum ? Number(String(sum).replace(/\D/g, '')).toLocaleString('ru-RU') : ''} onChange={e => setSum(e.target.value.replace(/\D/g, ''))} placeholder="9 787 500" autoFocus />
+    <input inputMode="numeric" value={sum ? Number(String(sum).replace(/\D/g, '')).toLocaleString('ru-RU') : ''} onChange={e => setSum(e.target.value.replace(/\D/g, ''))} placeholder="Введите сумму из договора" autoFocus />
     {calcTotal > 0 && <p className="small muted">Калькулятор (ориентир): {money(calcTotal)}{n && n !== calcTotal ? ` · разница ${money(n - calcTotal)}` : ''}</p>}
     {differs && <><label>Почему другая сумма</label>
-      <input value={why} onChange={e => setWhy(e.target.value)} placeholder="Скидка за объём, согласовали до калькулятора…" /></>}
+      <input value={why} onChange={e => setWhy(e.target.value)} placeholder="Напишите причину: скидка, другой объём…" /></>}
     <div className="dealbtns wrapbtns"><button className="mini" disabled={busy || !n || (differs && why.trim().length < 5)} onClick={() => go('sum-manual', { total: n, reason: why.trim() }, `Итог с клиентом ${money(n)} — в сделке и закреплён.`)}>Записать {n ? money(n) : ''}</button>
       <button className="ghost mini" onClick={() => setEdit(false)}>Отмена</button></div>
     {err && <p className="small why">{err}</p>}
@@ -583,12 +583,16 @@ export function DealCard({ id, back, place, openTools, openProject }) {
   const tm = team || { outdoor: !!calc?.in?.outdoor, surface: !!calc?.in?.surface }
   const { ds, onCalc } = toolsData(d, calc, tm, text => { loadCalc(); load(true); setMsg(text); setTimeout(() => setMsg(''), 8000) })
   const titleH = <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
-  const tags = <><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}</>
+  // «Закрыть неуспешно» — в шапке, на первом экране (HEAD 30.11 «как тут закрыть сделку? это то, что Ануар спрашивал»)
+  const canLose = d.stage !== 'WON' && !isLost(d, stages)
+  const lose = (code, said) => setSheet({ kind: 'lose', code: typeof code === 'string' ? code : '', said: typeof said === 'string' ? said : '' })
+  const tags = <div className="dealtags"><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}
+    {canLose && <button className="ghost mini losebtn" onClick={lose}>Закрыть неуспешно</button>}</div>
   return <>
     {/* компьютер (HEAD 28.11 «красиво на весь экран»): шапка во всю ширину — название, стадия, сумма и два главных действия;
         под ней три колонки: шаги | шаг и лента | показатели и подсказки. Телефон — как был. */}
     {wide && <div className="dealtop">
-      <div className="dtl"><a className="back" onClick={back}>← к сделкам</a>{titleH}<div>{tags}</div></div>
+      <div className="dtl"><a className="back" onClick={back}>← к сделкам</a>{titleH}{tags}</div>
       <div className="dtsum"><span className="muted small">{d.kp_agreed ? 'согласовано клиентом' : 'сумма сделки'}</span><b>{d.kp_agreed ? '✓ ' : d.sum ? '≈ ' : ''}{money(d.sum)}</b></div>
       <div className="dealbtns"><button onClick={() => setTools('calc')}>Расчёт и КП</button><button className="ghost" onClick={say}>Ответить клиенту</button></div>
     </div>}
@@ -603,7 +607,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
-      {answer > 0 && <ReplyBox entity="deal" id={d.id} focus={answer} onClose={() => setAnswer(0)} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
+      {answer > 0 && <ReplyBox entity="deal" id={d.id} focus={answer} onClose={() => setAnswer(0)} onLose={canLose ? lose : null} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
       {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
@@ -615,7 +619,6 @@ export function DealCard({ id, back, place, openTools, openProject }) {
         <button className="ghost" onClick={() => setSheet({ kind: 'call' })}>Итог звонка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'wait' })}>Жду ответа</button>
         {!wide && <button className="ghost" onClick={say}>Ответить клиенту</button>}
-        {d.stage !== 'WON' && !isLost(d, stages) && <button className="ghost" onClick={() => setSheet({ kind: 'lose' })}>Закрыть неуспешно</button>}
         <button className={'ghost morebtn' + (moreActs ? ' on' : '')} aria-expanded={moreActs} onClick={() => setMoreActs(!moreActs)}>Ещё действия {moreActs ? '▴' : '▾'}</button>
       </div>
       {moreActs && <div className="dealbtns wrapbtns moreacts">
@@ -707,7 +710,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
     {sheet?.kind === 'title' && <TitleSheet d={d} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'wait' && <WaitSheet api={api} path={`/bx/deals/${id}`} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'manager' && <ManagerSheet d={d} onClose={() => setSheet(null)} onDone={said} />}
-    {sheet?.kind === 'lose' && <StageSheet lose d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
+    {sheet?.kind === 'lose' && <StageSheet lose code0={sheet.code} said={sheet.said} d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'stage' && <StageSheet d={d} stages={stages} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'client' && <ClientSheet dealId={d.id} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'fill' && <FillSheet d={d} onClose={() => setSheet(null)} onDone={said}

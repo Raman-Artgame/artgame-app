@@ -137,7 +137,8 @@ def parse(hist: dict) -> dict:
 
 
 def clean(text: str) -> str:
-    t = text.replace(chats.OUT_MARK, "").strip(" =\n")
+    t = re.sub(r"^\s*=== Исходящее сообщение[^\n]*?===\s*", "", text)   # «…, автор: Битрикс24 (Имя) ===» целиком
+    t = t.replace(chats.OUT_MARK, "").strip(" =\n")
     t = re.sub(r"\[/?(?:b|i|u|s|br|url[^\]]*|user[^\]]*)\]", "", t, flags=re.I)
     return t.strip()
 

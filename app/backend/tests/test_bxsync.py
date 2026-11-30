@@ -79,3 +79,19 @@ def test_head_backfill_list_and_apply(client, team, monkeypatch):  # noqa: F811
     pj = client.get("/api/bx/deals/731/project", headers=hdr(1000)).json()
     assert pj["exists"] and pj["gip"] == "P3000" and [c["name"] for c in pj["crew"]] == ["P5000"]
     assert (pj["start"], pj["end"], pj["done_on"]) == ("2026-11-10", "2026-11-30", "2026-11-25") and not pj["prod"]["has"]
+
+
+def test_backfill_once_after_head_yes(team, monkeypatch):  # noqa: F811
+    """HEAD 30.11 «Дозаписывай все»: таймер один раз дописывает старые проекты, второй раз — ничего; HEAD получает итог."""
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET bitrix_user_id=%s WHERE id=%s", (301, team[3000]))
+        c.execute("UPDATE objects SET gip_person_id=%s WHERE id=731", (team[3000],))
+    deal = {"ID": "731", "TITLE": "731 Кафе", F_CUR: "", F_ART: [], bxw.F_END_FACT: ""}
+    _bx(monkeypatch, deal)
+    monkeypatch.setattr(bx, "read_all", lambda m, prm, fresh=False: [dict(deal)])
+    monkeypatch.setattr(bx, "users", lambda: [])
+    sent = []
+    r = bxsync.backfill_once(lambda tg, t, *a: sent.append((tg, t)))
+    assert r["ok"] == 1 and deal[F_CUR] == 301
+    assert sent and "Дозаписал в Битрикс старые проекты: 1" in sent[-1][1]
+    assert bxsync.backfill_once(lambda tg, t, *a: sent.append((tg, t))) is None and len(sent) == 1

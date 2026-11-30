@@ -1890,3 +1890,7 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .prodtips summary { cursor: pointer; font-weight: 600; }
 .prodtips ol { margin: 8px 0 2px; padding-left: 20px; font-size: 14px; line-height: 1.45; }
 .prodtips li { margin-bottom: 4px; }
+/* «Закрыть неуспешно» в шапке сделки (30.11) — спокойная кнопка справа от стадии, не красная */
+.dealtags { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
+.dealtags .losebtn { margin: 4px 0 0 auto; }
+.replybox .losehint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }

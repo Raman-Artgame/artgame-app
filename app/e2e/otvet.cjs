@@ -37,7 +37,8 @@ async function open(b, id, vp) {
   assert.match(await p.locator('.card h2').first().textContent(), /Дана/, 'открылся именно этот лид')
   assert.match(await box.textContent(), /Что ответить · WhatsApp.*Клиент ждёт ответа 2 ч.*Сколько стоит роспись\?/)
   const text = await box.locator('textarea').inputValue()
-  assert.match(text, /^Здравствуйте, Дана! Это Ануар, ARTGAME\. В каком городе объект\?$/, 'ответ по скрипту от имени МОП')
+  // спросила цену — сначала ориентир цены, потом вопрос скрипта (30.11 «топорно»: раньше на «сколько стоит?» спрашивали только город)
+  assert.match(text, /^Здравствуйте, Дана! Это Ануар, ARTGAME\. .*роспись стоит от .*Подскажите, в каком городе объект\?$/s, 'ответ от имени МОП')
   assert.ok((await box.boundingBox()).y < 844, 'блок виден без прокрутки вниз')
   await p.screenshot({ path: `${shots}/otvet-2-lid.png` })
   const before = (await bxCalls()).length
@@ -49,7 +50,7 @@ async function open(b, id, vp) {
   const sent = (await bxCalls()).slice(before).filter(c => c.method === 'imopenlines.crm.message.add')
   assert.strictEqual(sent.length, 1)
   assert.deepStrictEqual(sent[0].params, { CRM_ENTITY_TYPE: 'lead', CRM_ENTITY: 3001, USER_ID: 4565, CHAT_ID: 2411,
-    MESSAGE: 'Здравствуйте, Дана! Это Ануар, ARTGAME. В каком городе объект? И к какому сроку нужно?', fields: {} })
+    MESSAGE: text + ' И к какому сроку нужно?', fields: {} })
   await p.screenshot({ path: `${shots}/otvet-3-otpravleno.png` })
   // «Дожать сегодня» и «Открыть» тоже ведут в карточку с ответом; без перехода из «Сегодня» блок не мешает
   await p.locator('.card a', { hasText: 'к лидам' }).click()

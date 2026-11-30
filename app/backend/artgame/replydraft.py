@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, bxw, db, leads, salesbot
+from . import bx, bxw, db, leads, replyctx, salesbot
 from .config import settings
 from .work import active
 
@@ -84,10 +84,18 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
         hist = j.get("result") if isinstance(j, dict) else None
     if isinstance(hist, dict):
         p = salesbot.parse(hist)
+        channel, chat_id = _channel(hist, p), int(hist.get("chatId") or 0) or None
+        if chat_id:
+            # Битрикс режет переписку на диалоги: без всей истории старый клиент выглядит новым (30.11 «топорно»)
+            try:
+                j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
+                if isinstance(j, dict) and isinstance(j.get("result"), dict):
+                    p["msgs"] = replyctx.merge(replyctx.from_dialog(j["result"]), p["msgs"])
+            except Exception as ex:  # noqa: BLE001 — нет истории чата: работаем по последнему диалогу
+                print("reply dialog:", str(ex)[:120])
         with db.pool.connection() as conn:
             mine = conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s AND sent", (sid,)).fetchall()
         salesbot.tag_bot(p["msgs"], [r["text"] for r in mine])
-        channel, chat_id = _channel(hist, p), int(hist.get("chatId") or 0) or None
     else:
         p, channel, chat_id = {"msgs": [], "wz": None, "name": ""}, "", None
     if not p.get("name"):
@@ -103,7 +111,7 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
         c = hit[1]
     else:
         f = {**known(entity, ent), **salesbot.facts(p["msgs"])}
-        c = salesbot.compose(p, f, v, channel or "whatsapp", now, mop=mop or "менеджер")
+        c = smart(p, f, v, channel or "whatsapp", now, mop or "менеджер", entity, ent)
         _cache[key] = (time.time(), c)
         if len(_cache) > 500:
             for k in sorted(_cache, key=lambda k: _cache[k][0])[:250]:
@@ -112,6 +120,11 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
     shown = [m for m in p["msgs"] if m["who"] != "system" and (m["text"] or m["files"])][-4:]
     who = {"client": "client", "out": "mop", "bot": "bot"}
     return {
+        "intent": c.get("intent") or "",
+        "label": c.get("label") or "",
+        "lose": bool(c.get("lose")),
+        "reason": c.get("reason") or "",
+        "said": (c.get("said") or "")[:300],
         "text": c.get("reply") or "",
         "handover": bool(c.get("handover")),
         "next": c.get("next") or "",
@@ -123,6 +136,28 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
                  for m in shown],
         "can_send": bool(settings.reply_send and chat_id and bxw.enabled()),
     }
+
+
+def smart(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str, entity: str, ent: dict) -> dict:
+    """Сначала — что сейчас происходит в переписке (replyctx), потом текст. Новый клиент — скрипт первого контакта."""
+    if (p.get("name") or "").strip().lower() in ("гость", "guest"):   # Instagram без имени
+        p = {**p, "name": ""}
+    u = replyctx.understand(p["msgs"], now)
+    s = ent.get("OPPORTUNITY") if entity == "deal" else 0
+    ctx = {"entity": entity, "sum": s, "kp": entity == "deal" and float(s or 0) > 0,
+           "stage": ent.get("STAGE_ID") if entity == "deal" else ""}
+    r = replyctx.reply(u, ctx, p, f, v, channel, now, mop)
+    if r is not None and r["intent"] in ("question", "info") and settings.anthropic_key:
+        try:   # вопрос не из списка — ИИ читает всю переписку и отвечает по сути
+            j = salesbot.ai_reply(p, f, v, channel, now, mop)
+            if (j.get("reply") or "").strip() and not j.get("handover"):
+                return {**r, "reply": j["reply"].strip(), "next": j.get("next") or r["next"], "said": u.get("text") or "", "source": "ai"}
+        except Exception as ex:  # noqa: BLE001
+            print("reply ai:", str(ex)[:120])
+    if r is None:
+        c = salesbot.compose(p, f, v, channel, now, mop=mop)
+        return {**c, "intent": u["intent"], "label": replyctx.LABEL.get("new") if not u["talked"] else u["label"]}
+    return {**r, "said": u.get("text") or "", "source": "context"}
 
 
 @router.get("/bx/reply/{entity}/{eid}")

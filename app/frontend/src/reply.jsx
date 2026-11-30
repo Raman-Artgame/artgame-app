@@ -14,7 +14,7 @@ const CH = { whatsapp: 'WhatsApp', instagram: 'Instagram' }
 const hm = s => s ? new Date(s).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''
 
 // scripts = {codes, algoStep, ctx}: реплики шага под ответом (RU/KZ), «В ответ» — в поле; focus — прокрутить к блоку (из «Сегодня» / «Что ответить»).
-export function ReplyBox({ entity, id, onClose, scripts, focus, title = 'Что ответить' }) {
+export function ReplyBox({ entity, id, onClose, onLose, scripts, focus, title = 'Что ответить' }) {
   const portal = usePortal()
   const [r, setR] = useState(null)
   const [err, setErr] = useState('')
@@ -46,11 +46,14 @@ export function ReplyBox({ entity, id, onClose, scripts, focus, title = 'Что 
         : <p className="small muted">{r.chat ? 'В переписке пока пусто.' : entity === 'deal' ? 'Переписки в WhatsApp или Instagram нет — позвоните клиенту или возьмите готовую реплику своего шага.'
           : 'Переписки в WhatsApp или Instagram нет — текст для первого сообщения или звонка.'}</p>}
       {!(r.chat || entity === 'lead') && link && <div className="dealbtns"><a className="btn ghost mini" href={link} target="_blank" rel="noreferrer">Открыть переписку в Битриксе</a></div>}
-      {r.handover && !r.text && <p className="small hint">Тут решаете вы: скидка, договор, оплата или большой объект — готового текста нет.{r.next ? ' ' + r.next : ''}</p>}
-      {r.next && r.text && <p className="small muted">💡 {r.next}</p>}
+      {r.label && <p className="small"><span className="tag">{r.label}</span></p>}
+      {!r.text && (r.next || r.handover) ? <p className="small hint">{r.next || 'Тут решаете вы: скидка, договор, оплата или большой объект — готового текста нет.'}</p>
+        : r.next && <p className="small muted">💡 {r.next}</p>}
+      {r.lose && onLose && !done && <div className="losehint"><button className="ghost mini" onClick={() => onLose(r.reason, r.said)}>Закрыть неуспешно</button>
+        {!r.reason && <span className="small muted">причину выберете в окне</span>}</div>}
       {done ? <p className="small ok">{done}</p> : (r.chat || entity === 'lead') && <>
         <textarea rows={5} value={text} onChange={e => setText(e.target.value)} placeholder="Сообщение клиенту" />
-        <p className="small muted">Готовый текст по скрипту — поправьте под клиента. Уйдёт только после нажатия.</p>
+        <p className="small muted">{r.source === 'context' || r.source === 'ai' ? 'Черновик по смыслу переписки' : 'Готовый текст по скрипту'} — поправьте под клиента. Уйдёт только после нажатия.</p>
         <div className="dealbtns">
           {r.can_send && <button disabled={busy || !text.trim()} onClick={send}>{busy ? 'Отправляю…' : 'Отправить клиенту'}</button>}
           <button className={r.can_send ? 'ghost' : ''} disabled={!text.trim() && !link} onClick={copyOpen}>Скопировать и открыть чат</button>
