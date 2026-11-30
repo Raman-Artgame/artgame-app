@@ -9,29 +9,41 @@ def _people(client):
     client.post(f"/api/people/{m['id']}", json={"role_code": "mop", "zones": ["sales"]}, headers=hdr(1000))
     a = client.post("/api/register", json={"full_name": "Художник"}, headers=hdr(2000)).json()
     client.post(f"/api/people/{a['id']}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
+    d = client.post("/api/register", json={"full_name": "Дизайнер"}, headers=hdr(3000)).json()
+    client.post(f"/api/people/{d['id']}", json={"role_code": "designer_asst", "zones": ["design"]}, headers=hdr(1000))
 
 
 def test_catalogs(client):
     _people(client)
     r = client.get("/api/catalogs", headers=hdr(6000)).json()
-    assert len(r["rows"]) == 16 and not r["is_head"]
+    assert len(r["rows"]) == 18 and not r["is_head"]
     rest = next(x for x in r["rows"] if x["title"].startswith("Рестораны"))
     assert rest["view"] == "https://drive.google.com/file/d/1vkVoWonyy-Z6S-LvAoIkYstT6_y_486h/view"
     assert rest["download"].endswith("id=1vkVoWonyy-Z6S-LvAoIkYstT6_y_486h") and rest["prices_on"] == "2026-11-24"
     assert client.get("/api/catalogs", headers=hdr(2000)).status_code == 403
+    assert {"Торговые центры и магазины", "Каллиграфия"} <= {x["title"] for x in r["rows"]}
+    assert all(x["status"] == "ready" for x in r["rows"]), "МОП не видит каталоги на переделке"
+    # дизайнер видит и готовые, и 4 на переделке с замечанием; «Готов» ставит только HEAD
+    dz = client.get("/api/catalogs", headers=hdr(3000)).json()
+    todo = [x for x in dz["rows"] if x["status"] == "rework"]
+    assert dz["is_design"] and len(dz["rows"]) == 22 and len(todo) == 4 and all(x["note"] for x in todo)
+    hotel = next(x for x in todo if x["title"] == "Отели")
+    assert client.post(f"/api/catalogs/{hotel['id']}/ready", headers=hdr(3000)).status_code == 403
+    assert client.post(f"/api/catalogs/{hotel['id']}/ready", headers=hdr(1000)).json()["status"] == "ready"
+    assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 19
     # МОП не добавляет и не прячет
-    body = {"title": "Отели", "theme": "Еда и гостеприимство", "link": "https://drive.google.com/file/d/1jrqNNvriM6u7iga2RkBLdu4DfANhYW1K/view?usp=drivesdk"}
+    body = {"title": "Ещё каталог", "theme": "Еда и гостеприимство", "link": "https://drive.google.com/file/d/1AAAAbbbbCCCCddddEEEEffffGGGGhhh/view?usp=drivesdk"}
     assert client.post("/api/catalogs", json=body, headers=hdr(6000)).status_code == 403
     assert client.post(f"/api/catalogs/{rest['id']}/hide", json={"hidden": True}, headers=hdr(6000)).status_code == 403
     # HEAD добавляет по ссылке, повтор — 409, кривая ссылка — 400
     n = client.post("/api/catalogs", json=body, headers=hdr(1000)).json()
-    assert n["view"].endswith("/1jrqNNvriM6u7iga2RkBLdu4DfANhYW1K/view")
+    assert n["view"].endswith("/1AAAAbbbbCCCCddddEEEEffffGGGGhhh/view")
     assert client.post("/api/catalogs", json=body, headers=hdr(1000)).status_code == 409
     assert client.post("/api/catalogs", json={**body, "link": "https://example.com/какой-то файл"}, headers=hdr(1000)).status_code == 400
     # спрятал — МОП не видит, HEAD видит с пометкой; вернул — снова у МОП
     client.post(f"/api/catalogs/{n['id']}/hide", json={"hidden": True}, headers=hdr(1000))
-    assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 16
+    assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 19
     h = client.get("/api/catalogs", headers=hdr(1000)).json()
-    assert len(h["rows"]) == 17 and h["is_head"] and next(x for x in h["rows"] if x["id"] == n["id"])["hidden"]
+    assert len(h["rows"]) == 23 and h["is_head"] and next(x for x in h["rows"] if x["id"] == n["id"])["hidden"]
     client.post(f"/api/catalogs/{n['id']}/hide", json={"hidden": False}, headers=hdr(1000))
-    assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 17
+    assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 20

@@ -132,7 +132,7 @@ async function tab(p, name) {
 
   // 4. Главный дизайнер: кабинет без старой воронки «Дизайн РК»
   const dz = await open(b, 7000)
-  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Чат'])
+  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Каталоги', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Чат'])
   // HEAD 28.11: воронка «Дизайн РК» закрыта — вкладки «Сделки» нет, кабинет открывается на «Задачах»
   await dz.locator('.segf button', { hasText: 'Задачи' }).first().waitFor()
   assert.strictEqual(await dz.locator('.segf button', { hasText: 'Сделки' }).count(), 0, 'вкладку «Сделки» убрали (HEAD 28.11)')
@@ -142,7 +142,7 @@ async function tab(p, name) {
   // 5. Помощник: отправляет каталог референсов вдвоём; HEAD утверждает
   const as = await open(b, 7100)
   await as.locator('.segf button', { hasText: 'Задачи' }).first().waitFor()
-  await as.getByRole('button', { name: 'Каталоги' }).click()
+  await as.locator('.segf button', { hasText: 'Каталоги' }).click()
   await as.getByRole('button', { name: '+ Новый' }).click()
   await as.getByPlaceholder('Название').fill('Лофт')
   await as.getByPlaceholder('Ссылка на папку или рефборд').fill('https://drive.google.com/x')
@@ -170,7 +170,7 @@ async function tab(p, name) {
   await call(7100, `/design/catalogs/${c2.id}/send`, {})
   await call(1000, `/design/catalogs/${c2.id}/decide`, { approve: false, comment: 'Мало своих работ' })
   await h.getByRole('button', { name: 'Задачи' }).first().click()
-  await h.getByRole('button', { name: 'Каталоги' }).click()
+  await h.locator('.segf button', { hasText: 'Каталоги' }).click()
   await h.locator('.dztabs').waitFor()
   assert.deepStrictEqual(await h.locator('.dztabs button').allTextContents(), ['На решении0', 'Вернул1', 'Утверждено1'])
   await h.locator('.dztabs button', { hasText: 'Вернул' }).click()
@@ -181,7 +181,7 @@ async function tab(p, name) {
   await h.getByText('Лофт').waitFor()
   assert.strictEqual(await h.getByText('Неон').count(), 0)
   await as.getByRole('button', { name: 'Задачи' }).first().click()
-  await as.getByRole('button', { name: 'Каталоги' }).click()
+  await as.locator('.segf button', { hasText: 'Каталоги' }).click()
   assert.strictEqual(await as.locator('.dztabs button.on').textContent(), 'На переделку1')
   await as.getByText('HEAD вернул — поправь, что написано, и отправь снова.').waitFor()
   await as.screenshot({ path: `${shots}/kab-katalog-vozvrat.png` })
