@@ -85,6 +85,6 @@ export function ScriptBook({ propose = false, head = false }) {
     {rules('Правила живого разговора', x.talkRules)}
     {part('Живой разговор', x.p2)}
     {x.example?.length > 0 && <div className="card"><h3>Пример разговора</h3>{x.example.map(([who, t], i) => <p key={i} className="small"><b>{who}:</b> {t}</p>)}</div>}
-    {x.dont?.length > 0 && <div className="card"><h3>Чего не говорим</h3>{x.dont.map(([no, yes], i) => <div key={i} className="row"><span className="small muted"><s>{no}</s></span><span className="small">{yes}</span></div>)}</div>}
+    {x.dont?.length > 0 && <div className="card sbdont"><h3>Чего не говорим</h3>{x.dont.map(([no, yes], i) => <div key={i} className="row"><span className="small muted"><s>{no}</s></span><span className="small">{yes}</span></div>)}</div>}
   </div>
 }

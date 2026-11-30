@@ -1916,6 +1916,7 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .sprop .spblk.now > div { background: var(--okbg); }
 .sprop .spblk.spwhy > div { padding: 0 2px; }
 .scr .dealbtns .tag { align-self: center; }
+.scriptbook .sbdont .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 10px; align-items: start; }
 .spedit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .sprop textarea, .spform textarea { width: 100%; }
 .spform { display: grid; gap: 6px; width: 100%; margin-top: 6px; }
