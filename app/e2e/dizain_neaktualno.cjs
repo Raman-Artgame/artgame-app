@@ -45,7 +45,21 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   const a = await call(6000, '/bx/deals/1601/design-tasks', { title: 'Столовая', note: 'Стена 6×3', deadline: '2027-01-20' })
   await call(6000, '/bx/deals/1601/design-tasks', { title: 'Спортзал', deadline: '2027-01-22' })
   await call(7100, `/design/tasks/${a.id}`, { stage: 'work', size: 'm' })
+  const sp = (await call(6000, '/bx/deals/1601/design-tasks')).items.find(x => x.title === 'Спортзал')
+  await call(7100, `/design/tasks/${sp.id}`, { stage: 'wait', note: 'Две стены' })
+  sql(`UPDATE design_tasks SET updated_at = now() - interval '5 days' WHERE id=${sp.id}`)
   const b = await chromium.launch()
+
+  // 0. «Кому написать»: клиент молчит 5 дней — готовый текст и переписка
+  const d0 = await open(b, 7100)
+  await tab(d0, 'Дизайн')
+  const nd = d0.locator('.dtnudge .dtnrow', { hasText: 'Спортзал' })
+  await nd.waitFor()
+  assert.match(await nd.textContent(), /клиент молчит 5 дней.*удалось посмотреть эскиз/)
+  await d0.locator('.dtnudge').scrollIntoViewIfNeeded(); await d0.waitForTimeout(300)
+  await noScroll(d0)
+  await d0.screenshot({ path: `${shots}/dz30-0-komu-napisat.png` })
+  await d0.context().close()
 
   // 1. Дизайнер (телефон): карточка задания → «Неактуально» → причина
   const d = await open(b, 7100)

@@ -231,6 +231,44 @@ const fresh = s => s && (Date.now() - new Date(s)) < 3 * 864e5
 // «Ответили»: МОП ответил на вопрос или клиент заполнил бриф за последние три дня
 const answered = t => !closed(t) && ((t.msgs?.length && t.msgs[t.msgs.length - 1].kind === 'answer' && fresh(t.msgs[t.msgs.length - 1].at)) || fresh(t.client_brief_at))
 
+// «Кому написать» (HEAD 30.11: «дизайнер сам общается с клиентом, не усложняй»): подсказки в «Сегодня» дизайнера
+// с готовым текстом клиенту. Кнопка копирует текст и открывает переписку сделки в Битриксе. Считается здесь же из задач.
+const since = s => s ? Math.floor((Date.now() - new Date(s)) / 864e5) : 0
+const objName = t => cleanTitle(t.deal_title, t.deal_id) || t.title
+function nudgesOf(rows) {
+  const out = []
+  for (const t of rows) {
+    const n = left(t.deadline), quiet = since(t.updated)
+    if (t.stage === 'wait' && quiet >= 3)
+      out.push({ t, why: `клиент молчит ${days(quiet)}`, text: `Здравствуйте! Это дизайнер ARTGAME по проекту «${objName(t)}». Подскажите, пожалуйста, удалось посмотреть эскиз? Если есть правки — пришлите одним сообщением, я сразу внесу.` })
+    else if (t.stage === 'fix' && t.rounds >= 3)
+      out.push({ t, why: `уже ${t.rounds}-й круг правок`, text: `Здравствуйте! Чтобы быстрее выйти на финальный вариант по «${objName(t)}», соберите, пожалуйста, все оставшиеся правки одним списком — внесу их за один раз.` })
+    else if (['new', 'urgent', 'work', 'info'].includes(t.stage) && !t.client_brief && !t.brief_sent && !t.materials && !t.note)
+      out.push({ t, why: 'нет ТЗ и материалов', brief: true })
+    else if (['new', 'urgent', 'work', 'fix'].includes(t.stage) && n != null && n >= 0 && n <= 1 && !t.sketches)
+      out.push({ t, why: `эскиз нужен ${n ? 'завтра' : 'сегодня'}, файла ещё нет`, text: `Здравствуйте! Это дизайнер ARTGAME. Эскиз по «${objName(t)}» пришлю ${n ? 'завтра' : 'сегодня до конца дня'}. Если появились пожелания — напишите, учту.` })
+  }
+  return out
+}
+function Nudges({ rows, onBrief }) {
+  const [all, setAll] = useState(false)
+  const [msg, setMsg] = useState('')
+  const list = nudgesOf(rows)
+  if (!list.length) return null
+  const send = x => (navigator.clipboard?.writeText(x.text) || Promise.reject()).then(() => { setMsg(`Текст для № ${x.t.deal_id} скопирован — вставьте клиенту.`); x.t.bitrix && openUrl(x.t.bitrix) },
+    () => setMsg('Не скопировалось — выделите текст и скопируйте вручную.'))
+  return <div className="card dtnudge"><p className="dtcap">Кому написать · {list.length}</p>
+    {(all ? list : list.slice(0, 4)).map(x => <div key={x.t.id} className="dtnrow">
+      <div className="dtmain"><b>№ {x.t.deal_id} {objName(x.t)} · {x.t.title}</b><span className="small why">{x.why}</span>
+        {x.text && <span className="small muted dtntext">«{x.text}»</span>}</div>
+      {x.brief ? <button className="ghost mini" onClick={() => onBrief(x.t)}>Бриф клиенту</button>
+        : <button className="mini" onClick={() => send(x)}>Скопировать и открыть переписку</button>}
+    </div>)}
+    {!all && list.length > 4 && <button className="ghost mini" onClick={() => setAll(true)}>Ещё {list.length - 4}</button>}
+    {msg && <p className="small ok">{msg}</p>}
+  </div>
+}
+
 // Место дизайнера (HEAD 26.11): сверху «Сегодня» — что горит, кого ждём, новые, единицы месяца; ниже доска со сроками.
 // Дизайнер видит свои и неразобранные, Главный и HEAD — все.
 export function TaskBoard({ team, me, onUnits }) {
@@ -242,6 +280,7 @@ export function TaskBoard({ team, me, onUnits }) {
   const [over, setOver] = useState('')
   const [msg, setMsg] = useState('')
   const [showDrop, setShowDrop] = useState(false)
+  const [briefFor, setBriefFor] = useState(null)
   const [dropAsk, setDropAsk] = useState(null)   // перенос в «Неактуально» мышью — сперва причина
   const drag = useRef(null), wide = useWide()
   const load = () => { api('/design/units').then(setU, () => setU(null)); return api('/design/tasks').then(setD, e => setErr(e.message)) }
@@ -287,6 +326,7 @@ export function TaskBoard({ team, me, onUnits }) {
         {onUnits && <button className="ghost mini dtmore" onClick={onUnits}>Подробнее</button>}</p>}
       {d.all && !!loadBy.length && <p className="small muted dtload">Загрузка: {loadBy.map(([n, c, l], i) => <span key={n}>{i ? ' · ' : ''}{n} <b>{c}</b>{l ? <i> просрочено {l}</i> : null}</span>)}</p>}
     </div>
+    {!only && <Nudges rows={live.filter(t => t.designer_id === d.me || (!d.all && !t.designer_id))} onBrief={setBriefFor} />}
     {!!hot.length && !only && !wide && <div className="card dtstage urgent dthot"><p className="dtcap">Горит · {hot.length}</p>{hot.map(t => <Row key={t.id} t={t} />)}</div>}
     {!!back.length && !only && <div className="card dtstage dtback"><p className="dtcap">Ответили · {back.length}</p>{back.map(t => <Row key={t.id} t={t} tag={fresh(t.client_brief_at) ? 'бриф клиента' : 'ответ МОП'} />)}</div>}
     <div className="chips scroll">
@@ -333,6 +373,7 @@ export function TaskBoard({ team, me, onUnits }) {
       {showDrop && gone.map(t => <Row key={t.id} t={t} tag="снято" />)}</div>}
     {!scope.length && <div className="card"><p className="small muted">{d.items.length ? 'Здесь пусто.' : 'Задач пока нет. Они появятся здесь, когда МОП нажмёт «Нужен дизайн» в карточке сделки.'}</p></div>}
     {open && <TaskSheet t={open} d={d} team={team} me={me} onClose={() => setOpen(null)} onDone={x => { setOpen(x || null); load() }} />}
+    {briefFor && <BriefLink task={briefFor} onClose={() => { setBriefFor(null); load() }} />}
     {dropAsk && <DropSheet t={dropAsk} reasons={d.drop_reasons} onClose={() => setDropAsk(null)} onDone={() => { setMsg(`№ ${dropAsk.deal_id} → «Неактуально», МОП увидит`); setDropAsk(null); load() }} />}
   </>
 }

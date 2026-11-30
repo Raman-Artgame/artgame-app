@@ -1815,3 +1815,10 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .dzdes { margin: 10px 0 4px; }
 .dzsplit { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
 .dzsplit span { flex: 1; text-align: center; }
+/* «Кому написать» у дизайнера (HEAD 30.11) */
+.dtnudge .dtnrow { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line2); }
+.dtnudge .dtnrow:first-of-type { border-top: 0; }
+.dtnudge .dtmain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dtnudge .dtntext { font-style: italic; }
+.dtnudge .dtnrow button { flex: 0 0 auto; max-width: 46%; }
+@media (max-width: 600px) { .dtnudge .dtnrow { flex-direction: column; align-items: stretch; } .dtnudge .dtnrow button { max-width: none; } }
