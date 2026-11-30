@@ -114,6 +114,8 @@ def create(oid: int, b: ReqIn, p: dict = Depends(active)):
         o = conn.execute("SELECT id, title, city FROM objects WHERE id=%s", (oid,)).fetchone()
         if not o:
             raise HTTPException(404, "Нет такого объекта")
+        from . import crewlimit
+        crewlimit.check_add(conn, p, oid, b.need)   # лимит людей (HEAD 30.11): звать можно только на свободные места
         r = conn.execute("""INSERT INTO staff_requests (object_id, need, roles, date_from, date_to, city, note, by_id)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                          (oid, b.need, roles, b.date_from, b.date_to, (b.city.strip() or o["city"] or None), b.note.strip() or None, p["id"])).fetchone()
@@ -194,7 +196,9 @@ def _late(conn, r: dict) -> None:
 def _accept(conn, r: dict, f: dict, by_id: int | None) -> bool:
     """«Да» — в команду объекта, если ещё есть место. Возвращает, взяли ли."""
     yes = conn.execute("SELECT count(*) AS n FROM staff_offers WHERE request_id=%s AND status='yes'", (r["id"],)).fetchone()["n"]
-    if r["status"] != "open" or yes >= r["need"]:
+    from . import crewlimit
+    lim = crewlimit.state(conn, r["object_id"]) if f["person_id"] else {"free": None}
+    if r["status"] != "open" or yes >= r["need"] or lim["free"] == 0:   # мест по лимиту уже нет — «уже набрали"
         conn.execute("UPDATE staff_offers SET status='late', answered_at=now() WHERE id=%s", (f["id"],))
         return False
     conn.execute("UPDATE staff_offers SET status='yes', answered_at=now() WHERE id=%s", (f["id"],))

@@ -171,7 +171,8 @@ def crew_of(conn, oid: int) -> list[dict]:
 def crew(oid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:
         edit = can_crew(conn, p, oid)
-        out = {"crew": crew_of(conn, oid), "can_edit": edit}
+        from . import crewlimit
+        out = {"crew": crew_of(conn, oid), "can_edit": edit, "limit": crewlimit.state(conn, oid), "head": crewlimit.is_head(p)}
         if edit:
             out["candidates"] = conn.execute(
                 """SELECT pe.id, pe.full_name, r.title AS role_title FROM people pe JOIN roles r ON r.code=pe.role_code
@@ -196,7 +197,10 @@ def set_crew(oid: int, b: CrewIn, p: dict = Depends(active)):
         pe = conn.execute("SELECT id, tg_id, full_name FROM people WHERE id=%s AND status='active'", (b.person_id,)).fetchone()
         if not pe:
             raise HTTPException(404, "нет такого сотрудника")
+        from . import crewlimit
         if b.on:
+            if not conn.execute("SELECT 1 FROM object_crew WHERE object_id=%s AND person_id=%s", (oid, pe["id"])).fetchone():
+                crewlimit.check_add(conn, p, oid)   # лимит людей (HEAD 30.11): сверх — только через «Нужно больше»
             added = conn.execute("""INSERT INTO object_crew (object_id, person_id, added_by) VALUES (%s,%s,%s)
                                     ON CONFLICT DO NOTHING RETURNING person_id""", (oid, pe["id"], p["id"])).fetchone()
         else:
@@ -204,8 +208,9 @@ def set_crew(oid: int, b: CrewIn, p: dict = Depends(active)):
             conn.execute("DELETE FROM object_crew WHERE object_id=%s AND person_id=%s", (oid, pe["id"]))
         db.audit(conn, p["id"], "crew_add" if b.on else "crew_remove", "objects", oid, {"person": pe["id"]})
         out = crew_of(conn, oid)
+        lim = crewlimit.state(conn, oid)
     if added:
         where = f" — {o['city']}" if o["city"] else ""
         _send(pe["tg_id"], f"{p['full_name']} поставил(а) тебя на объект № {oid} «{o['title']}»{where}. В «Смене» он у тебя первым, "
                            "в «Проектах» — эскизы и адрес.")
-    return {"crew": out}
+    return {"crew": out, "limit": lim}
