@@ -373,7 +373,7 @@ function AdSheet({ x, ym, onClose, onSaved }) {
 const isVid = f => (f.mime || '').startsWith('video/') || (!(f.mime || '').startsWith('image/') && (f.media_type === 'video' || f.media_type === 'reels'))
 const copyText = t => { try { return navigator.clipboard.writeText(t).then(() => true, () => false) } catch { return Promise.resolve(false) } }
 
-// Готовый файл от агентства — прямо в Google, в «06 МАРКЕТИНГ / 04 Готовые публикации»; сервер сверяет результат.
+// Готовый файл от агентства — прямо в Google, в «06 МАРКЕТИНГ / 02 КОНТЕНТ / 00 В работе»; сервер сверяет результат.
 function uploadReady(file, onProgress) {
   return api('/mkt/uploads', { method: 'POST', body: { client_uid: uuid(), name: file.name, mime: file.type || 'application/octet-stream', size: file.size } })
     .then(r => r.done ? r.file : new Promise((ok, fail) => {
