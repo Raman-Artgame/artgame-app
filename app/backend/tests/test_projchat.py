@@ -13,6 +13,7 @@ def test_project_chat(client, team, monkeypatch):  # noqa: F811
     client.post(f"/api/people/{mop}", json={"role_code": "mop"}, headers=hdr(1000))
     with db.pool.connection() as c:
         c.execute("UPDATE people SET bitrix_user_id=77 WHERE id=%s", (mop,))
+        c.execute("DELETE FROM object_crew WHERE object_id=731")   # саппорт из фикстуры здесь не нужен
         c.execute("UPDATE objects SET mop_bx_id=77 WHERE id=731")
         c.execute("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (900, 'Старый', 'Астана', 'WON')")
     # художник ещё не на объекте — чата не видит

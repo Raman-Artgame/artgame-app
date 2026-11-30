@@ -285,6 +285,31 @@ def _dtask(t: dict) -> str:
     return f"{_title({'id': t['deal_id'], 'title': t['deal_title']})} · {t['title']}"
 
 
+def crew_empty(now: datetime | None = None) -> int:
+    """Команда не набрана (HEAD 30.11): объект в работе, людей на нём нет — куратору ГИП раз в день, пока не поставит."""
+    from . import crewlimit
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not HOURS[0] <= now.hour < HOURS[1]:
+        return 0
+    sent = 0
+    with db.pool.connection() as conn:
+        for o in crewlimit.no_crew(conn):
+            key = f"crew_empty:{o['id']}:{now.date()}"
+            plan = "".join([f" По норме {o['crew']} чел." if o["crew"] else "", f" Смен {o['shifts']:g}." if o["shifts"] else ""])
+            for g in conn.execute("SELECT id, tg_id FROM people WHERE id = ANY(%s) AND status='active' AND tg_id IS NOT NULL", (o["gips"],)).fetchall():
+                if conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (g["id"], key)).fetchone():
+                    continue
+                try:
+                    SEND(g["tg_id"], f"👥 {_title(o)}: команда не набрана.{plan} Поставь людей: «Проекты» → карточка проекта → «Команда». "
+                                     "Саппорт начнёт смену только там, куда его поставили.")
+                except Exception as ex:  # noqa: BLE001
+                    print(f"crew_empty {o['id']}: telegram {ex}")
+                    continue
+                conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (g["id"], key))
+                sent += 1
+    return sent
+
+
 def design_deadlines(now: datetime | None = None) -> int:
     """Сроки заданий дизайнеров (HEAD 28.11 «чтобы соблюдались и ребятам были постоянные напоминания»).
     С 9:00 дизайнеру одно сообщение в день: просрочено / срок сегодня / срок завтра — пока задание не сдвинется.
@@ -461,6 +486,10 @@ def main():
         print(f"objects={mop_objects()['sent']}")
     except Exception as ex:  # noqa: BLE001
         print(f"objects: {ex}")
+    try:
+        print(f"crew_empty={crew_empty()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"crew_empty: {ex}")
     try:
         print(f"design_deadlines={design_deadlines()}")
     except Exception as ex:  # noqa: BLE001

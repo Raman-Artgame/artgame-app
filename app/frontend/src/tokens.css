@@ -1894,3 +1894,4 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .dealtags { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
 .dealtags .losebtn { margin: 4px 0 0 auto; }
 .replybox .losehint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.crewnext { flex: 1 1 100%; margin: 2px 0 0; }

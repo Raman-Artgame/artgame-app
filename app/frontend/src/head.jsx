@@ -68,6 +68,7 @@ export function Pulse({ me, pulse, go }) {
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
+    p.no_crew?.length && { list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
     p.shifts_over?.length && { list: p.shifts_over, t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем по норме · нажмите — список объектов', hot: true },
     noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
     noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },

@@ -92,6 +92,8 @@ def test_person_hour_rate(client, team):  # noqa: F811
     assert client.post(f"/api/people/{pid}", json={"hour_rate": 1200}, headers=hdr(1000)).json()["hour_rate"] == 1200
     assert client.post(f"/api/people/{pid}", json={"hour_rate": -5}, headers=hdr(1000)).status_code == 400
     assert next(p for p in client.get("/api/people", headers=hdr(1000)).json() if p["id"] == pid)["hour_rate"] == 1200
+    with db.pool.connection() as conn:   # саппорт выходит только туда, куда его поставили
+        conn.execute("INSERT INTO object_crew (object_id, person_id, added_by) VALUES (731, %s, %s) ON CONFLICT DO NOTHING", (pid, pid))
     _shift(client, 6400, "mural", 6)    # 10 ч
     with db.pool.connection() as c:
         c.execute("UPDATE shifts SET status='approved' WHERE person_id=%s", (pid,))

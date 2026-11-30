@@ -44,6 +44,7 @@ async function tab(p, name) {
     await call(1000, `/people/${ids[tg]}`, { role_code: role, zones })
   }
   psql("INSERT INTO objects (id, title, city, bitrix_stage, level, area_m2, address) VALUES (731, 'Кафе e2e', 'Астана', 'UC_AV00QK', 'hard', 40, 'Кабанбай батыра 5') ON CONFLICT (id) DO NOTHING")
+  psql(`INSERT INTO object_crew (object_id, person_id) VALUES (731, ${ids[2000]}) ON CONFLICT DO NOTHING`)   // саппорт видит только объекты, куда его поставили
 
   // 1. Саппорт: меню без склада и «Объектов», промо объекта со сложностью из сделки, расходы — такси и докупка
   const s = await open(b, 2000)

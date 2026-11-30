@@ -344,6 +344,8 @@ function StartObject({ d, onStarted, onRoad }) {
   const [cond, setCond] = useState({})
   const [err, setErr] = useState('')
   const looking = viewAs() && !testAs()   // HEAD смотрит как сотрудник: только просмотр — предложить тест
+  // HEAD 30.11: саппорт выходит только на объект, куда его поставил куратор ГИП
+  if (!objs.length && d.crew_only) return <div className="card"><h2>Смена</h2><p className="muted">Тебя пока не поставили ни на один объект. Смену можно начать только там, куда тебя добавил куратор ГИП. Напиши ему, он поставит тебя в команду, и объект появится здесь.</p></div>
   if (!objs.length) return <div className="card"><h2>Смена</h2><p className="muted">Сейчас нет объектов в работе. Когда МОП переведёт сделку в «Выполнение проекта», объект появится здесь.{d.workshop ? ` Работа без проекта — «${d.workshop_title || 'Мастерская'}».` : ''}</p></div>
   const obj = objs.find(o => o.id === v.object_id) || objs[0]
   // две роли (HEAD 08.11): роль смены — по зоне объекта (печать → роль печати, роспись → роль художника), можно сменить

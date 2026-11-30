@@ -162,7 +162,7 @@ def can_crew(conn, p: dict, oid: int) -> bool:
 
 
 def crew_of(conn, oid: int) -> list[dict]:
-    return conn.execute("""SELECT pe.id, pe.full_name, r.title AS role_title, c.added_at, ab.full_name AS added_by
+    return conn.execute("""SELECT pe.id, pe.full_name, r.title AS role_title, c.added_at, ab.full_name AS added_by, c.added_by = c.person_id AS self
                            FROM object_crew c JOIN people pe ON pe.id=c.person_id JOIN roles r ON r.code=pe.role_code
                            LEFT JOIN people ab ON ab.id=c.added_by
                            WHERE c.object_id=%s AND pe.status='active' ORDER BY pe.full_name""", (oid,)).fetchall()

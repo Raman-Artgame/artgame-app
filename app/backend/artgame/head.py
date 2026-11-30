@@ -53,6 +53,7 @@ def pulse(p: dict = Depends(require_head)):
         design_late = design_late_tasks(conn)
         from . import crewlimit   # лимит людей на объекте (HEAD 30.11)
         crew_more, shifts_over = crewlimit.pending(conn), crewlimit.shifts_over(conn)
+        no_crew = [{"id": x["id"], "title": x["title"]} for x in crewlimit.no_crew(conn)]
         hr = one("""SELECT count(*) FILTER (WHERE stage='new' AND submitted_at IS NOT NULL) AS new,
                            count(*) FILTER (WHERE stage IN ('new','talk') AND stage_at < now() - interval '2 days') AS waiting
                     FROM candidates""")
@@ -83,7 +84,7 @@ def pulse(p: dict = Depends(require_head)):
         week = one("""SELECT count(*) FILTER (WHERE status='approved') AS approved, count(*) FILTER (WHERE status='rejected') AS rejected,
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
-    return {"folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
+    return {"folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
             "catalogs": catalogs, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "co_new": hr["co_new"]}, "feedback": feedback, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
 

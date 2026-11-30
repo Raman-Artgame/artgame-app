@@ -60,6 +60,7 @@ def test_head_backfill_list_and_apply(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         c.execute("UPDATE people SET bitrix_user_id=%s WHERE id=%s", (301, team[3000]))
         c.execute("UPDATE objects SET gip_person_id=%s, done_on='2026-11-25' WHERE id=731", (team[3000],))
+        c.execute("DELETE FROM object_crew WHERE object_id=731")   # саппорт из фикстуры здесь не нужен
         c.execute("INSERT INTO object_crew (object_id, person_id) VALUES (731, %s)", (team[5000],))   # без Битрикса — только в списке
     deal = {"ID": "731", "TITLE": "731 Кафе", F_CUR: "", F_ART: [], bxw.F_END_FACT: ""}
     _bx(monkeypatch, deal)
