@@ -166,6 +166,12 @@ function Trip({ id }) {
     {msg && <p className="small why">{msg}</p>}</>
 }
 
+// Сумма сделки рядом с оплатами: видно, совпадает ли итог с поступившим (ФОК Атырау 30.11: переплата из-за суммы калькулятора)
+function SumLine({ d }) {
+  const over = d.pay?.overpaid > 0
+  return <p className={'small ' + (over ? 'why' : 'muted')}>Сумма сделки {money(d.sum)}{over ? ` · переплата ${money(d.pay.overpaid)}: если с клиентом договорились на другую сумму — «Итог с клиентом» ниже` : ''}</p>
+}
+
 // «Итог с клиентом» (HEAD 30.11: «расчёт в калькуляторе ориентировочный, итог почти всегда другой — зачем так жёстко связывать»).
 // Сумма сделки = итог, согласованный с клиентом: МОП вписывает его сам (подставлен расчёт или сумма сделки). Совпал с расчётом —
 // просто закрепляется; другой — нужна причина, HEAD видит её в паспорте при закрытии. Калькулятор после этого сумму не трогает.
@@ -613,6 +619,8 @@ export function DealCard({ id, back, place, openTools }) {
         </div>
         {d.pay.on_check > 0 && <p className="small why">На сверке у HEAD: {money(d.pay.on_check)}{d.pay.count_unchecked ? ' (уже в «Поступило»)' : ' (войдёт в «Поступило» после ✓ HEAD)'}.</p>}
         <Payments pay={d.pay} onDate={x => setSheet({ kind: 'pay', slot: x })} />
+        <SumLine d={d} />
+        <KpAgree d={d} saved={calc} onDone={said} />
         <p className="small muted">Оплату вносите здесь, с фото чека: чек ляжет в папку сделки «Приходы чеки», HEAD сверит, «Поступило» и «Долг» в Битриксе приложение запишет само. Когда аванс пришёл и договор подписан — «В производство»: стадия, ГИП и сроки одной кнопкой.</p>
         <div className="dealbtns wrapbtns">
           <button className="mini" onClick={() => setSheet({ kind: 'pay' })}>+ Внести оплату</button>
@@ -627,7 +635,9 @@ export function DealCard({ id, back, place, openTools }) {
       <SalesSpend dealId={d.id} />
     </>}
     {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={() => setSheet({ kind: 'prod' })} />}
-    {cur === 'close' && <ClosePanel d={d} onDone={said} />}
+    {cur === 'close' && <><ClosePanel d={d} onDone={said} />
+      {/* HEAD 30.11 (Анна: «у других завершённых объектов нет этой функции»): итог с клиентом — и здесь, без перехода в «Расчёт» */}
+      {d.stage !== 'WON' && <div className="card"><h3>Сумма сделки</h3><SumLine d={d} /><KpAgree d={d} saved={calc} onDone={said} /></div>}</>}
     {wide && cur !== 'hist' && <Feed items={d.feed} title="Лента: звонки и переписка" limit={6} more={() => setPanel('hist')} />}
     {cur === 'hist' && <>
       {d.comments && <div className="card"><h3>Комментарий сделки</h3><p className="small">{strip(d.comments)}</p></div>}
