@@ -243,7 +243,8 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await v.locator('.mkthint', { hasText: 'Школа №12' }).getByText('Скоро старт').waitFor()
   await noScroll(v); await shot(v, 'mkt-21-video-hints')
   await v.locator('.mkthint', { hasText: 'Школа №12' }).getByRole('button', { name: 'Предложить' }).click()
-  await v.locator('.sheetbox input[type=date]').fill(new Date(Date.now() + 864e5).toLocaleDateString('sv-SE'))
+  const tmr = new Date(Date.now() + 864e5)   // «Съёмки» — по месяцу: в последний день месяца «завтра» уже в следующем, берём сегодня
+  await v.locator('.sheetbox input[type=date]').fill((tmr.getMonth() === new Date().getMonth() ? tmr : new Date()).toLocaleDateString('sv-SE'))
   await v.locator('.sheetbox').getByPlaceholder('Время, например 11:00').fill('10:00')
   await shot(v, 'mkt-22-video-hint-new')
   await v.locator('.sheetbox').getByRole('button', { name: 'Предложить ГИП' }).click()
