@@ -58,6 +58,53 @@ def agree(deal_id: int, p: dict = Depends(active)):
     return get(deal_id)
 
 
+class ManualIn(BaseModel):
+    total: float = Field(gt=0, le=1_000_000_000)
+    reason: str = Field("", max_length=300)
+
+
+MANUAL_ROLES = {"head", "mop", "mop_vip"}
+
+
+@router.post("/bx/deals/{deal_id}/sum-manual")
+def manual(deal_id: int, b: ManualIn, p: dict = Depends(active)):
+    """«Итог с клиентом» (HEAD 30.11: «расчёт в калькуляторе ориентировочный, итог почти всегда другой — зачем так жёстко
+    связывать»; ФОК Атырау). Сумма сделки = итог, согласованный с клиентом: МОП вписывает его сам, калькулятор — ориентир.
+    Совпадает с расчётом — просто закрепляем; другой или расчёта нет — нужна причина, HEAD видит её в паспорте.
+    Сумма уходит в сделку Битрикса и закрепляется: калькулятор и скачанное КП её больше не перезапишут."""
+    if p["role_code"] not in MANUAL_ROLES:
+        raise HTTPException(403, "Итог с клиентом вписывают МОП сделки и HEAD")
+    d = bx._deal(p, deal_id, fresh=True)
+    total, reason = float(round(b.total)), b.reason.strip()
+    from .fill import saved_calc
+    calc_total = float(((saved_calc(deal_id) or {}).get("out") or {}).get("total") or 0) or None
+    differs = not calc_total or round(calc_total) != round(total)
+    if differs and len(reason) < 5:
+        raise HTTPException(422, "Сумма не из калькулятора — напишите причину (например: «сумма по договору, согласована до калькулятора»)")
+    was = bx._money(d.get("OPPORTUNITY"))
+    with db.pool.connection() as conn:
+        if conn.execute("SELECT 1 FROM deal_close WHERE deal_id=%s AND status='closed'", (deal_id,)).fetchone():
+            raise HTTPException(409, "Сделка закрыта — паспорт уже сохранён")
+    calc_txt = f"; калькулятор: {bxw._fmt(calc_total)}" if calc_total and differs else ""
+    note = f"итог с клиентом {bxw._fmt(total)} (было {bxw._fmt(was)}{calc_txt})" + (f": {reason}" if reason else "")
+    r = bxw.write(p, deal_id, "итог с клиентом", {"OPPORTUNITY": int(total)} if round(was) != round(total) else None, note)
+    if r["bx"] == "error":
+        raise HTTPException(502, f"Битрикс не принял: {r.get('error')}")
+    if r["bx"] == "off":
+        raise HTTPException(503, "Запись в Битрикс выключена — сумма не сохранена")
+    card = bx.deal_full(p, deal_id, False)
+    n = card.get("norm") or {}
+    data = {"level": card.get("level") or "", "shifts": n.get("shifts"), "crew": n.get("crew"), "term": n.get("term"),
+            "area": card.get("area"), "manual": differs, "reason": reason, "calc_total": calc_total, "was": was}
+    with db.pool.connection() as conn, conn.transaction():
+        conn.execute("UPDATE kp_agreed SET undone_at=now(), undone_by=%s, undo_reason=%s WHERE deal_id=%s AND undone_at IS NULL",
+                     (p["id"], ("новый итог с клиентом" + (f": {reason}" if reason else ""))[:300], deal_id))
+        conn.execute("INSERT INTO kp_agreed (deal_id, total, data, agreed_by) VALUES (%s,%s,%s,%s)",
+                     (deal_id, total, Jsonb(data), p["id"]))
+        db.audit(conn, p["id"], "deal_sum_agreed", "deal", deal_id, {"total": total, **data})
+    return get(deal_id)
+
+
 class UndoIn(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 

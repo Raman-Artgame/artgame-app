@@ -211,6 +211,7 @@ export function Passport({ id, back, onDecided }) {
         <div><span className="muted small">Поступило</span><b>{tg(m.received)}</b></div>
         <div><span className="muted small">Долг</span><b className={m.debt ? 'neg' : ''}>{tg(m.debt)}</b></div>
       </div>
+      {m.manual && <p className="small">Итог с клиентом не из калькулятора — вписал {m.manual.by}{m.manual.calc_total && Math.round(m.manual.calc_total) !== Math.round(m.manual.total) ? `, калькулятор давал ${tg(m.manual.calc_total)}` : ''}: <span className="muted">{m.manual.reason}</span></p>}
       {m.items.map(x => <div key={x.id} className="crow"><div><span>{dm(x.op_date)} · {x.account_title}</span>
         <span className="small muted">{[x.source === 'app' ? `внёс ${x.author || 'МОП'}` : x.source === 'bitrix' ? 'из поля сделки' : 'HEAD', x.on_check ? 'на сверке' : ''].filter(Boolean).join(' · ')}</span></div>
         <span className="cval"><b>{tg(x.amount)}</b>{x.receipt_url ? <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a> : <span className="small muted">без чека</span>}</span></div>)}

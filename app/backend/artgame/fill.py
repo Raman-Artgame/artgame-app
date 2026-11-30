@@ -40,7 +40,7 @@ SPEC = [
     ("address", "Адрес объекта", "client", "address", ""),
     ("area", "Площадь, м²", "client", "area", ""),
     ("sum", "Сумма сделки", "calc", None, "шаг «Расчёт» → «Записать в сделку»"),
-    ("calc", "Расчёт цены и срока", "calc", None, "шаг «Расчёт» → «Записать в сделку»"),
+    ("calc", "Расчёт цены и срока", "calc", None, "шаг «Расчёт» → «Записать в сделку» или «Итог с клиентом»"),
     ("kp", "КП в сделке", "kp", None, "шаг «КП» → скачать PDF"),
     ("requisites", "Реквизиты клиента (БИН/ИИН)", "docs", None, "шаг «Договор» → «Внести реквизиты клиента»"),
     ("adv", "Аванс, %", "docs", "adv", "шаг «Договор» → бланк договора"),
@@ -68,7 +68,8 @@ def state(d: dict, card: dict, calc: dict | None) -> dict:
         "category": (card.get("project") or {}).get("category"),
         "subcategory": (card.get("project") or {}).get("subcategory"),
         "entry": (card.get("project") or {}).get("entry"), "object": card.get("object"),
-        "calc": bool(calc) or _has((card.get("norm") or {}).get("shifts")),
+        # «Итог с клиентом» (HEAD 30.11) закреплён — расчёт калькулятора (ориентир) не требуем
+        "calc": bool(calc) or _has((card.get("norm") or {}).get("shifts")) or bool(card.get("kp_agreed")),
         "kp": any(t.startswith("КП") for t in files),
         "requisites": True if c.get("type") == "Физлицо" else bool(req and req.get("cbin")),
         "adv": d.get(F_ADV), "days": d.get(F_DAYS), "warranty": d.get(F_WARR),
@@ -114,7 +115,9 @@ def for_deal(p: dict, deal_id: int) -> dict:
         if d.get(f):
             files.append({"title": title})
     from . import deal_money   # «Аванс поступил» — по журналу приложения (HEAD 10.11), не по полю FIN03
-    card.update(files=files, pay={"received": deal_money.card(d)["received"]}, norm={"shifts": bx._num(d.get(bx.F_SHIFTS))})
+    from .kpagree import get as kp_agreed
+    card.update(files=files, pay={"received": deal_money.card(d)["received"]}, norm={"shifts": bx._num(d.get(bx.F_SHIFTS))},
+                kp_agreed=kp_agreed(deal_id))
     return state(d, card, saved_calc(deal_id))
 
 

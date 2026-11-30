@@ -544,10 +544,10 @@ def deal_full(p: dict, deal_id: int, fresh: bool = False) -> dict:
                  "norm_fields": all(k in deal_fields() for k in (F_SHIFTS, F_CREW, F_TERM))})
     from .sales_exp import for_deal
     card["acq"] = for_deal(deal_id)   # траты отдела продаж по сделке — стоимость привлечения
-    from . import fill
-    card["fill"] = fill.state(d, card, fill.saved_calc(deal_id))
     from .kpagree import get as kp_agreed
     card["kp_agreed"] = kp_agreed(deal_id)
+    from . import fill
+    card["fill"] = fill.state(d, card, fill.saved_calc(deal_id))
     from .mophints import for_deal
     card["hints"] = for_deal(deal_id)   # подсказки ботов-аналитиков за сегодня (боковой блок на компьютере)
     card["fill"].update(required=fill.REQUIRED, step_of=fill.STAGE_STEP, free=p["role_code"] == "head")   # для замка в приложении

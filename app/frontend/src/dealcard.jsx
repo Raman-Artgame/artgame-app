@@ -166,27 +166,44 @@ function Trip({ id }) {
     {msg && <p className="small why">{msg}</p>}</>
 }
 
-// «Клиент согласовал КП» (схема HEAD 26.11): сумма и нормы закрепляются; поменять — только «Снять согласование» с причиной.
-function KpAgree({ d, onDone }) {
+// «Итог с клиентом» (HEAD 30.11: «расчёт в калькуляторе ориентировочный, итог почти всегда другой — зачем так жёстко связывать»).
+// Сумма сделки = итог, согласованный с клиентом: МОП вписывает его сам (подставлен расчёт или сумма сделки). Совпал с расчётом —
+// просто закрепляется; другой — нужна причина, HEAD видит её в паспорте при закрытии. Калькулятор после этого сумму не трогает.
+function KpAgree({ d, saved, onDone }) {
   const [undo, setUndo] = useState(null)
+  const [edit, setEdit] = useState(false)
+  const [sum, setSum] = useState('')
+  const [why, setWhy] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const a = d.kp_agreed
-  const hasKp = (d.files || []).some(f => (f.title || '').startsWith('КП'))
-  const go = (path, body, t) => { setBusy(true); setErr(''); api(`/bx/deals/${d.id}/${path}`, { method: 'POST', body }).then(() => onDone(t), e => setErr(e.message)).finally(() => setBusy(false)) }
+  const calcTotal = Math.round(saved?.out?.total || 0)
+  const n = Math.round(+String(sum).replace(/[^\d]/g, '') || 0)
+  const differs = !calcTotal || n !== calcTotal
+  const go = (path, body, t) => { setBusy(true); setErr(''); api(`/bx/deals/${d.id}/${path}`, { method: 'POST', body }).then(() => { setEdit(false); setUndo(null); onDone(t) }, e => setErr(e.message)).finally(() => setBusy(false)) }
+  const start = () => { setSum(String(Math.round(a?.total || calcTotal || d.sum || 0) || '')); setWhy(''); setEdit(true) }
+  const form = <>
+    <label>Итог с клиентом, ₸ <span className="muted">· с НДС, как в договоре</span></label>
+    <input inputMode="numeric" value={sum ? Number(String(sum).replace(/\D/g, '')).toLocaleString('ru-RU') : ''} onChange={e => setSum(e.target.value.replace(/\D/g, ''))} placeholder="9 787 500" autoFocus />
+    {calcTotal > 0 && <p className="small muted">Калькулятор (ориентир): {money(calcTotal)}{n && n !== calcTotal ? ` · разница ${money(n - calcTotal)}` : ''}</p>}
+    {differs && <><label>Почему другая сумма</label>
+      <input value={why} onChange={e => setWhy(e.target.value)} placeholder="Скидка за объём, согласовали до калькулятора…" /></>}
+    <div className="dealbtns wrapbtns"><button className="mini" disabled={busy || !n || (differs && why.trim().length < 5)} onClick={() => go('sum-manual', { total: n, reason: why.trim() }, `Итог с клиентом ${money(n)} — в сделке и закреплён.`)}>Записать {n ? money(n) : ''}</button>
+      <button className="ghost mini" onClick={() => setEdit(false)}>Отмена</button></div>
+    {err && <p className="small why">{err}</p>}
+  </>
   if (a) return <div className="kpagree on">
-    <div><b>Клиент согласовал КП</b><span className="small muted">{money(a.total)} · {dt(a.at)} · {a.by}. Сумма и нормы закреплены.</span></div>
-    {undo === null ? <button className="ghost mini" onClick={() => setUndo('')}>Снять согласование</button>
-      : <><input value={undo} onChange={e => setUndo(e.target.value)} placeholder="Почему: клиент попросил другую площадь…" />
-        <div className="dealbtns wrapbtns"><button className="mini" disabled={busy || undo.trim().length < 3} onClick={() => go('kp-agreed/undo', { reason: undo.trim() }, 'Согласование снято — можно пересчитать.')}>Снять</button>
+    <div><b>Итог с клиентом: {money(a.total)}</b><span className="small muted">{dt(a.at)} · {a.by}
+      {a.calc_total && Math.round(a.calc_total) !== Math.round(a.total) ? ` · калькулятор давал ${money(a.calc_total)}` : ''}{a.reason ? ` · ${a.reason}` : ''}. Калькулятор эту сумму не меняет.</span></div>
+    {edit ? form : undo === null ? <div className="dealbtns wrapbtns"><button className="ghost mini" onClick={start}>Поменять итог</button><button className="ghost mini" onClick={() => setUndo('')}>Снять</button></div>
+      : <><input value={undo} onChange={e => setUndo(e.target.value)} placeholder="Почему: клиент передумал…" />
+        <div className="dealbtns wrapbtns"><button className="mini" disabled={busy || undo.trim().length < 3} onClick={() => go('kp-agreed/undo', { reason: undo.trim() }, 'Итог снят — сумму снова ставит расчёт.')}>Снять</button>
           <button className="ghost mini" onClick={() => setUndo(null)}>Отмена</button></div></>}
-    {err && <p className="small why">{err}</p>}
+    {!edit && err && <p className="small why">{err}</p>}
   </div>
-  if (!hasKp || !d.sum) return <p className="small muted">Когда КП скачано и клиент согласился — здесь появится кнопка «Клиент согласовал КП».</p>
   return <div className="kpagree">
-    <button disabled={busy} onClick={() => go('kp-agreed', {}, 'Клиент согласовал КП: сумма и нормы закреплены.')}>Клиент согласовал КП</button>
-    <span className="small muted">Сумма {money(d.sum)} и нормы закрепятся; договор и счёт возьмут их.</span>
-    {err && <p className="small why">{err}</p>}
+    {edit ? form : <><button disabled={busy} onClick={start}>Итог с клиентом</button>
+      <span className="small muted">Когда клиент согласился на цену — впишите итог. Расчёт калькулятора — только ориентир; сумма сделки, договор, счёт и сверка оплат пойдут от итога.</span></>}
   </div>
 }
 
@@ -216,11 +233,10 @@ function priceIn(S, team) {
     design_extra: +S.dx?.extra || 0, outdoor: team.outdoor, surface: team.surface }
 }
 // Шаг «Расчёт» в карточке — только итог; сам расчёт — в блоке «Расчёт и КП» окном поверх сделки (HEAD 26.11, вариант «окно из сделки»)
-function CalcSum({ d, saved, open }) {
+function CalcSum({ d, saved, open, onDone }) {
   const r = saved?.out, n = r?.norm || {}
   return <div className="card calcsum">
     <div className="panelhead"><h3>Расчёт</h3><span className="small muted">{saved ? `записан ${dt(saved.at)}` : 'ещё не считали'}</span></div>
-    {d.kp_agreed && <p className="small why">КП согласовано клиентом на {money(d.kp_agreed.total)} — сумма и нормы закреплены. Новую цену — после «Снять согласование» в шаге «КП».</p>}
     {r ? <div className="kv">
       <div><span className="muted small">{r.no_vat ? 'Итого по акции, без НДС' : 'Итого с НДС'}</span><b>{money(r.total)}</b></div>
       <div><span className="muted small">Аванс {r.pay.prepay_pct}%</span><b>{money(r.pay.prepay)}</b></div>
@@ -233,6 +249,7 @@ function CalcSum({ d, saved, open }) {
       <button onClick={() => open('calc')}>{r ? 'Пересчитать в «Расчёт и КП»' : 'Открыть «Расчёт и КП»'}</button>
       {r && <Copy text={r.client_text} label="Скопировать текст клиенту" />}
     </div>
+    {onDone && <KpAgree d={d} saved={saved} onDone={onDone} />}
     <Trip id={d.id} />
   </div>
 }
@@ -490,7 +507,10 @@ export function DealCard({ id, back, place, openTools }) {
   const onDoc = x => { load(true); if (x?.held?.length) { setMsg('Файл в сделке, но стадия не сменилась — не хватает: ' + x.held.join(', ')); setTimeout(() => setMsg(''), 8000) } }
   let anketa = ''
   try { anketa = localStorage.getItem(anketaKey(d.id)) || '' } catch { /* без памяти */ }
-  const ds = calc || anketa ? { ...(calc ? { total: calc.out.total, area: +calc.in.area || 0, prepay: calc.out.pay?.prepay, adv: calc.out.pay?.prepay_pct, days: calc.out.norm?.client } : {}), anketa } : null
+  // HEAD 30.11: договор и счёт — от итога с клиентом, если он закреплён; иначе от расчёта
+  const agreedSum = d?.kp_agreed?.total, advPct = calc?.out.pay?.prepay_pct
+  const ds = calc || anketa || agreedSum ? { ...(calc ? { total: calc.out.total, area: +calc.in.area || 0, prepay: calc.out.pay?.prepay, adv: advPct, days: calc.out.norm?.client } : {}),
+    ...(agreedSum ? { total: agreedSum, prepay: advPct ? Math.round(agreedSum * advPct / 100) : undefined } : {}), anketa } : null
   const tm = team || { outdoor: !!calc?.in?.outdoor, surface: !!calc?.in?.surface }
   const onCalc = (m, reply) => {   // «Записать в сделку» из блока: сервер пересчитывает по «Значениям» и пишет в Битрикс
     if (d.kp_agreed) return reply(false, `КП согласовано клиентом на ${money(d.kp_agreed.total)}. Новую цену — после «Снять согласование» в шаге «КП».`)
@@ -559,7 +579,7 @@ export function DealCard({ id, back, place, openTools }) {
       <Qualify key={d.modified} d={d} onDone={() => load(true)} />
       <button className="ghost clientbtn" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты: {c.type || 'Физлицо'}{c.name ? ' · ' + c.name : ''}</button>
     </div>}
-    {cur === 'calc' && <CalcSum d={d} saved={calc} open={setTools} />}
+    {cur === 'calc' && <CalcSum d={d} saved={calc} open={setTools} onDone={said} />}
     {cur === 'kp' && <>
       <div className="card">
         <div className="panelhead"><h3>Коммерческое предложение</h3><button className="ghost mini" onClick={say}>Скрипты шага</button></div>
@@ -567,7 +587,7 @@ export function DealCard({ id, back, place, openTools }) {
           : <p className="small why">Сначала сделайте расчёт — тогда КП соберётся без ввода цифр. <a onClick={() => setPanel('calc')}>К расчёту</a></p>}
         {lockKP.length ? <Locked what="КП" miss={lockKP} onFill={fillIt} onCalc={() => setPanel('calc')} />
           : <div className="dealbtns wrapbtns"><button onClick={() => setTools('kp')}>Собрать КП в «Расчёт и КП»</button></div>}
-        <KpAgree d={d} onDone={said} />
+        <KpAgree d={d} saved={calc} onDone={said} />
       </div>
       <Materials place={place} d={d} portal={portal} />
     </>}

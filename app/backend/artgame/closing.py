@@ -85,13 +85,14 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
 
     add("debt", "Долг 0: поступило = сумме сделки", opp > 0 and money["debt"] == 0,
         "в сделке нет суммы" if opp <= 0 else f"долг {_fmt(money['debt'])}" if money["debt"] else f"поступило {_fmt(money['received'])}",
-        "шаг «Оплата» → «Внести оплату» с фото чека", "МОП или Анна")
+        "шаг «Оплата» → «Внести оплату» с фото чека; сумма в сделке не та — шаг «КП» → «Итог с клиентом»", "МОП или Анна")
     on = [x for x in money["items"] if x["on_check"]]
     add("checked", "Все оплаты сверены HEAD", not on, f"на сверке {len(on)} на {_fmt(sum(x['amount'] for x in on))}" if on else "ни одной на сверке",
         "HEAD: «Проверка» → оплаты клиентов → ✓", "HEAD")
     add("overpaid", "Переплаты нет или возврат внесён", money["overpaid"] == 0,
         f"переплата {_fmt(money['overpaid'])}" if money["overpaid"] else "переплаты нет",
-        "возврат клиенту вносит HEAD: «Финансы» → «Движение денег» → «+ Операция» → «Возврат клиенту»", "МОП и HEAD")
+        "сумма в сделке не та — шаг «КП» → «Итог с клиентом»; возврат клиенту вносит HEAD: "
+        "«Финансы» → «Движение денег» → «+ Операция» → «Возврат клиенту»", "МОП и HEAD")
     for key, f, title, where in (
             ("contract", bxw.F_CONTRACT, "Подписанный договор", "файл в поле «Договор подписанный» в Битриксе"),
             ("invoice", bxw.F_INVOICES, "Счёт на оплату", "шаг «Договор» → скачать счёт (ляжет в «Счета»)"),
@@ -264,6 +265,11 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
         flags.append(f"Наличные без фото чека: {len(cash)} на {_fmt(sum(x['amount'] for x in cash))}")
     if end_fact and c["last_shift"] and c["last_shift"] > end_fact:
         flags.append(f"Последняя смена {_dmy(c['last_shift'])} — позже окончания работ {_dmy(end_fact)}")
+    from .kpagree import current as kp_current
+    ka = kp_current(conn, did) or {}
+    # HEAD 30.11: сумма сделки — итог с клиентом; если вписана вручную, HEAD видит это в паспорте (не красный флаг)
+    agreed = {"total": ka["total"], "calc_total": ka.get("calc_total"), "by": ka.get("by") or "", "reason": ka.get("reason") or "",
+              "at": ka.get("at")} if ka.get("manual") else None
     flags += [f"«Значения»: {w}" for w in c["warn"]]   # невыполненные пункты — в «Пунктах закрытия», не дублируем
     photos, n_photos = _photos(conn, did)
     signed = _entered(did, "UC_AV00QK")
@@ -276,7 +282,7 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
                  "stage": d.get("STAGE_ID"), "dates": {"signed": signed.isoformat() if signed else "", "start": start.isoformat() if start else "",
                                                        "end_plan": end_plan.isoformat() if end_plan else "", "end_fact": end_fact.isoformat() if end_fact else ""}},
         "money": {"sum": opp, "net": net, "vat": nt["vat"], "vat_pct": vat, "tax": nt["tax"], "tax_pct": nt["tax_pct"], "received": money["received"], "debt": money["debt"],
-                  "overpaid": money["overpaid"], "items": items, "history": money["history"]},
+                  "overpaid": money["overpaid"], "items": items, "history": money["history"], "manual": agreed},
         "costs": c["groups"], "costs_total": c["total"],
         "result": {"net": net, "costs": c["total"], "profit": profit, "margin": margin, "model": model},
         "plan": {"term": term or None, "days": (end_fact - start).days + 1 if start and end_fact else None,

@@ -225,10 +225,14 @@ def api_price_save(deal_id: int, body: PriceIn, p: dict = Depends(active)):
     r = compute(body, bx._vals())
     if not r["total"]:
         raise HTTPException(400, "нечего записывать")
-    from .kpagree import guard
-    guard(deal_id, r["total"])   # согласованное клиентом КП не перезаписываем (HEAD 26.11)
-    fields = {"OPPORTUNITY": int(r["total"])}
-    parts = [f"{SERVICES[body.service]} — {_fmt(r['total'])}" + (" без НДС" if r["no_vat"] else " с НДС")]
+    from .kpagree import get as agreed
+    a = agreed(deal_id)
+    # HEAD 30.11: «расчёт в калькуляторе ориентировочный, зачем так жёстко связывать». Пока итог с клиентом не закреплён,
+    # «Записать в сделку» ставит сумму-ориентир; после — пишет только площадь и нормы, сумму сделки не трогает.
+    keep = bool(a) and round(a["total"]) != round(r["total"])
+    fields = {} if a else {"OPPORTUNITY": int(r["total"])}
+    parts = [f"{SERVICES[body.service]} — {_fmt(r['total'])}" + (" без НДС" if r["no_vat"] else " с НДС")
+             + (f" (ориентир; сумма сделки — итог с клиентом {_fmt(a['total'])})" if keep else "")]
     if body.area and body.service in ("mural", "print", "bulk"):
         fields[bx.AREA] = body.area
         parts.append(f"{body.area:g} м²")
