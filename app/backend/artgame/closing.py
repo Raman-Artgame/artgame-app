@@ -449,7 +449,7 @@ def prod_state(conn, oid: int) -> dict:
 
 @router.post("/objects/{oid}/done")
 def done_set(oid: int, b: DoneIn, p: dict = Depends(active)):
-    """«Работы сданы» (окончание работ, факт): ГИП объекта, МОП или HEAD. В Битрикс уходит при закрытии сделки."""
+    """«Работы сданы» (окончание работ, факт): ГИП объекта, МОП или HEAD. В Битрикс («Окончание факт») — сразу (HEAD 30.11)."""
     if b.day and (b.day > datetime.now(TZ).date() or b.day < date(2025, 1, 1)):
         raise HTTPException(400, "дата сдачи — не позже сегодня")
     with db.pool.connection() as conn, conn.transaction():
@@ -465,6 +465,8 @@ def done_set(oid: int, b: DoneIn, p: dict = Depends(active)):
             raise HTTPException(409, NO_PROD)
         conn.execute("UPDATE objects SET done_on=%s, done_by=%s WHERE id=%s", (b.day, p["id"] if b.day else None, oid))
         db.audit(conn, p["id"], "object_done", "objects", oid, {"day": b.day.isoformat() if b.day else None})
+    from . import bxsync   # HEAD 30.11: «Работы сданы» — сразу в «Окончание факт», не только при закрытии
+    bxsync.push(oid, p)
     return done_get(oid, p)
 
 

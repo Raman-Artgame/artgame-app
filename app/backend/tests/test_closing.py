@@ -115,6 +115,9 @@ def test_close_flow(client, monkeypatch):
         conn.execute("UPDATE files SET review='pending', name='процесс.mp4' WHERE id=%s", (mid,))
     done = client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000)).json()
     assert done["done_on"] == "2026-11-10" and done["done_by"] == "P3000" and done["prod"]["video"] == 1 and done["prod"]["wait"] == 1
+    # HEAD 30.11: «Работы сданы» сразу уходит в «Окончание факт» сделки, не только при закрытии
+    assert [p["fields"] for m, p in calls if m == "crm.deal.update"] == [{bxw.F_END_FACT: "2026-11-10"}]
+    calls.clear()
     with db.pool.connection() as conn:   # дальше тест идёт, как раньше: материала в «Продакшн» нет
         conn.execute("DELETE FROM files WHERE id=%s", (mid,))
     with db.pool.connection() as conn:
@@ -186,7 +189,9 @@ def test_close_flow(client, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["bx"] == "ok" and r.json()["via"] == "app"
     upd = [p for m, p in calls if m == "crm.deal.update"]
-    assert upd == [{"id": 1700, "fields": {"STAGE_ID": "WON", bxw.F_END_FACT: "2026-11-10"}, "params": {"REGISTER_SONET_EVENT": "Y"}}]
+    # «Окончание факт» уже в сделке со «Работы сданы» (HEAD 30.11) — при закрытии пишется только стадия
+    assert upd == [{"id": 1700, "fields": {"STAGE_ID": "WON"}, "params": {"REGISTER_SONET_EVENT": "Y"}}]
+    assert DEALS["1700"][bxw.F_END_FACT] == "2026-11-10"
     note = [p for m, p in calls if m == "crm.timeline.comment.add"][0]["fields"]["COMMENT"]
     assert "паспорт" in note and "985" not in note and "₸" not in note   # прибыль в Битрикс не пишем
     assert pdfs and pdfs[0][0] == "doc-1700" and "Паспорт сделки № 1700" in pdfs[0][2] and "985 000 ₸" in pdfs[0][2] and "<h2>Пункты закрытия</h2>" in pdfs[0][2]

@@ -98,6 +98,11 @@ def path(conn, deal_id: int, stage: str | None = None) -> dict:
         return "skip" if skip else "done" if is_done else "now" if is_now else "todo"
 
     no_design = not had_design and in_work
+    no_prod = ""
+    if in_work and not done_on:   # HEAD 30.11: без продакшна сдачу отмечает только HEAD — подсказка, что делать
+        from .closing import prod_state
+        if not prod_state(conn, deal_id)["has"]:
+            no_prod = "Нет фото/видео в «Продакшн» — загрузите или сдачу отметит HEAD"
     steps = [
         {"key": "design", "title": "Дизайн", "state": st(had_design and (approved or not t["open"]) and bool(nfiles or approved),
                                                           bool(t["open"]) or (not had_design and not in_work), no_design),
@@ -107,7 +112,7 @@ def path(conn, deal_id: int, stage: str | None = None) -> dict:
         {"key": "work", "title": "В работе", "state": st(in_work and bool(o.get("gip_person_id")), approved or in_work or code == "FINAL_INVOICE"),
          "detail": ("ГИП " + o["gip"]) if o.get("gip") else "ГИП не назначен: МОП «ГИП и сроки»" if in_work else "МОП жмёт «В производство»"},
         {"key": "handed", "title": "Сдано", "state": st(bool(done_on) or closed, in_work and not done_on),
-         "detail": done_on.strftime("%d.%m") if done_on else "ГИП жмёт «Работы сданы»" if in_work else ""},
+         "detail": done_on.strftime("%d.%m") if done_on else (no_prod or "ГИП жмёт «Работы сданы»") if in_work else ""},
         {"key": "closed", "title": "Закрыто", "state": st(closed, code == "UC_BMKDS4" or bool(done_on)),
          "detail": "закрыто HEAD" if closed else "МОП «На закрытие», HEAD «Закрыть»"},
     ]
@@ -205,4 +210,6 @@ def to_production(deal_id: int, b: ProdIn, p: dict = Depends(active)):
     out()
     if out2:
         out2()
+    from . import bxsync   # куратор ГИП — и в поле сделки (HEAD 30.11)
+    bxsync.push(deal_id, p)
     return {"ok": True, "bx": r["bx"], "stage_moved": "STAGE_ID" in fields}

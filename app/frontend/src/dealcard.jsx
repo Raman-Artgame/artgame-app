@@ -39,7 +39,7 @@ const MAT = [['ARTGAME_Price_2026_phone.pdf', 'Прайс 2026', 'для WhatsAp
 
 function steps(d, calc) {
   const has = t => d.files.some(f => f.title.startsWith(t))
-  return [['client', !!(d.client?.phone || d.client?.name)], ['calc', !!(calc?.out?.total) || !!d.norm.shifts], ['kp', KP_ON.has(d.stage) || has('КП')],
+  return [['client', !!(d.client?.phone || d.client?.name)], ['calc', !!(calc?.out?.total) || !!d.norm.shifts || !!d.kp_agreed], ['kp', KP_ON.has(d.stage) || has('КП')],
     ['docs', DOG_ON.has(d.stage) || has('Договор')], ['pay', d.pay.received > 0], ['work', WORK_ON.has(d.stage)], ['close', d.stage === 'WON']]
 }
 
@@ -435,7 +435,7 @@ function sideHints(d, calc, inStage, touch) {
   if (calc && !d.kp_agreed && KP_ON.has(d.stage)) out.push('Когда клиент согласится с КП — нажмите «Клиент согласовал КП», сумма закрепится.')
   return out
 }
-function DealSide({ d, calc }) {
+function DealSide({ d, calc, openProject }) {
   const sold = d.kp_agreed ? '✓' : calc ? '' : '≈'
   const inStage = daysAgo(d.history?.[0]?.at)
   const touch = daysAgo(d.feed?.[0]?.at)
@@ -457,6 +457,7 @@ function DealSide({ d, calc }) {
       {row('На стадии', daysTxt(inStage))}
       {row('Последнее касание', touch === null ? '—' : touch === 0 ? 'сегодня' : daysTxt(touch) + ' назад', touch >= 3 && !WORK_ON.has(d.stage) ? 'n warn' : 'n')}
     </div>
+    <DealProject d={d} openProject={openProject} />
     <div className="card hints">
       <h3>Подсказки</h3>
       {rules.map((t, i) => <p key={i} className="small">{t}</p>)}
@@ -465,6 +466,34 @@ function DealSide({ d, calc }) {
       {!bots.length && <div className="botslot small muted">Здесь будут подсказки по переписке и звонкам: что клиент спросил, что мы обещали, риск отказа. Их пришлют боты-аналитики — по утрам.</div>}
     </div>
   </aside>
+}
+
+// Блок «Проект» (HEAD 30.11 «где тут вся информация: ГИП, продакшн… почему карточка урезанная»): кто ведёт объект, кто на нём,
+// дизайнер, сроки, сдача и продакшн — то же, что в карточке проекта, коротко. До производства блока нет.
+const dmy = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4) : ''
+export function DealProject({ d, openProject }) {
+  const [x, setX] = useState(null)
+  useEffect(() => { api(`/bx/deals/${d.id}/project`).then(setX, () => setX(null)) }, [d])   // каждая перезагрузка карточки — свежий проект
+  if (!x || (!x.exists && !WORK_ON.has(d.stage))) return null
+  const row = (k, v, cls = '') => <div className={'srow' + (cls ? ' ' + cls : '')}><span className="muted small">{k}</span><b>{v}</b></div>
+  const pr = x.prod || {}
+  const media = [pr.photo && pr.photo + ' фото', pr.video && pr.video + ' видео', pr.reels && pr.reels + ' рилс'].filter(Boolean).join(' · ')
+  const des = (x.designers || []).map(t => t.name + (x.designers.length > 1 ? ' ' + Math.round(t.share * 100) + '%' : '')).join(', ')
+  return <div className="card dealproj">
+    <div className="panelhead"><h3>Проект</h3>{openProject && x.exists && <button className="ghost mini" onClick={() => openProject(d.id)}>Открыть проект</button>}</div>
+    {!x.exists && <p className="small muted">Проекта в приложении ещё нет: МОП жмёт «В производство» — там куратор ГИП, старт и сдача.</p>}
+    {x.exists && <>
+      {row('Куратор ГИП', x.gip ? x.gip + (x.gip2 ? ', ' + x.gip2 : '') : 'не назначен', x.gip ? '' : 'warn')}
+      {row('На объекте', (x.crew || []).map(c => c.name).join(', ') || 'никого')}
+      {row('Дизайнер', des || '—')}
+      {row('Старт · сдача', x.start || x.end ? [dmy(x.start) || '—', dmy(x.end) || '—'].join(' → ') : '—')}
+      {row('Смены', x.shifts ? x.shifts + (x.last_shift ? ' · последняя ' + dmy(x.last_shift) : '') : 'ещё не было')}
+      {row('Работы сданы', x.done_on ? dmy(x.done_on) : 'нет')}
+      {row('Продакшн', media || 'нет фото и видео', media ? '' : 'warn')}
+      {x.thumbs?.length > 0 && <div className="projthumbs">{x.thumbs.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
+      {!media && WORK_ON.has(d.stage) && <p className="small muted">Фото и видео готового объекта загружает куратор ГИП («Продакшн» → «Загрузить»). Без них сдачу отмечает только HEAD.</p>}
+    </>}
+  </div>
 }
 
 // Данные сделки для блока «Расчёт · КП · Документы · Скрипты» — общие для карточки сделки и меню «Расчёт и документы» (HEAD 30.11)
@@ -514,7 +543,7 @@ export function DealToolsWin({ id, place, view, close, openDeal }) {
       <button className="ghost mini" onClick={() => openDeal(d.id)}>Открыть сделку ›</button></>} />
 }
 
-export function DealCard({ id, back, place, openTools }) {
+export function DealCard({ id, back, place, openTools, openProject }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const [stages, setStages] = useState([])
@@ -596,7 +625,7 @@ export function DealCard({ id, back, place, openTools }) {
         <button className={'ghost' + (cur === 'hist' ? ' on' : '')} onClick={() => setPanel('hist')}>История</button>
       </div>}
     </div>
-    {wide && <DealSide d={d} calc={calc} />}
+    {wide ? <DealSide d={d} calc={calc} openProject={openProject} /> : <DealProject d={d} openProject={openProject} />}
     {msg && <div className="toast">{msg}</div>}
     {tools && <Tools place={place} dealId={d.id} title={`№ ${d.id} · ${cleanTitle(d.title, d.id)}`} view={tools} calc={calcState(d, calc)} kp={kpItem} ds={ds}
       onDoc={onDoc} onCalc={onCalc} close={() => { setTools(null); load(true); loadCalc() }} bar={<TeamBar tm={tm} setTeam={setTeam} />} />}

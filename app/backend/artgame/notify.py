@@ -268,6 +268,54 @@ def design_wait_remind(now: datetime | None = None) -> int:
     return sent
 
 
+PROD_EVERY = 2   # дней: как часто напоминать куратору ГИП про «Продакшн» (HEAD 30.11)
+PROD_NUDGE = ("📸 {t}: работы закончены, а в «Продакшн» нет фото и видео готового объекта.\n"
+              "{how} Без продакшна сдачу отмечает только HEAD (правило 24.11). За продакшн отвечает куратор ГИП.")
+
+
+def prod_remind(now: datetime | None = None) -> int:
+    """HEAD 30.11 «кто у нас должен следить за продакшн?» → куратор ГИП проекта. Объект в работе, ГИП назначен, работы
+    закончены (отмечена сдача, или последней смене больше суток и открытых нет, или стадия после работ), а в «Продакшн»
+    пусто — ГИПу (и второму ГИПу) напоминание раз в PROD_EVERY дней, пока не загрузят или HEAD не закроет сделку."""
+    from .closing import prod_state
+    from .files import PROD
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not HOURS[0] <= now.hour < HOURS[1]:
+        return 0
+    sent = 0
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT o.*, (SELECT max(s.ended_at) FROM shifts s WHERE s.object_id=o.id AND s.status<>'cancelled') AS last_end,
+                                      (SELECT count(*) FROM shifts s WHERE s.object_id=o.id AND s.status='open') AS open_n
+                               FROM objects o WHERE o.status='active' AND o.id<>0 AND o.closed_at IS NULL
+                                 AND (o.gip_person_id IS NOT NULL OR o.gip2_person_id IS NOT NULL)
+                                 AND o.bitrix_stage IN ('UC_AV00QK', 'UC_BMKDS4')""").fetchall()
+        for o in rows:
+            ended = o["done_on"] is not None or o["bitrix_stage"] == "UC_BMKDS4" or (
+                o["last_end"] is not None and not o["open_n"] and o["last_end"] < now - timedelta(days=1))
+            if not ended or prod_state(conn, o["id"])["has"]:
+                continue
+            last = conn.execute("""SELECT max(at) AS at FROM audit_log WHERE action='notify' AND entity='prod' AND entity_id=%s""",
+                                (str(o["id"]),)).fetchone()["at"]
+            if last and last > now - timedelta(days=PROD_EVERY) + timedelta(hours=2):
+                continue
+            gips = conn.execute("SELECT id, tg_id, role_code, reels FROM people WHERE id = ANY(%s) AND status='active' AND tg_id IS NOT NULL",
+                                ([x for x in (o["gip_person_id"], o["gip2_person_id"]) if x],)).fetchall()
+            ok = []
+            for g in gips:
+                how = ("Загрузите: приложение → «Продакшн» → «Загрузить»." if g["role_code"] in PROD or g["reels"]
+                       else "Сфотографируйте и попросите Главного художника или Про загрузить их в «Продакшн».")
+                try:
+                    SEND(g["tg_id"], PROD_NUDGE.format(t=_title({"id": o["id"], "title": o["title"]}), how=how))
+                    ok.append(g["id"])
+                except Exception as ex:  # noqa: BLE001
+                    print(f"prod {o['id']}: telegram {ex}")
+            if ok:
+                db.audit(conn, ok[0], "notify", "prod", o["id"], {"to": ok})
+                conn.commit()
+                sent += 1
+    return sent
+
+
 DESIGN_WAIT_EVERY = 3   # дней: как часто напоминать МОП про задание «ждём клиента»
 
 
@@ -455,6 +503,10 @@ def main():
         print(f"design_deadlines={design_deadlines()}")
     except Exception as ex:  # noqa: BLE001
         print(f"design_deadlines: {ex}")
+    try:
+        print(f"prod={prod_remind()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"prod: {ex}")
     try:
         print(f"stage_outside={stage_outside()}")
     except Exception as ex:  # noqa: BLE001

@@ -71,6 +71,28 @@ function Info({ rows, children }) {
     {children && <div className="dealbtns wrapbtns">{children}</div>}
   </div>
 }
+// «Дописать» (HEAD 30.11, сделка 1709): договор подписали не по бланку приложения или сделку перевели в работу прямо в Битриксе —
+// аванс, срок, гарантия, старт и сдача остались пустыми, а шага, где их ввести, уже нет. Вводятся здесь, только недостающие.
+const LATE = { adv: ['Аванс, %', 'number'], days: ['Срок по договору, дней', 'number'], warranty: ['Гарантия, мес.', 'number'], start: ['Старт работ (факт)', 'date'], end: ['Сдача (план)', 'date'] }
+function LateFill({ d, keys, hint, onDone }) {
+  const [v, setV] = useState({})
+  const [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  if (!keys.length) return null
+  const body = Object.fromEntries(keys.filter(k => v[k]).map(k => [k, LATE[k][1] === 'number' ? +v[k] : v[k]]))
+  const save = () => {
+    setBusy(true); setErr('')
+    api(`/bx/deals/${d.id}/fields`, { method: 'POST', body }).then(r => onDone(r?.bx === 'off' ? 'Сохранено в журнал, в Битрикс не записано.' : 'Записано в Битрикс.'),
+      e => { setErr('Не записалось: ' + e.message); setBusy(false) })
+  }
+  return <div className="latefill" style={{ gridColumn: '1 / -1' }}>
+    <p className="small muted">{hint}</p>
+    <div className="fillgrid">{keys.map(k => <label key={k} className="need"><span>{LATE[k][0]}<i className="needtag">нужно</i></span>
+      <input type={LATE[k][1]} min="0" inputMode={LATE[k][1] === 'number' ? 'numeric' : undefined} value={v[k] || ''}
+        placeholder={k === 'days' && d.norm?.term ? `по расчёту ${d.norm.term}` : ''} onChange={e => setV(x => ({ ...x, [k]: e.target.value }))} /></label>)}</div>
+    {err && <p className="small why">{err}</p>}
+    <button className="mini" disabled={!Object.keys(body).length || busy} onClick={save}>{busy ? 'Записываю…' : `Записать в Битрикс (${Object.keys(body).length})`}</button>
+  </div>
+}
 // шаг окна; вне FillSheet, чтобы поля не пересоздавались при каждом вводе (иначе слетает фокус)
 function Sec({ title, n, tag, children }) {
   return <div className="fillgrid">
@@ -204,6 +226,8 @@ export function FillSheet({ d, onClose, onDone, onClient, onStep, onDesign, onPr
         <Info rows={[['Номер договора', p0.contract_no || ''], ['Аванс', by.adv?.value ? by.adv.value + '%' : '', need('adv')],
           ['Срок по договору, дней', by.days?.value || '', need('days')], ['Гарантия, мес.', by.warranty?.value || '', need('warranty')]]}>
           {onStep && <button className="ghost mini" onClick={() => onStep('docs')}>К договору</button>}</Info>
+        {(by.signed?.ok || working) && <LateFill d={d} keys={['adv', 'days', 'warranty'].filter(need)} onDone={onDone}
+          hint="Договор уже подписан — впишите цифры из него, бланк заново не нужен." />}
       </Sec>
       <Sec title="Оплата" n={nn(['paid', 'signed'])} tag="с чеком">
         <Info rows={[['Поступило', fmt(d.pay?.received), need('paid')], ['Долг', d.pay?.debt ? fmt(d.pay.debt) : '0 ₸'],
@@ -215,6 +239,8 @@ export function FillSheet({ d, onClose, onDone, onClient, onStep, onDesign, onPr
           ['Художники', art || (working ? 'ставит куратор ГИП' : '')]]}>
           {onProd && !working && <button className="ghost mini" onClick={onProd}>В производство</button>}
           {onStep && working && <button className="ghost mini" onClick={() => onStep('work')}>К проекту</button>}</Info>
+        {working && <LateFill d={d} keys={['start', 'end'].filter(need)} onDone={onDone}
+          hint="Сделку перевели в работу без «В производство» — впишите старт и плановую сдачу." />}
       </Sec>
     </div>
   </Sheet>

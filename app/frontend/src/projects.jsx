@@ -24,7 +24,7 @@ const initials = n => n.split(' ').slice(0, 2).map(w => w[0]).join('')
 
 // «Проекты» (HEAD 08.11): один раздел вместо «Проектов» и «Объектов». Карточки с эскизом, сроком и командой;
 // внутри — что за объект, условия, ход работ, эскизы, фото с объекта и продакшн.
-export function Projects({ openDeal, me }) {
+export function Projects({ openDeal, me, focus, onFocus }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -34,6 +34,7 @@ export function Projects({ openDeal, me }) {
   useEffect(() => { if (me && me.role_code !== 'head') api('/hr/base/co/meta').then(x => setCoOk(x.ok), () => {}) }, [])
   const load = fresh => { setBusy(true); setErr(''); return api(`/bx/projects${fresh ? '?fresh=1' : ''}`).then(setD, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false) }, [])
+  useEffect(() => { const x = focus && d?.projects.find(y => y.id === focus); if (x) { setOpen(x); onFocus?.() } }, [d])   // из карточки сделки — сразу проект
   if (err && !d) return <div className="card"><h2>Проекты</h2><p className="muted">{err}</p></div>
   if (!d) return <Skeleton n={4} />
   if (open) return <ProjectCard x={open} me={me} back={() => setOpen(null)} openDeal={openDeal} />
@@ -41,6 +42,7 @@ export function Projects({ openDeal, me }) {
   const list = d.projects.filter(x => seg === 'all' || (seg === 'work' ? x.working : seg === 'closing' ? x.closing : x.state === 'soon'))
   return <>
     {me && me.role_code !== 'marketer' && <MyShoots />}
+    {me?.role_code === 'head' && <BxSync />}
     <div className="card">
       <div className="head"><div><h2>Проекты</h2><div className="small muted">в работе {d.counts.work}{d.counts.late ? <span className="badge hot">{d.counts.late} просрочено</span> : null}</div></div>
         <div className="seg">{coOk && <button className="mini pcobtn" onClick={() => setCo(true)}>Подрядчики</button>}
@@ -77,6 +79,37 @@ function PCard({ x, onOpen }) {
         <span className="small muted">{x.files?.design ? `эскизов ${x.files.design}` : 'эскиза нет'}{x.files?.media ? ` · фото ${x.files.media}` : ''}</span>
       </div>
     </div>
+  </div>
+}
+
+// «Дозаписать в Битрикс» (HEAD 30.11 «всё, что в приложении заполняем, так же было и в битрикс»): куратор ГИП, люди на объекте
+// и «Работы сданы» старых проектов, которых нет в сделке. Список — что поменяется; кнопку жмёт HEAD, это и есть «да».
+function BxSync() {
+  const [x, setX] = useState(null)
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState('')
+  const load = () => api('/head/bx-sync').then(setX, () => setX(null))
+  useEffect(() => { load() }, [])
+  if (!x || (!x.todo && !msg)) return null
+  const rows = x.rows.filter(r => r.changes.length)
+  const go = () => {
+    setBusy(true); setMsg('')
+    api('/head/bx-sync', { method: 'POST', body: { ids: rows.map(r => r.deal_id) } }).then(r => {
+      setMsg(`Записано в Битрикс: ${r.ok}` + (r.same ? `, уже совпадало: ${r.same}` : '') + (r.error.length ? `. Не записались: № ${r.error.join(', ')} — повторите позже` : '.'))
+      setOpen(false); load()
+    }, e => setMsg('Не записалось: ' + e.message)).finally(() => setBusy(false))
+  }
+  return <div className="card bxsync">
+    <div className="head"><div><h3>В Битриксе не хватает данных из приложения</h3>
+      <div className="small muted">{x.todo ? `Проектов: ${x.todo} — куратор ГИП, люди на объекте, дата сдачи` : 'всё совпадает'}</div></div>
+      {x.todo > 0 && <button className="ghost mini" onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Посмотреть'}</button>}</div>
+    {msg && <p className="small">{msg}</p>}
+    {open && <>
+      {rows.map(r => <div key={r.deal_id} className="bxrow"><b>№ {r.deal_id} · {cleanTitle(r.title, r.deal_id)}</b>
+        {r.changes.map(c => <div key={c.field} className="small"><span className="muted">{c.field}:</span> {c.was} → <b>{c.will}</b></div>)}
+        {r.no_bx.length > 0 && <div className="small muted">нет в Битриксе: {r.no_bx.join(', ')}</div>}</div>)}
+      <button disabled={busy} onClick={go}>{busy ? 'Записываю…' : `Дозаписать в Битрикс (${rows.length})`}</button>
+    </>}
   </div>
 }
 

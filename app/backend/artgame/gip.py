@@ -92,7 +92,8 @@ def set_gip(oid: int, b: GipIn, p: dict = Depends(active)):
         send = assign(conn, p, oid, b.person_id, slot=b.slot)
         out = _pair(conn, oid)
     send()
-    return {"ok": True, **out}
+    from . import bxsync   # HEAD 30.11: куратор ГИП из приложения — и в поле «Куратор ГИП» сделки
+    return {"ok": True, **out, "bx": bxsync.push(oid, p, clear=("curator", "artists") if not b.person_id else ())}
 
 
 @router.get("/bx/deals/{deal_id}/gip")
@@ -209,6 +210,8 @@ def set_crew(oid: int, b: CrewIn, p: dict = Depends(active)):
         db.audit(conn, p["id"], "crew_add" if b.on else "crew_remove", "objects", oid, {"person": pe["id"]})
         out = crew_of(conn, oid)
         lim = crewlimit.state(conn, oid)
+    from . import bxsync   # HEAD 30.11: люди на объекте — и в «Художники» сделки
+    bxsync.push(oid, p, clear=("artists",))
     if added:
         where = f" — {o['city']}" if o["city"] else ""
         _send(pe["tg_id"], f"{p['full_name']} поставил(а) тебя на объект № {oid} «{o['title']}»{where}. В «Смене» он у тебя первым, "

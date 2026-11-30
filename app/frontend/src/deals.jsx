@@ -91,7 +91,7 @@ export function reminders(t) {
   return m
 }
 
-export function Deals({ initial, place, tools }) {
+export function Deals({ initial, place, tools, openProject }) {
   const [card, setCard] = useState(initial || null)
   const [add, setAdd] = useState(false)             // «+ Сделка» — сразу, без лида (HEAD 30.11)
   const [data, setData] = useState(null)
@@ -117,7 +117,7 @@ export function Deals({ initial, place, tools }) {
   const load = fresh => { setBusy(true); setErr(''); if (fresh) loadToday(true).catch(() => {})
     return api(`/bx/deals${fresh ? '?fresh=1' : ''}`).then(setData, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false); api('/bx/stages').then(setStages, () => {}) }, [])
-  if (card) return <DealCard id={card} back={() => { setCard(null); setMoved({}); load(true) }} place={place} openTools={card === initial ? tools : null} />
+  if (card) return <DealCard id={card} back={() => { setCard(null); setMoved({}); load(true) }} place={place} openTools={card === initial ? tools : null} openProject={openProject} />
   if (err) return <div className="card"><h2>Сделки</h2><p className="muted">{err}</p></div>
   if (!data) return <Skeleton n={4} />
   const s = q.trim().toLowerCase()
