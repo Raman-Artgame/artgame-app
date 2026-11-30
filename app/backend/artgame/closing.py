@@ -101,7 +101,7 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
         add(key, title, has, "в сделке" if has else "не нужен: сделка «Без документов»" if no_docs else "нет файла", where, "МОП", skip=no_docs)
     end = _day(d.get(F_END_FACT)) or o.get("done_on")
     add("end", "Окончание работ (факт)", end, "не нужно: при закрытии поставим дату закрытия" if no_docs and not end else
-        (f"{_dmy(end)}" + (f" · отметил {o['done_by']}" if o.get("done_on") and not d.get(F_END_FACT) and o.get("done_by") else "")) if end else "дата не отмечена",
+        (f"{_dmy(end)}" + (f" · отметил {o['done_by']}" if o.get("done_on") and o.get("done_by") else "")) if end else "дата не отмечена",
         "«Проекты» → объект → «Работы сданы» (или здесь, ниже)", "ГИП", skip=no_docs)
     ph = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')
                          AND coalesce(mime,'') LIKE 'image/%%'""", (did,)).fetchone()["n"] if o else 0
