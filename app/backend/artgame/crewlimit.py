@@ -114,6 +114,20 @@ def shifts_over(conn) -> list[dict]:
     return out
 
 
+def no_crew(conn) -> list[dict]:
+    """Объект в работе, куратор ГИП назначен, а в команде никого (HEAD 30.11: «он обязательно должен ставить этих людей»)."""
+    from . import sync_objects
+    out = []
+    for o in conn.execute("""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id FROM objects o
+                             WHERE o.status='active' AND o.id > 0 AND o.bitrix_stage=%s AND o.gip_person_id IS NOT NULL
+                               AND NOT EXISTS (SELECT 1 FROM object_crew c JOIN people pe ON pe.id=c.person_id AND pe.status='active' WHERE c.object_id=o.id)
+                             ORDER BY o.id""", (sync_objects.WORK,)).fetchall():
+        n = norm(conn, o["id"])
+        out.append({"id": o["id"], "title": o["title"], "gips": [x for x in (o["gip_person_id"], o["gip2_person_id"]) if x],
+                    "crew": n["crew"] or None, "shifts": n["shifts"] or None})
+    return out
+
+
 class DecideIn(BaseModel):
     approve: bool
     note: str = Field(default="", max_length=300)

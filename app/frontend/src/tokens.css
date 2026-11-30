@@ -1879,3 +1879,4 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .bxsync h3 { margin: 0; }
 .bxsync .bxrow { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .bxsync .bxrow:last-of-type { border-bottom: 0; margin-bottom: 8px; }
+.crewnext { flex: 1 1 100%; margin: 2px 0 0; }

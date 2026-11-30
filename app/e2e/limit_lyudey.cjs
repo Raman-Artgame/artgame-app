@@ -43,12 +43,22 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   await gip.locator('nav button', { hasText: 'Проекты' }).click()
   await gip.locator('.pcard', { hasText: '1700' }).first().click()
   await gip.locator('.crewlim', { hasText: 'Люди 0 из 2' }).waitFor()
+  await gip.locator('.crewnext', { hasText: 'Поставьте ещё 2 чел.' }).waitFor()
+  await gip.locator('.crew').scrollIntoViewIfNeeded()
+  await gip.locator('.crew').screenshot({ path: `${shots}/komanda-1-pusto.png` })
+  // HEAD 30.11: саппорта не поставили — у него нет объектов; HEAD видит «Команда не набрана»
+  const sup = await open(b, 7913)
+  await sup.getByText('Тебя пока не поставили ни на один объект').waitFor()
+  await noScroll(sup)
+  await sup.screenshot({ path: `${shots}/komanda-2-sapport.png` })
+  assert.deepStrictEqual((await call(1000, '/head/pulse')).no_crew.map(x => x.id), [1700])
   for (const n of ['Али Сейтов', 'Анель Ахметова']) {
     await gip.locator('.crew select').selectOption({ label: `${n} · Саппорт` }).catch(async () => gip.locator('.crew select').selectOption({ index: 1 }))
     await gip.getByRole('button', { name: 'Поставить' }).click()
     await gip.locator('.crew .who', { hasText: n }).waitFor()
   }
   await gip.locator('.crewlim', { hasText: 'Люди 2 из 2' }).waitFor()
+  await gip.locator('.crewnext', { hasText: 'Команда набрана.' }).waitFor()
   await gip.locator('.crewfull').getByText('Лимит людей на объекте набран').waitFor()
   assert.strictEqual(await gip.locator('.crew select').count(), 0, 'сверх лимита выбора нет')
   assert.strictEqual((await fetch(API + '/objects/1700/crew', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(7901) },

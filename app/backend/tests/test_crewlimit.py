@@ -54,3 +54,41 @@ def test_crew_limit_and_more(client, team):  # noqa: F811
     over = client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"]
     assert [x["id"] for x in over] == [731] and "смен 2 из 1" in over[0]["title"]
     assert client.get("/api/objects/731/crew", headers=hdr(3000)).json()["limit"]["shifts"] == {"norm": 1.0, "done": 2, "over": True}
+
+
+def test_support_only_where_assigned_and_auto_crew(client, team, monkeypatch):  # noqa: F811
+    """HEAD 30.11: саппорт начинает смену только там, куда его поставили; остальные, выйдя на объект, сами попадают в команду."""
+    import uuid
+    from datetime import datetime, timezone
+    from artgame import notify
+    from test_files import JPEG
+    lead = team[3000]
+    sup = client.post("/api/register", json={"full_name": "Саппорт"}, headers=hdr(7800)).json()["id"]
+    client.post(f"/api/people/{sup}", json={"role_code": "support", "zones": ["mural"]}, headers=hdr(1000))
+    client.post("/api/objects/731/gip", json={"person_id": lead}, headers=hdr(1000))
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE objects SET bitrix_stage='UC_AV00QK' WHERE id=731")
+        conn.execute("DELETE FROM object_crew WHERE object_id=731")
+    start = lambda tg: client.post("/api/shifts/start", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural",  # noqa: E731
+                                                              "started_at": datetime.now(timezone.utc).isoformat(), "photo_before": JPEG}, headers=hdr(tg))
+    # команда пустая — HEAD видит на Пульте, куратору уходит напоминание раз в день
+    assert [x["id"] for x in client.get("/api/head/pulse", headers=hdr(1000)).json()["no_crew"]] == [731]
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    noon = datetime(2026, 11, 30, 7, 0, tzinfo=timezone.utc)
+    assert notify.crew_empty(noon) == 1 and notify.crew_empty(noon) == 0
+    assert sent[0][0] == 3000 and "команда не набрана" in sent[0][1]
+    # саппорта не поставили — объекта в списке нет, смену не начать
+    d = client.get("/api/work/dict", headers=hdr(7800)).json()
+    assert d["crew_only"] and [o["id"] for o in d["objects"] if o["id"]] == []
+    r = start(7800)
+    assert r.status_code == 403 and "не поставили на этот объект" in r.json()["detail"] and "P3000" in r.json()["detail"]
+    # куратор поставил — объект появился, смена началась
+    assert client.post("/api/objects/731/crew", json={"person_id": sup}, headers=hdr(3000)).status_code == 200
+    assert [o["id"] for o in client.get("/api/work/dict", headers=hdr(7800)).json()["objects"] if o["id"]] == [731]
+    assert start(7800).status_code == 200
+    # художник вышел сам — попал в команду
+    assert start(5000).status_code == 200
+    crew = {c["id"] for c in client.get("/api/objects/731/crew", headers=hdr(3000)).json()["crew"]}
+    assert crew == {sup, team[5000]}
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["no_crew"] == []

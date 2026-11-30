@@ -40,6 +40,8 @@ def team(client, monkeypatch):
         pid = client.post("/api/register", json={"full_name": f"P{tg}"}, headers=hdr(tg)).json()["id"]
         client.post(f"/api/people/{pid}", json={"role_code": role, "zones": zones}, headers=hdr(1000))
         ids[tg] = pid
+    with db.pool.connection() as c:   # HEAD 30.11: саппорт выходит только туда, куда его поставили
+        c.execute("INSERT INTO object_crew (object_id, person_id) VALUES (731, %s)", (ids[2000],))
     return ids
 
 

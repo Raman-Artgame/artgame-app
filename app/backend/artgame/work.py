@@ -71,6 +71,27 @@ def check_zone(conn, p: dict, zone: str, object_id: int, past: bool = False):
         raise HTTPException(400, "object closed or missing")
 
 
+def only_support(p: dict) -> bool:
+    """Саппорт без второй роли: выходит только туда, куда его поставил куратор ГИП (HEAD 30.11)."""
+    return set(p.get("roles") or [p["role_code"]]) == {"support"} and not p.get("acting_role") and not p.get("_view_as")   # тест-сотрудник HEAD — без ограничения
+
+
+def crew_gate(conn, p: dict, object_id: int) -> None:
+    """Команда объекта (HEAD 30.11): саппорт начинает смену только на объекте, куда его поставили; остальные, выйдя на объект,
+    сами попадают в его команду. Мастерская (объект 0) — без команды."""
+    if not object_id:
+        return
+    if conn.execute("SELECT 1 FROM object_crew WHERE object_id=%s AND person_id=%s", (object_id, p["id"])).fetchone():
+        return
+    if only_support(p):
+        g = conn.execute("""SELECT string_agg(pe.full_name, ', ') AS who FROM objects o JOIN people pe ON pe.id IN (o.gip_person_id, o.gip2_person_id)
+                            WHERE o.id=%s""", (object_id,)).fetchone()
+        who = f" Куратор ГИП: {g['who']}." if g and g["who"] else ""
+        raise HTTPException(403, f"Тебя ещё не поставили на этот объект. Попроси куратора ГИП добавить тебя в команду.{who}")
+    conn.execute("INSERT INTO object_crew (object_id, person_id, added_by) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (object_id, p["id"], p["id"]))
+    db.audit(conn, p["id"], "crew_auto", "objects", object_id, {"person": p["id"]})
+
+
 def backfill_window() -> dict:
     """Задним числом (HEAD 09.11: «чтобы ребята всё заполнили с 1 ноября»): с какого дня и до какого числа открыто."""
     today = datetime.now(TZ).date()
@@ -118,17 +139,18 @@ def work_dict(p: dict = Depends(active)):
             # объекты, куда человека поставили (object_crew, HEAD 09.11), — первыми, с пометкой mine
             "objects": conn.execute("""SELECT o.id, o.title, o.city, c.person_id IS NOT NULL AS mine FROM objects o
                                        LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%s
-                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s)
-                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK)).fetchall()
+                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s) AND (o.id=0 OR c.person_id IS NOT NULL OR NOT %s)
+                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK, only_support(p))).fetchall()
                        if not set(p.get("roles") or [p["role_code"]]) & set(WORKSHOP_ROLES) else
                        [{**o, "title": WORKSHOP_TITLE.get(workshop_zone(p) or "", SHOP)} if o["id"] == 0 else o for o in conn.execute("""SELECT o.id, o.title, o.city, c.person_id IS NOT NULL AS mine
                                        FROM objects o LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%s
-                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s)
-                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK)).fetchall()],
+                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s) AND (o.id=0 OR c.person_id IS NOT NULL OR NOT %s)
+                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK, only_support(p))).fetchall()],
             "categories": cats_for(conn, p["role_code"]),
             "zones": p["zones"],
             "printer": consts.latest(conn).get("print.tech.printer"),
             "role": p["role_code"],
+            "crew_only": only_support(p),   # саппорт видит только объекты, куда его поставили (HEAD 30.11)
             "workshop": WORKSHOP_TASKS_BY[workshop_zone(p)] if workshop_zone(p) else None,
             "workshop_zone": workshop_zone(p), "workshop_title": WORKSHOP_TITLE.get(workshop_zone(p) or ""),
             "roles": p.get("roles") or [p["role_code"]],   # две роли: в какой роли смена — по зоне объекта, можно сменить
@@ -245,6 +267,7 @@ def add_shift(s: ShiftIn, p: dict = Depends(active)):
         if dup:
             return dup
         check_zone(conn, p, s.zone_code, s.object_id)
+        crew_gate(conn, p, s.object_id)
         if s.complexity and s.complexity not in COMPLEXITY:
             raise HTTPException(400, "bad complexity")
         apply_cond(conn, s)
@@ -383,6 +406,7 @@ def start_shift(b: StartIn, p: dict = Depends(active)):
             b.object_id = 0
             check_workshop(p, b.zone_code)
         check_zone(conn, p, b.zone_code, b.object_id)
+        crew_gate(conn, p, b.object_id)
         if not b.object_id and not shop:
             raise HTTPException(400, "Смена — только на объекте")
         if not shop and not (b.photo_before and len(b.photo_before) >= 30):
@@ -494,6 +518,7 @@ def past_shift(b: PastIn, p: dict = Depends(active)):
             b.object_id, b.area_m2 = 0, None
             check_workshop(p, b.zone_code)
         check_zone(conn, p, b.zone_code, b.object_id, past=True)
+        crew_gate(conn, p, b.object_id)
         if not b.object_id and not shop:
             raise HTTPException(400, "Смена — только на объекте")
         start = check_past_day(b.day, today_ok=True)
@@ -578,6 +603,7 @@ def road_day(b: RoadIn, p: dict = Depends(active)):
         if dup:
             return _shift_out(conn, dup)
         check_zone(conn, p, b.zone_code, b.object_id)
+        crew_gate(conn, p, b.object_id)
         if not is_trip(conn, p["id"], b.object_id):
             raise HTTPException(400, "Объект не командировочный: дорога не считается. Город — в «Команде», отметка — у МОП в сделке")
         day0 = b.day.astimezone(TZ).replace(hour=0, minute=0, second=0, microsecond=0)

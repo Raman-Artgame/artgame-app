@@ -481,7 +481,7 @@ function Crew({ id }) {
     .then(r => { setD({ ...d, crew: r.crew, limit: r.limit || d.limit }); setAdd(0); setMsg(on ? 'Поставлен на объект, ему пришло сообщение.' : 'Снят с объекта.') }, e => setMsg(e.message))
   const free = (d.candidates || []).filter(c => !d.crew.some(x => x.id === c.id))
   // Лимит людей (HEAD 30.11): состав по норме из согласованного КП + одобренное HEAD; сверх лимита куратор просит «Нужно больше»
-  const L = d.limit, full = L && L.limit != null && L.used >= L.limit && !d.head, num = n => String(n).replace('.', ',')
+  const L = d.limit, full = !!L && L.limit != null && L.used >= L.limit && !d.head, num = n => String(n).replace('.', ',')
   const ask = () => api(`/objects/${id}/crew-more`, { method: 'POST', body: { n: more.n, reason: more.reason.trim() } })
     .then(() => { setMore(null); setMsg('Запрос ушёл HEAD. Ответ придёт в бот.'); load() }, e => setMsg(e.message))
   return <div className="crew"><label className="muted">Назначены на объект</label>
@@ -489,8 +489,10 @@ function Crew({ id }) {
       <span className={'tag' + (L.limit != null && L.used > L.limit ? ' hott' : full ? ' none' : '')}>Люди {L.used} из {L.limit ?? '—'}</span>
       {L.shifts.norm ? <span className={'tag' + (L.shifts.over ? ' hott' : '')}>Смены {L.shifts.done} из {num(L.shifts.norm)}</span> : null}
       {L.extra > 0 && <span className="small muted">в том числе +{L.extra} одобрил HEAD</span>}
-      {L.limit == null && d.can_edit && <span className="small muted">Лимит появится, когда МОП отметит «Клиент согласовал КП».</span>}</div>}
-    {d.crew.length ? <div className="who">{d.crew.map(c => <span key={c.id}>{c.full_name} <i className="small muted">· {c.role_title}</i>
+      {d.can_edit && <p className={'small crewnext' + (L.limit != null && L.used < L.limit ? ' why' : ' muted')}>{L.limit == null ? 'Лимит появится, когда МОП отметит «Клиент согласовал КП». Людей ставить уже можно.'
+        : L.used > L.limit ? `На объекте на ${L.used - L.limit} больше нормы: кто-то вышел сам. Снимите лишнего или попросите больше.`
+        : L.used < L.limit ? `Поставьте ещё ${L.limit - L.used} чел. Саппорт не начнёт смену, пока вы его не поставили.` : 'Команда набрана.'}</p>}</div>}
+    {d.crew.length ? <div className="who">{d.crew.map(c => <span key={c.id}>{c.full_name} <i className="small muted">· {c.role_title}{c.self ? ' · вышел сам' : ''}</i>
       {d.can_edit && <a className="x" aria-label="снять" onClick={() => confirm(`Снять ${c.full_name} с объекта?`) && set(c.id, false)}> ✕</a>}</span>)}</div>
       : <p className="small muted">Пока никого не поставили.</p>}
     {d.can_edit && full && <div className="crewfull">
