@@ -270,14 +270,19 @@ def big(f: dict) -> bool:
 
 # ---------- ответ клиенту ----------
 
-def step_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, first: bool) -> tuple[str, bool]:
-    """Ответ по шагам скрипта (без ИИ): следующий недостающий вопрос. → (текст, передать МОП)."""
+def step_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, first: bool, mop: str = "") -> tuple[str, bool]:
+    """Ответ по шагам скрипта (без ИИ): следующий недостающий вопрос. → (текст, передать МОП).
+    mop — имя менеджера: черновик для МОП в приложении («Ответ клиенту», 30.11) пишется от его имени, без «я ассистент»;
+    скидку, договор, оплату, >1000 м² МОП решает сам — черновика нет (пустой текст, True)."""
     when = next_open(v, now)
-    hello = "Здравствуйте! Это ARTGAME, я ассистент, помогу сориентироваться по цене, менеджер подключится следом. " if first else ""
+    if mop:
+        hello = f"Здравствуйте{', ' + p['name'].split()[0] if p.get('name') else ''}! Это {mop}, ARTGAME. " if first else ""
+    else:
+        hello = "Здравствуйте! Это ARTGAME, я ассистент, помогу сориентироваться по цене, менеджер подключится следом. " if first else ""
     if f.get("handover"):
-        return (hello + f"Передал ваш вопрос менеджеру, он ответит {when}."), True
+        return ("", True) if mop else ((hello + f"Передал ваш вопрос менеджеру, он ответит {when}."), True)
     if big(f):
-        return (hello + f"Такие проекты у нас считает руководитель лично, он свяжется с вами {when}."), True
+        return ("", True) if mop else ((hello + f"Такие проекты у нас считает руководитель лично, он свяжется с вами {when}."), True)
     asked = " ".join(m["text"].lower() for m in p["msgs"] if m["who"] in ("bot", "out"))
     if not f.get("city") and "в каком городе" not in asked:
         return hello + "В каком городе объект?", False
@@ -294,7 +299,12 @@ def step_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, first: bo
             and "картины — от" not in asked and "готовые рисунки из каталога" not in asked:
         return hello + price_phrase(f, v), False
     if channel == "instagram" and not f.get("phone") and "номер whatsapp" not in asked:
-        return "Оставите номер WhatsApp? Менеджер пришлёт туда каталог и расчёт.", False
+        return ("Оставите номер WhatsApp? Пришлю туда каталог и расчёт." if mop else
+                "Оставите номер WhatsApp? Менеджер пришлёт туда каталог и расчёт."), False
+    if mop:
+        if "точный расчёт" not in asked:
+            return "Спасибо! Подберу каталог работ под ваше помещение и пришлю точный расчёт сегодня.", False
+        return "", False
     if "передаю менеджеру" not in asked:
         return (f"Спасибо! Передаю менеджеру, он напишет вам {when}, пришлёт каталог работ под ваше помещение и точный "
                 f"расчёт."), True
@@ -342,10 +352,20 @@ def transcript(p: dict, limit: int = 40) -> str:
     return "\n".join(lines)
 
 
-def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime) -> dict:
+MOP_VOICE = """
+ВАЖНО: сейчас ты пишешь ЧЕРНОВИК для менеджера {mop} — он прочитает, поправит и отправит сам от своего имени.
+Пиши от первого лица менеджера («Это {mop}, ARTGAME», «пришлю», «посчитаю»), не называй себя ассистентом и не пиши
+«передаю менеджеру». Финал скрипта: «пришлю каталог работ под ваше помещение и точный расчёт сегодня».
+Если вопрос из списка «передай менеджеру» (скидка, договор, оплата, звонок, жалоба, >1000 м² …) — handover=true,
+reply пустой, а в next коротко подскажи менеджеру, что ответить."""
+
+
+def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "") -> dict:
     import anthropic
     client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=60, max_retries=1)
     system = SYSTEM.replace("{when}", next_open(v, now)).replace("{price}", price_phrase(f, v))
+    if mop:
+        system += MOP_VOICE.replace("{mop}", mop)
     r = client.messages.create(
         model="claude-opus-5-5", max_tokens=2000,
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
@@ -357,19 +377,20 @@ def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime) -> dict:
     return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
 
 
-def compose(p: dict, f: dict, v: dict, channel: str, now: datetime) -> dict:
-    """→ {reply, handover, summary, next, facts, source}. ИИ, если есть ключ; иначе (или при сбое) — шаги скрипта."""
+def compose(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "") -> dict:
+    """→ {reply, handover, summary, next, facts, source}. ИИ, если есть ключ; иначе (или при сбое) — шаги скрипта.
+    mop — имя менеджера: черновик от его имени (приложение, «Ответ клиенту»)."""
     first = not any(m["who"] in ("bot", "out") for m in p["msgs"])
     if settings.anthropic_key:
         try:
-            j = ai_reply(p, f, v, channel, now)
+            j = ai_reply(p, f, v, channel, now, mop)
             ff = {**f, **{k: x for k, x in (j.get("facts") or {}).items() if x not in ("", 0, None, False)}}
             if big(ff) and not j.get("handover"):   # правило 3.2 сильнее ИИ
                 raise RuntimeError("big")
             return {**j, "facts": ff, "source": "ai"}
         except Exception as ex:  # noqa: BLE001
             print("salesbot ai:", str(ex)[:120])
-    text, hand = step_reply(p, f, v, channel, now, first)
+    text, hand = step_reply(p, f, v, channel, now, first, mop)
     return {"reply": text, "handover": hand, "reason": "", "job": bool(f.get("job")), "facts": f, "source": "rules",
             "summary": "", "next": ""}
 

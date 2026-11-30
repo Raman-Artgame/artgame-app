@@ -1840,3 +1840,17 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .dtnudge .dtntext { font-style: italic; }
 .dtnudge .dtnrow button { flex: 0 0 auto; max-width: 46%; }
 @media (max-width: 600px) { .dtnudge .dtnrow { flex-direction: column; align-items: stretch; } .dtnudge .dtnrow button { max-width: none; } }
+
+/* «Ответ клиенту» (HEAD 30.11): последние сообщения пузырями, готовый текст в поле, кнопки отправки */
+.replybox { border-color: var(--accent); scroll-margin-top: 12px; }
+.replybox .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.replybox .head h3 { margin: 0; }
+.replybox .head button { width: auto; }
+.rlast { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.rmsg { max-width: 88%; padding: 8px 12px; border-radius: 14px; background: var(--alt); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rmsg.client { align-self: flex-start; border-bottom-left-radius: 4px; }
+.rmsg.mop, .rmsg.bot { align-self: flex-end; background: var(--dark-line); border-bottom-right-radius: 4px; }
+.replybox textarea { min-height: 110px; resize: vertical; }
+.replybox .dealbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.replybox .dealbtns > button { flex: 1 1 100%; }
+.replybox .dealbtns > button.mini { flex: 0 0 auto; width: auto; }

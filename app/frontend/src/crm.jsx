@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { CityPicker, WaitSheet, cityBase } from './ui.jsx'
 import { NewLeadSheet } from './mopforms.jsx'
 import { JobReply } from './jobreply.jsx'
+import { ReplyBox, takeReply, wantReply } from './reply.jsx'
 import './hrbase.css'
 
 // Общие куски блока МОП (HEAD 05.11): полоска месяца, связь с клиентом, итог звонка, лента, лиды, «Сегодня» очередью.
@@ -119,7 +120,6 @@ const KINDS = { lead: 'Лиды', deal: 'Сделки', task: 'Задачи' }
 const initial = s => ((s || '?').trim()[0] || '?').toUpperCase()
 const dayName = () => { const d = new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' }); return d[0].toUpperCase() + d.slice(1) }
 export function Today({ openDeal, openLead, openMonth }) {
-  const portal = usePortal()
   const t = useToday()
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -133,18 +133,20 @@ export function Today({ openDeal, openLead, openMonth }) {
   if (!t) return <Skeleton n={3} />
   const q = t.queue
   const open = x => x.entity === 'lead' ? openLead(x.id) : x.entity === 'deal' ? openDeal(x.id) : x.deal && openDeal(x.deal)
+  // HEAD 30.11: «Ответить», «Позвонить», «Открыть» — карточка этой сделки или лида с готовым ответом клиенту сверху
+  const reply = x => { if (x.entity === 'lead' || x.entity === 'deal') wantReply(x.entity, x.id); open(x) }
   const total = q.hot.length + q.today.length
   const row = x => <div key={x.entity + x.id + (x.action === 'design_q' ? 'q' : x.action === 'design_drop' ? 'x' : x.action === 'folder' ? 'f' : '')} className={'qrow ' + x.entity}>
     <span className={'ic ' + x.entity}>{x.entity === 'lead' ? initial(x.name || x.title) : x.entity === 'deal' ? '№' : '✓'}</span>
-    <div className="qmain" onClick={() => open(x)}>
+    <div className="qmain" onClick={() => reply(x)}>
       <div className="qt">{x.entity === 'task' ? x.title : x.entity === 'lead' ? <b>{x.name || x.title}</b> : <><b>№ {x.id}</b> {cleanTitle(x.title, x.id)}</>}</div>
       <div className="small why">{x.why}</div>
       {x.tip && <div className="small muted qtip">💡 {x.tip}</div>}
       {(x.stage || x.sum) ? <div className="small muted">{[x.stage, x.sum ? money(x.sum) : ''].filter(Boolean).join(' · ')}</div> : null}
     </div>
     <div className="qbtns">
-      {(x.action === 'call' || x.action === 'chat') && x.entity !== 'task' && portal ? <a className="btn mini" href={bxLink(portal, x.entity, x.id)} target="_blank" rel="noreferrer">{x.action === 'chat' ? 'Ответить' : 'Позвонить'}</a>
-        : <button className="ghost mini" onClick={() => open(x)}>Открыть</button>}
+      {(x.action === 'call' || x.action === 'chat') && x.entity !== 'task' ? <button className="mini" onClick={() => reply(x)}>{x.action === 'chat' ? 'Ответить' : 'Позвонить'}</button>
+        : <button className="ghost mini" onClick={() => reply(x)}>Открыть</button>}
       {x.entity !== 'task' && !x.wait && <button className="ghost mini" onClick={() => setWait(x)}>Жду ответа</button>}
     </div>
   </div>
@@ -157,7 +159,7 @@ export function Today({ openDeal, openLead, openMonth }) {
       {note && <p className="small ok">{note}</p>}
       {!total && !q.later.length && <p className="small muted">Срочного нет. Хороший момент позвонить тем, кто давно молчит.</p>}
     </div>
-    {!only && push.length > 0 && <PushToday items={push} open={open} />}
+    {!only && push.length > 0 && <PushToday items={push} open={reply} />}
     {BUCKETS.filter(([k]) => !only || only === k).map(([k, title, hint]) => {
       const items = q[k]
       const kinds = Object.keys(KINDS).filter(e => items.some(x => x.entity === e))
@@ -342,6 +344,7 @@ export function LeadCard({ id, back, openDeal }) {
   const [title, setTitle] = useState(null)   // правка названия лида
   const [wait, setWait] = useState(false)
   const [reasons, setReasons] = useState([])
+  const [answer, setAnswer] = useState(() => takeReply('lead', id))   // пришли из «Сегодня» — сразу готовый ответ (HEAD 30.11)
   const load = fresh => api(`/bx/leads/${id}${fresh ? '?fresh=1' : ''}`).then(r => {
     setL(r); setF({ name: r.client_name || '', city: r.city_id, cityName: r.city, service: r.service_id, area: r.area || '', sum: r.sum || '' })
   }, e => setErr(e.message))
@@ -380,9 +383,11 @@ export function LeadCard({ id, back, openDeal }) {
       <span className="tag">{l.status_name}</span>{l.manager && <span className="tag">{l.manager}</span>}
       {title === null && <p className="small muted">{l.title && l.title !== l.name ? l.title : 'Название'} <button className="pencil" aria-label="Изменить название" onClick={() => setTitle(l.title || '')}>✎</button></p>}
       <Contact phone={l.phone} name={l.name} entity="lead" id={l.id} />
+      {!answer && <button className="ghost" onClick={() => setAnswer(true)}>Ответить клиенту</button>}
       <CallOutcome path={`/bx/leads/${id}`} done={() => load(true)} />
       <button className="ghost" onClick={() => setWait(true)}>Жду ответа</button>
     </div>
+    {answer && <ReplyBox entity="lead" id={id} onClose={() => setAnswer(false)} />}
     <Origin id={id} origin={l.origin} done={() => load(false)} />
     <div className="card"><h3>В сделку</h3>
       {miss.length ? <p className="small">Не хватает: {miss.map(m => <span key={m} className="miss">{m}</span>)}</p> : <p className="small ok">Всё есть — можно в сделку.</p>}
