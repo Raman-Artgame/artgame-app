@@ -88,8 +88,8 @@ def keys(r):
 def test_close_flow(client, monkeypatch):
     ids, calls, sent, pdfs = setup(client, monkeypatch)
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
-    assert st["ready"] and not st["ok"] and keys(st) == {"debt", "end", "photos", "prod"} and len(st["checks"]) == 12
-    assert next(x for x in st["checks"] if x["key"] == "prod")["detail"] == "ничего не загружено"
+    assert st["ready"] and not st["ok"] and keys(st) == {"debt", "end"} and len(st["checks"]) == 12   # HEAD 30.11: фото и продакшн закрытие не держат
+    assert next(x for x in st["checks"] if x["key"] == "prod")["detail"].endswith("закрытие не держит")
     assert next(x for x in st["checks"] if x["key"] == "design")["skip"]   # дизайна не было — пункт не нужен
     r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
     assert r.status_code == 409 and "Долг 0" in r.json()["detail"]
@@ -101,22 +101,23 @@ def test_close_flow(client, monkeypatch):
                                                           "receipt": JPG}, headers=hdr(6000))
     assert pay.status_code == 200, pay.text
     assert client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(2000)).status_code == 403   # не ГИП
-    # HEAD 24.11: без материала в «Продакшн» ГИП сдачу не отметит (HEAD — может); возвращённое HEAD не считается
+    # HEAD 30.11 (меняет 24.11): сдачу ГИП отмечает и без продакшна — дальше лестница куратору (prodladder)
     r = client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000))
-    assert r.status_code == 409 and "Продакшн" in r.json()["detail"]
-    assert client.get("/api/objects/1700/done", headers=hdr(3000)).json()["need_prod"] is True
+    assert r.status_code == 200 and r.json()["prod"]["video"] == 0
+    assert client.get("/api/objects/1700/done", headers=hdr(3000)).json()["need_prod"] is False
     assert client.get("/api/objects/1700/done", headers=hdr(1000)).json()["need_prod"] is False
     with db.pool.connection() as conn:
         mid = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, drive_id, status, uploaded_by, media_type, review)
                               VALUES (gen_random_uuid(), 1700, 'media', 'брак.mp4', 'video/mp4', 'drv-bad', 'ready', %s, 'video', 'rejected')
                               RETURNING id""", (ids[3000],)).fetchone()["id"]
-    assert client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000)).status_code == 409
+    assert client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000)).json()["prod"]["video"] == 0   # возвращённое не считается
     with db.pool.connection() as conn:
         conn.execute("UPDATE files SET review='pending', name='процесс.mp4' WHERE id=%s", (mid,))
     done = client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000)).json()
     assert done["done_on"] == "2026-11-10" and done["done_by"] == "P3000" and done["prod"]["video"] == 1 and done["prod"]["wait"] == 1
     # HEAD 30.11: «Работы сданы» сразу уходит в «Окончание факт» сделки, не только при закрытии
-    assert [p["fields"] for m, p in calls if m == "crm.deal.update"] == [{bxw.F_END_FACT: "2026-11-10"}]
+    upd = [p["fields"] for m, p in calls if m == "crm.deal.update"]
+    assert upd and all(f == {bxw.F_END_FACT: "2026-11-10"} for f in upd)
     calls.clear()
     with db.pool.connection() as conn:   # дальше тест идёт, как раньше: материала в «Продакшн» нет
         conn.execute("DELETE FROM files WHERE id=%s", (mid,))
@@ -126,16 +127,16 @@ def test_close_flow(client, monkeypatch):
     s = client.post("/api/shifts", json={"client_uid": uid(), "object_id": 1700, "zone_code": "mural",
                                          "started_at": "2026-11-09T09:00:00+05:00", "ended_at": "2026-11-09T19:00:00+05:00"}, headers=hdr(2000)).json()
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
-    assert keys(st) == {"checked", "prod", "shifts"}
+    assert keys(st) == {"checked", "shifts"}
     r = client.post("/api/head/closing/1700/close", headers=hdr(1000))   # HEAD 12.11: пока не все пункты — не закрыть и HEAD
-    assert r.status_code == 409 and r.json()["detail"].endswith("Не выполнено: Оплаты сверены, Продакшн, Смены") and not calls
+    assert r.status_code == 409 and r.json()["detail"].endswith("Не выполнено: Оплаты сверены, Смены") and not calls
     # Продакшн: Главный загрузил видео — ждёт HEAD; HEAD «Утверждаю» в «Продакшн» — пункт выполнен (по статусу в приложении)
     with db.pool.connection() as conn:
         vid = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, drive_id, status, uploaded_by, media_type, review)
                               VALUES (gen_random_uuid(), 1700, 'media', 'процесс.mp4', 'video/mp4', 'drv-vid', 'ready', %s, 'video', 'pending')
                               RETURNING id""", (ids[3000],)).fetchone()["id"]
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
-    assert next(x for x in st["checks"] if x["key"] == "prod")["detail"] == "ждут HEAD: 1" and "prod" in keys(st)
+    assert next(x for x in st["checks"] if x["key"] == "prod")["detail"] == "ждут HEAD: 1" and "prod" not in keys(st)
     assert client.post(f"/api/media/{vid}/review", json={"approve": True}, headers=hdr(1000)).status_code == 200
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
     assert keys(st) == {"checked", "shifts"} and next(x for x in st["checks"] if x["key"] == "prod")["detail"] == "в Продакшн: видео 1"
@@ -237,7 +238,7 @@ def test_bypass_no_docs_and_test_deal(client, monkeypatch):
     assert ps["bypass"] and not ps["frozen"]
     # пункты не выполнены — принять нельзя (HEAD 12.11), остаётся «мимо вас»
     r = client.post("/api/head/closing/1800/close", headers=hdr(1000))
-    assert r.status_code == 409 and r.json()["detail"].endswith("Не выполнено: Долг 0, Окончание работ (факт), Фото объекта, Продакшн") and not calls
+    assert r.status_code == 409 and r.json()["detail"].endswith("Не выполнено: Долг 0, Окончание работ (факт)") and not calls
     assert [x["deal_id"] for x in client.get("/api/head/closing", headers=hdr(1000)).json()["bypass"]] == [1800]
     # МОП внёс оплату (HEAD сверил), ГИП сдал, фото есть и HEAD взял его в Продакшн — HEAD принял: в Битрикс ничего не пишем
     DEALS["1800"][bxw.F_END_FACT] = "2026-11-11T03:00:00+03:00"
@@ -254,8 +255,7 @@ def test_bypass_no_docs_and_test_deal(client, monkeypatch):
         conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, drive_id, status, uploaded_by)
                         VALUES (gen_random_uuid(), 1800, 'photo', 'после.jpg', 'image/jpeg', 'drv-ph2', 'ready', %s)""", (ids[2000],))
     st = client.get("/api/bx/deals/1800/close", headers=hdr(6000)).json()
-    assert keys(st) == {"prod"}   # фото есть, но в Продакшн его HEAD не брал — принять нельзя
-    assert client.post("/api/head/closing/1800/close", headers=hdr(1000)).status_code == 409
+    assert keys(st) == set()   # HEAD 30.11: в Продакшн HEAD фото ещё не брал — принять уже можно, проект ждёт продакшн отдельно
     ph2 = next(x for x in client.get("/api/head/closing/1800", headers=hdr(1000)).json()["photos"])
     assert client.post(f"/api/head/closing/1800/prod/{ph2['id']}", headers=hdr(1000)).json()["prod"]
     assert client.get("/api/bx/deals/1800/close", headers=hdr(6000)).json()["ok"]
@@ -296,7 +296,7 @@ def test_via_no_docs_only_money_and_prod(client, monkeypatch):
     ps = client.get("/api/head/closing/1810", headers=hdr(1000)).json()
     assert ps["via"] == "2071" and ps["deal"]["myco"].startswith("Без документов")
     assert ps["money"]["vat_pct"] == 0 and ps["money"]["net"] == ps["money"]["sum"] == ps["result"]["net"]   # без ИП НДС не вычитаем
-    assert {x["key"] for x in ps["checks"] if not x["ok"]} == {"debt", "photos", "prod"}                        # документы и дата сдачи не нужны
+    assert {x["key"] for x in ps["checks"] if not x["ok"]} == {"debt"}                        # документы и дата сдачи не нужны
     # оплата, фото, Продакшн — и HEAD принимает; «Окончание факт» = день, когда сделку перевели
     monkeypatch.setattr(drive, "save_income_receipt", lambda conn, name, data, deal_id: "drv-income")
     assert client.post("/api/bx/deals/1810/payment", json={"client_uid": uid(), "amount": 1160000, "op_date": "2026-11-19", "account": "kaspi",
@@ -315,7 +315,7 @@ def test_via_no_docs_only_money_and_prod(client, monkeypatch):
     trashed = []
     monkeypatch.setattr(drive.Drive, "trash", lambda self, fid: trashed.append(fid), raising=False)
     assert client.post(f"/api/head/closing/1810/unprod/{ph['id']}", headers=hdr(1000)).json() == {"ok": True, "prod": False}
-    assert len(trashed) == 1 and "prod" in keys(client.get("/api/bx/deals/1810/close", headers=hdr(6000)).json())
+    assert len(trashed) == 1 and next(x for x in client.get("/api/bx/deals/1810/close", headers=hdr(6000)).json()["checks"] if x["key"] == "prod")["skip"]
     assert client.post(f"/api/head/closing/1810/unprod/{ph['id']}", headers=hdr(6000)).status_code == 403
     assert client.post(f"/api/head/closing/1810/prod/{ph['id']}", headers=hdr(1000)).json()["prod"]
     # ИП Артамонов — тоже без НДС (HEAD 26.11); ИП Яковлев — с НДС

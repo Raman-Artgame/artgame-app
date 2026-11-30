@@ -102,6 +102,37 @@ async function card(p, id) {
   calls = await bxCalls()
   assert.ok(calls.some(c => c.method === 'crm.deal.update' && c.params.id === 1601 && c.params.fields.UF_CRM_ARTGAME_PROJECT_CURATOR === 4901))
 
+  // HEAD 30.11: продакшн не держит закрытие — давим на куратора ГИП. Сдали 30 ч назад, продакшна нет: МОП видит плашку
+  await fetch(API + '/_e2e/consts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 'prod.remind.repeat_h': '24', 'prod.remind.head_h': '48', 'prod.freeze_h': '72' }) })
+  sql(`UPDATE objects SET done_on=current_date - 1, prod_due_at=now() - interval '30 hours' WHERE id=1700`)
+  await card(p, 1700)
+  await p.locator('.dealside .prodlate', { hasText: 'Ждём продакшн от Ангелина Ким' }).waitFor()
+  assert.match(await p.locator('.dealside .prodlate').textContent(), /30 ч после сдачи.*Закрыть сделку это не мешает/)
+  await p.locator('.dealside .dealproj').screenshot({ path: `${shots}/prodakshn-zhdyom-mop.png` })
+  // саппорт из бригады: в карточке проекта — «Фото в Продакшн» и подсказка, как снимать
+  const crew = await open(b, 7911, 390)
+  await tab(crew, 'Проекты')
+  await crew.locator('.pcard', { hasText: '1700' }).first().click()
+  const pb = crew.locator('.prodbox')
+  await pb.waitFor()
+  assert.match(await pb.textContent(), /Ждём продакшн · 30 ч после сдачи.*Фото в Продакшн.*Как снимать продакшн.*Общий план/)
+  assert.ok(await pb.locator('details.prodtips[open]').count(), 'ждём продакшн — подсказка раскрыта')
+  await pb.scrollIntoViewIfNeeded(); await crew.waitForTimeout(300)
+  await pb.screenshot({ path: `${shots}/prodakshn-brigada.png` })
+  // бригада загрузила — файл ждёт куратора; куратор подтверждает, ожидание снимается
+  const f = execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "INSERT INTO files (client_uid, object_id, kind, name, mime, drive_id, status, uploaded_by, media_type, review, gip_ok) SELECT gen_random_uuid(), 1700, 'media', 'финал.jpg', 'image/jpeg', 'drv-fin', 'ready', id, 'photo', 'pending', false FROM people WHERE tg_id=7911 RETURNING id"`).toString().trim().split('\n')[0]
+  const g2 = await open(b, 7901, 390)
+  await tab(g2, 'Проекты')
+  await g2.locator('.pcard', { hasText: '1700' }).first().click()
+  const gb = g2.locator('.prodbox')
+  await gb.locator('.prodwait', { hasText: 'финал.jpg · Али Сейтов' }).waitFor()
+  await gb.screenshot({ path: `${shots}/prodakshn-kurator-podtverdit.png` })
+  await gb.getByRole('button', { name: 'Подтвердить' }).click()
+  await gb.getByText('Подтверждено').waitFor()
+  assert.strictEqual(execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT prod_got_at IS NOT NULL FROM objects WHERE id=1700"`).toString().trim(), 't')
+  assert.ok(f)
+
   // телефон: блок «Проект» под шапкой карточки, без горизонтальной прокрутки
   const m = await open(b, 1000, 390)
   await card(m, 1700)

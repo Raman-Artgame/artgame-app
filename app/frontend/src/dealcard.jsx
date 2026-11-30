@@ -489,9 +489,11 @@ export function DealProject({ d, openProject }) {
       {row('Старт · сдача', x.start || x.end ? [dmy(x.start) || '—', dmy(x.end) || '—'].join(' → ') : '—')}
       {row('Смены', x.shifts ? x.shifts + (x.last_shift ? ' · последняя ' + dmy(x.last_shift) : '') : 'ещё не было')}
       {row('Работы сданы', x.done_on ? dmy(x.done_on) : 'нет')}
-      {row('Продакшн', media || 'нет фото и видео', media ? '' : 'warn')}
+      {row('Продакшн', media || (x.wait?.waiting ? 'ждём от куратора ГИП' : 'нет фото и видео'), media ? '' : 'warn')}
+      {x.wait?.late && <div className="prodlate"><b>Ждём продакшн от {x.wait.gip || 'куратора ГИП'}</b>
+        <span className="small">{Math.floor(x.wait.hours)} ч после сдачи{x.wait.frozen ? ' · начисления за его смены на объекте заморожены' : ''}. Закрыть сделку это не мешает.</span></div>}
       {x.thumbs?.length > 0 && <div className="projthumbs">{x.thumbs.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
-      {!media && WORK_ON.has(d.stage) && <p className="small muted">Фото и видео готового объекта загружает куратор ГИП («Продакшн» → «Загрузить»). Без них сдачу отмечает только HEAD.</p>}
+      {!media && !x.wait?.late && WORK_ON.has(d.stage) && <p className="small muted">За продакшн отвечает куратор ГИП: загрузить может любой из бригады, куратор подтверждает. Закрыть сделку это не мешает.</p>}
     </>}
   </div>
 }

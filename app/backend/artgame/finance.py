@@ -468,9 +468,19 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
         role = f["role_code"]
         if f["scheme"] == "shifts" and f["person_id"]:
             # по обращению за закрытый месяц (HEAD 11.11) смена считается в месяце, когда HEAD её утвердил (pay_ym)
-            shifts = conn.execute("""SELECT id, started_at, ended_at, bonus, kind, trip, role_code, pay_ym FROM shifts WHERE person_id=%s AND status='approved'
+            shifts = conn.execute("""SELECT id, started_at, ended_at, bonus, kind, trip, role_code, pay_ym, object_id FROM shifts WHERE person_id=%s AND status='approved'
                                      AND ((pay_ym IS NULL AND started_at >= %s AND started_at < %s) OR pay_ym=%s) ORDER BY started_at""",
                                   (f["person_id"], t0, t1, ym)).fetchall()
+            # HEAD 30.11: продакшна нет дольше prod.freeze_h — смены самого куратора ГИП на этом объекте заморожены (prodladder)
+            frozen = {r["id"] for r in conn.execute("""SELECT id FROM objects WHERE prod_frozen_at IS NOT NULL AND prod_got_at IS NULL
+                                                       AND %s IN (gip_person_id, gip2_person_id)""", (f["person_id"],)).fetchall()}
+            held, hold = [s for s in shifts if s["object_id"] in frozen], 0.0
+            shifts = [s for s in shifts if s["object_id"] not in frozen]
+            if held:
+                hold = sum(one_shift_pay(v, rate_role(s["role_code"] or role, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"],
+                                         s["ended_at"], f["hour_rate"])[0] + _f(s["bonus"]) for s in held)
+                acc(f["id"], "prod_hold", hold, f"{len(held)} смен заморожено до продакшна: № " + ", ".join(str(x) for x in sorted({s["object_id"] for s in held}))
+                    + " — загрузите фото и видео, начислится само", ",".join(str(s["id"]) for s in held), status="pending")
             piece, bonus, missing = 0.0, 0.0, ""
             by_role: dict[str, int] = {}
             for s in shifts:   # две роли (HEAD 08.11): каждая смена — по ставке своей роли
@@ -500,8 +510,8 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
             fixed = _f(f["amount"]) or (v.get(f["amount_key"]) or 0 if f["amount_key"] else 0)   # оклад сверх смен, если задан
             acc(f["id"], "salary", fixed, "оклад")
             minimum = v.get(MINIMUM.get(role, ""), 0)
-            if minimum and piece + bonus + fixed < minimum:
-                acc(f["id"], "topup", minimum - piece - bonus - fixed, f"доплата до минимума {minimum:,.0f} ₸".replace(",", " ")
+            if minimum and piece + bonus + fixed + hold < minimum:   # замороженное доплатой до минимума не перекрываем
+                acc(f["id"], "topup", minimum - piece - bonus - fixed - hold, f"доплата до минимума {minimum:,.0f} ₸".replace(",", " ")
                     + (" — по итогам месяца" if running else ""), status="pending" if running else "active")
         elif f["scheme"] == "salary":
             amount = _f(f["amount"]) or (v.get(f["amount_key"]) if f["amount_key"] else 0)

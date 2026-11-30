@@ -187,9 +187,11 @@ def deal_project(deal_id: int, p: dict = Depends(active)):
                                  AND coalesce(mime, '') LIKE 'image/%%' ORDER BY created_at DESC LIMIT 4""", (deal_id,)).fetchall()
         sh = conn.execute("""SELECT count(*) AS n, max((started_at AT TIME ZONE 'Asia/Almaty')::date) AS last FROM shifts
                              WHERE object_id=%s AND status IN ('submitted','approved')""", (deal_id,)).fetchone()
+        from .prodladder import state as prod_wait
+        wait = prod_wait(conn, deal_id)   # лестница куратору ГИП (HEAD 30.11): МОП видит «ждём продакшн от …»
     return {"exists": True, "gip": o["gip"], "gip2": o["gip2"], "crew": [{"name": c["full_name"], "role": c["role_title"]} for c in crew],
             "designers": [{"name": x["full_name"], "share": x["share"], "lead": x["lead"]} for x in des],
             "start": str(d.get(bxw.F_START) or "")[:10], "end": str(d.get(bxw.F_END) or "")[:10],
             "done_on": o["done_on"].isoformat() if o["done_on"] else "", "closed": bool(o["closed_at"]),
             "shifts": sh["n"], "last_shift": sh["last"].isoformat() if sh["last"] else "",
-            "prod": pr, "thumbs": [sign(t["id"], "thumb") for t in thumbs]}
+            "prod": pr, "thumbs": [sign(t["id"], "thumb") for t in thumbs], "wait": wait}
