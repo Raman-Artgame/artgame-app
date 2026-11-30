@@ -157,3 +157,17 @@ def test_auto_books_whole_start_month(client):
         assert recurring.month_bills(c, "2026-11", date(2026, 11, 26))["sub_claude"][0]["status"] == "paid"
         assert _by(c, date(2026, 11, 26), "Аренда студии, Астана")["status"] == "later"                  # ручные — как были
         assert recurring.auto_book(c, date(2026, 11, 26)) == []
+
+
+def test_wazzup_instagram_30th(client):
+    """HEAD 30.11 «добавь сразу в оплаты +12000 сегодняшнего дня на подключение инстаграм»: миграция 116 — 30-го, автосписание."""
+    _setup(client)
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)",
+                  ("w", Jsonb({"fin.fixed.wazzup_instagram": {"value": "12000", "status": "Утверждено", "who": "head"}})))
+        c.execute("UPDATE fin_recurring SET start_date='2026-11-30' WHERE article_code='sub_wazzup_instagram'")   # как в миграции
+        assert _by(c, date(2026, 11, 29), "Ваззап: Instagram")["status"] != "paid"
+        done = [x for x in recurring.auto_book(c, date(2026, 11, 30)) if x["title"] == "Ваззап: Instagram"]
+        assert [(x["cycle"], x["amount"]) for x in done] == [("2026-11", 12000)]
+        assert _by(c, date(2026, 11, 30), "Ваззап: Instagram")["status"] == "paid"
+        assert ("2027-02", date(2027, 2, 28)) in recurring.cycles({"every": "month", "day": 30}, date(2027, 2, 10))   # в феврале — последний день
