@@ -259,22 +259,27 @@ def test_trial_day_review(client, monkeypatch):
     card = client.get(f"/api/hr/trials/{cid}", headers=hdr(2001)).json()
     assert len(card["items"]) == 7 and "300 000" not in str(card)
     assert client.get(f"/api/hr/trials/{cid}", headers=hdr(5555)).status_code in (403, 404)
-    items = {k: "yes" for k, _ in card["items"]}
-    good = {"stars": 4, "items": items, "verdict": "take", "comment": "Пришла вовремя, сразу включилась в подготовку. " * 4}
-    assert client.post(f"/api/hr/trials/{cid}", json={**good, "items": {**items, "team": ""}}, headers=hdr(2001)).status_code == 400
+    wheel = {k: 4 for k, _, _ in card["wheel"]} | {"time": 5, "speed": 2}   # HEAD 01.12: колесо баланса, 12 пунктов
+    assert len(card["wheel"]) == 12
+    good = {"stars": 4, "wheel": wheel, "verdict": "take", "comment": "Пришла вовремя, сразу включилась в подготовку. " * 4, "next_kind": "date", "next_day": tmr, "next_note": "Кафе Нур, 9:00"}
+    assert client.post(f"/api/hr/trials/{cid}", json={**good, "next_kind": ""}, headers=hdr(2001)).status_code == 400   # HEAD 01.12: обязательно
+    assert client.post(f"/api/hr/trials/{cid}", json={**good, "next_day": None}, headers=hdr(2001)).status_code == 400
+    assert client.post(f"/api/hr/trials/{cid}", json={**good, "wheel": {**wheel, "team": 0}}, headers=hdr(2001)).status_code == 400
     assert client.post(f"/api/hr/trials/{cid}", json={**good, "comment": "норм"}, headers=hdr(2001)).status_code == 400
     assert client.post(f"/api/hr/trials/{cid}", json={**good, "verdict": "x"}, headers=hdr(2001)).status_code == 400
     assert client.post(f"/api/hr/trials/{cid}", json=good, headers=hdr(2001)).json()["ok"]
     assert client.post(f"/api/hr/trials/{cid}", json=good, headers=hdr(2001)).status_code == 409
     assert any(tg == 1000 and "★★★★" in x and "Брать" in x for tg, x in sent)
     t = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial"]
-    assert t["stars"] == 4 and t["verdict"] == "Брать" and t["reviewer"] == "Гип Главный" and len(t["items"]) == 7 and not t["late"]
+    assert t["stars"] == 4 and t["verdict"] == "Брать" and t["reviewer"] == "Гип Главный" and len(t["wheel"]) == 12 and not t["late"]
+    assert ["Пунктуальность", 5] in t["wheel"] and ["Скорость", 2] in t["wheel"]
     assert client.get("/api/hr/trials", headers=hdr(2001)).json()["items"] == []
     hp = client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]
     assert hp["trial_late"] == 0
     # HEAD 01.12: оценка куратора — на Пульте, пока HEAD не решил
     assert [(x["id"], x["stars"], x["verdict"], x["by"]) for x in hp["trial_done"]] == [(cid, 4, "Брать", "Гип Главный")] and "вовремя" in hp["trial_done"][0]["comment"]
     assert any(tg == 1000 and "Реши в Пульте" in x and "вовремя" in x for tg, x in sent)
+    assert hp["trial_done"][0]["next"] == f"{tmr[8:10]}.{tmr[5:7]}, Кафе Нур, 9:00" and any("Следующий выход: " + tmr[8:10] in x for _, x in sent)
     assert client.post(f"/api/hr/trials/{cid}/noshow", headers=hdr(2001)).status_code == 409
     # решение HEAD — бот сам пишет кандидату
     client.post(f"/api/hr/candidates/{cid}", json={"stage": "hired", "hired_role": "support"}, headers=hdr(1000))

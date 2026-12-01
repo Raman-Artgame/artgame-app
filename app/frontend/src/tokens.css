@@ -1970,3 +1970,6 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .trialask .trstars { color: var(--warn); letter-spacing: 1px; }
 .trialask .trcomment { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .hrnowacts { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+.hrnext { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin: 8px 0; padding: 8px 10px; border-radius: var(--r2); background: var(--alt); }
+.hrnext span { font-size: 12px; color: var(--muted); } .hrnext.k-date b { color: var(--ok); } .hrnext.k-none b { color: var(--hot); }
+.trnext input { width: 100%; margin-top: 8px; }

@@ -62,3 +62,11 @@
 .dsfacts li > i { font-style: normal; font-weight: 700; width: 14px; flex: none; text-align: center; }
 .dsfacts .neg > i { color: var(--hot); } .dsfacts .pos > i { color: var(--ok); }
 .dsfacts .strong { color: var(--hot); }
+/* карта человека — колесо баланса (HEAD 01.12) */
+.radar, .sheetbox svg.radar { width: 100%; max-width: 380px; height: auto; display: block; margin: 0 auto; overflow: visible; }
+.radar .rg { fill: none; stroke: var(--line2); stroke-width: 1; } .radar .rg.out { stroke: var(--line); }
+.radar .ra { stroke: var(--line2); stroke-width: 1; }
+.radar .rv { fill: rgba(230, 0, 65, .18); stroke: var(--accent2); stroke-width: 2; stroke-linejoin: round; }
+.radar .rd { fill: var(--accent2); } .radar .rd.lo { fill: var(--hot); } .radar .rd.hi { fill: var(--ok); }
+.radar .rt { fill: var(--muted); font-size: 10.5px; } .radar .rn { fill: var(--text); font-weight: 700; } .radar .rn.lo { fill: var(--hot); }
+.dswheel p { margin: 0; } .dswheel .ok { color: var(--ok); }

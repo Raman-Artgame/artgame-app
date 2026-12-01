@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Copy } from './ui.jsx'
-import { DossierBtn } from './dossier.jsx'
+import { DossierBtn, Radar } from './dossier.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
@@ -388,6 +388,8 @@ function TrialBlock({ c, save, reload }) {
   return <div className={'card hrtrial ' + t.verdict_code}><h3>Пробный день {day} · оценка</h3>
     <div className="hrtv"><span className="hrtstars">{'★'.repeat(t.stars)}<i>{'★'.repeat(5 - t.stars)}</i></span><b>{t.verdict}</b></div>
     <p className="small muted">{t.reviewer} · {new Date(t.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</p>
+    {t.wheel?.length > 0 && <Radar axes={t.wheel} />}
     <div className="hrtitems">{t.items.map(([k, v]) => <div key={k}><span>{k}</span><em className={v === 'Да' ? 'ok' : v === 'Нет' ? 'no' : ''}>{v}</em></div>)}</div>
+    {t.next && <p className={'hrnext k-' + t.next_kind}><span>Следующий выход</span><b>{t.next}</b></p>}
     <p className="hrpre">{t.comment}</p></div>
 }

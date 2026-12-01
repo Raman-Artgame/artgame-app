@@ -11,6 +11,23 @@ const p7 = ph => ph && ph.length === 11 ? '7' + ph.slice(1) : ''
 const IC = { form: '✎', meet: '☏', trial: '◐', guest: '◑', hired: '✓', app: '⌂', shift: '▣', rate: '★', offer: '↗', offerno: '↘', no: '✕', reserve: '…', head: '!' }
 const st = n => n ? <span className="dsstars">{[1, 2, 3, 4, 5].map(i => <i key={i} className={n >= i - 0.25 ? 'on' : ''}>★</i>)}<b>{n}</b></span> : <em className="muted small">нет оценок</em>
 
+// Карта человека — колесо баланса (HEAD 01.12): 12 осей по 1–5, тёмная тема, подписи вокруг
+export function Radar({ axes, size = 300 }) {
+  const n = axes.length, c = size / 2, R = size / 2 - 58
+  const pt = (i, v) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, r = R * (v / 5); return [c + r * Math.cos(a), c + r * Math.sin(a)] }
+  const poly = axes.map(([, v], i) => pt(i, v || 0).join(',')).join(' ')
+  return <svg className="radar" viewBox={`-46 -6 ${size + 92} ${size + 12}`} role="img" aria-label="Колесо баланса">
+    {[1, 2, 3, 4, 5].map(l => <polygon key={l} points={axes.map((_, i) => pt(i, l).join(',')).join(' ')} className={'rg' + (l === 5 ? ' out' : '')} />)}
+    {axes.map((_, i) => { const [x, y] = pt(i, 5); return <line key={i} x1={c} y1={c} x2={x} y2={y} className="ra" /> })}
+    <polygon points={poly} className="rv" />
+    {axes.map(([t, v], i) => { const [x, y] = pt(i, v || 0); return v ? <circle key={i} cx={x} cy={y} r="3.2" className={'rd' + (v <= 2.5 ? ' lo' : v >= 4.5 ? ' hi' : '')} /> : null })}
+    {axes.map(([t, v], i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = c + (R + 12) * Math.cos(a), y = c + (R + 12) * Math.sin(a)
+      const anchor = Math.abs(Math.cos(a)) < .2 ? 'middle' : Math.cos(a) > 0 ? 'start' : 'end'
+      return <text key={'t' + i} x={x} y={y + (Math.sin(a) > .5 ? 10 : Math.sin(a) < -.5 ? -4 : 4)} textAnchor={anchor} className="rt">
+        <tspan>{t}</tspan><tspan className={'rn' + (v && v <= 2.5 ? ' lo' : '')} dx="4">{v ?? '—'}</tspan></text> })}
+  </svg>
+}
+
 export function DossierBtn({ q, label = 'Досье' }) {
   const [on, setOn] = useState(false)
   return <>
@@ -65,6 +82,11 @@ function Body({ d }) {
     {d.photos.length > 1 && <div className="dsphotos">{d.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
 
     <Rely r={d.reliable} />
+
+    {d.wheel && <section className="dswheel"><h4>Карта человека · оценок: {d.wheel.n}</h4>
+      <Radar axes={d.wheel.axes} />
+      <p className="small">{d.wheel.best.length > 0 && <>Сильное: <b className="ok">{d.wheel.best.join(', ')}</b>. </>}
+        {d.wheel.weak.length > 0 && <>Подтянуть: <b className="why">{d.wheel.weak.join(', ')}</b>.</>}{d.wheel.avg ? ` Среднее ${d.wheel.avg}.` : ''}</p></section>}
 
     {d.base.length > 0 && <section><h4>В базе</h4>
       {d.base.map(b => <div key={b.id} className="dsbase">

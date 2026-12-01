@@ -139,6 +139,7 @@ export function Pulse({ me, pulse, go }) {
       {a.act === 'trial' && askOpen === a.t && <div className="crewasks">{p.hr.trial_done.map(x => <div key={x.id} className={'crewask trialask v-' + (x.noshow ? 'no' : x.verdict_code)}>
         <b>{x.name}</b>
         <p className="small">{x.day ? `Пробная ${new Date(x.day).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })} · ` : ''}{x.noshow ? <b className="why">не пришёл</b> : <><span className="trstars">{'★'.repeat(x.stars || 0)}</span> <b>{x.verdict}</b></>}{x.by ? ` · оценил ${x.by}` : ''}</p>
+        {x.next && <p className="small">Следующий выход: <b className={x.next_kind === 'none' ? 'why' : ''}>{x.next}</b></p>}
         {x.comment && !x.noshow && <p className="small muted trcomment">«{x.comment}»</p>}
         <div className="seg"><button className="mini" onClick={() => go('cand:' + x.id)}>{x.noshow ? 'Отказ или перенос' : 'Решить: гость, в команду или отказ'}</button></div>
       </div>)}<p className="small muted">Пробная оплачивается, только если примешь — начислится в ФОТ, когда человек войдёт в приложение.</p></div>}
