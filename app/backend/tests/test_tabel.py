@@ -6,6 +6,7 @@ from artgame import db, tabel
 from artgame.finance import TZ
 from conftest import hdr
 from test_finance import setup, uid
+from test_production import team  # noqa: F401
 
 
 def sh(client, tg, start, end, approve=True, stars=None, area=None):
@@ -92,3 +93,31 @@ def test_days_off_deadline_and_crew(client, monkeypatch):
     crew = client.get("/api/objects/731/crew", headers=hdr(1000)).json()
     cand = next(x for x in crew["candidates"] if x["id"] == ids[2000])
     assert cand["off"] == ["ср 9"]
+
+
+def test_shift_sliders_and_curator_fix(client, team):  # noqa: F811
+    """Ползунки в конце смены (HEAD 01.12): заливка/детализация (доля смены), готовность рисунка, доп. работы; куратор ГИП правит."""
+    import uuid
+    from test_files import JPEG
+    ids = team
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET gip_person_id=%s WHERE id=731", (ids[3000],))
+    u = str(uuid.uuid4())
+    client.post("/api/shifts/start", json={"client_uid": u, "object_id": 731, "zone_code": "mural", "started_at": "2026-11-20T09:00:00+05:00",
+                                           "photo_before": JPEG}, headers=hdr(5000))
+    fin = {"client_uid": u, "ended_at": "2026-11-20T19:00:00+05:00", "work_done": "Фон слева", "photo_after": JPEG}
+    assert client.post("/api/shifts/finish", json={**fin, "fill_pct": 70, "detail_pct": 40}, headers=hdr(5000)).status_code == 400
+    s = client.post("/api/shifts/finish", json={**fin, "fill_pct": 70, "detail_pct": 20, "ready_pct": 35, "works": ["tape", "fix", "bad"]},
+                    headers=hdr(5000)).json()
+    with db.pool.connection() as c:
+        r = c.execute("SELECT fill_pct, detail_pct, ready_pct, works FROM shifts WHERE id=%s", (s["id"],)).fetchone()
+    assert (r["fill_pct"], r["detail_pct"], r["ready_pct"], r["works"]) == (70, 20, 35, ["fix", "tape"])
+    assert client.get("/api/shift-progress/last", params={"object_id": 731}, headers=hdr(5000)).json()["ready_pct"] == 35
+    # чужой не правит, куратор ГИП — да; было → стало сохраняется
+    assert client.post(f"/api/shift-progress/{s['id']}", json={"fill_pct": 50}, headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/shift-progress/{s['id']}", json={"fill_pct": 50, "detail_pct": 30, "ready_pct": 30, "works": ["tape"]},
+                       headers=hdr(3000)).json()["works"] == ["tape"]
+    day = client.get("/api/tabel/day", params={"person_id": ids[5000], "day": "2026-11-20"}, headers=hdr(1000)).json()["shifts"][0]
+    assert (day["fill_pct"], day["detail_pct"], day["ready_pct"], day["works"], day["progress_by"]) == (50, 30, 30, ["Проклейка"], "P3000")
+    with db.pool.connection() as c:
+        assert c.execute("SELECT progress_was FROM shifts WHERE id=%s", (s["id"],)).fetchone()["progress_was"]["fill_pct"] == 70

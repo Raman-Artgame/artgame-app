@@ -1,3 +1,4 @@
+import { ProgressFix, ShiftSliders } from './tabel.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { StatusMark, Receipt } from './ui.jsx'
 import { api, testAs, uuid, viewAs } from './api.js'
@@ -405,7 +406,8 @@ function StartObject({ d, onStarted, onRoad }) {
 
 function Running({ o, d, done }) {
   const [now, setNow] = useState(Date.now())
-  const [v, set] = useState({ area_m2: '', work_done: '', note: '', printer: d.printer || '', stage: '', own: null })
+  const [v, set] = useState({ area_m2: '', work_done: '', note: '', printer: d.printer || '', stage: '', own: null, fill_pct: null, detail_pct: null, ready_pct: null, works: [] })
+  const [lastReady, setLastReady] = useState(null)
   const [pics, setPics] = useState([])   // HEAD 16.11: несколько фото в конце смены — первое «после», остальные к смене
   const photo = pics[0] || ''
   const [busy, setBusy] = useState(false)
@@ -414,6 +416,8 @@ function Running({ o, d, done }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t) }, [])
   const print = o.zone_code === 'print'
   const shop = !!o.workshop
+  const mural = o.zone_code === 'mural' && !shop   // ползунки — только роспись (HEAD 01.12)
+  useEffect(() => { if (mural) api(`/shift-progress/last?object_id=${o.object_id}`).then(r => setLastReady(r.ready_pct), () => {}) }, [o.object_id])
   const endAt = v.own ? pickAt(v.own, o.started_at) : null
   const ok = (photo || shop) && v.work_done.trim().length >= 3 && (!v.own || endAt)
   const finish = async () => {
@@ -421,7 +425,8 @@ function Running({ o, d, done }) {
     try {
       const pressed = new Date().toISOString()
       let left = await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: v.area_m2 === '' ? null : +v.area_m2,
-        work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stage: v.stage || null })
+        work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stage: v.stage || null,
+        ...(mural ? { fill_pct: v.fill_pct ?? 0, detail_pct: v.detail_pct ?? 0, ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
       for (const x of pics.slice(1)) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x })   // очередь шлёт по порядку: сначала «Закончить»
       if (rest > left) left = rest
@@ -445,6 +450,7 @@ function Running({ o, d, done }) {
       <input inputMode="decimal" value={v.area_m2} onChange={e => set({ ...v, area_m2: e.target.value.replace(',', '.') })} placeholder="например, 4,5" /></>}
       <label className="muted">Что сделал за смену</label>
       <textarea rows="3" value={v.work_done} onChange={e => set({ ...v, work_done: e.target.value })} placeholder={shop ? 'Например: прочистка головы, замена демпферов, тест-печать' : 'Например: загрунтовал стену, перенёс эскиз, прописал фон слева'} />
+      {mural && <ShiftSliders v={v} set={set} last={lastReady} />}
       {print && <><label className="muted">Принтер</label><input value={v.printer} onChange={e => set({ ...v, printer: e.target.value })} placeholder="Название принтера" /></>}
       <input placeholder="Комментарий (по желанию)" value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
       {!print && !shop && stages.length > 0 && <><label className="muted">Какой этап закрыл сегодня</label>
@@ -828,6 +834,7 @@ export function Review({ focus }) {
       <More x={x} />
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}
+      {k === 'shift' && <ProgressFix x={x} done={load} />}
       {k === 'shift' && <FixShift x={x} done={load} />}
       {!cur && k === 'shift' && x.kind !== 'road' && x.object_id != null ? <MoveShift s={x} from={x.object_id} onMoved={load} /> : null}
       {cur && <RateBox path={`/${k}/${x.id}/rate`} stars={k === 'shift'} done={load} />}</div>

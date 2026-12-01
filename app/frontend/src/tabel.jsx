@@ -70,6 +70,8 @@ function Day({ pid, d, onClose }) {
       {(s.stage_title || s.complexity) && <div className="tzkv"><span>Этап / сложность</span><b>{[s.stage_title, s.complexity, s.at_height && 'высота', s.outdoor && 'улица'].filter(Boolean).join(' · ')}</b></div>}
       {(s.m2 != null || s.plan != null) && <div className="tzkv"><span>Сделано / норма</span><b>{num(s.m2)} м² / {num(s.plan)} м²{s.kpd != null ? ` · КПД ${pct(s.kpd)}` : ''}</b></div>}
       {s.work_done && <div className="tzkv"><span>Что сделал</span><b>{s.work_done}</b></div>}
+      {progressText(s) && <div className="tzkv"><span>Ползунки</span><b>{[s.fill_pct != null && `заливка ${s.fill_pct}%`, s.detail_pct != null && `детализация ${s.detail_pct}%`, ...(s.works || []),
+        s.ready_pct != null && `готовность рисунка ${s.ready_pct}%`].filter(Boolean).join(' · ')}{s.progress_by ? ` · поправил ${s.progress_by}` : ''}</b></div>}
       <div className="tzkv"><span>Оценка</span><b>{s.cur_stars ? '★'.repeat(s.cur_stars) + '☆'.repeat(5 - s.cur_stars) : '—'}{s.cur_by ? ` · ${s.cur_by}` : ''}{s.cur_note ? ` «${s.cur_note}»` : ''}</b></div>
       <div className="tzkv"><span>Статус</span><b>{ST[s.status] || s.status}{s.checked_by ? ` · ${s.checked_by}` : ''}</b></div>
       {(s.photo_before_url || s.photo_after_url) && <div className="tzph">
@@ -203,4 +205,48 @@ export function DaysOff({ personId, title = 'Выходные' }) {
       </div> })}
     {msg && <p className="small muted">{msg}</p>}
   </div>
+}
+
+// ---------- Ползунки в конце смены (HEAD 01.12): заливка, детализация, готовность рисунка, доп. работы ----------
+// Временная версия до КПД по видам работ (2027). Только роспись: у принтерщиков всё как было. Куратор ГИП правит при оценке.
+export const WORKS = { prep: 'Грунт', transfer: 'Перенос эскиза', tape: 'Проклейка', fix: 'Исправление', lacquer: 'Лак', clean: 'Подготовка и уборка' }
+
+function Range({ label, value, set, max = 100, note }) {
+  return <div className="tzrange"><div className="row small"><span>{label}</span><b>{value ?? 0}%</b></div>
+    <input type="range" min="0" max="100" step="5" value={value ?? 0} onChange={e => set(Math.min(+e.target.value, max))} />
+    {note && <p className="small muted">{note}</p>}</div>
+}
+
+export function ShiftSliders({ v, set, last }) {
+  const f = v.fill_pct ?? 0, d = v.detail_pct ?? 0
+  const flip = k => set({ ...v, works: (v.works || []).includes(k) ? v.works.filter(x => x !== k) : [...(v.works || []), k] })
+  return <div className="tzsliders">
+    <label className="muted">На что ушла смена</label>
+    <Range label="Заливка" value={f} max={100 - d} set={x => set({ ...v, fill_pct: x })} />
+    <Range label="Детализация" value={d} max={100 - f} set={x => set({ ...v, detail_pct: x })}
+      note={f + d < 100 ? `Остальное (${100 - f - d}%) — отметь ниже, что ещё делал.` : null} />
+    <label className="muted">Ещё делал (можно несколько)</label>
+    <div className="chips">{Object.entries(WORKS).map(([k, t]) => <button key={k} className={(v.works || []).includes(k) ? 'on' : 'ghost'} onClick={() => flip(k)}>{t}</button>)}</div>
+    <Range label="Готовность рисунка на объекте" value={v.ready_pct ?? last ?? 0} set={x => set({ ...v, ready_pct: x })}
+      note={last != null ? `После прошлой смены на объекте было ${last}%.` : 'Насколько весь рисунок на объекте готов после этой смены.'} />
+  </div>
+}
+
+export const progressText = x => {
+  const parts = [x.fill_pct != null && `заливка ${x.fill_pct}%`, x.detail_pct != null && `детализация ${x.detail_pct}%`,
+    ...(x.works || []).map(w => WORKS[w] || w), x.ready_pct != null && `готовность ${x.ready_pct}%`].filter(Boolean)
+  return parts.length ? parts.join(' · ') : ''
+}
+
+// Куратор ГИП / HEAD при оценке: «✎ Поправить» — те же ползунки, было → стало пишется в смену
+export function ProgressFix({ x, done }) {
+  const [v, set] = useState(null)
+  const [err, setErr] = useState('')
+  if (x.zone_code !== 'mural' || x.kind === 'workshop') return null
+  const t = progressText(x)
+  if (!v) return <div className="small tzprog">{t ? <>Смена: {t}</> : <span className="muted">Ползунки не заполнены.</span>}
+    {' '}<a className="fixlink" onClick={() => set({ fill_pct: x.fill_pct, detail_pct: x.detail_pct, ready_pct: x.ready_pct, works: x.works || [] })}>✎ Поправить</a></div>
+  const save = () => api(`/shift-progress/${x.id}`, { method: 'POST', body: v }).then(() => { set(null); done() }, e => setErr(e.message))
+  return <div className="fixbox"><ShiftSliders v={v} set={set} />{err && <p className="small why">{err}</p>}
+    <div className="seg"><button className="mini" onClick={save}>Сохранить</button><button className="ghost mini" onClick={() => set(null)}>Отмена</button></div></div>
 }
