@@ -93,7 +93,9 @@ async function tab(p, name) {
   await a.screenshot({ path: `${shots}/1-smena.png`, fullPage: true })
   await a.getByRole('button', { name: 'Начать смену' }).click()
   await a.getByText('Смена идёт').waitFor()
-  await a.locator('input[inputmode=decimal]').fill('12,5')
+  // роспись (HEAD 01.12): м² — у этапа «Заливка», «Сделано» = сумма по этапам
+  await a.locator('.tzsliders input[type=range]').nth(1).fill('50')
+  await a.locator('.tzsliders .tzm2 input').first().fill('12,5')
   await a.locator('textarea').fill('Загрунтовал стену и перенёс эскиз')
   // HEAD 16.11: в конце смены — несколько фото сразу из галереи, и есть кнопка «Камера»
   await a.locator('label.btnlike', { hasText: 'Камера' }).first().waitFor()

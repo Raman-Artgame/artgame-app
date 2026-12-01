@@ -143,7 +143,9 @@ async function tab(p, name) {
   await h.locator('.snap img').waitFor()
   await h.getByRole('button', { name: 'Начать смену' }).click()
   await h.getByText('Смена идёт').waitFor()
-  await h.locator('input[inputmode=decimal]').fill('3')
+  // роспись (HEAD 01.12): м² — у этапа «Заливка», «Сделано» = сумма по этапам
+  await h.locator('.tzsliders input[type=range]').nth(1).fill('50')
+  await h.locator('.tzsliders .tzm2 input').first().fill('3')
   await h.locator('textarea').fill('Тест HEAD: грунт')
   await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await h.locator('.pics img').first().waitFor()
