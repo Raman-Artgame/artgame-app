@@ -785,10 +785,17 @@ def test_deal_manager_head_only(bxc, monkeypatch):
     assert [m["me"] for m in c.get("/api/bx/managers", headers=hdr(6000)).json() if m["bx"] == 4565] == [True]
     assert c.post("/api/bx/deals/1601/manager", json={"bx": 15}, headers=hdr(6000)).status_code == 403
     assert {m["bx"] for m in c.get("/api/bx/managers", headers=hdr(1000)).json()} == {4565, 15}
-    # HEAD 01.12 «Алину поставить»: сделку можно отдать и человеку с ролью HEAD, связанному с Битриксом — он в конце списка
-    al = c.post("/api/register", json={"full_name": "Алина"}, headers=hdr(1077)).json()["id"]
-    c.post(f"/api/people/{al}", json={"role_code": "head", "bitrix_user_id": 77}, headers=hdr(1000))
-    assert [m["bx"] for m in c.get("/api/bx/managers", headers=hdr(1000)).json()][-1] == 77
+    # HEAD 01.12 «почему я не могу поставить кого-то из HEAD ответственным?»: все HEAD в списке. Человек с ролью HEAD без связки
+    # привязывается сам по имени и фамилии; сотрудник Битрикса с должностью «HEAD …» — в списке, даже если в приложении его нет
+    bxu = [{"id": 13, "name": "Алина Холопова", "position": "HEAD · Арт-директор"}, {"id": 165, "name": "Дмитрий Яковлев", "position": "HEAD · Руководитель проектов"},
+           {"id": 389, "name": "Kuka Nabibek", "position": "Главный художник"}, {"id": 15, "name": "Анна Тарапата", "position": "Куратор"}]
+    monkeypatch.setattr(bx, "users", lambda: bxu)
+    al = c.post("/api/register", json={"full_name": "Алина Холопова"}, headers=hdr(1077)).json()["id"]
+    c.post(f"/api/people/{al}", json={"role_code": "head"}, headers=hdr(1000))
+    ms = c.get("/api/bx/managers", headers=hdr(1000)).json()
+    assert [(m["bx"], m.get("bx_only", False)) for m in ms[-2:]] == [(13, False), (165, True)] and 389 not in {m["bx"] for m in ms}
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT bitrix_user_id FROM people WHERE id=%s", (al,)).fetchone()["bitrix_user_id"] == 13
     assert c.get("/api/bx/deals/1601/full", headers=hdr(1000)).json()["can_manager"] is True
     assert c.post("/api/bx/deals/1601/manager", json={"bx": 999}, headers=hdr(1000)).status_code == 400
     monkeypatch.setattr(settings, "bitrix_webhook", "https://x.bitrix24.kz/rest/1/key/")

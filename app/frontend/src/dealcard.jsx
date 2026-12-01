@@ -123,9 +123,9 @@ function ManagerSheet({ d, onClose, onDone }) {
     <p className="small muted">Сейчас: {d.manager || '—'}. Поля дизайна для этого заполнять не нужно.</p>
     {!list && !err && <Skeleton n={1} />}
     {list && <select value={bxId} onChange={e => setBx(e.target.value)}><option value="">Выберите, кто ведёт сделку</option>
-      {list.map(m => <option key={m.bx} value={m.bx}>{m.name}{m.name === d.manager ? ' · сейчас' : ''}</option>)}</select>}
+      {list.map(m => <option key={m.bx} value={m.bx}>{m.name}{m.bx_only ? ' · из Битрикса' : ''}{m.name === d.manager ? ' · сейчас' : ''}</option>)}</select>}
     {list && !list.length && <p className="small muted">В «Команде» нет МОП со связью с Битриксом.</p>}
-    <p className="small muted">В списке — МОП и HEAD, у кого в «Команде» указан пользователь Битрикса. Нет нужного человека — «Команда» → человек → «Битрикс ID».</p>
+    <p className="small muted">В списке — МОП из «Команды» и все HEAD (из «Команды» и из Битрикса).</p>
     {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
     <button disabled={!bxId || busy} onClick={send}>Записать</button>
   </Sheet>

@@ -344,15 +344,45 @@ def api_calc(deal_id: int, body: CalcIn, p: dict = Depends(active)):
 
 # ---------- МОП сделки (HEAD 30.11) ----------
 # В карточке Битрикса смена «Ответственного» упирается в обязательные поля стадии (поле дизайна на ранних стадиях);
-# запись через приложение их не спрашивает. Только HEAD, только на МОП и HEAD из «Команды» со связью с Битриксом
-# (HEAD 01.12 «Алину поставить»: сделку можно отдать и человеку с ролью HEAD — Алина ведёт сделки как МОП).
+# запись через приложение их не спрашивает. Только HEAD. В списке — МОП из «Команды» со связью с Битриксом и ВСЕ HEAD
+# (HEAD 01.12 «почему я не могу поставить кого-то из HEAD ответственным?»): люди с ролью HEAD без связки привязываются
+# сами по имени и фамилии (точное совпадение, один кандидат), а сотрудники Битрикса с должностью «HEAD …» / «Основатель»
+# есть в списке всегда — даже если в приложении их нет.
+HEAD_POS = ("head", "основатель")
+
+
+def _nm(s: str) -> frozenset:
+    return frozenset((s or "").lower().replace("ё", "е").split())
+
+
+def _link_heads(conn, us: list) -> None:
+    """Люди с ролью HEAD без пользователя Битрикса — привязать по имени и фамилии, если совпадение ровно одно и он свободен."""
+    taken = {r["bitrix_user_id"] for r in conn.execute("SELECT bitrix_user_id FROM people WHERE bitrix_user_id IS NOT NULL")}
+    for p in conn.execute("""SELECT id, full_name, first_name, last_name FROM people
+                             WHERE status='active' AND role_code='head' AND bitrix_user_id IS NULL""").fetchall():
+        names = {_nm(p["full_name"]), _nm(f"{p['first_name'] or ''} {p['last_name'] or ''}")} - {frozenset()}
+        hit = [u for u in us if len(_nm(u["name"])) >= 2 and _nm(u["name"]) in names and u["id"] not in taken]
+        if len(hit) == 1:
+            conn.execute("UPDATE people SET bitrix_user_id=%s, updated_at=now() WHERE id=%s", (hit[0]["id"], p["id"]))
+            db.audit(conn, None, "bx_link_auto", "people", p["id"], {"bx": hit[0]["id"], "name": hit[0]["name"]})
+            taken.add(hit[0]["id"])
+
 
 def managers() -> list:
-    with db.pool.connection() as conn:
-        rows = conn.execute("""SELECT bitrix_user_id AS bx, full_name AS name FROM people WHERE status='active'
+    try:
+        us = bx.users()
+    except Exception:  # noqa: BLE001 — Битрикс недоступен: список из «Команды»
+        us = []
+    with db.pool.connection() as conn, conn.transaction():
+        if us:
+            _link_heads(conn, us)
+        rows = [dict(r) for r in conn.execute("""SELECT bitrix_user_id AS bx, full_name AS name FROM people WHERE status='active'
                                AND bitrix_user_id IS NOT NULL AND role_code IN ('mop', 'mop_vip', 'head')
-                               ORDER BY role_code='head', full_name""").fetchall()
-    return [dict(r) for r in rows]
+                               ORDER BY role_code='head', full_name""").fetchall()]
+    have = {r["bx"] for r in rows}
+    rows += [{"bx": u["id"], "name": u["name"], "bx_only": True} for u in us
+             if u["id"] not in have and (u.get("position") or "").strip().lower().startswith(HEAD_POS)]
+    return rows
 
 
 @router.get("/bx/managers")
