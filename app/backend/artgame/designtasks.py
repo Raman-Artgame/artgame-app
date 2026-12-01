@@ -43,7 +43,7 @@ SQL = """SELECT t.*, d.full_name AS designer, c.full_name AS by_name, f.name AS 
 def _out(r: dict) -> dict:
     gone = r["status"] == "dropped"     # снято «Неактуально»: на доске своя колонка, стадия до снятия — в stage_was
     return {"id": r["id"], "deal_id": r["deal_id"], "deal_title": r["deal_title"], "city": r["city"] or "", "title": r["title"],
-            "note": r["note"] or "", "stage": "drop" if gone else r["stage"], "stage_name": "Неактуально" if gone else NAME.get(r["stage"], r["stage"]),
+            "note": r["note"] or "", "stage": "drop" if gone else r["stage"], "stage_name": "Неактуально" if gone else "Бриф у клиента" if r["status"] == "brief" else NAME.get(r["stage"], r["stage"]),
             "stage_was": r["stage"], "status": r["status"],
             "drop": {"reason": r.get("drop_reason"), "reason_name": DROP.get(r.get("drop_reason") or "", ""), "note": r.get("drop_note") or "",
                      "by": r.get("drop_name") or "", "at": r["dropped_at"].isoformat() if r.get("dropped_at") else "",
@@ -127,7 +127,7 @@ def deal_tasks(deal_id: int, p: dict = Depends(active)):
     else:
         need(p)
     with db.pool.connection() as conn:
-        rows = conn.execute(SQL + """ WHERE t.deal_id=%s AND (t.status='active'
+        rows = conn.execute(SQL + """ WHERE t.deal_id=%s AND (t.status IN ('active','brief')
                                           OR (t.status='dropped' AND (t.drop_seen_at IS NULL OR t.dropped_at > now() - interval '30 days')))
                                       ORDER BY t.id""", (deal_id,)).fetchall()
     return {"items": [_out(r) for r in rows], "can_add": p["role_code"] in ASK}
@@ -139,6 +139,15 @@ def add_task(deal_id: int, b: TaskIn, p: dict = Depends(active)):
         raise HTTPException(403, "Дизайн просят МОП и HEAD из карточки сделки")
     d = bx._deal(p, deal_id)
     with db.pool.connection() as conn, conn.transaction():
+        # бриф уже ушёл клиенту из сделки без задания (01.12) — задание продолжает его: та же ссылка, ответы не теряются
+        draft = conn.execute("SELECT id FROM design_tasks WHERE deal_id=%s AND status='brief' ORDER BY id LIMIT 1 FOR UPDATE", (deal_id,)).fetchone()
+        if draft:
+            conn.execute("""UPDATE design_tasks SET status='active', title=%s, note=%s, stage=%s, created_by=%s, deadline=%s, start_on=%s, brief=%s,
+                                   deal_title=%s, city=%s, updated_at=now() WHERE id=%s""",
+                         (b.title.strip(), (b.note or "").strip() or None, "urgent" if b.urgent else "new", p["id"], b.deadline, b.start_on,
+                          Jsonb(clean_brief(b.brief)), d.get("TITLE") or "", bx.city_name(d.get(bx.CITY)) or None, draft["id"]))
+            db.audit(conn, p["id"], "design_task_add", "design_tasks", draft["id"], {"deal": deal_id, "title": b.title.strip(), "from_brief": True})
+            return _out(conn.execute(SQL + " WHERE t.id=%s", (draft["id"],)).fetchone())
         r = conn.execute("""INSERT INTO design_tasks (deal_id, deal_title, city, title, note, stage, created_by, deadline, start_on, brief)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (deal_id, d.get("TITLE") or "", bx.city_name(d.get(bx.CITY)) or None, b.title.strip(),
@@ -289,7 +298,7 @@ def to_deal(t: dict, by: int) -> None:
 def cancel(tid: int, p: dict = Depends(active)):
     """Убрать задачу: тот, кто её поставил, Главный дизайнер или HEAD. Строка остаётся в базе со статусом cancelled."""
     with db.pool.connection() as conn, conn.transaction():
-        t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status='active'", (tid,)).fetchone()
+        t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status IN ('active','brief')", (tid,)).fetchone()
         if not t:
             raise HTTPException(404, "Нет такой задачи")
         if p["role_code"] not in ALL and t["created_by"] != p["id"]:

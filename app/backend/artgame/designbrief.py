@@ -101,12 +101,36 @@ def brief_link(tid: int, request: Request, p: dict = Depends(active)):
     return {"url": f"{origin}/?brief={token}"}
 
 
+@router.post("/bx/deals/{deal_id}/brief-link")
+def deal_brief_link(deal_id: int, request: Request, p: dict = Depends(active)):
+    """«Бриф клиенту» прямо из сделки, без задания на дизайн (HEAD 01.12 «давай»). Есть открытое задание — ссылка его.
+    Нет — заводится черновик задания (status='brief'): его не видит ни доска, ни «Сегодня»; когда клиент ответит,
+    оно становится обычным заданием «Свежие заказы» со сроком по ответу клиента."""
+    if p["role_code"] not in ASK:
+        raise HTTPException(403, "Бриф из сделки отправляют МОП и HEAD")
+    d = bx._deal(p, deal_id)
+    with db.pool.connection() as conn, conn.transaction():
+        t = conn.execute("""SELECT * FROM design_tasks WHERE deal_id=%s AND status IN ('active','brief') AND stage<>'done'
+                            ORDER BY (status='active') DESC, (brief_token IS NOT NULL) DESC, id LIMIT 1 FOR UPDATE""", (deal_id,)).fetchone()
+        if not t:
+            t = conn.execute("""INSERT INTO design_tasks (deal_id, deal_title, city, title, stage, status, created_by)
+                                VALUES (%s,%s,%s,'Бриф клиента','new','brief',%s) RETURNING *""",
+                             (deal_id, d.get("TITLE") or "", bx.city_name(d.get(bx.CITY)) or None, p["id"])).fetchone()
+        token = t["brief_token"]
+        if not token:
+            token = secrets.token_urlsafe(18)
+            conn.execute("UPDATE design_tasks SET brief_token=%s, updated_at=now() WHERE id=%s", (token, t["id"]))
+            db.audit(conn, p["id"], "design_brief_link", "design_tasks", t["id"], {"deal": deal_id, "from": "deal"})
+    origin = (request.headers.get("origin") or settings.public_origin).rstrip("/")
+    return {"url": f"{origin}/?brief={token}", "task_id": t["id"], "draft": t["status"] == "brief"}
+
+
 # ---------- страница клиента: без входа, по токену ----------
 
 def _by_token(conn, token: str, lock: bool = False) -> dict:
     if not (16 <= len(token) <= 64):
         raise HTTPException(404, "Ссылка не найдена")
-    t = conn.execute("SELECT * FROM design_tasks WHERE brief_token=%s AND status='active'" + (" FOR UPDATE" if lock else ""), (token,)).fetchone()
+    t = conn.execute("SELECT * FROM design_tasks WHERE brief_token=%s AND status IN ('active','brief')" + (" FOR UPDATE" if lock else ""), (token,)).fetchone()
     if not t:
         raise HTTPException(404, "Ссылка не найдена")
     return t
@@ -157,6 +181,14 @@ def brief_post(token: str, b: BriefIn):
         if t["stage"] == "done":
             raise HTTPException(409, "Эскиз уже утверждён — напишите менеджеру")
         conn.execute("UPDATE design_tasks SET client_brief=%s, client_brief_at=now(), updated_at=now() WHERE id=%s", (Jsonb(ans), t["id"]))
+        if t["status"] == "brief":
+            # черновик из сделки → обычное задание; срок — по ответу клиента «когда нужен эскиз», МОП может поправить
+            urgent = "Срочно" in "".join(ans.get("when") or [])
+            title = (ans.get("sub") or ans.get("cat") or ["Бриф клиента"])[0][:120]
+            conn.execute("""UPDATE design_tasks SET status='active', stage=%s, title=%s,
+                                   deadline=(now() AT TIME ZONE 'Asia/Almaty')::date + %s, note=coalesce(note, %s) WHERE id=%s""",
+                         ("urgent" if urgent else "new", title, 3 if urgent else 7,
+                          "Задание из брифа клиента. Срок поставлен по ответу клиента — МОП может поправить.", t["id"]))
         db.audit(conn, None, "design_brief_client", "design_tasks", t["id"], {"deal": t["deal_id"], "keys": sorted(ans)})
     return {"ok": True}
 

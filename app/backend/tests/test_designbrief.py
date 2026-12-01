@@ -71,3 +71,36 @@ def test_tz_and_brief(client, dz, monkeypatch):  # noqa: F811
     assert cb["walls"][0] == {"zone": "Коридор", "size": "10–30 м²"} and len(cb["walls"]) == 12 and len(cb["idea"]) == 600 and cb["lang"] == "kk" and "junk" not in cb
     assert r["client_brief_at"] and r["brief_sent"] and r["materials"] == 2
     assert client.get(f"/api/brief/{token}").json()["done"]
+
+
+def test_brief_from_deal_without_task(client, dz, monkeypatch):  # noqa: F811
+    """HEAD 01.12: МОП отправляет бриф прямо из сделки, без задания; задание заводится, когда клиент ответил."""
+    monkeypatch.setattr(drive, "save_photo", lambda *a, **k: "drv-brief")
+    mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(6000)).json()["id"]
+    client.post(f"/api/people/{mop}", json={"role_code": "mop", "zones": ["sales"], "bitrix_user_id": 4565}, headers=hdr(1000))
+    bx._cache.clear()
+    assert client.post("/api/bx/deals/1601/brief-link", headers=hdr(7100)).status_code == 403
+    l1 = client.post("/api/bx/deals/1601/brief-link", headers=hdr(6000)).json()
+    l2 = client.post("/api/bx/deals/1601/brief-link", headers=hdr(6000)).json()
+    assert l1["url"] == l2["url"] and l1["draft"]
+    token = l1["url"].split("brief=")[1]
+    # пока клиент не ответил — у дизайнера пусто, у МОП строка «Бриф у клиента»
+    assert client.get("/api/design/tasks", headers=hdr(7100)).json()["items"] == []
+    it = client.get("/api/bx/deals/1601/design-tasks", headers=hdr(6000)).json()["items"]
+    assert len(it) == 1 and it[0]["stage_name"] == "Бриф у клиента" and it[0]["brief_sent"]
+    assert client.post(f"/api/brief/{token}/photo", json={"data": PNG}).json()["n"] == 1
+    assert client.post(f"/api/brief/{token}", json={"answers": {"cat": "Кафе и рестораны", "sub": "Кофейня, пекарня", "when": "Срочно, 2–3 дня"}}).json()["ok"]
+    r = client.get("/api/design/tasks", headers=hdr(7100)).json()["items"]
+    assert len(r) == 1 and r[0]["title"] == "Кофейня, пекарня" and r[0]["stage"] == "urgent" and r[0]["deadline"] and r[0]["client_brief"]["cat"] == ["Кафе и рестораны"]
+    # «+ Нужен дизайн» после ответа клиента — то же задание, второе не заводится
+    assert client.post("/api/bx/deals/1601/brief-link", headers=hdr(6000)).json()["url"] == l1["url"]
+
+
+def test_need_design_continues_draft(client, dz):  # noqa: F811
+    mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(6000)).json()["id"]
+    client.post(f"/api/people/{mop}", json={"role_code": "mop", "zones": ["sales"], "bitrix_user_id": 4565}, headers=hdr(1000))
+    bx._cache.clear()
+    l1 = client.post("/api/bx/deals/1601/brief-link", headers=hdr(6000)).json()
+    t = client.post("/api/bx/deals/1601/design-tasks", json={"title": "Кофейня", "deadline": "2026-12-09"}, headers=hdr(6000)).json()
+    assert t["id"] == l1["task_id"] and t["status"] == "active" and t["brief_sent"] and t["deadline"] == "2026-12-09"
+    assert len(client.get("/api/bx/deals/1601/design-tasks", headers=hdr(6000)).json()["items"]) == 1
