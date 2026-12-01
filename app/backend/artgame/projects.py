@@ -124,7 +124,7 @@ def projects(p: dict, fresh: bool = False) -> dict:
             if cal and start and not due:
                 due, term = start + timedelta(days=cal), cal
         dn = done.get(did)
-        shifts_norm = bx._num(d.get(bx.F_SHIFTS)) or bx._num(cn.get("shifts"))
+        shifts_norm = bx.norm_shifts(d.get(bx.F_SHIFTS)) or bx.norm_shifts(cn.get("shifts"))
         shifts_done = as_shifts(dn["hours"], per) if dn else 0   # HEAD 01.12: по часам, смена = shift.hours
         progress = min(100, round(shifts_done / shifts_norm * 100)) if shifts_norm else None
         left = (due - today).days if due and working else None

@@ -258,7 +258,7 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
     start, end_plan = _day(d.get(bxw.F_START)), _day(d.get(bxw.F_END))
     end_fact = _day(d.get(F_END_FACT)) or o.get("done_on")
     term = bx._num(d.get(bxw.F_DAYS)) or bx._num(d.get(bx.F_TERM))
-    norm = bx._num(d.get(bx.F_SHIFTS))
+    norm = bx.norm_shifts(d.get(bx.F_SHIFTS))
     flags = []
     if norm and c["shifts_fact"] > norm:
         flags.append(f"Затраты выше расчёта: смен {c['shifts_fact']:g} ({c['shifts_hours']:g} ч) при расчёте {norm:g} (".replace(".", ",") + f"+{round((c['shifts_fact'] / norm - 1) * 100)}%)")

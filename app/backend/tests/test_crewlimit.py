@@ -104,3 +104,9 @@ def test_support_only_where_assigned_and_auto_crew(client, team, monkeypatch):  
     crew = {c["id"] for c in client.get("/api/objects/731/crew", headers=hdr(3000)).json()["crew"]}
     assert crew == {sup, team[5000]}
     assert client.get("/api/head/pulse", headers=hdr(1000)).json()["no_crew"] == []
+
+
+def test_norm_shifts_min_one():
+    """HEAD 01.12 «да»: норма смен на объект — не меньше 1, выезд есть всегда; нет нормы — 0."""
+    from artgame import bx
+    assert (bx.norm_shifts("0.3"), bx.norm_shifts(None), bx.norm_shifts(""), bx.norm_shifts("2.5")) == (1.0, 0.0, 0.0, 2.5)

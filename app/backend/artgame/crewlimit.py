@@ -9,6 +9,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from . import bx
 from . import constants as consts
 from . import db
 from .work import active
@@ -47,7 +48,7 @@ def norm(conn, oid: int) -> dict:
     if not _num(d.get("crew")):
         c = conn.execute("SELECT data FROM deal_calc WHERE deal_id=%s", (oid,)).fetchone()
         d = (((c and c["data"]) or {}).get("out") or {}).get("norm") or d
-    return {"crew": int(_num(d.get("crew"))), "shifts": _num(d.get("shifts"))}
+    return {"crew": int(_num(d.get("crew"))), "shifts": bx.norm_shifts(d.get("shifts"))}   # не меньше 1 смены (HEAD 01.12)
 
 
 def state(conn, oid: int) -> dict:

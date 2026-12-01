@@ -201,7 +201,7 @@ async function closeStep(p) {
 
   // HEAD: Пульт → «Сделки на закрытие» → паспорт сделки
   const h = await open(b, 1000)
-  const ask = h.locator('.qrow', { hasText: 'Сделки на закрытие: 1' })
+  const ask = h.locator('.qrow', { hasText: 'Ждут закрытия: 1' })
   await ask.waitFor()
   assert.match(await ask.textContent(), /№ 1710 · 1\s160\s000\s₸ · паспорт сделки/)
   const by = h.locator('.qrow', { hasText: 'Закрыты мимо вас в Битриксе: 1' })
@@ -282,7 +282,7 @@ async function closeStep(p) {
 
   // HEAD «Закрыть»: «Оплата получена» и «Окончание факт» в Битрикс, без денег в ленте; паспорт снимком, PDF в «ДОКУМЕНТЫ»
   await h.reload()
-  await h.locator('.qrow', { hasText: 'Сделки на закрытие: 1' }).click()
+  await h.locator('.qrow', { hasText: 'Ждут закрытия: 1' }).click()
   await h.locator('.card', { hasText: 'Ждут решения · 1' }).locator('.qrow', { hasText: '№ 1710' }).getByRole('button', { name: 'Закрыть', exact: true }).click()
   await h.locator('.toast', { hasText: '№ 1710 закрыта: «Оплата получена», паспорт сохранён' }).waitFor()
   const closed = h.locator('.card', { has: h.locator('h3', { hasText: 'Закрытые' }) })

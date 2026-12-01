@@ -116,7 +116,7 @@ def for_deal(p: dict, deal_id: int) -> dict:
             files.append({"title": title})
     from . import deal_money   # «Аванс поступил» — по журналу приложения (HEAD 10.11), не по полю FIN03
     from .kpagree import get as kp_agreed
-    card.update(files=files, pay={"received": deal_money.card(d)["received"]}, norm={"shifts": bx._num(d.get(bx.F_SHIFTS))},
+    card.update(files=files, pay={"received": deal_money.card(d)["received"]}, norm={"shifts": bx.norm_shifts(d.get(bx.F_SHIFTS))},
                 kp_agreed=kp_agreed(deal_id))
     return state(d, card, saved_calc(deal_id))
 

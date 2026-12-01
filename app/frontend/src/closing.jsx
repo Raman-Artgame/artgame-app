@@ -269,7 +269,7 @@ export function Closing({ initial }) {
   const [toast, setToast] = useState('')
   const load = () => api('/head/closing').then(setD, e => setD({ error: e.message, sent: [], bypass: [], closed: [] }))
   useEffect(() => { load() }, [])
-  if (open) return <Passport id={open} back={() => { setOpen(null); load() }} onDecided={t => { setOpen(null); setToast(t); load(); setTimeout(() => setToast(''), 6000) }} />
+  if (open) return <Passport id={open} back={() => { setOpen(null); load() }} onDecided={t => { setOpen(null); setToast(t); load(); window.dispatchEvent(new Event('artgame:pulse')); setTimeout(() => setToast(''), 6000) }} />
   if (!d) return <Skeleton n={3} />
   const row = (x, k, sub, cls) => <div key={k + x.deal_id} className={'qrow' + (cls ? ' ' + cls : '')} onClick={() => setOpen(x.deal_id)}>
     <div className="qmain"><b>№ {x.deal_id} · {cleanTitle(x.title, x.deal_id)}</b><div className={'small ' + (cls ? 'why' : 'muted')}>{sub}</div></div><span className="muted">›</span></div>
@@ -280,7 +280,7 @@ export function Closing({ initial }) {
       {d.error && <p className="small why">{d.error}</p>}</div>
     <div className="card"><h3>Ждут решения · {d.sent.length}</h3>
       {!d.sent.length && <p className="small muted">Заявок нет.</p>}
-      {d.sent.map(x => <SentRow key={'s' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} onDecided={t => { setToast(t); load(); setTimeout(() => setToast(''), 6000) }} />)}</div>
+      {d.sent.map(x => <SentRow key={'s' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} onDecided={t => { setToast(t); load(); window.dispatchEvent(new Event('artgame:pulse')); setTimeout(() => setToast(''), 6000) }} />)}</div>
     {d.bypass.length > 0 && <div className="card bypass"><h3>Закрыты мимо вас · {d.bypass.length}</h3>
       <p className="small muted">Перевели в «Оплата получена» прямо в Битриксе. Назад сами не двигаются: откройте паспорт. Принять можно, только когда выполнены все пункты, иначе — вернуть.</p>
       {d.bypass.map(x => <BypassRow key={'b' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} />)}</div>}
@@ -344,7 +344,7 @@ export function useClosing(on) {
 
 export const closeAsks = c => c ? [
   c.bypass?.length && { k: 'closing', t: `Закрыты мимо вас в Битриксе: ${c.bypass.length}`, s: c.bypass.map(x => '№ ' + x.deal_id).join(', ') + ' · принять или вернуть', hot: true, red: true },
-  c.sent?.length && { k: 'closing', t: `Сделки на закрытие: ${c.sent.length}`, s: c.sent.map(x => `№ ${x.deal_id} · ${tg(x.amount)}`).join(', ') + ' · паспорт сделки' },
+  c.sent?.length && { k: 'closing', t: `Ждут закрытия: ${c.sent.length}`, s: c.sent.map(x => `№ ${x.deal_id} · ${tg(x.amount)}`).join(', ') + ' · закрыть или вернуть прямо в списке' },
 ].filter(Boolean) : []
 
 export { READY }

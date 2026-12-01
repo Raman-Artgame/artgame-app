@@ -286,6 +286,12 @@ def _num(v) -> float:
         return 0.0
 
 
+def norm_shifts(v) -> float:
+    """Норма смен: не меньше 1 — выезд на объект есть всегда (HEAD 01.12 «да»). Нет нормы — 0."""
+    n = _num(v)
+    return max(1.0, n) if n > 0 else 0.0
+
+
 # ---------- сделки ----------
 
 def my_deals(p: dict, fresh: bool = False, manager: int | None = None) -> dict:
@@ -540,7 +546,7 @@ def deal_full(p: dict, deal_id: int, fresh: bool = False) -> dict:
     card.update({"history": hist, "feed": feed, "files": files, "manager": names.get(int(d.get("ASSIGNED_BY_ID") or 0), ""),
                  "created": d.get("DATE_CREATE"), "modified": d.get("DATE_MODIFY"), "comments": d.get("COMMENTS") or "",
                  "pay": {**deal_money.card(d), "next": d.get(FIN["next"])}, "category": int(d.get("CATEGORY_ID") or 0),
-                 "level": level_key(d.get(F_LEVEL)), "norm": {"shifts": _num(d.get(F_SHIFTS)), "crew": _num(d.get(F_CREW)), "term": _num(d.get(F_TERM))},
+                 "level": level_key(d.get(F_LEVEL)), "norm": {"shifts": norm_shifts(d.get(F_SHIFTS)), "crew": _num(d.get(F_CREW)), "term": _num(d.get(F_TERM))},
                  "norm_fields": all(k in deal_fields() for k in (F_SHIFTS, F_CREW, F_TERM))})
     from .sales_exp import for_deal
     card["acq"] = for_deal(deal_id)   # траты отдела продаж по сделке — стоимость привлечения
@@ -587,7 +593,7 @@ def resources(area: float, level: str = "medium", service: str = "mural", height
         k = (float(v.get("norm.k.height") or 0.8) if height else 1) * (float(v.get("norm.k.outdoor") or 0.9) if outdoor else 1) \
             * (float(v.get("norm.k.surface") or 0.85) if surface else 1)
         shifts = area / (float(v.get(f"norm.mural.{lk}") or {"easy": 20, "medium": 10, "hard": 5, "author": 2}[lk]) * k)
-    shifts = math.ceil(shifts * 10) / 10
+    shifts = norm_shifts(math.ceil(shifts * 10) / 10)   # маленький объект — всё равно одна смена (HEAD 01.12)
     prep = int(v.get("norm.prep_days.big") or 2) if area > float(v.get("norm.prep_threshold") or 100) else int(v.get("norm.prep_days.small") or 1)
     work = math.ceil(shifts / crew)
     days = prep + work

@@ -38,6 +38,7 @@ def pulse(p: dict = Depends(require_head)):
                            (SELECT coalesce(sum(amount),0) FROM fin_ledger WHERE source='app' AND status='active' AND checked_at IS NULL
                              AND article_code IN ('client_payment','design_prepay')) AS payments_sum""")
         catalogs = one("SELECT count(*) AS n FROM design_catalogs WHERE status='sent'")["n"]
+        closing = one("SELECT count(*) AS n FROM deal_close WHERE status='sent'")["n"]   # HEAD 01.12: цифра у «Закрытия» в меню
         design_wait = one("SELECT count(*) AS n FROM design_extras WHERE status='sent'")["n"]   # дизайн из карточки проекта (HEAD 14.11)
         from . import scriptprop   # предложения по скриптам — отдельный блок, на Пульте только счётчик (HEAD 30.11)
         script_props = scriptprop.count_new(conn)
@@ -87,7 +88,7 @@ def pulse(p: dict = Depends(require_head)):
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
     return {"folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
-            "catalogs": catalogs, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "co_new": hr["co_new"]}, "feedback": feedback, "script_props": script_props, "dm": dm,
+            "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "co_new": hr["co_new"]}, "feedback": feedback, "script_props": script_props, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
 
 

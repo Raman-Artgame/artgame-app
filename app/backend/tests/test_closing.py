@@ -156,6 +156,7 @@ def test_close_flow(client, monkeypatch):
     assert client.get("/api/head/closing", headers=hdr(6000)).status_code == 403
     lst = client.get("/api/head/closing", headers=hdr(1000)).json()
     assert [x["deal_id"] for x in lst["sent"]] == [1700] and lst["bypass"] == []
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["closing"] == 1   # HEAD 01.12: цифра у «Закрытия» в меню
 
     # паспорт: деньги, ФОТ, прибыль и маржа рядом с нормой, флаг «срок сорван»
     assert client.get("/api/head/closing/1700", headers=hdr(6000)).status_code == 403
