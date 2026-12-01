@@ -139,7 +139,8 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot button', { hasText: 'Ответить' }).count(), 1, '«Ответить» — карточка лида с готовым ответом (HEAD 30.11, e2e otvet.cjs)')
   await p.locator('.strip').waitFor()
-  assert.match(await p.locator('.strip').textContent(), /Месяц: 2,5 млн из 7 млн3% · до 4% ещё 4,5 млн/)
+  // сумма месяца — по сделкам тестовых данных, закрытым в ноябре 2026: в другом месяце она другая (точный расчёт — в pytest)
+  assert.match(await p.locator('.strip').textContent(), /Месяц: .+ из \d+ млн.*(%|ступени нет)/)
   await p.screenshot({ path: `${shots}/mop-today.png`, fullPage: true })
 
   // Сделки (HEAD 26.11): только свои. Телефон — стадии кнопками и карточки во всю ширину (канбан там неудобен), компьютер — канбан;

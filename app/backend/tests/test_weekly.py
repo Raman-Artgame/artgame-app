@@ -86,7 +86,7 @@ def test_trip_costs_and_receipt(client, team, monkeypatch):  # noqa: F811
     art = next(x for x in client.get("/api/fin/weekly", headers=hdr(1000)).json()["rows"] if x["person_id"] == team[5000])
     client.post("/api/fin/weekly/pay", json={"client_uid": str(uuid.uuid4()), "payee_id": art["payee_id"], "account": "cash",
                                              "op_date": w["monday"], "amount": 2000}, headers=hdr(1000))
-    pay = client.get("/api/fin/my?ym=2026-11", headers=hdr(5000)).json()["payments"][-1]
+    pay = client.get(f"/api/fin/my?ym={w['monday'][:7]}", headers=hdr(5000)).json()["payments"][-1]
     assert pay["account_code"] == "cash" and pay["ack_at"] is None
     assert client.post(f"/api/fin/my/ack/{pay['id']}", headers=hdr(2000)).status_code == 404     # чужую — нельзя
     assert client.post(f"/api/fin/my/ack/{pay['id']}", headers=hdr(5000)).json()["ack_at"]

@@ -526,7 +526,7 @@ def test_test_deal_out_of_money(client, monkeypatch):
         other = conn.execute("""INSERT INTO fin_ledger (client_uid, op_date, account_code, direction, amount, article_code, period, deal_id,
                                                         note, source) VALUES (%s,'2026-11-10','kaspi','in',70000,'client_payment','2026-11',1410,
                                                         '1410 · КАФЕ — АСТАНА','app') RETURNING id""", (uid(),)).fetchone()["id"]
-    assert [x["title"] for x in client.get("/api/fin/kpi/cash_in", headers=hdr(1000)).json()["items"]] == ["1410 · КАФЕ — АСТАНА", t]
+    assert [x["title"] for x in client.get("/api/fin/kpi/cash_in?ym=2026-11", headers=hdr(1000)).json()["items"]] == ["1410 · КАФЕ — АСТАНА", t]
     sql = (Path(__file__).parents[1] / "migrations" / "054_test_1409_otmena.sql").read_text()
     with db.pool.connection() as conn:
         conn.execute(sql)
@@ -535,7 +535,7 @@ def test_test_deal_out_of_money(client, monkeypatch):
         log = conn.execute("SELECT entity_id, data FROM audit_log WHERE action='ledger_fix'").fetchall()
     assert st == {row: "cancelled", other: "active"}
     assert [(x["entity_id"], x["data"]["amount"], x["data"]["to"]) for x in log] == [(str(row), 50000, "cancelled")]
-    assert [x["title"] for x in client.get("/api/fin/kpi/cash_in", headers=hdr(1000)).json()["items"]] == ["1410 · КАФЕ — АСТАНА"]
+    assert [x["title"] for x in client.get("/api/fin/kpi/cash_in?ym=2026-11", headers=hdr(1000)).json()["items"]] == ["1410 · КАФЕ — АСТАНА"]
     # импорт: тестовую не читает, проигранную на своей стадии считает закрытой — поле без даты в ноябрь не идёт
     with db.pool.connection() as conn, conn.transaction():
         assert fin_bx.import_payments(conn) == {"deals": 2, "added": 0, "changed": 0}

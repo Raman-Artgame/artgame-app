@@ -106,6 +106,9 @@ def test_finance_flow(client, monkeypatch):
     p3 = pl["P3000"]
     client.post(f"/api/fin/payees/{p3['id']}", json={"name": "P3000", "grp": "core", "scheme": "shifts", "amount": 50000}, headers=hdr(1000))
     assert client.post("/api/fin/payees", json={"name": "Иван", "grp": "nope", "scheme": "salary"}, headers=hdr(1000)).status_code == 400
+    # чеки выше созданы «сейчас»; ФОТ ниже считается за ноябрь (YM) — ставим им ноябрьскую дату, чтобы тест шёл в любой месяц
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE expenses SET created_at = '2026-11-10T12:00:00+05:00' WHERE pay_ym IS NULL")
     # HEAD 14.11: пока месяц идёт, доплата до минимума — «по итогам месяца», в начислено и «осталось» не входит
     monkeypatch.setattr(finance, "now_ym", lambda: YM)
     run = {x["name"]: x for x in client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()["rows"]}["P3000"]

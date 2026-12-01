@@ -58,7 +58,7 @@ def test_ladder_freeze_and_crew_upload(client, team, monkeypatch):  # noqa: F811
     assert any(tg == 1000 and "48 ч после сдачи" in t for tg, t in sent)    # HEAD
     prodladder.run(send, title, due + timedelta(hours=73))
     assert "заморожены" in sent[-1][1]
-    ym = datetime.now(notify.TZ).strftime("%Y-%m")
+    ym = (datetime.now(notify.TZ) - timedelta(days=1, hours=10)).strftime("%Y-%m")   # месяц смены куратора (1-го числа — прошлый)
 
     def lines(pid):
         with db.pool.connection() as c:

@@ -113,7 +113,7 @@ async function tab(p, name) {
   // «К выплате в понедельник» (HEAD 10.11): чек плотника «свои деньги» — к выплате, «Выплачено» — и он видит статус
   const mon = h.locator('.card', { hasText: 'К выплате в понедельник' })
   const mrow = mon.locator('.row', { hasText: 'Плотник Арман' })
-  await mrow.getByText(/чеки за 11\.2026: 12\s000/).waitFor()
+  await mrow.getByText(/чеки за \d\d\.\d{4}: 12\s000/).waitFor()
   await h.screenshot({ path: `${shots}/fin-ponedelnik.png` })
   // HEAD 16.11 «без просьб, сам»: с 15 по 20 блок «Аванс» — кто сколько заработал и сколько можно дать
   const adv = h.locator('.card.advance')

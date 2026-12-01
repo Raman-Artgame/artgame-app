@@ -96,7 +96,7 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
 
   // «Поступило» и «Долг» — сразу по журналу; оплата «на сверке» у HEAD
   await pay.locator('.kv', { hasText: /Поступило300\s000\s₸Долг289\s250\s₸/ }).waitFor()
-  assert.match(await pay.locator('.paylist').textContent(), /300\s000\s₸ Kaspi ИП Яковлев\d+ нояб\. · Ануар · чекна сверке/)
+  assert.match(await pay.locator('.paylist').textContent(), /300\s000\s₸ Kaspi ИП Яковлев\d+ [а-я]+\. · Ануар · чекна сверке/)
   await pay.locator('text=На сверке у HEAD: 300 000 ₸ (уже в «Поступило»).').waitFor()
   await fits(p, 'оплата внесена')
   await p.screenshot({ path: `${shots}/pay-done.png`, fullPage: true })
@@ -255,7 +255,7 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   await s4.getByRole('button', { name: 'Внести 50 000 ₸' }).click()
   await an.locator('.toast', { hasText: 'Оплата внесена' }).waitFor()
   await d17.locator('.paylist', { hasText: 'без чека' }).waitFor()
-  assert.match(await d17.locator('.paylist').textContent(), /50\s000\s₸ Наличные\d+ нояб\. · Анна · без чекана сверке/)
+  assert.match(await d17.locator('.paylist').textContent(), /50\s000\s₸ Наличные\d+ [а-я]+\. · Анна · без чекана сверке/)
   check = await call(1000, '/fin/payments/check')
   assert.deepStrictEqual(check.map(x => [x.deal_id, x.amount, x.op_date]), [[1590, 2900000, '2026-10-15'], [1700, 1200000, '2026-11-04'], [1700, 50000, today()]])
   assert.match(check[1].note, /вместо «Поступление 1» без даты/)

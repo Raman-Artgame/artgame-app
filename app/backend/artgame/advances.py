@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import db
 from .deps import require_head
-from .finance import GROUP_TITLE, TZ, _f, _receipt, add_ledger, compute, now_ym, sync_payees
+from .finance import GROUP_TITLE, TZ, _f, _receipt, add_ledger, compute, sync_payees
 
 router = APIRouter(prefix="/api")
 DAY_FROM, DAY_TO = 15, 20   # окно аванса — слова HEAD 16.11
@@ -53,7 +53,7 @@ def rows(conn, by: dict, ym: str, payee_id: int | None = None) -> list[dict]:
 
 @router.get("/fin/advances")
 def advances(p: dict = Depends(require_head)):
-    d, ym = today(), now_ym()
+    d = today(); ym = d.strftime("%Y-%m")   # месяц — по тем же часам, что и окно 15–20
     is_open = DAY_FROM <= d.day <= DAY_TO
     with db.pool.connection() as conn:
         r = rows(conn, p, ym) if is_open else []
@@ -75,7 +75,7 @@ def pay(b: PayIn, p: dict = Depends(require_head)):
             return {"ok": True, "repeat": True}
         if not conn.execute("SELECT 1 FROM fin_accounts WHERE code=%s AND active", (b.account,)).fetchone():
             raise HTTPException(400, "нет такого счёта")
-        d, ym = today(), now_ym()
+        d = today(); ym = d.strftime("%Y-%m")   # месяц — по тем же часам, что и окно 15–20
         if not DAY_FROM <= d.day <= DAY_TO:
             raise HTTPException(409, f"Аванс — с {DAY_FROM} по {DAY_TO} число. В другие дни — «Отметить выплату» у человека в ФОТ")
         r = rows(conn, p, ym, b.payee_id)
