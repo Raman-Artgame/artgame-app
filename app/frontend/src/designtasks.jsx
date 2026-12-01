@@ -102,7 +102,7 @@ export function BriefLink({ task, onClose }) {
   const [url, setUrl] = useState('')
   const [msg, setMsg] = useState('')
   useEffect(() => { api(`/design/tasks/${task.id}/brief-link`, { method: 'POST' }).then(r => setUrl(r.url), e => setMsg(e.message)) }, [task.id])
-  const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, пройдите, пожалуйста, короткий бриф: 5 шагов, пара минут, только нажатия — стили выбираете по нашим работам, можно сразу приложить фото стены: ${url}`
+  const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, пройдите, пожалуйста, короткий бриф: 5 шагов, пара минут, только нажатия — стили выбираете по картинкам-примерам, можно сразу приложить фото стены: ${url}`
   const copy = () => navigator.clipboard?.writeText(text).then(() => setMsg('Скопировано — вставьте клиенту в переписку.'), () => setMsg('Не скопировалось — выделите текст и скопируйте вручную.'))
   return <Sheet title="Бриф клиенту" onClose={onClose}>
     <p className="small muted">Клиент открывает ссылку без входа, на русском или казахском, и отвечает нажатиями. Ответы и фото стены сами попадут в задачу «{task.title}».</p>
