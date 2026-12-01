@@ -154,6 +154,17 @@ def base_clear(sheet: str, ph: str) -> int | None:
     return None
 
 
+def staff_clear(ph: str) -> int | None:
+    """«Отменить решение» (HEAD 01.12): убрать строку, которую дописало приложение при приёме. Чужие строки не трогаем."""
+    rows = get(STAFF_ID, f"{_q(STAFF_SHEET)}!A1:L")
+    for i, r in enumerate(rows, start=1):
+        if len(r) > 11 and phone(r[5]) == ph and r[11].strip() == "Из анкеты приложения":
+            r2 = httpx.post(f"{API}/{STAFF_ID}/values/{_q(STAFF_SHEET)}!A{i}:L{i}:clear", headers=_h(), timeout=30)
+            r2.raise_for_status()
+            return i
+    return None
+
+
 def staff_append(c: dict, role_title: str, support: bool) -> int:
     """Принят: строка внизу «Сотрудников и суппортов», если такого телефона там ещё нет."""
     rows = get(STAFF_ID, f"{_q(STAFF_SHEET)}!A1:F")
