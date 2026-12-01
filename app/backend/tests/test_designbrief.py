@@ -59,12 +59,15 @@ def test_tz_and_brief(client, dz, monkeypatch):  # noqa: F811
     assert client.get("/api/brief/" + "x" * 24).status_code == 404
     assert client.post(f"/api/brief/{token}", json={"answers": {"junk": "1"}}).status_code == 400
     ok = client.post(f"/api/brief/{token}", json={"lang": "kk", "answers": {
-        "place": "Мектеп", "who": ["Балалар", "Қонақтар", "a", "b"], "idea": "Ғарыш " * 300, "junk": "x"}}).json()
+        "place": "Мектеп", "who": ["Балалар", "Қонақтар", "a", "b", "c", "d", "e", "f"], "idea": "Ғарыш " * 300, "junk": "x",
+        "cat": "Дети и школы", "sub": ["Школа, вуз"], "likes": ["Подводный мир", "Лес пастелью"], "budget": "1–3 млн ₸", "skip": ["Граффити"],
+        "walls": [{"zone": "Коридор", "size": "10–30 м²"}, {"zone": "", "size": ""}, "x"] + [{"zone": "Фасад"}] * 20}}).json()
     assert ok["ok"]
     assert client.post(f"/api/brief/{token}/photo", json={"data": "data:text/html;base64,AAAA"}).status_code == 400
     assert client.post(f"/api/brief/{token}/photo", json={"data": PNG}).json()["n"] == 1
     r = client.get("/api/design/tasks", headers=hdr(7100)).json()["items"][0]
     cb = r["client_brief"]
-    assert cb["place"] == ["Мектеп"] and len(cb["who"]) == 3 and len(cb["idea"]) == 600 and cb["lang"] == "kk" and "junk" not in cb
+    assert cb["place"] == ["Мектеп"] and len(cb["who"]) == 7 and cb["cat"] == ["Дети и школы"] and cb["sub"] == ["Школа, вуз"] and len(cb["likes"]) == 2
+    assert cb["walls"][0] == {"zone": "Коридор", "size": "10–30 м²"} and len(cb["walls"]) == 12 and len(cb["idea"]) == 600 and cb["lang"] == "kk" and "junk" not in cb
     assert r["client_brief_at"] and r["brief_sent"] and r["materials"] == 2
     assert client.get(f"/api/brief/{token}").json()["done"]
