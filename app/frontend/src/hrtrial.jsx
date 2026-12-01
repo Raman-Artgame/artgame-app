@@ -81,6 +81,45 @@ function GuestForm({ x, close }) {
   </div>
 }
 
+// Первый выход гостя (HEAD 01.12 «мне нужны итоговые решения»): куратор сам договаривается с человеком и вписывает день и место —
+// бот сразу шлёт ему указания с условиями, человек попадает в команду объекта.
+function GuestDay({ x, close }) {
+  const [v, setV] = useState({ day: '', note: x.first_note || '' })
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  useEffect(() => { window.scrollTo?.(0, 0) }, [])
+  const send = async () => {
+    setBusy(true); setErr('')
+    try { await api(`/hr/trials/${x.id}/guest-day`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+  return <div className="wrap trform">
+    <button className="ghost mini" onClick={close}>← Назад</button>
+    <div className="card"><span className="tag">Гостевая неделя · первый выход</span><h2>{x.full_name}</h2>
+      <p className="small muted">{x.dir_title}{x.object ? ` · объект «${x.object}»` : ''}</p>
+      <p className="small">HEAD позвал его на гостевую неделю. Созвонись, договорись о первом выходе и впиши день и место — бот сразу пришлёт ему указания, условия и твой телефон, а на объекте он появится у тебя в команде.</p>
+      <Contact phone={x.phone} /></div>
+    <div className="card trconf">
+      <label>День первого выхода</label><input type="date" value={v.day} onChange={e => setV({ ...v, day: e.target.value })} />
+      <label>Куда и во сколько</label><input value={v.note} maxLength={200} placeholder="Например: ТРЦ Mega, вход 3, в 9:00" onChange={e => setV({ ...v, note: e.target.value })} /></div>
+    <div className="trfoot"><div className="wrap">{err && <p className="hrerr">{err}</p>}
+      <button disabled={!v.day || v.note.trim().length < 3 || busy} onClick={send}>{busy ? 'Отправляю…' : 'Отправить ему указания'}</button></div></div>
+  </div>
+}
+
+// Кабинет гостя (HEAD 01.12 «пусть там так же будут условия: оплата и так далее»): первый выход, куратор, что взять, условия
+export function GuestTerms() {
+  const [d, setD] = useState(null)
+  useEffect(() => { api('/hr/guest/me').then(setD, () => {}) }, [])
+  if (!d?.guest) return <p className="small muted">Гостевая неделя: отмечай смены — они оплачиваются по понедельникам. Герой, ранги и учёба откроются, когда тебя примут в команду.</p>
+  const p = p7(d.curator_phone)
+  return <div className="trguest">
+    <p className="small"><span className="muted">Первый выход: </span>{d.first_on ? <b>{dd(d.first_on)}{d.note ? `, ${d.note}` : ''}</b>
+      : <>куратор {d.curator || ''} свяжется и договорится о дне и месте</>}</p>
+    {d.curator && <p className="small"><span className="muted">Куратор: </span>{d.curator}{p && <> · <a href={`tel:+${p}`}>{fmtPh(d.curator_phone)}</a></>}</p>}
+    <p className="small"><span className="muted">С собой: </span>{d.bring}</p>
+    <ul className="trterms">{d.terms.map(t => <li key={t}>{t}</li>)}</ul></div>
+}
+
 export function TrialInbox({ me, children }) {
   const [items, setItems] = useState([])
   const [open, setOpen] = useState(null)
@@ -88,11 +127,11 @@ export function TrialInbox({ me, children }) {
   useEffect(() => { if (!me._view_as) load() }, [])
   // одна и та же структура всегда — приложение под карточкой не пересоздаётся, когда список пришёл
   const cur = items.find(x => x.id === open)
-  return <>{!open && items.length > 0 && <div className="wrap trinbox">{items.map(x => <button key={x.id} className={'trcard' + (x.state === 'wait' ? ' wait' : '')} onClick={() => setOpen(x.id)}>
-    <span className="tag">{x.state === 'guest' ? `Гостевая неделя · смен: ${x.shifts}` : <>{x.state === 'wait' ? 'Подтверди пробный день' : 'Пробный день'} · {dd(x.trial_on) || 'дата уточняется'}{x.time ? `, ${x.time}` : ''}</>}</span>
+  return <>{!open && items.length > 0 && <div className="wrap trinbox">{items.map(x => <button key={x.id} className={'trcard' + (['wait', 'guestday'].includes(x.state) ? ' wait' : '')} onClick={() => setOpen(x.id)}>
+    <span className="tag">{x.state === 'guestday' ? 'Гостевая неделя · договорись о первом выходе' : x.state === 'guest' ? `Гостевая неделя · смен: ${x.shifts}` : <>{x.state === 'wait' ? 'Подтверди пробный день' : 'Пробный день'} · {dd(x.trial_on) || 'дата уточняется'}{x.time ? `, ${x.time}` : ''}</>}</span>
     <b>{x.full_name}</b><em>{x.dir_title}{x.object ? ` · ${x.object}` : ''}</em>
-    <span className="trgo">{x.state === 'guest' ? 'Неделя закончилась. Дай рекомендацию HEAD: брать ли в команду →' : x.state === 'wait' ? 'Кандидат выбрал этот день. Подтверди время и место или предложи другой →' : 'Ты руководишь им на объекте. После смены — оценить →'}</span></button>)}</div>}
-    {open && (cur?.state === 'wait' ? <TrialConfirm x={cur} close={() => { setOpen(null); load() }} /> :
+    <span className="trgo">{x.state === 'guestday' ? 'Созвонись, впиши день и место — бот отправит ему указания →' : x.state === 'guest' ? 'Неделя закончилась. Дай рекомендацию HEAD: брать ли в команду →' : x.state === 'wait' ? 'Кандидат выбрал этот день. Подтверди время и место или предложи другой →' : 'Ты руководишь им на объекте. После смены — оценить →'}</span></button>)}</div>}
+    {open && (cur?.state === 'guestday' ? <GuestDay x={cur} close={() => { setOpen(null); load() }} /> : cur?.state === 'wait' ? <TrialConfirm x={cur} close={() => { setOpen(null); load() }} /> :
       cur?.state === 'guest' ? <GuestForm x={cur} close={() => { setOpen(null); load() }} /> : <TrialForm id={open} close={() => { setOpen(null); load() }} />)}
     <div className="trapp" hidden={!!open}>{children}</div></>
 }

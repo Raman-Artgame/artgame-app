@@ -543,3 +543,65 @@ def test_invite_direct(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Арман Знакомый", "phone": "+7 701 555 11 22"}, headers=hdr(8888))
     me = client.get("/api/me", headers=hdr(8888)).json()
     assert me["role_code"] == role and me["guest_until"]
+
+
+def test_guest_day_by_curator(client, monkeypatch):
+    """HEAD 01.12: день первого выхода гостя вписывает куратор (HEAD — только решения); в указаниях и в кабинете — условия
+    из «Значений»; на гостевой неделе пробная оплачивается."""
+    from datetime import date, timedelta
+    from artgame import notify, tgbot, hrbot
+    monkeypatch.setattr(drive, "Drive", FakeDrive)
+    monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
+    monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
+    monkeypatch.setattr(hr_sheets, "staff_append", lambda *a, **k: None)
+    sent, bot = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
+    monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: bot.append((kw.get("chat_id"), kw.get("text"))))
+    from artgame import bxsync
+    monkeypatch.setattr(bxsync, "push", lambda *a, **k: None)
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "head_tg_id", 1000)
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    client.post("/api/register", json={"full_name": "Гип Главный"}, headers=hdr(2001))
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO constants_versions (values, checksum) VALUES (%s, 'h1')""",
+                  ('{"pay.support.shift": {"value": "10 000", "status": "Утверждено"}, "pay.support.hour": {"value": "1 000", "status": "Утверждено"}}',))
+        gip = c.execute("UPDATE people SET status='active', role_code='lead_artist' WHERE tg_id=2001 RETURNING id").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id) VALUES (883, 'Кафе Гость', 'Астана', 'UC_AV00QK', %s)", (gip,))
+    tok = client.post("/api/hr/apply", json={"dir": "art", "answers": ANS}).json()["token"]
+    client.post(f"/api/hr/c/{tok}/done")
+    cid = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]["id"]
+    client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 883}, headers=hdr(1000))
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE candidates SET tg_id=7777, trial_on=current_date - 1, trial_by=%s WHERE id=%s", (gip, cid))
+    # HEAD: «Гостевая неделя» без дня — человеку указания с условиями, куратору «договорись и впиши»
+    r = client.post(f"/api/hr/candidates/{cid}", json={"stage": "guest", "hired_role": "support"}, headers=hdr(1000)).json()
+    assert r["stage"] == "guest"
+    txt = [x for tg, x in bot if tg == 7777][-1]
+    assert "куратор свяжется" in txt and "10 000 ₸" in txt and "1 000 ₸ в час" in txt and "по понедельникам" in txt and "Пробный день тоже оплачиваем" in txt
+    assert any(tg == 2001 and "Договорись с ним о первом выходе" in x for tg, x in sent + bot)
+    # вход: пробная начисляется сразу (не ждём приёма)
+    client.post("/api/register", json={"full_name": "Айгерим Садыкова", "phone": "+7 777 123 45 67"}, headers=hdr(7777))
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial_paid"]
+    # кабинет гостя — условия
+    me = client.get("/api/hr/guest/me", headers=hdr(7777)).json()
+    assert me["guest"] and me["curator"] == "Гип Главный" and not me["first_on"] and any("10 000 ₸" in t for t in me["terms"])
+    # куратор: карточка «договорись о первом выходе» → день и место → бот человеку, в команду объекта
+    mine = client.get("/api/hr/trials", headers=hdr(2001)).json()["items"]
+    assert [x["state"] for x in mine] == ["guestday"]
+    d2 = (date.today() + timedelta(days=2)).isoformat()
+    assert client.post(f"/api/hr/trials/{cid}/guest-day", json={"day": d2, "note": "к"}, headers=hdr(2001)).status_code == 422
+    assert client.post(f"/api/hr/trials/{cid}/guest-day", json={"day": d2, "note": "Кафе Гость, 9:00"}, headers=hdr(7777)).status_code == 404
+    g = client.post(f"/api/hr/trials/{cid}/guest-day", json={"day": d2, "note": "Кафе Гость, 9:00"}, headers=hdr(2001)).json()
+    assert g["sent"] and "Кафе Гость, 9:00" in g["text"] and [x for tg, x in bot if tg == 7777][-1] == g["text"]
+    assert client.get("/api/hr/trials", headers=hdr(2001)).json()["items"] == []
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT 1 FROM object_crew WHERE object_id=883 AND person_id=(SELECT id FROM people WHERE tg_id=7777)").fetchone()
+        # уже спрошенного куратора тик не дёргает ещё раз
+        assert not hrbot.tick(conn).get("guest_day")
+    assert client.get("/api/hr/guest/me", headers=hdr(7777)).json()["first_on"] == d2
+    # откат «принят → гость» начисление за пробную не трогает (HEAD 01.12 «на гостевой — выплачиваем»)
+    client.post(f"/api/hr/candidates/{cid}", json={"stage": "hired", "hired_role": "support"}, headers=hdr(1000))
+    client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000))
+    c = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()
+    assert c["stage"] == "guest" and c["trial_paid"]
