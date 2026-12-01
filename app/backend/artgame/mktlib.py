@@ -20,6 +20,7 @@ from .work import active
 router = APIRouter(prefix="/api")
 CONTENT_ID = "1EZ0NkwjOkQbb7fDzshqnZPNxHVubDF75"       # Диск: 06 МАРКЕТИНГ / 02 КОНТЕНТ
 TYPES = ("photo", "video", "reels")
+PAGE = 300                                               # «Медиа»: файлов за раз
 
 
 def _n(s: str) -> str:
@@ -96,7 +97,7 @@ VID = "CASE WHEN f.kind='pub' OR f.media_type='reels' THEN 'ready' ELSE 'raw' EN
 @router.get("/mkt/library")
 def library(type: str | None = None, best: bool = False, q: str | None = None, year: int | None = None, city: str | None = None,
             tag: int | None = None, object_id: int | None = None, cat: str | None = None, sub: str | None = None,
-            state: str | None = None, vid: str | None = None, p: dict = Depends(active)):
+            state: str | None = None, vid: str | None = None, offset: int = 0, p: dict = Depends(active)):
     """Весь материал: с объектов (кроме возвращённого HEAD), исходники рубрик и готовое из публикаций.
     Поиск — по названию файла, проекту, городу, папке. state: free | work | out; vid: raw | ready."""
     if p["role_code"] not in ("marketer", "head", "lead_designer"):
@@ -128,7 +129,9 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
         rows = conn.execute(f"""SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city, {STATE} AS state, {VID} AS vid,
                                        (SELECT coalesce(array_agg(t.rubric_id), '{{}}') FROM file_tags t WHERE t.file_id=f.id) AS tags
                                 FROM files f JOIN people pe ON pe.id=f.uploaded_by JOIN objects o ON o.id=f.object_id
-                                WHERE {' AND '.join(cond)} ORDER BY f.created_at DESC LIMIT 300""", args).fetchall()
+                                WHERE {' AND '.join(cond)} ORDER BY f.created_at DESC, f.id DESC LIMIT %s OFFSET %s""", [*args, PAGE + 1, max(0, offset)]).fetchall()
+        more = len(rows) > PAGE   # HEAD 01.12: после подтяжки Диска файлов больше тысячи — «Показать ещё»
+        rows = rows[:PAGE]
         fac = conn.execute("""SELECT array_agg(DISTINCT extract(year FROM f.created_at AT TIME ZONE 'Asia/Almaty')::int) AS years,
                                      array_agg(DISTINCT o.city) FILTER (WHERE o.city IS NOT NULL AND o.city <> '' AND f.kind='media') AS cities
                               FROM files f JOIN objects o ON o.id=f.object_id WHERE f.status='ready' AND f.kind IN ('media','src','pub')""").fetchone()
@@ -136,7 +139,7 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
     return {"items": [{**links(f), "object_title": f["object_title"] if f["kind"] == "media" else None, "object_city": f["object_city"],
                        "tags": f["tags"], "src_folder": f["src_folder"], "state": f["state"], "vid": f["vid"]} for f in rows],
             "years": sorted(fac["years"] or [], reverse=True), "cities": sorted(fac["cities"] or []), "rubrics": rub,
-            "cats": categories(), "can_tag": p["role_code"] in ("marketer", "head")}
+            "cats": categories(), "can_tag": p["role_code"] in ("marketer", "head"), "more": more}
 
 
 class TagsIn(BaseModel):
@@ -322,3 +325,70 @@ def idea_to_shoot(idea_id: int, b: ToShootIn, p: dict = Depends(active)):
     except Exception:  # noqa: BLE001
         warn = "Съёмка поставлена. Папку на Диске создать не удалось — она появится при первой загрузке исходника."
     return {"shoot_id": s["id"], "folder": f"{rub['title']} / Исходники / {name}", "warn": warn}
+
+
+# ---------- «Уже выходило»: готовый ролик с Диска → вышедшая публикация (HEAD 01.12: «папкой Вышло заняться полноценно») ----------
+# В «03 ВЫШЛО / Готовые ролики (проверить, выходили ли)» и «13 ПРО ВИДЕО» ~110 роликов до приложения: что выходило — неизвестно.
+# SMM открывает ролик в «Медиа», жмёт «Уже выходило» и выбирает пост из Instagram (ночной сбор Meta, mkt_ig_media) или вставляет ссылку.
+# Приложение заводит вышедшую публикацию (статус «Вышло», ссылка, дата, рубрика ролика) — она попадает в «Итоги»,
+# а файл тем же правилом, что после «Утверждаю», переезжает в «03 ВЫШЛО / ГГГГ / ММ МЕСЯЦ» с именем «БН_дата_Рилс_название».
+IG_KIND = {"REELS": "reels", "FEED": "post", "STORY": "stories"}
+
+
+@router.get("/mkt/ig/unlinked")
+def ig_unlinked(p: dict = Depends(active)):
+    """Посты Instagram (последние 400 дней), к которым ещё не привязана публикация приложения — новые сверху."""
+    from .marketing import POST_JOBS
+    from .mktstats import ig_code
+    _job(p, POST_JOBS, "публикации")
+    with db.pool.connection() as conn:
+        used = {ig_code(r["url"]) for r in conn.execute("SELECT url FROM mkt_posts WHERE url IS NOT NULL AND status <> 'cancelled'")}
+        rows = conn.execute("""SELECT id, kind, media_type, permalink, caption, posted_at, views, likes FROM mkt_ig_media
+                               WHERE kind <> 'STORY' AND posted_at > now() - interval '400 days' ORDER BY posted_at DESC LIMIT 300""").fetchall()
+    return [{**r, "caption": (r["caption"] or "")[:140]} for r in rows if ig_code(r["permalink"]) not in used][:120]
+
+
+class WasOut(BaseModel):
+    ig_id: str | None = Field(default=None, max_length=60)
+    url: str | None = Field(default=None, max_length=500)
+    when: date | None = None
+    title: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/mkt/files/{file_id}/was_published")
+def was_published(file_id: int, b: WasOut, p: dict = Depends(active)):
+    from .marketing import POST_JOBS, file_finals
+    from .mktstats import ig_code
+    _job(p, POST_JOBS, "публикации")
+    with db.pool.connection() as conn, conn.transaction():
+        f = conn.execute("SELECT * FROM files WHERE id=%s AND kind='pub' AND status='ready'", (file_id,)).fetchone()
+        if not f:
+            raise HTTPException(404, "готовый ролик не найден")
+        if conn.execute("SELECT 1 FROM mkt_posts WHERE %s = ANY(file_ids) AND status <> 'cancelled'", (file_id,)).fetchone():
+            raise HTTPException(409, "этот ролик уже в публикации")
+        ig = conn.execute("SELECT * FROM mkt_ig_media WHERE id=%s", (b.ig_id,)).fetchone() if b.ig_id else None
+        url = ig["permalink"] if ig else (b.url or "").strip()
+        if not ig_code(url):
+            raise HTTPException(400, "выбери пост из списка или вставь ссылку на пост Instagram")
+        if any(ig_code(r["url"]) == ig_code(url) for r in conn.execute("SELECT url FROM mkt_posts WHERE url IS NOT NULL AND status <> 'cancelled'")):
+            raise HTTPException(409, "этот пост уже привязан к другой публикации")
+        when = ig["posted_at"].astimezone(timezone(timedelta(hours=5))).date() if ig and ig["posted_at"] else b.when
+        if not when:
+            raise HTTPException(400, "укажи дату выхода")
+        first = re.split(r"[\n.!?]", (ig["caption"] if ig else "") or "")[0].strip()
+        title = (b.title or "").strip() or first[:60] or f["name"].rsplit(".", 1)[0][:60]
+        kind = IG_KIND.get((ig or {}).get("kind") or "", "reels")
+        if ig and ig.get("media_type") == "CAROUSEL_ALBUM":
+            kind = "carousel"
+        rub = conn.execute("SELECT t.rubric_id FROM file_tags t JOIN mkt_rubrics r ON r.id=t.rubric_id WHERE t.file_id=%s AND NOT r.project LIMIT 1",
+                           (file_id,)).fetchone()
+        post = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, file_ids, rubric_id, author_id, status, url, published_at,
+                                                      reviewed_by, reviewed_at, review_note)
+                               VALUES (%s, 'instagram', %s, %s, %s, %s, %s, 'published', %s, %s, %s, now(), 'вышло до приложения')
+                               RETURNING id""",
+                            (title, kind, when, [file_id], rub["rubric_id"] if rub else None, p["id"], url,
+                             ig["posted_at"] if ig else datetime.combine(when, datetime.min.time(), timezone(timedelta(hours=5))),
+                             p["id"] if p["role_code"] == "head" else None)).fetchone()
+        db.audit(conn, p["id"], "mkt_was_published", "mkt_posts", post["id"], {"file": file_id, "url": url})
+    saved = file_finals(post["id"])
+    return {"post_id": post["id"], "saved": saved, "title": title, "when": str(when)}

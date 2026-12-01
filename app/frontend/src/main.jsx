@@ -35,6 +35,8 @@ import { TeamTabs } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox } from './hrtrial.jsx'
 
+// Маркетинг (HEAD 01.12): на плашке — должность в отделе, а не общее «Маркетолог»
+const MKT_TITLE = { lead: 'Руководитель агентства', smm: 'SMM', stories: 'Сторис', target: 'Таргет', video: 'Видеограф' }
 const ROLE = { support: 'Саппорт', artist: 'Художник', artist_pro: 'Художник Про', lead_artist: 'Главный художник',
   print_operator: 'Оператор настенного принтера', print_master: 'Мастер настенной печати', mop: 'МОП', mop_vip: 'VIP МОП',
   lead_designer: 'Главный дизайнер', designer_asst: 'Дизайнер', carpenter: 'Мастер-плотник', marketer: 'Маркетолог', head: 'HEAD' }
@@ -224,7 +226,7 @@ function Main({ me, onMe, web, logout }) {
     <div className="wrap" data-tab={tab}>
       {web && <div className="webbar"><b>ARTGAME</b><span className="muted small">{me.full_name}</span><button className="ghost mini" onClick={logout}>Выйти</button></div>}
       <RoleSwitch me={me} />
-      {!PLAIN.has(tab) && tab !== 'home' && tab !== 'chat' && !isHead && <div className="card"><h1>{me.full_name}{me.nickname && <span className="nick"> · {me.nickname}</span>}</h1><span className="tag">{me.acting ? `${ROLE[me.role_main]} · и.о. ${gen(me.role_code)}` : ROLE[me.role_code]}</span>{me.zones.map(z => <span key={z} className="tag">{ZONE[z]}</span>)}
+      {!PLAIN.has(tab) && tab !== 'home' && tab !== 'chat' && !isHead && <div className="card"><h1>{me.full_name}{me.nickname && <span className="nick"> · {me.nickname}</span>}</h1><span className="tag">{me.acting ? `${ROLE[me.role_main]} · и.о. ${gen(me.role_code)}` : me.role_code === 'marketer' && MKT_TITLE[me.mkt_job] ? MKT_TITLE[me.mkt_job] : ROLE[me.role_code]}</span>{me.zones.map(z => <span key={z} className="tag">{ZONE[z]}</span>)}
         {guest && <span className="tag guesttag">Гость до {me.guest_until.slice(8, 10)}.{me.guest_until.slice(5, 7)}</span>}
         {guest && <p className="small muted">Гостевая неделя: отмечай смены — они оплачиваются по понедельникам, как у всех. Герой, ранги и учёба откроются, когда тебя примут в команду.</p>}</div>}
       {toast && <div className="toast">{toast}</div>}

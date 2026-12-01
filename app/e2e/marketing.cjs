@@ -320,6 +320,8 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await t.locator('.adtabs').getByRole('button', { name: 'Площадки' }).click()
   await t.locator('.mktad', { hasText: 'OLX' }).waitFor()
   await t.locator('.mktnav').getByRole('button', { name: 'План' }).click()
+  // «Объём месяца» на телефоне свёрнут в строку (HEAD 01.12) — раскрываем
+  await t.locator('.mktnormsum').click()
   await t.getByText('Рекламные кампании').waitFor()
   await t.getByRole('button', { name: '+ Публикация' }).click()
   assert.deepStrictEqual((await t.locator('.sheetbox .chips').nth(1).locator('button').first().waitFor(), await t.locator('.sheetbox .chips').nth(1).locator('button').allTextContents()), ['Реклама'])

@@ -10,6 +10,7 @@ const sign = id => execSync(`cd ${BE} && ${PY} -c "import sys;sys.path+=['tests'
 const API = 'http://127.0.0.1:8100/api'
 const call = async (id, path, body) => (await fetch(API + path, { method: body ? 'POST' : 'GET',
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
+const sql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -Atc "${q}"`).toString().trim()
 const shots = process.env.SHOTS || '/var/tmp'
 const shot = async (p, n) => { await p.waitForTimeout(600); return p.screenshot({ path: `${shots}/${n}.png`, fullPage: true }) }
 async function open(b, id) {
@@ -35,7 +36,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   const b = await chromium.launch()
   await call(1000, '/register', { full_name: 'Раман Холопов' })
   const mk = (await call(2700, '/register', { full_name: 'Айгерим SMM' })).id
-  await call(1000, `/people/${mk}`, { role_code: 'marketer', zones: ['marketing'] })
+  await call(1000, `/people/${mk}`, { role_code: 'marketer', zones: ['marketing'], mkt_job: 'smm' })
   // HEAD: «Маркетинг → Медиа» → «Подтянуть с Диска»
   const h = await open(b, 1000)
   await tab(h, 'Маркетинг')
@@ -59,6 +60,31 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await m.getByLabel('Рубрика').selectOption({ label: 'Эксперт' })
   await m.getByText('Захар мы продаем эмоции.jpg').waitFor()
   await noScroll(m); await shot(m, 'mdr-3-smm-ekspert-gotovoe')
+  // HEAD 01.12: «Уже выходило» — готовый ролик с Диска привязываем к посту Instagram, файл ложится в «03 ВЫШЛО / ГГГГ / ММ»
+  sql(`INSERT INTO mkt_ig_media (id, kind, media_type, permalink, caption, posted_at, views) VALUES
+       ('e2eIG1', 'REELS', 'VIDEO', 'https://www.instagram.com/reel/E2eZah1/', 'Мы продаём эмоции. Захар про роспись', now() - interval '20 days', 5400),
+       ('e2eIG2', 'FEED', 'CAROUSEL_ALBUM', 'https://www.instagram.com/p/E2eCar2/', 'До и после: кафе в Астане', now() - interval '40 days', 1200)`)
+  assert.strictEqual(await m.locator('.card .tag').first().textContent(), 'SMM', 'должность на метке роли')
+  const outN = await m.getByText('✓ Уже выходило').count()
+  await m.locator('.mitem', { hasText: 'Захар мы продаем эмоции.jpg' }).getByText('✓ Уже выходило').click()
+  await m.locator('.igrow', { hasText: 'Мы продаём эмоции' }).click()
+  await noScroll(m); await shot(m, 'mdr-4-smm-uzhe-vyhodilo')
+  await m.getByRole('button', { name: 'Отметить «Вышло»' }).click()
+  await m.getByText(/Готово: «Мы продаём эмоции»/).waitFor()
+  await shot(m, 'mdr-5-smm-vyshlo-gotovo')
+  await m.locator('.sheetbox').getByRole('button', { name: 'Закрыть', exact: true }).last().click()
+  assert.strictEqual(sql("SELECT status || ' ' || review_note FROM mkt_posts WHERE url LIKE '%E2eZah1%'"), 'published вышло до приложения')
+  assert.ok(sql("SELECT name FROM files WHERE drive_id='e2eM6'").includes('2026'), 'файл переименован по правилу')
+  await m.waitForTimeout(800)
+  assert.strictEqual(await m.getByText('✓ Уже выходило').count(), outN - 1)
+  // «План»: «Объём месяца» на телефоне свёрнут в одну строку
+  await m.locator('.segf').getByRole('button', { name: 'План' }).click()
+  const sum = m.locator('.mktnormsum')
+  if (await sum.count()) {
+    assert.strictEqual(await sum.getAttribute('aria-expanded'), 'false')
+    await shot(m, 'mdr-6-smm-plan-normy-svernuty')
+    await sum.click(); assert.strictEqual(await sum.getAttribute('aria-expanded'), 'true')
+  }
   // повтор — ничего не задваивает
   const r = await call(1000, '/mkt/library/sync_drive?cursor=0', {})
   assert.strictEqual(r.added, 0)
