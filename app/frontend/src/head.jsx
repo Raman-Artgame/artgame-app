@@ -233,8 +233,8 @@ export function Pulse({ me, pulse, go }) {
   const deskC = <SalesDesk go={go} />
   if (wide) return <>{heroC}
     <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
-  // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — под ним
-  return <>{heroC}{asksC}{spendC}{deskC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
+  // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — ниже; рубрика продаж — сразу после решений (HEAD 28.11)
+  return <>{heroC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
   </>
 }
 
