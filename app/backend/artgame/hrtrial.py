@@ -6,6 +6,7 @@ HEAD может выбрать другого. Оценщику — сообще
 Оценка: 1–5 звёзд, 7 пунктов (да / частично / нет), итог, комментарий от COMMENT_MIN знаков — без них не отправить.
 HEAD видит оценку в карточке кандидата; не оценили к вечеру следующего дня — строка в Пульте.
 """
+import html
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -193,15 +194,17 @@ def noshow(cid: int, p: dict = Depends(active)):
         conn.execute("""UPDATE candidates SET trial_verdict='no', trial_review=%s, trial_reviewed_at=now(), trial_reviewed_by=%s,
                         updated_at=now() WHERE id=%s""", (Jsonb({"noshow": True, "comment": "Не пришёл на пробный день"}), p["id"], cid))
         db.audit(conn, p["id"], "hr_trial_noshow", "candidates", cid, {})
-    _tell_head(p, f"Пробный день {c['full_name']}: не пришёл (отметил {p['full_name']}). Команда → Кандидаты.")
+    _tell_head(p, f"Пробный день {c['full_name']}: не пришёл (отметил {p['full_name']}). Реши в Пульте → «Пробный день оценён»: отказ или перенести.", cid)
     return {"ok": True}
 
 
-def _tell_head(p: dict, text: str) -> None:
+def _tell_head(p: dict, text: str, cid: int | None = None) -> None:
+    """HEAD в бот. С cid — кнопка сразу в карточку кандидата (HEAD 01.12 «где она? дальнейшие действия»)."""
     if settings.head_tg_id and settings.bot_token and p.get("role_code") != "head":
         try:
             from . import notify as nt
-            nt.SEND(settings.head_tg_id, text)
+            rows = cid and [[{"text": "Решить по кандидату", "web_app": {"url": settings.public_origin.rstrip("/") + f"/?go=cand:{cid}"}}]]
+            nt.SEND(settings.head_tg_id, text, rows) if rows else nt.SEND(settings.head_tg_id, text)
         except Exception as e:  # noqa: BLE001
             print("trial head notify:", e)
 
@@ -226,7 +229,8 @@ def review(cid: int, b: ReviewIn, p: dict = Depends(active)):
                         trial_reviewed_by=%s, updated_at=now() WHERE id=%s""",
                      (b.stars, b.verdict, Jsonb({"items": {k: b.items[k] for k, _ in ITEMS}, "comment": text}), p["id"], cid))
         db.audit(conn, p["id"], "hr_trial_review", "candidates", cid, {"stars": b.stars, "verdict": b.verdict})
-    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». Команда → Кандидаты.")
+    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}».\n«{html.escape(text[:300])}»\n"
+                  "Реши в Пульте → «Пробный день оценён»: гостевая неделя, сразу в команду или отказ. Пробная оплачивается, только если примешь.", cid)
     return {"ok": True}
 
 
@@ -294,6 +298,21 @@ def extend_guest(conn, c: dict) -> None:
     if c["person_id"]:
         conn.execute("UPDATE people SET guest_until=greatest(coalesce(guest_until, current_date), current_date) + 7 WHERE id=%s",
                      (c["person_id"],))
+
+
+def trial_done(conn) -> list[dict]:
+    """Пульт HEAD (HEAD 01.12 «ответ куратора пришёл, а на Пульте нет»): пробная оценена — решение за HEAD."""
+    rows = conn.execute("""SELECT c.id, c.full_name, c.dir, c.trial_on, c.trial_stars, c.trial_verdict, c.trial_review, c.trial_reviewed_at,
+                                  p.full_name AS by_name
+                           FROM candidates c LEFT JOIN people p ON p.id=c.trial_reviewed_by
+                           WHERE c.stage='trial' AND c.trial_reviewed_at IS NOT NULL ORDER BY c.trial_reviewed_at""").fetchall()
+    out = []
+    for c in rows:
+        rv = c["trial_review"] or {}
+        out.append({"id": c["id"], "name": c["full_name"], "day": c["trial_on"] and c["trial_on"].isoformat(), "stars": c["trial_stars"],
+                    "verdict": VERDICT.get(c["trial_verdict"]), "verdict_code": c["trial_verdict"], "noshow": bool(rv.get("noshow")),
+                    "comment": rv.get("comment"), "by": c["by_name"], "at": c["trial_reviewed_at"].isoformat()})
+    return out
 
 
 def guest_wait(conn) -> int:

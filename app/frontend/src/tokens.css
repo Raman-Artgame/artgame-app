@@ -1965,3 +1965,8 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .replyfold { margin: 10px 0; }
 .replyfold .replytoggle { width: 100%; display: flex; align-items: center; gap: 6px; justify-content: flex-start; text-align: left; }
 .replyfold .replytoggle .muted { margin-left: auto; }
+/* Пульт: пробная оценена (HEAD 01.12) */
+.trialask.v-take { border-color: rgba(61, 220, 151, .45); } .trialask.v-no { border-color: rgba(255, 92, 114, .45); } .trialask.v-maybe { border-color: rgba(243, 195, 138, .45); }
+.trialask .trstars { color: var(--warn); letter-spacing: 1px; }
+.trialask .trcomment { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.hrnowacts { flex-wrap: wrap; gap: 8px; justify-content: flex-start; }

@@ -86,7 +86,7 @@ export function Candidates({ onCount }) {
   const [b, setB] = useState(null)
   const [dir, setDir] = useState('')
   const [stage, setStage] = useState('new')
-  const [open, setOpen] = useState(null)
+  const [open, setOpen] = useState(() => { try { const x = sessionStorage.getItem('artgame.cand.open'); sessionStorage.removeItem('artgame.cand.open'); return x ? +x : null } catch { return null } })
   const [links, setLinks] = useState(false)
   const [inv, setInv] = useState(null)
   const load = () => api('/hr/candidates').then(x => { setB(x); onCount?.(x.new) }, () => setB({ items: [], dirs: {}, links: {} }))
@@ -120,7 +120,8 @@ export function Candidates({ onCount }) {
           {c.prior?.status && <i className="tag hrwarn">уже был: {c.prior.status}</i>}
           {c.waiting && <i className="tag hott">ждёт {days(c.stage_at)} дн.</i>}
           {!c.submitted && <i className="tag">не дописал</i>}
-          {c.trial_on && c.stage === 'trial' && <i className="tag">пробная {c.trial_on.slice(8, 10)}.{c.trial_on.slice(5, 7)}</i>}</span></span>
+          {c.trial_on && c.stage === 'trial' && <i className="tag">пробная {c.trial_on.slice(8, 10)}.{c.trial_on.slice(5, 7)}</i>}
+          {c.stage === 'trial' && c.trial_done && <i className={'tag ' + (c.trial_verdict === 'take' ? 'okt' : c.trial_verdict === 'no' ? 'hott' : 'hrwarn')}>оценили — реши</i>}</span></span>
     </button>)}</div>
   </>
 }
@@ -178,7 +179,10 @@ function now(c) {
     case 'talk': return ['Связались. Дальше — собеседование или сразу пробная.', 'interview']
     case 'interview': return [`Собеседование ${c.meet_on ? day2(c.meet_on) : 'без даты'}.${c.bot ? '' : ' Кандидат не в боте.'}`, 'trial']
     case 'trial':
-      if (t?.at) return [t.noshow ? 'Не пришёл на пробный день.' : `Куратор оценил пробный день: ${t.verdict}. Реши, берём ли.`, t.noshow ? 'rejected' : 'hired']
+      // HEAD 01.12 «дальнейшие действия не продуманы»: после оценки — три шага; пробная оплачивается только при приёме
+      if (t?.at) return [t.noshow ? 'Не пришёл на пробный день. Отказ — или перенеси пробную, если была уважительная причина.'
+        : `${t.reviewer || 'Куратор'} оценил пробный день: ${t.verdict}. Реши: гостевая неделя (неделя смен, потом решаешь окончательно), сразу в команду или отказ. Пробная оплатится, только если примешь.`,
+        t.noshow ? ['rejected', 'move'] : ['hired', 'rejected']]
       if (t?.late) return [`Пробный день ${day2(c.trial_on)} прошёл — ждём оценку куратора ${t.by_name || ''}.`, null]
       if (v.state === 'ok') return [`Пробный день ${day2(c.trial_on)}${v.time ? ` в ${v.time}` : ''}${v.place ? `, ${v.place}` : ''}.${v.coming ? ' Кандидат ответил «Приду».' : ''}`, c.bot ? null : 'tg']
       if (v.state === 'wait') return [`Кандидат выбрал ${day2(c.trial_on)} — ждём подтверждения куратора ${t?.by_name || ''}${v.wait_at ? ` с ${hhmm(v.wait_at)}` : ''}.`, null]
@@ -192,9 +196,11 @@ function now(c) {
 const MAIN = { talk: 'Отметить «Связались»', interview: 'Назначить собеседование', trial: 'Назначить пробную', hired: 'Принять в команду', rejected: 'Отказ', move: 'Перенести пробную', guestblock: 'Решить по гостю' }
 function NowBar({ c, save, open }) {
   const [text, act] = now(c)
+  const acts = Array.isArray(act) ? act : act ? [act] : []
   return <div className="card hrnow"><span className="kick">Сейчас</span><p>{text}</p>
     {act === 'tg' ? <TgBtn c={c} label={c.stage === 'new' ? 'Написать в Telegram' : 'Отправить в Telegram'} /> :
-      act && <button className="mini" onClick={() => act === 'talk' ? save({ stage: 'talk' }) : open(act)}>{MAIN[act]}</button>}</div>
+      acts.length > 0 && <div className="hrrow hrnowacts">{acts.map((a, i) => <button key={a} className={i ? 'ghost mini' : 'mini'}
+        onClick={() => a === 'talk' ? save({ stage: 'talk' }) : open(a)}>{a === 'hired' && c.trial?.at ? 'Гостевая неделя или в команду' : MAIN[a]}</button>)}</div>}</div>
 }
 
 function CandCard({ id, back }) {

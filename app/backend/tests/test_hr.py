@@ -119,7 +119,7 @@ def test_candidate_path(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Кто-то", "phone": "87000000000"}, headers=hdr(7778))
     assert client.get("/api/me", headers=hdr(7778)).json()["status"] == "pending"
     p = client.get("/api/head/pulse", headers=hdr(1000)).json()
-    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "co_new": 0}
+    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0}
 
     # знакомство (HEAD 26.11): принятый сначала читает правила роли и ТБ и принимает соглашение — до этого смены закрыты
     assert me["onboard"] == ["duties", "safety", "nda"]
@@ -192,7 +192,7 @@ def test_trial_day_review(client, monkeypatch):
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
     monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
     sent = []
-    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     from artgame.config import settings
     monkeypatch.setattr(settings, "head_tg_id", 1000)
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
@@ -270,11 +270,16 @@ def test_trial_day_review(client, monkeypatch):
     t = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["trial"]
     assert t["stars"] == 4 and t["verdict"] == "Брать" and t["reviewer"] == "Гип Главный" and len(t["items"]) == 7 and not t["late"]
     assert client.get("/api/hr/trials", headers=hdr(2001)).json()["items"] == []
-    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["trial_late"] == 0
+    hp = client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]
+    assert hp["trial_late"] == 0
+    # HEAD 01.12: оценка куратора — на Пульте, пока HEAD не решил
+    assert [(x["id"], x["stars"], x["verdict"], x["by"]) for x in hp["trial_done"]] == [(cid, 4, "Брать", "Гип Главный")] and "вовремя" in hp["trial_done"][0]["comment"]
+    assert any(tg == 1000 and "Реши в Пульте" in x and "вовремя" in x for tg, x in sent)
     assert client.post(f"/api/hr/trials/{cid}/noshow", headers=hdr(2001)).status_code == 409
     # решение HEAD — бот сам пишет кандидату
     client.post(f"/api/hr/candidates/{cid}", json={"stage": "hired", "hired_role": "support"}, headers=hdr(1000))
     assert any(c == 7777 and "вы в команде ARTGAME" in x and "web_app" in kb["inline_keyboard"][0][0] for c, x, kb in bot)
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["trial_done"] == []
 
     # второй кандидат без Telegram: «Не пришёл» — итог без звёзд, HEAD узнаёт сразу
     tok2 = client.post("/api/hr/apply", json={"dir": "art", "answers": {**ANS, "phone": "87019998877", "full_name": "Ким Олег"}}).json()["token"]
@@ -302,7 +307,7 @@ def test_guest_week(client, monkeypatch):
     monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
     monkeypatch.setattr(hr_sheets, "staff_append", lambda *a, **k: None)
     sent, bot = [], []
-    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: bot.append((kw.get("chat_id"), kw.get("text"))))
     from artgame.config import settings
     monkeypatch.setattr(settings, "head_tg_id", 1000)
@@ -367,7 +372,7 @@ def test_trial_window_move(client, monkeypatch):
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
     monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
     sent, bot = [], []
-    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: bot.append((m, kw.get("chat_id"), kw.get("text"), kw.get("reply_markup"))))
     from artgame.config import settings
     monkeypatch.setattr(settings, "head_tg_id", 1000)
@@ -444,7 +449,7 @@ def test_hr_nudges(client, monkeypatch):
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
     monkeypatch.setattr(hr_sheets, "base_upsert", lambda sheet, c, lvl, url: 7)
     sent = []
-    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     from artgame.config import settings
     monkeypatch.setattr(settings, "head_tg_id", 1000)
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
