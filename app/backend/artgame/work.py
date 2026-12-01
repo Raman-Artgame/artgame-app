@@ -357,8 +357,9 @@ class FinishIn(BaseModel):
     printer: str | None = Field(default=None, max_length=100)
     note: str | None = Field(default=None, max_length=1000)
     stage: str | None = None            # этап, который закрыла смена (promo.STAGES)
-    fill_pct: int | None = Field(default=None, ge=0, le=100)     # ползунки (HEAD 01.12): доля смены на заливку
-    detail_pct: int | None = Field(default=None, ge=0, le=100)   # … на детализацию
+    parts: dict[str, dict] | None = None   # этапы смены (HEAD 01.12): {"fill": {"pct": 60, "m2": 12}} — tabel.STAGES
+    fill_pct: int | None = Field(default=None, ge=0, le=100)     # старый формат ползунков (офлайн-очередь телефонов до 131)
+    detail_pct: int | None = Field(default=None, ge=0, le=100)
     ready_pct: int | None = Field(default=None, ge=0, le=100)    # готовность рисунка на объекте после смены
     works: list[str] | None = Field(default=None, max_length=12)  # доп. работы отметками (tabel.WORKS)
     pressed_at: datetime | None = None  # когда нажал «Закончить»; ended_at — своё время, если «Закончил раньше?» (HEAD 11.11)
@@ -659,26 +660,30 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
         from .promo import STAGE_KEYS
         if b.stage and b.stage not in STAGE_KEYS:
             raise HTTPException(400, "bad stage")
-        if (b.fill_pct or 0) + (b.detail_pct or 0) > 100:
-            raise HTTPException(400, "Заливка и детализация вместе — не больше 100% смены")
-        from .tabel import WORKS
-        works = sorted({w for w in (b.works or []) if w in WORKS}) or None
+        from psycopg.types.json import Jsonb
+        from .tabel import clean_parts, clean_works, parts_m2
         shop = row["kind"] == "workshop"
+        parts = None if shop else clean_parts(row["zone_code"], b.parts, b.fill_pct, b.detail_pct)
+        works = None if shop else clean_works(row["zone_code"], b.works)
+        area = b.area_m2
+        if area is None and row["zone_code"] == "mural":
+            area = parts_m2(parts)   # роспись: «Сделано, м²» = сумма ≈ м² по этапам
         if not shop and not (b.photo_after and len(b.photo_after) >= 30):
             raise HTTPException(422, "Нужно фото в конце смены")
         ph = None if shop else _photo(conn, p, row["object_id"], b.client_uid, "after", b.photo_after, "после смены", pre)
         s = ShiftIn(client_uid=b.client_uid, object_id=row["object_id"], zone_code=row["zone_code"], started_at=row["started_at"],
-                    ended_at=b.ended_at, area_m2=b.area_m2, printer=b.printer if row["zone_code"] == "print" else None)
+                    ended_at=b.ended_at, area_m2=area, printer=b.printer if row["zone_code"] == "print" else None)
         apply_cond(conn, s)
         n = {"plan_m2": None, "kpd": None, "bonus": None} if shop else shift_norm(consts.latest(conn), s, p["role_code"])   # мастерская — без плана
         row = conn.execute(
             """UPDATE shifts SET status='submitted', submitted_at=now(), ended_at=%s, area_m2=%s, work_done=%s, note=%s, photo_after=%s, printer=%s,
                    complexity=%s, at_height=%s, outdoor=%s, hard_surface=%s, plan_m2=%s, kpd=%s, bonus=%s, stage=%s,
-                   time_edited=%s, time_note=%s, fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s
+                   time_edited=%s, time_note=%s, parts=%s, fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s
                WHERE id=%s RETURNING *""",
-            (b.ended_at, b.area_m2, b.work_done.strip(), b.note, ph, s.printer, s.complexity, s.at_height, s.outdoor, s.hard_surface,
+            (b.ended_at, area, b.work_done.strip(), b.note, ph, s.printer, s.complexity, s.at_height, s.outdoor, s.hard_surface,
              n["plan_m2"], n["kpd"], n["bonus"], b.stage, bool(tnote), tnote,
-             *((None, None, None, None) if shop or row["zone_code"] != "mural" else (b.fill_pct, b.detail_pct, b.ready_pct, works)), row["id"])).fetchone()
+             Jsonb(parts) if parts else None, (parts or {}).get("fill", {}).get("pct"), (parts or {}).get("detail", {}).get("pct"),
+             None if shop else b.ready_pct, works, row["id"])).fetchone()
         db.audit(conn, p["id"], "shift_finish", "shifts", row["id"])
         return _shift_out(conn, row)
 

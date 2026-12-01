@@ -76,3 +76,5 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .tzrange input[type=range] { width: 100%; margin: 2px 0; padding: 0; accent-color: var(--accent); background: transparent; border: 0; }
 .tzprog { margin: 4px 0; }
 .tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
+.tzm2 { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; }
+.tzm2 input { width: 80px; margin: 0; padding: 6px 10px; font-size: 14px; text-align: right; }
