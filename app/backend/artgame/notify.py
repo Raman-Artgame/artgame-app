@@ -281,6 +281,15 @@ def prod_remind(now: datetime | None = None) -> int:
 DESIGN_WAIT_EVERY = 3   # дней: как часто напоминать МОП про задание «ждём клиента»
 
 
+def prod_nudges(now: datetime | None = None) -> int:
+    """HEAD 01.12: забытая открытая смена — человеку; неоценённые смены и расходы — куратору вечером (prodnudge). Ночью не пишем."""
+    from . import prodnudge
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not HOURS[0] <= now.hour < HOURS[1]:
+        return 0
+    return prodnudge.open_shifts(SEND, _title, now) + prodnudge.rate_wait(SEND, now)
+
+
 def _dtask(t: dict) -> str:
     return f"{_title({'id': t['deal_id'], 'title': t['deal_title']})} · {t['title']}"
 
@@ -494,6 +503,10 @@ def main():
         print(f"design_deadlines={design_deadlines()}")
     except Exception as ex:  # noqa: BLE001
         print(f"design_deadlines: {ex}")
+    try:
+        print(f"prod_nudges={prod_nudges()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"prod_nudges: {ex}")
     try:
         print(f"prod={prod_remind()}")
     except Exception as ex:  # noqa: BLE001

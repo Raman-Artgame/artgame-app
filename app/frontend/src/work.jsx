@@ -551,6 +551,7 @@ export function Mine() {
       {m.shifts.length ? m.shifts.map(s => <div key={s.id} className="row">
         <div><b>{s.object_title}</b><br /><span className="muted small">{when(s.started_at, s.ended_at)}{s.area_m2 ? ` · ${+s.area_m2} м²` : ''}{s.backfill ? ' · задним числом' : ''}{s.time_edited ? ' · время поправлено' : ''}</span>
           {s.plan_m2 && <div className="small">{s.zone_code === 'print' ? 'План' : 'Норма'} {m2(s.plan_m2)} м²{s.kpd != null && <> · КПД <b>{pct(s.kpd)}</b></>}{+s.bonus > 0 && <> · бонус <b>{money(s.bonus)}</b></>}</div>}
+          {s.pay > 0 && <div className="small okmark">Начислено <b>{money(s.pay)}</b>{m.weekly ? ' · к выплате в понедельник' : ' · в расчёте за месяц'}</div>}
           {s.work_done && <div className="small">Сделал: {s.work_done}</div>}
           {(s.photo_before_url || s.photo_after_url) && <div className="pair">{s.photo_before_url && <img src={s.photo_before_url} alt="до" />}{s.photo_after_url && <img src={s.photo_after_url} alt="после" />}</div>}
           <More x={s} />

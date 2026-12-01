@@ -671,7 +671,18 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
             (b.ended_at, b.area_m2, b.work_done.strip(), b.note, ph, s.printer, s.complexity, s.at_height, s.outdoor, s.hard_surface,
              n["plan_m2"], n["kpd"], n["bonus"], b.stage, bool(tnote), tnote, row["id"])).fetchone()
         db.audit(conn, p["id"], "shift_finish", "shifts", row["id"])
-        return _shift_out(conn, row)
+        jobs = []
+        if b.stage == "handover" and not shop:   # HEAD 01.12: закрыли «Сдачу» — куратору «объект сдан?» с кнопкой
+            from . import prodnudge
+            jobs = prodnudge.handover(conn, row["object_id"], p)
+        out = _shift_out(conn, row)
+    for tg, text, rows in jobs:
+        try:
+            from . import notify
+            notify.SEND(tg, text, rows)
+        except Exception as ex:  # noqa: BLE001 — бот недоступен: смена всё равно принята
+            print(f"handover: telegram {ex}")
+    return out
 
 
 @router.get("/work/object/{object_id}")
@@ -881,13 +892,18 @@ def with_receipt(e: dict) -> dict:
 @router.get("/my")
 def my(p: dict = Depends(active)):
     with db.pool.connection() as conn:
-        return {
+        out = {
             "shifts": more_photos(conn, [shop_title(photos(s)) for s in conn.execute(f"""SELECT s.*, {SHOP_SQL.format(s="s", pe="pe")} AS object_title, cb.full_name AS cur_name FROM shifts s JOIN objects o ON o.id=s.object_id
                                       JOIN people pe ON pe.id=s.person_id LEFT JOIN people cb ON cb.id=s.cur_by
                                       WHERE s.person_id=%s ORDER BY s.started_at DESC LIMIT 100""", (p["id"],)).fetchall()]),
             "expenses": [with_receipt(e) for e in conn.execute("""SELECT e.*, o.title AS object_title, cb.full_name AS cur_name FROM expenses e JOIN objects o ON o.id=e.object_id
                                         LEFT JOIN people cb ON cb.id=e.cur_by WHERE e.person_id=%s ORDER BY e.created_at DESC LIMIT 100""", (p["id"],)).fetchall()],
         }
+        from . import prodnudge   # HEAD 01.12: под принятой сменой — сколько начислено
+        prodnudge.shift_money(conn, p["id"], out["shifts"])
+        pr = conn.execute("SELECT pay_rule FROM fin_payees WHERE person_id=%s AND status='active'", (p["id"],)).fetchone()
+        out["weekly"] = pr["pay_rule"] == "weekly" if pr else p["role_code"] == "support"   # получателя ещё нет в ФОТ — как его заведут: саппорт по понедельникам
+        return out
 
 
 TABLE = {"shift": "shifts", "expense": "expenses"}
