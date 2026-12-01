@@ -85,7 +85,7 @@ def media_review(file_id: int, b: ReviewIn, p: dict = Depends(active)):
             obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
             try:
                 d = drive.Drive()
-                prod_id = d.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", d, f["media_type"]), f["name"])
+                prod_id = d.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", d, f["media_type"]), drive.with_ext(f["name"], f["mime"]))
             except Exception as ex:
                 raise drive.fail(ex)
         conn.execute("""UPDATE files SET review=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s, prod_drive_id=%s WHERE id=%s""",

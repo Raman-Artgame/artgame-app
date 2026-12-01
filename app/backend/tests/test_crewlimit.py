@@ -153,3 +153,9 @@ def test_gip_today(client, team):  # noqa: F811
     client.post("/api/objects/731/crew", json={"person_id": team[5000]}, headers=hdr(3000))
     assert client.get("/api/gip/today", headers=hdr(3000)).json()["objects"][0]["todo"] == []
     assert client.get("/api/gip/today", headers=hdr(5000)).json()["objects"] == []   # не куратор — пусто
+
+
+def test_norm_shifts_min_one():
+    """HEAD 01.12 «да»: норма смен на объект — не меньше 1, выезд есть всегда; нет нормы — 0."""
+    from artgame import bx
+    assert (bx.norm_shifts("0.3"), bx.norm_shifts(None), bx.norm_shifts(""), bx.norm_shifts("2.5")) == (1.0, 0.0, 0.0, 2.5)

@@ -133,6 +133,21 @@ def run(send, title, now: datetime | None = None) -> int:
                                 ([x for x in (o["gip_person_id"], o["gip2_person_id"]) if x],)).fetchall()
             t = title({"id": o["id"], "title": o["title"]})
             step = max(due)   # пропущенные шаги не досылаем пачкой — только последний
+            if not gips and step < 3:
+                # HEAD 01.12: куратора ГИП нет (или его нет в боте) — продакшн спросить не с кого: напоминаем МОП сделки и HEAD
+                who = conn.execute("""SELECT tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND (role_code='head'
+                                        OR bitrix_user_id = (SELECT mop_bx_id FROM objects WHERE id=%s))""", (o["id"],)).fetchall()
+                try:
+                    for x in who:
+                        send(x["tg_id"], f"📸 {t}: работы сданы, продакшна нет, а куратора ГИП на объекте нет — спросить не с кого. "
+                                         "Назначьте куратора ГИП в карточке сделки или загрузите фото и видео сами («Продакшн» → «Загрузить»).")
+                except Exception as ex:  # noqa: BLE001
+                    print(f"prod {o['id']}: telegram {ex}")
+                for st in due:
+                    db.audit(conn, None, "prod_step", "objects", o["id"], {"step": st, "age_h": round(age, 1), "no_gip": True})
+                conn.commit()
+                done += 1
+                continue
             if step == 3:
                 conn.execute("UPDATE objects SET prod_frozen_at=%s WHERE id=%s AND prod_frozen_at IS NULL", (now, o["id"]))
             try:

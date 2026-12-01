@@ -159,8 +159,15 @@ export function Passport({ id, back, onDecided }) {
   const close = () => { setBusy('close'); setErr('')
     api(`/head/closing/${id}/close`, { method: 'POST' }).then(x => { setBusy(''); onDecided ? onDecided(x.bx === 'off' ? 'Закрыта в приложении, в Битрикс не записано.' : 'Сделка закрыта: «Оплата получена», паспорт сохранён, PDF — в «ДОКУМЕНТЫ».') : load() },
       e => { setBusy(''); setErr(e.message) }) }
-  const prod = f => api(`/head/closing/${id}/prod/${f.id}`, { method: 'POST' }).then(() => { setMsg('Фото в «МЕДИА / Продакшн / Фото».'); load() }, e => setMsg(e.message))
-  const unprod = f => api(`/head/closing/${id}/unprod/${f.id}`, { method: 'POST' }).then(() => { setMsg('Фото вернулось в «Отчёты», из «Продакшн» убрано.'); load() }, e => setMsg(e.message))
+  // HEAD 01.12 «нажимаю на кнопку в Продакшн, а она ничего не делает»: копия на Диск идёт несколько секунд — кнопка сразу «Копирую…»,
+  // а «✓ в Продакшне» ставится сразу после ответа, не дожидаясь перезагрузки паспорта
+  const mark = (f, on) => setP(x => ({ ...x, photos: x.photos.map(y => y.id === f.id ? { ...y, prod: on } : y) }))
+  const prod = f => { setBusy('ph' + f.id); setMsg('')
+    api(`/head/closing/${id}/prod/${f.id}`, { method: 'POST' }).then(() => { setBusy(''); mark(f, true); setMsg('Фото скопировано в «МЕДИА / Продакшн / Фото».'); load() },
+      e => { setBusy(''); setMsg('Не получилось: ' + e.message) }) }
+  const unprod = f => { setBusy('ph' + f.id); setMsg('')
+    api(`/head/closing/${id}/unprod/${f.id}`, { method: 'POST' }).then(() => { setBusy(''); mark(f, false); setMsg('Фото вернулось в «Отчёты», из «Продакшн» убрано.'); load() },
+      e => { setBusy(''); setMsg('Не получилось: ' + e.message) }) }
   const pdf = () => { setBusy('pdf'); api(`/head/closing/${id}/pdf`, { method: 'POST' }).then(() => { setBusy(''); load() }, e => { setBusy(''); setMsg(e.message) }) }
   const client = !dl.client ? '—' : dl.client_type && !dl.client.includes(dl.client_type) ? `${dl.client} · ${dl.client_type}` : dl.client
   const kv = [['Клиент', client], ['Исполнитель', dl.myco], ['МОП', dl.mop || '—'], ['ГИП', dl.gip || '—'],
@@ -241,10 +248,11 @@ export function Passport({ id, back, onDecided }) {
       <div className="chips docchips">{p.docs.map(x => <span key={x.title} className={'tag' + (x.n ? '' : ' none')}>{x.title}{x.n ? ` · ${x.n}` : ' · нет'}</span>)}</div>
       {p.photos.length > 0 ? <div className="grid passph">{p.photos.map(f => <div key={f.id} className="ph">
         <a href={f.url} target="_blank" rel="noreferrer"><img src={f.thumb} alt={f.name} loading="lazy" /></a>
-        {f.prod ? <><span className="badge ok">в Продакшн</span>{!p.frozen && <button className="ghost mini" onClick={() => unprod(f)}>Вернуть в Отчёты</button>}</> : !p.frozen ? <button className="ghost mini" onClick={() => prod(f)}>В Продакшн</button> : null}</div>)}</div>
+        {f.prod ? <><span className="badge ok">✓ в Продакшне</span>{!p.frozen && <button className="ghost mini" disabled={busy === 'ph' + f.id} onClick={() => unprod(f)}>{busy === 'ph' + f.id ? 'Возвращаю…' : 'Вернуть в Отчёты'}</button>}</>
+          : !p.frozen ? <button className="ghost mini" disabled={busy === 'ph' + f.id} onClick={() => prod(f)}>{busy === 'ph' + f.id ? 'Копирую…' : 'В Продакшн'}</button> : null}</div>)}</div>
         : <p className="small muted">Фото объекта нет.</p>}
       {p.photos_total > p.photos.length && <p className="small muted">Последние {p.photos.length} из {p.photos_total} — остальные в папке сделки.</p>}
-      {msg && <p className="small muted">{msg}</p>}
+      {msg && <p className={'small ' + (msg.startsWith('Не получилось') ? 'why' : 'okmark')}>{msg}</p>}
       <div className="dealbtns wrapbtns">
         {p.folder && <a className="btn ghost mini" href={p.folder} target="_blank" rel="noreferrer">Папка сделки на Диске</a>}
         {p.bitrix && <a className="btn ghost mini" href={p.bitrix} target="_blank" rel="noreferrer">Сделка в Битриксе</a>}
@@ -278,7 +286,7 @@ export function Closing({ initial }) {
   const [toast, setToast] = useState('')
   const load = () => api('/head/closing').then(setD, e => setD({ error: e.message, sent: [], bypass: [], closed: [] }))
   useEffect(() => { load() }, [])
-  if (open) return <Passport id={open} back={() => { setOpen(null); load() }} onDecided={t => { setOpen(null); setToast(t); load(); setTimeout(() => setToast(''), 6000) }} />
+  if (open) return <Passport id={open} back={() => { setOpen(null); load() }} onDecided={t => { setOpen(null); setToast(t); load(); window.dispatchEvent(new Event('artgame:pulse')); setTimeout(() => setToast(''), 6000) }} />
   if (!d) return <Skeleton n={3} />
   const row = (x, k, sub, cls) => <div key={k + x.deal_id} className={'qrow' + (cls ? ' ' + cls : '')} onClick={() => setOpen(x.deal_id)}>
     <div className="qmain"><b>№ {x.deal_id} · {cleanTitle(x.title, x.deal_id)}</b><div className={'small ' + (cls ? 'why' : 'muted')}>{sub}</div></div><span className="muted">›</span></div>
@@ -289,7 +297,7 @@ export function Closing({ initial }) {
       {d.error && <p className="small why">{d.error}</p>}</div>
     <div className="card"><h3>Ждут решения · {d.sent.length}</h3>
       {!d.sent.length && <p className="small muted">Заявок нет.</p>}
-      {d.sent.map(x => <SentRow key={'s' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} onDecided={t => { setToast(t); load(); setTimeout(() => setToast(''), 6000) }} />)}</div>
+      {d.sent.map(x => <SentRow key={'s' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} onDecided={t => { setToast(t); load(); window.dispatchEvent(new Event('artgame:pulse')); setTimeout(() => setToast(''), 6000) }} />)}</div>
     {d.bypass.length > 0 && <div className="card bypass"><h3>Закрыты мимо вас · {d.bypass.length}</h3>
       <p className="small muted">Перевели в «Оплата получена» прямо в Битриксе. Назад сами не двигаются: откройте паспорт. Принять можно, только когда выполнены все пункты, иначе — вернуть.</p>
       {d.bypass.map(x => <BypassRow key={'b' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} />)}</div>}
@@ -353,7 +361,7 @@ export function useClosing(on) {
 
 export const closeAsks = c => c ? [
   c.bypass?.length && { k: 'closing', t: `Закрыты мимо вас в Битриксе: ${c.bypass.length}`, s: c.bypass.map(x => '№ ' + x.deal_id).join(', ') + ' · принять или вернуть', hot: true, red: true },
-  c.sent?.length && { k: 'closing', t: `Сделки на закрытие: ${c.sent.length}`, s: c.sent.map(x => `№ ${x.deal_id} · ${tg(x.amount)}`).join(', ') + ' · паспорт сделки' },
+  c.sent?.length && { k: 'closing', t: `Ждут закрытия: ${c.sent.length}`, s: c.sent.map(x => `№ ${x.deal_id} · ${tg(x.amount)}`).join(', ') + ' · закрыть или вернуть прямо в списке' },
 ].filter(Boolean) : []
 
 export { READY }

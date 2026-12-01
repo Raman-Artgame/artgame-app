@@ -88,7 +88,7 @@ def keys(r):
 def test_close_flow(client, monkeypatch):
     ids, calls, sent, pdfs = setup(client, monkeypatch)
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
-    assert st["ready"] and not st["ok"] and keys(st) == {"debt", "end"} and len(st["checks"]) == 12   # HEAD 30.11: фото и продакшн закрытие не держат
+    assert st["ready"] and not st["ok"] and keys(st) == {"debt", "end"} and len(st["checks"]) == 13   # HEAD 30.11: фото и продакшн закрытие не держат
     assert next(x for x in st["checks"] if x["key"] == "prod")["detail"].endswith("закрытие не держит")
     assert next(x for x in st["checks"] if x["key"] == "design")["skip"]   # дизайна не было — пункт не нужен
     r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
@@ -147,6 +147,15 @@ def test_close_flow(client, monkeypatch):
     assert client.post(f"/api/fin/ledger/{lid}/check", headers=hdr(1000)).status_code == 200
     assert client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
     assert client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()["ok"]
+    # HEAD 01.12: без куратора ГИП «На закрытие» не уходит — МОП видит просьбу назначить
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE objects SET gip_person_id=NULL WHERE id=1700")
+    st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
+    assert keys(st) == {"gip"} and "назначьте" in next(x for x in st["checks"] if x["key"] == "gip")["detail"]
+    r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
+    assert r.status_code == 409 and "Куратор ГИП назначен" in r.json()["detail"]
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE objects SET gip_person_id=%s WHERE id=1700", (ids[3000],))
 
     # «На закрытие»: заявка — HEAD в бот и на Пульт; повтор не задваивает
     r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
@@ -156,6 +165,7 @@ def test_close_flow(client, monkeypatch):
     assert client.get("/api/head/closing", headers=hdr(6000)).status_code == 403
     lst = client.get("/api/head/closing", headers=hdr(1000)).json()
     assert [x["deal_id"] for x in lst["sent"]] == [1700] and lst["bypass"] == []
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["closing"] == 1   # HEAD 01.12: цифра у «Закрытия» в меню
 
     # паспорт: деньги, ФОТ, прибыль и маржа рядом с нормой, флаг «срок сорван»
     assert client.get("/api/head/closing/1700", headers=hdr(6000)).status_code == 403
