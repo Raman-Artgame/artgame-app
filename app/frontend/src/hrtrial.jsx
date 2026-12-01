@@ -136,9 +136,9 @@ function TrialForm({ id, close }) {
       <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>
 
     {/* HEAD 01.12 «по колесу баланса… чтобы карта человека рисовалась»: 12 пунктов по 1–5 */}
-    <div className="card"><h3>Колесо баланса</h3><p className="small muted">Каждый пункт от 1 до 5: 1 — плохо, 3 — нормально, 5 — отлично. Из них рисуется карта человека.</p>
+    <div className="card"><h3>Колесо баланса</h3><p className="small muted">Каждый пункт от 1 до 10: 1–4 — плохо, 5–7 — нормально, 8–10 — отлично. Из них рисуется карта человека.</p>
       {c.wheel.map(([k, t, hint]) => <div key={k} className="tritem trwheel"><p><b>{t}</b> <span className="muted small">· {hint}</span></p>
-        <div className="trnum">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={'n' + n + (v.wheel[k] === n ? ' on' : '')}
+        <div className="trnum">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <button key={n} type="button" className={'n' + n + (v.wheel[k] === n ? ' on' : '')}
           onClick={() => setV({ ...v, wheel: { ...v.wheel, [k]: n } })}>{n}</button>)}</div></div>)}</div>
 
     <div className="card"><h3>Итог: подходит человек?</h3>

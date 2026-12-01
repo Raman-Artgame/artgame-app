@@ -29,7 +29,8 @@ ITEMS = [
     ("skill", "Навыки по направлению: рисунок, покраска, печать"),
 ]
 MARKS = {"yes": "Да", "part": "Частично", "no": "Нет"}   # старые оценки (до 01.12) — да / частично / нет по ITEMS
-# Колесо баланса (HEAD 01.12): 12 пунктов по 1–5 — из них рисуется карта человека в Досье
+# Колесо баланса (HEAD 01.12): 12 пунктов по 1–10 («по 10-балльной шкале») — из них рисуется карта человека в Досье
+WHEEL_MAX = 10
 WHEEL = [
     ("time", "Пунктуальность", "пришёл вовремя, предупреждал о задержке"),
     ("neat", "Чистоплотность", "порядок на объекте, убирает за собой"),
@@ -135,7 +136,7 @@ def card(cid: int, p: dict = Depends(active)):
 
 class ReviewIn(BaseModel):
     stars: int = Field(ge=1, le=5)
-    wheel: dict[str, int] = {}           # колесо баланса, 12 пунктов по 1–5 (HEAD 01.12)
+    wheel: dict[str, int] = {}           # колесо баланса, 12 пунктов по 1–10 (HEAD 01.12)
     items: dict[str, str] = {}           # до 01.12 — да / частично / нет
     verdict: str
     comment: str = Field(max_length=4000)
@@ -248,9 +249,9 @@ def _tell_head(p: dict, text: str, cid: int | None = None) -> None:
 def review(cid: int, b: ReviewIn, p: dict = Depends(active)):
     if p.get("_view_as"):
         raise HTTPException(403, "view only")
-    miss = [t for k, t, _ in WHEEL if b.wheel.get(k) not in (1, 2, 3, 4, 5)]
+    miss = [t for k, t, _ in WHEEL if b.wheel.get(k) not in range(1, WHEEL_MAX + 1)]
     if miss:
-        raise HTTPException(400, "Оцени все пункты от 1 до 5: " + ", ".join(miss))
+        raise HTTPException(400, "Оцени все пункты от 1 до 10: " + ", ".join(miss))
     if b.verdict not in VERDICT:
         raise HTTPException(400, "Итог: брать, под вопросом или не брать")
     text = " ".join(b.comment.split())

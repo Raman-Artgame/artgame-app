@@ -12,19 +12,19 @@ const IC = { form: '✎', meet: '☏', trial: '◐', guest: '◑', hired: '✓',
 const st = n => n ? <span className="dsstars">{[1, 2, 3, 4, 5].map(i => <i key={i} className={n >= i - 0.25 ? 'on' : ''}>★</i>)}<b>{n}</b></span> : <em className="muted small">нет оценок</em>
 
 // Карта человека — колесо баланса (HEAD 01.12): 12 осей по 1–5, тёмная тема, подписи вокруг
-export function Radar({ axes, size = 300 }) {
+export function Radar({ axes, size = 300, max = 10 }) {
   const n = axes.length, c = size / 2, R = size / 2 - 58
-  const pt = (i, v) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, r = R * (v / 5); return [c + r * Math.cos(a), c + r * Math.sin(a)] }
+  const pt = (i, v) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, r = R * (v / max); return [c + r * Math.cos(a), c + r * Math.sin(a)] }
   const poly = axes.map(([, v], i) => pt(i, v || 0).join(',')).join(' ')
   return <svg className="radar" viewBox={`-46 -6 ${size + 92} ${size + 12}`} role="img" aria-label="Колесо баланса">
-    {[1, 2, 3, 4, 5].map(l => <polygon key={l} points={axes.map((_, i) => pt(i, l).join(',')).join(' ')} className={'rg' + (l === 5 ? ' out' : '')} />)}
-    {axes.map((_, i) => { const [x, y] = pt(i, 5); return <line key={i} x1={c} y1={c} x2={x} y2={y} className="ra" /> })}
+    {[.2, .4, .6, .8, 1].map(l => <polygon key={l} points={axes.map((_, i) => pt(i, l * max).join(',')).join(' ')} className={'rg' + (l === 1 ? ' out' : '')} />)}
+    {axes.map((_, i) => { const [x, y] = pt(i, max); return <line key={i} x1={c} y1={c} x2={x} y2={y} className="ra" /> })}
     <polygon points={poly} className="rv" />
-    {axes.map(([t, v], i) => { const [x, y] = pt(i, v || 0); return v ? <circle key={i} cx={x} cy={y} r="3.2" className={'rd' + (v <= 2.5 ? ' lo' : v >= 4.5 ? ' hi' : '')} /> : null })}
+    {axes.map(([t, v], i) => { const [x, y] = pt(i, v || 0); return v ? <circle key={i} cx={x} cy={y} r="3.2" className={'rd' + (v <= max * .5 ? ' lo' : v >= max * .9 ? ' hi' : '')} /> : null })}
     {axes.map(([t, v], i) => { const a = -Math.PI / 2 + (2 * Math.PI * i) / n, x = c + (R + 12) * Math.cos(a), y = c + (R + 12) * Math.sin(a)
       const anchor = Math.abs(Math.cos(a)) < .2 ? 'middle' : Math.cos(a) > 0 ? 'start' : 'end'
       return <text key={'t' + i} x={x} y={y + (Math.sin(a) > .5 ? 10 : Math.sin(a) < -.5 ? -4 : 4)} textAnchor={anchor} className="rt">
-        <tspan>{t}</tspan><tspan className={'rn' + (v && v <= 2.5 ? ' lo' : '')} dx="4">{v ?? '—'}</tspan></text> })}
+        <tspan>{t}</tspan><tspan className={'rn' + (v && v <= max * .5 ? ' lo' : '')} dx="4">{v ?? '—'}</tspan></text> })}
   </svg>
 }
 

@@ -190,7 +190,7 @@ def wheel(conn, ids: dict) -> dict | None:
     got = [a for a in axes if a[1] is not None]
     top = sorted(got, key=lambda a: -a[1])
     return {"axes": axes, "n": len(rows), "avg": round(sum(a[1] for a in got) / len(got), 1) if got else None,
-            "best": [a[0] for a in top[:3] if a[1] >= 4], "weak": [a[0] for a in top[::-1][:3] if a[1] <= 3]}
+            "best": [a[0] for a in top[:3] if a[1] >= 8], "weak": [a[0] for a in top[::-1][:3] if a[1] <= 6], "max": 10}
 
 
 def _reliable(conn, ids: dict, base: list[dict]) -> dict:

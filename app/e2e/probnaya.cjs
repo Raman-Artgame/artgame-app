@@ -52,7 +52,7 @@ async function tab(p, name) {
   await g.locator('.trwheel').first().waitFor()
   assert.strictEqual(await g.locator('.trwheel').count(), 12)
   await g.locator('.trstars button').nth(3).click()
-  const marks = [5, 5, 4, 4, 2, 4, 5, 4, 3, 4, 5, 4]
+  const marks = [10, 9, 8, 7, 4, 8, 10, 8, 6, 8, 9, 7]
   for (let i = 0; i < 12; i++) await g.locator('.trwheel').nth(i).locator('.trnum button').nth(marks[i] - 1).click()
   await g.getByRole('button', { name: 'Брать', exact: true }).click()
   await g.locator('textarea').fill('Пришёл вовремя, сразу включился в подготовку стены. Аккуратно ведёт линию, слушает куратора. Немного медленный на заливке — подтянется. Брать саппортом.')

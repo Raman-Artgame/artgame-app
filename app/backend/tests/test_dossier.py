@@ -35,8 +35,8 @@ def test_dossier(client, monkeypatch):
         other = c.execute("SELECT id FROM talent WHERE phone='87019998877'").fetchone()["id"]
         c.execute("INSERT INTO talent_ratings (talent_id, stars, comment, object_id, by_id) VALUES (%s, 3, 'опоздал', 902, %s)", (tids[0], gip))
         from psycopg.types.json import Jsonb
-        for t in (5, 3):   # колесо баланса (HEAD 01.12): две оценки — средние на карте
-            c.execute("INSERT INTO wheel_marks (source, cand_id, by_id, marks) VALUES ('trial', %s, %s, %s)", (cid, gip, Jsonb({"time": t, "neat": 5, "speed": 2})))
+        for t in (9, 7):   # шкала 1–10   # колесо баланса (HEAD 01.12): две оценки — средние на карте
+            c.execute("INSERT INTO wheel_marks (source, cand_id, by_id, marks) VALUES ('trial', %s, %s, %s)", (cid, gip, Jsonb({"time": t, "neat": 10, "speed": 4})))
 
     assert client.get(f"/api/hr/dossier?talent={tids[0]}", headers=hdr(2003)).status_code == 403   # только HEAD
     d = client.get(f"/api/hr/dossier?talent={tids[1]}", headers=hdr(1000)).json()
@@ -47,7 +47,7 @@ def test_dossier(client, monkeypatch):
     assert d["projects"][0]["title"] == "Школа Досье" and d["projects"][0]["shifts"] == 2
     assert d["stars"] == 4.0 and d["stars_n"] == 3   # 5 + 4 смены + 3 после проекта
     w = d["wheel"]
-    assert w["n"] == 2 and ["Пунктуальность", 4.0] in w["axes"] and "Чистоплотность" in w["best"] and "Скорость" in w["weak"] and len(w["axes"]) == 12
+    assert w["n"] == 2 and ["Пунктуальность", 8.0] in w["axes"] and "Чистоплотность" in w["best"] and "Скорость" in w["weak"] and len(w["axes"]) == 12
     kinds = {e["kind"] for e in d["events"]}
     assert {"form", "trial", "hired", "app", "shift", "rate"} <= kinds
     assert any(e.get("note") == "аккуратный" for e in d["events"])
