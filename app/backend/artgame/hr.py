@@ -387,7 +387,10 @@ def _out(c: dict, thumb: int | None = None) -> dict:
             "prior": c["prior"] or None, "created_at": c["created_at"].isoformat(), "stage_at": c["stage_at"].isoformat(),
             "submitted": bool(c["submitted_at"]),
             "waiting": c["stage"] in ("new", "talk") and now - c["stage_at"] > timedelta(days=WAIT_DAYS),
-            "thumb": thumb and _thumb_url(thumb), "in_sheet": bool(c["sheet_at"])}
+            "thumb": thumb and _thumb_url(thumb), "in_sheet": bool(c["sheet_at"]),
+            "guest_first_on": c["guest_first_on"] and c["guest_first_on"].isoformat(), "guest_first_note": c["guest_first_note"],
+            "guest_info_at": c["guest_info_at"] and c["guest_info_at"].isoformat(),
+            "trial_next": (c["trial_review"] or {}).get("next")}
 
 
 def _thumb_url(fid: int) -> str:
@@ -453,6 +456,8 @@ class StepIn(BaseModel):
     trial_place: str | None = Field(default=None, max_length=200)   # адрес / куда подойти
     trial_bring: str | None = Field(default=None, max_length=300)   # что взять с собой
     hired_role: str | None = None
+    guest_first_on: date | None = None   # гостевая неделя: первый выход (HEAD 01.12)
+    guest_first_note: str | None = Field(default=None, max_length=200)
 
 
 class InviteIn(BaseModel):
@@ -521,7 +526,8 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
                 upd |= {"stage": b.stage, "stage_at": datetime.now(timezone.utc)}
         if (b.trial_from is None) != (b.trial_to is None) or (b.trial_from and b.trial_to < b.trial_from):
             raise HTTPException(400, "Окно пробной: укажи «с» и «по»")
-        for k in ("note", "reason", "self_refused", "meet_on", "trial_on", "trial_from", "trial_to", "trial_object", "trial_time", "trial_place", "trial_bring"):
+        for k in ("note", "reason", "self_refused", "meet_on", "trial_on", "trial_from", "trial_to", "trial_object", "trial_time", "trial_place", "trial_bring",
+                  "guest_first_on", "guest_first_note"):
             v = getattr(b, k)
             if v is not None:
                 upd[k] = (v.strip() or None) if isinstance(v, str) else v
@@ -569,6 +575,89 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
         c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
     bg.add_task(SYNC, cid)
     return _out(c)
+
+
+@router.post("/candidates/{cid}/undo")
+def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)):
+    """«Отменить решение» (HEAD 01.12 «нажал гостевая неделя и потом принять — откати»): кандидат снова «Пробная, оценена —
+    реши». Снимается роль/гость у аккаунта (если он вошёл только по этому приёму и смен ещё нет), отменяется начисление
+    за пробную, строка из «Сотрудников» (если её дописало приложение). Сообщение кандидату в бот уже ушло — его не вернуть."""
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s FOR UPDATE", (cid,)).fetchone()
+        if not c:
+            raise HTTPException(404, "Нет такого кандидата")
+        if c["stage"] not in ("hired", "guest"):
+            raise HTTPException(409, "Отменять нечего: кандидат не принят и не на гостевой неделе")
+        was_guest = c["stage"] == "hired" and bool(conn.execute(
+            """SELECT 1 FROM audit_log WHERE entity='candidates' AND entity_id=%s AND action='hr_step' AND data->>'stage'='guest' LIMIT 1""",
+            (str(cid),)).fetchone())
+        if was_guest:   # «Принять» после гостевой недели — шаг назад: снова гость, неделя заново от сегодня
+            done = []
+            if c["trial_acc"]:
+                conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE id=%s", (c["trial_acc"],))
+                done.append("начисление за пробную отменено")
+            if c["person_id"]:
+                conn.execute("UPDATE people SET guest_until=%s, updated_at=now() WHERE id=%s AND role_code<>'head'",
+                             (date.today() + timedelta(days=GUEST_DAYS), c["person_id"]))
+            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, trial_acc=NULL, updated_at=now() WHERE id=%s", (cid,))
+            db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": "hired", "to": "guest"})
+            c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+            return {**_out(c), "undone": ["снова гостевая неделя", *done], "note": "Сообщение «вы в команде» кандидату уже ушло — если нужно, напиши ему сам."}
+        if c["person_id"] and conn.execute("SELECT 1 FROM shifts WHERE person_id=%s AND status<>'cancelled' LIMIT 1", (c["person_id"],)).fetchone():
+            raise HTTPException(409, "У человека уже есть смены — решение не отменить, только «Отказ»")
+        done = []
+        if c["trial_acc"]:
+            conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE id=%s", (c["trial_acc"],))
+            done.append("начисление за пробную отменено")
+        if c["person_id"]:
+            pp = conn.execute("SELECT * FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+            if pp and pp["role_code"] != "head":
+                conn.execute("UPDATE people SET role_code=NULL, status='pending', guest_until=NULL, updated_at=now() WHERE id=%s", (pp["id"],))
+                conn.execute("DELETE FROM person_zones WHERE person_id=%s", (pp["id"],))
+                done.append("роль в приложении снята — вход снова ждёт решения")
+        back = "trial" if c["trial_on"] or c["trial_reviewed_at"] or c["trial_object"] or c["trial_state"] else "interview"
+        conn.execute("""UPDATE candidates SET stage=%s, stage_at=now(), hired_at=NULL, person_id=NULL, trial_acc=NULL,
+                        guest_asked_at=NULL, guest_stars=NULL, guest_verdict=NULL, guest_comment=NULL, guest_reviewed_at=NULL,
+                        guest_reviewed_by=NULL, guest_extended=0, updated_at=now() WHERE id=%s""", (back, cid))
+        db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": c["stage"], "to": back, "person": c["person_id"], "acc": c["trial_acc"]})
+        staff = bool(c["staff_at"])
+        if staff:
+            conn.execute("UPDATE candidates SET staff_at=NULL WHERE id=%s", (cid,))
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+
+    def _sheets(ph: str = c["phone"], staff: bool = staff) -> None:
+        if staff:
+            try:
+                hr_sheets.staff_clear(ph)
+            except Exception as e:   # noqa: BLE001
+                print("hr undo staff:", e, file=sys.stderr)
+        SYNC(cid)
+    bg.add_task(_sheets)
+    return {**_out(c), "undone": done + (["строка в «Сотрудниках» убирается"] if staff else []),
+            "note": "Кандидату в бот уже ушло сообщение о решении — если нужно, напиши ему сам."}
+
+
+@router.post("/candidates/{cid}/guest-info")
+def guest_info(cid: int, p: dict = Depends(require_head)):
+    """Указания гостю: отправить в бот ещё раз; без Telegram — текст для WhatsApp (HEAD 01.12)."""
+    from . import hrbot
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        if not c or c["stage"] != "guest":
+            raise HTTPException(409, "Кандидат не на гостевой неделе")
+        sent = hrbot.guest_start(conn, c)
+        return {"sent": sent, "text": hrbot.guest_text(conn, c)}
+
+
+@router.get("/candidates/{cid}/guest-text")
+def guest_preview(cid: int, first_on: date | None = None, note: str = "", p: dict = Depends(require_head)):
+    """Что получит человек — показать HEAD до нажатия «Гостевая неделя»."""
+    from . import hrbot
+    with db.pool.connection() as conn:
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        if not c:
+            raise HTTPException(404, "Нет такого кандидата")
+        return {"text": hrbot.guest_text(conn, {**c, "guest_first_on": first_on, "guest_first_note": note.strip() or None})}
 
 
 def link_hired(conn, cid: int) -> None:

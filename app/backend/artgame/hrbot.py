@@ -121,9 +121,7 @@ def on_step(conn, c: dict, old: dict) -> None:
         sent = send(c, f"{first(c)}, спасибо за анкету и потраченное время. Сейчас позвать в команду не можем, "
                        "но анкета осталась у нас: когда появится место, напишем.")
     elif s == "guest" and old["stage"] != s:
-        sent = send(c, f"{first(c)}, приглашаем на гостевую неделю в ARTGAME!\nНажмите «Открыть ARTGAME» ниже или кнопку «ARTGAME» внизу "
-                       f"чата, введите имя и этот номер — {c['phone']}. Сначала правила и ТБ, потом смены. Смены оплачиваются "
-                       "по понедельникам. Через неделю решим, продолжаем ли вместе.", app=True)
+        guest_start(conn, c)
     elif s == "hired" and old["stage"] == "guest":
         sent = send(c, f"{first(c)}, поздравляем — вы в команде ARTGAME! Теперь открыт ваш герой, ранги и всё по роли.", app=True)
     elif s == "hired" and old["stage"] != s:
@@ -131,6 +129,34 @@ def on_step(conn, c: dict, old: dict) -> None:
                        f"введите имя и этот номер — {c['phone']}. Приложение покажет правила, ТБ и первые шаги.", app=True)
     if sent and s == "trial" and c["trial_state"] == "ok":
         conn.execute("UPDATE candidates SET trial_sent_at=now() WHERE id=%s", (c["id"],))
+
+
+def guest_text(conn, c: dict) -> str:
+    """Указания на гостевую неделю (HEAD 01.12 «непонятно, что ей делать»): когда, куда, к кому, что взять, как начать."""
+    by = c["trial_by"] and conn.execute("SELECT full_name, phone FROM people WHERE id=%s", (c["trial_by"],)).fetchone()
+    when = day_text(c["guest_first_on"]) if c.get("guest_first_on") else "куратор напишет день и место"
+    where = f", {c['guest_first_note']}" if c.get("guest_first_note") else ""
+    who = f"\nКуратор — {by['full_name']}" + (f", тел. {by['phone']}" if by and by["phone"] else "") + "." if by else ""
+    bring = c.get("trial_bring") or "удобная одежда, которую не жалко испачкать, и закрытая обувь"
+    return (f"{first(c)}, приглашаем на гостевую неделю в ARTGAME!\n\n"
+            f"Первый выход: {when}{where}.{who}\nС собой: {bring}.\n\n"
+            "Как начать:\n"
+            f"1. Нажмите «Открыть ARTGAME» ниже и введите имя и этот номер — {c['phone']}.\n"
+            "2. Прочитайте правила и ТБ — без них смена не откроется.\n"
+            "3. На объекте нажмите «Начать смену», в конце дня — «Закончить».\n\n"
+            "Гостевая неделя — 7 дней или 3 смены. Смены оплачиваются по понедельникам. "
+            "После недели куратор даст отзыв, и мы решим, продолжаем ли вместе.")
+
+
+def guest_start(conn, c: dict) -> bool:
+    """Гость: указания человеку в бот, куратору — кто и когда к нему выходит. Без Telegram — HEAD отправит в WhatsApp из карточки."""
+    sent = send(c, guest_text(conn, c), app=True)
+    if sent:
+        conn.execute("UPDATE candidates SET guest_info_at=now() WHERE id=%s", (c["id"],))
+    to_staff(gip_tg(conn, c["trial_by"]), f"Гостевая неделя: {c['full_name']} (тел. {c['phone']}) выходит к тебе"
+             + (f" {day_text(c['guest_first_on'])}" if c.get("guest_first_on") else "") + (f", {c['guest_first_note']}" if c.get("guest_first_note") else "")
+             + ". Неделя — 7 дней или 3 смены, потом твоя рекомендация HEAD.")
+    return sent
 
 
 def gip_tg(conn, pid: int | None) -> int | None:

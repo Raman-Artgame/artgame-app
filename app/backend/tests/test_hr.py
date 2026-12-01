@@ -306,7 +306,7 @@ def test_trial_day_review(client, monkeypatch):
 def test_guest_week(client, monkeypatch):
     """HEAD 28.11: гостевая неделя — вход через бот, только смены; через 3 смены куратор рекомендует, HEAD решает;
     нет решения 2 дня — продление; «Принять» снимает гостя и начисляет пробную."""
-    from datetime import datetime, timedelta
+    from datetime import date, datetime, timedelta
     from artgame import notify, tgbot, hrbot
     monkeypatch.setattr(drive, "Drive", FakeDrive)
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
@@ -326,8 +326,16 @@ def test_guest_week(client, monkeypatch):
     client.post(f"/api/hr/c/{tok}/done")
     cid = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]["id"]
     client.post(f"/api/hr/candidates/{cid}", json={"stage": "trial", "trial_object": 882}, headers=hdr(1000))
-    r = client.post(f"/api/hr/candidates/{cid}", json={"stage": "guest", "hired_role": "support"}, headers=hdr(1000))
-    assert r.status_code == 200 and r.json()["stage"] == "guest"
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE candidates SET tg_id=7777 WHERE id=%s", (cid,))
+    first = (date.today() + timedelta(days=2)).isoformat()
+    pv = client.get(f"/api/hr/candidates/{cid}/guest-text?first_on={first}&note=Кафе Гость, 9:00", headers=hdr(1000)).json()["text"]
+    assert "Первый выход" in pv and "Кафе Гость, 9:00" in pv and "Гип Главный" in pv and "Начать смену" in pv   # HEAD видит до нажатия
+    r = client.post(f"/api/hr/candidates/{cid}", json={"stage": "guest", "hired_role": "support", "guest_first_on": first, "guest_first_note": "Кафе Гость, 9:00"}, headers=hdr(1000))
+    assert r.status_code == 200 and r.json()["stage"] == "guest" and r.json()["guest_info_at"]
+    # HEAD 01.12 «непонятно, что ей делать»: человеку — день, место, куратор, как начать; куратору — кто к нему выходит
+    assert any(x and x == pv for _, x in bot)
+    assert any(tg == 2001 and "выходит к тебе" in x for tg, x in sent + bot)
     # входит через бот с тем же телефоном — роль стоит, гость на 7 дней
     client.post("/api/register", json={"full_name": "Айгерим Садыкова", "phone": "+7 777 123 45 67"}, headers=hdr(7777))
     me = client.get("/api/me", headers=hdr(7777)).json()
@@ -367,6 +375,16 @@ def test_guest_week(client, monkeypatch):
     assert c["stage"] == "hired"
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"] is None
     assert any(x and "вы в команде ARTGAME" in x for _, x in bot)
+    # HEAD 01.12 «нажал гостевая неделя и потом принять — откати»: шаг назад — снова гость; ещё раз — снова решение после пробной
+    u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
+    assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"]
+    assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"]
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM fin_accruals WHERE ref=%s AND status='active'", (f"candidate:{cid}",)).fetchone()["n"] == 0
+        conn.execute("UPDATE shifts SET status='cancelled' WHERE person_id=(SELECT id FROM people WHERE tg_id=7777)")
+    u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
+    assert u["stage"] == "trial" and client.get("/api/me", headers=hdr(7777)).json()["role_code"] is None
+    assert client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).status_code == 409
 
 
 def test_trial_window_move(client, monkeypatch):

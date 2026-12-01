@@ -91,3 +91,8 @@
 .hrinv input, .hrinv select { width: 100%; box-sizing: border-box; }
 .hrdirs2 { flex-wrap: wrap; }
 .hrinv > button.ghost.mini { align-self: flex-start; }
+/* гостевая неделя — первый выход и текст человеку (HEAD 01.12) */
+.hrgstart { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line2); }
+.hrgstart .hrrow { flex-wrap: wrap; gap: 8px; } .hrgstart .hrrow input { flex: 1 1 140px; min-width: 0; }
+.hrgtext { font-size: 13px; background: var(--surface); padding: 10px 12px; border-radius: 10px; margin: 0; }
+.hrundo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -4px 0 10px; }
