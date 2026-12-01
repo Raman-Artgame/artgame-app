@@ -535,7 +535,7 @@ function Crew({ id }) {
       {d.can_edit && <p className={'small crewnext' + (L.limit != null && L.used < L.limit ? ' why' : ' muted')}>{L.limit == null ? 'Лимит появится, когда МОП отметит «Клиент согласовал КП». Людей ставить уже можно.'
         : L.used > L.limit ? `На объекте на ${L.used - L.limit} больше нормы: кто-то вышел сам. Снимите лишнего или попросите больше.`
         : L.used < L.limit ? `Поставьте ещё ${L.limit - L.used} чел. Саппорт не начнёт смену, пока вы его не поставили.` : 'Команда набрана.'}</p>}</div>}
-    {d.crew.length ? <div className="who">{d.crew.map(c => <span key={c.id}>{c.full_name} <i className="small muted">· {c.role_title}{c.self ? ' · вышел сам' : ''}</i>
+    {d.crew.length ? <div className="who">{d.crew.map(c => <span key={c.id}>{c.full_name} <i className="small muted">· {c.role_title}{c.self ? ' · вышел сам' : ''}</i>{c.off?.length > 0 && <i className="small crewoff"> · вых. {c.off.join(', ')}</i>}
       {d.can_edit && <a className="x" aria-label="снять" onClick={() => confirm(`Снять ${c.full_name} с объекта?`) && set(c.id, false)}> ✕</a>}</span>)}</div>
       : <p className="small muted">Пока никого не поставили.</p>}
     {d.can_edit && full && <div className="crewfull">
@@ -549,7 +549,7 @@ function Crew({ id }) {
             <button className="ghost mini" onClick={() => setMore({ n: 1, reason: '' })}>Нужно больше</button></>}</div>}
     {d.can_edit && !full && <div className="seg"><select value={add} onChange={e => setAdd(+e.target.value)}>
       <option value={0}>— кого поставить —</option>
-      {free.map(c => <option key={c.id} value={c.id}>{c.full_name} · {c.role_title}</option>)}</select>
+      {free.map(c => <option key={c.id} value={c.id}>{c.full_name} · {c.role_title}{c.off?.length ? ` · вых. ${c.off.join(', ')}` : ''}</option>)}</select>
       <button className="mini" disabled={!add} onClick={() => set(add, true)}>Поставить</button></div>}
     {msg && <p className="small muted">{msg}</p>}
     {d.can_edit && !full && <NeedPeople id={id} reload={load} />}</div>
