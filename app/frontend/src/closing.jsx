@@ -100,7 +100,7 @@ export function ClosePanel({ d, onDone, onDocs }) {
 }
 
 // HEAD 26.11: «выбор, через что это будет проходить, нужно сделать удобным» — три кнопки; от выбора зависят пункты закрытия.
-function ViaPick({ id, via, list, onSaved }) {
+export function ViaPick({ id, via, list, onSaved, why = 'от этого зависят пункты закрытия' }) {
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
   if (!list?.length) return null
@@ -111,9 +111,18 @@ function ViaPick({ id, via, list, onSaved }) {
   return <div className="viapick">
     <span className="small muted">Через что проходит сделка</span>
     <div className="viabtns">{list.map(x => <button key={x.id} className={x.id === via ? 'on' : ''} disabled={!!busy} onClick={() => pick(x)}>{busy === x.id ? 'Сохраняю…' : x.title}</button>)}</div>
-    <p className="small muted">{cur ? cur.hint[0].toUpperCase() + cur.hint.slice(1) + '.' : 'Не выбрано — выберите, от этого зависят пункты закрытия.'}</p>
+    <p className="small muted">{cur ? cur.hint[0].toUpperCase() + cur.hint.slice(1) + '.' : `Не выбрано — выберите, ${why}.`}</p>
     {err && <p className="small why">{err}</p>}
   </div>
+}
+
+// «Через что проходит сделка» в шаге «Договор» (HEAD 01.12): выбор ИП нужен до договора и счёта, а не в самом конце
+export function DocsVia({ id, onSaved }) {
+  const [s, setS] = useState(null)
+  const load = () => api(`/bx/deals/${id}/close`).then(setS, () => setS(null))
+  useEffect(() => { load() }, [id])
+  if (!s?.can_via) return null
+  return <ViaPick id={id} via={s.via} list={s.via_list} why="от этого зависят договор, счёт, АВР и налог" onSaved={() => { load(); onSaved() }} />
 }
 
 function Group({ g }) {

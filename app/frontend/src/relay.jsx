@@ -6,11 +6,13 @@ import { Sheet } from './ui.jsx'
 // Полоска пути — пять отрезков, у каждого свой хозяин; «В производство» — одна кнопка МОП вместо «Перевести в работу»
 // и «Передать куратору ГИП»: стадия, старт, сдача и ГИП за один раз.
 
-export function DealPath({ dealId, stage, reload = 0 }) {
+// noteOnly (HEAD 01.12 «две полоски»): в карточке сделки полоска одна — шаги МОП; от пути остаётся строка «Дальше: …»
+export function DealPath({ dealId, stage, reload = 0, noteOnly = false }) {
   const [d, setD] = useState(null)
   useEffect(() => { api(`/deals/${dealId}/path${stage ? `?stage=${encodeURIComponent(stage)}` : ''}`).then(setD, () => setD(null)) }, [dealId, stage, reload])
   if (!d) return null
   const now = d.steps.find(s => s.state === 'now')
+  if (noteOnly) return now?.detail ? <div className="small muted dpnow">Дальше: {now.detail}</div> : null
   return <div className="dpath" aria-label="Путь сделки">
     <div className="dpbar">{d.steps.map(s => <span key={s.key} className={'dp ' + s.state} title={s.title + (s.detail ? ': ' + s.detail : '')} />)}</div>
     <div className="dplbl">{d.steps.map(s => <span key={s.key} className={s.state}>{s.title}</span>)}</div>

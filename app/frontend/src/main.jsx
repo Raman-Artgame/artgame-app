@@ -34,6 +34,8 @@ import { JobPage, CandStatus } from './hrform.jsx'
 import { TeamTabs } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox } from './hrtrial.jsx'
+import { GipToday } from './gip.jsx'
+import { NewVersionBar } from './update.jsx'
 
 // Маркетинг (HEAD 01.12): на плашке — должность в отделе, а не общее «Маркетолог»
 const MKT_TITLE = { lead: 'Руководитель агентства', smm: 'SMM', stories: 'Сторис', target: 'Таргет', video: 'Видеограф' }
@@ -70,7 +72,7 @@ function App() {
     return <Onboard me={me} onDone={load}
       docText={doc => JSON.stringify(doc === 'duties' ? [DUTIES[r], POLICY] : ['safety', PRINT.has(r)])}
       renderDoc={doc => doc === 'duties' ? <Duty d={DUTIES[r]} code={r} me={me} /> : <Safety print={PRINT.has(r)} />} /> }
-  return <><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
+  return <><NewVersionBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
     <TrialInbox me={me}>{/* пробный день кандидата у оценщика (HEAD 28.11) */}
     <Main me={me} onMe={setMe} web={web} logout={() => { api('/logout', { method: 'POST', noView: true }).catch(() => {}); setWebToken(''); setViewAs(''); setLogin(true) }} /></TrialInbox></>
 }
@@ -84,6 +86,7 @@ const SENIOR = new Set(['lead_artist', 'artist_pro'])
 const DZ = new Set(['lead_designer', 'designer_asst'])
 const KIT = new Set(['lead_artist', 'artist_pro', 'print_master', 'head'])
 // HEAD 08.11: «Продакшн» — у Главного, Про и Мастера настенной печати (HEAD утверждает); склад — только у них же (и плотника).
+const GIP_ROLES = new Set(['lead_artist', 'artist_pro', 'print_master'])   // бывают кураторами ГИП (gip.py GIP_ROLES)
 const PROD = new Set(['lead_artist', 'artist_pro', 'print_master', 'lead_designer', 'head'])   // Главный дизайнер — монтаж рилс (HEAD 10.11)
 const STOCK = new Set(['lead_artist', 'artist_pro', 'print_master', 'carpenter'])
 const PRINT = new Set(['print_operator', 'print_master'])
@@ -101,7 +104,7 @@ const STUDY = {
   mop: () => ({ home: 'ucheb', hide: ['test', 'job'] }),
   chief: () => ({ home: 'top' }),   // Книга главного художника (HEAD 11.11): своя страница, без вкладок места   // «Правила игры» — только в «Кабинете» (HEAD 09.11)
 }
-const PLAIN = new Set(['today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats'])
+const PLAIN = new Set(['today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip'])
 
 // Единое рабочее поле МОП (HEAD 06.11): вся работа по клиенту — в карточке сделки; «Место» МОП стало «Учёбой»
 // (учебник, тест, правила игры); общая вкладка «Проекты» — кто где и сколько дней осталось.
@@ -122,7 +125,9 @@ function Main({ me, onMe, web, logout }) {
       ...(studyList.some(p => p.code === 'chief') ? [['top', 'Книга главного', 'chief']] : []), ['ucheb', 'Учебник печати', 'print']] } : o }
   const isHead = role === 'head'
   const mkt = role === 'marketer'   // рабочее место маркетинга (HEAD 14.11)
-  const [tab, setTab] = useState(isHead ? 'home' : me.guest_until ? 'shift' : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : 'shift')
+  // «Мои объекты» (HEAD 01.12): у тех, кто бывает куратором ГИП, — первая вкладка, приложение открывается с неё
+  const gipRole = GIP_ROLES.has(role) && !me.guest_until
+  const [tab, setTab] = useState(isHead ? 'home' : me.guest_until ? 'shift' : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : gipRole ? 'gip' : 'shift')
   const [dealId, setDealId] = useState(null)
   const [leadId, setLeadId] = useState(null)
   const [reviewView, setReviewView] = useState(null)   // HEAD 28.11: строка Пульта открывает свой раздел «Проверки»
@@ -165,7 +170,7 @@ function Main({ me, onMe, web, logout }) {
   // Проверка · Проекты · Учёба · Кабинет (у кого что есть). Склад — внутри «Расхода». «Мои» → «Кабинет».
   const worker = art || PRINT.has(role)
   const pays = me.pays && role !== 'head' ? [['pays', 'Оплаты']] : []   // «Вносит оплаты клиентов» (HEAD 10.11): любая сделка
-  const tabs = worker ? [...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
+  const tabs = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
@@ -235,7 +240,7 @@ function Main({ me, onMe, web, logout }) {
         tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
-        tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
+        tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
         tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
         tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
@@ -432,6 +437,7 @@ function Safety({ print }) {
 const ICON = {
   today: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 2', leads: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0',
   deals: 'M3 4h18l-7 8v6l-4 2v-8z', month: 'M4 20v-8m6 8V5m6 15v-5M3 20h18', place: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
+  gip: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM9 10l2 2 4-4',
   projects: 'M3 21V8l9-5 9 5v13M9 21v-7h6v7M3 12h18', study: 'M4 5h7a2 2 0 0 1 2 2v13H6a2 2 0 0 1-2-2zm9 2a2 2 0 0 1 2-2h5v13a2 2 0 0 1-2 2h-5',
   shift: 'M4 8h16v11H4zM9 8V5h6v3', expense: 'M3 6h18v12H3zm0 4h18', objects: 'M3 11l9-7 9 7v10H3zm6 10v-6h6v6',
   mine: 'M3 5h18v14H3zM8 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm-3 5a3 3 0 0 1 6 0M14 9h4M14 13h4',

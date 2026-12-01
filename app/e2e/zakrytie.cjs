@@ -100,6 +100,7 @@ async function closeStep(p) {
     UF_CRM_1753202415: FILE, UF_CRM_1753202391: FILE, UF_CRM_ARTGAME_DOC05_INVOICES: FILE })
   psql(`INSERT INTO objects (id, title, city, bitrix_stage, gip_person_id, drive_folder, design_synced_at, area_m2, address)
         VALUES (1710, 'ШКОЛА №45', 'Астана', 'UC_AV00QK', ${people[3000]}, 'deal-1710', now(), 120, 'ул. Достык 5')`)
+  psql(`INSERT INTO object_crew (object_id, person_id, added_by) VALUES (1710, ${people[2000]}, ${people[3000]})`)   // художник — в команде (HEAD 01.12)
   await call(6000, '/bx/deals/1710/payment', { client_uid: uid(), amount: 580000, op_date: day(-7), account: 'kaspi', receipt: CHEK, note: 'аванс 50%' })
   const checkAll = async () => { for (const x of await call(1000, '/fin/payments/check')) await call(1000, `/fin/ledger/${x.id}/check`, {}) }
   await checkAll()

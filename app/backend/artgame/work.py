@@ -71,9 +71,13 @@ def check_zone(conn, p: dict, zone: str, object_id: int, past: bool = False):
         raise HTTPException(400, "object closed or missing")
 
 
+CREW_ONLY = {"support", "artist", "artist_pro", "lead_artist"}
+
+
 def only_support(p: dict) -> bool:
-    """Саппорт без второй роли: выходит только туда, куда его поставил куратор ГИП (HEAD 30.11)."""
-    return set(p.get("roles") or [p["role_code"]]) == {"support"} and not p.get("acting_role") and not p.get("_view_as")   # тест-сотрудник HEAD — без ограничения
+    """Роспись без второй роли (саппорт — HEAD 30.11; художники, Про и Главные — HEAD 01.12 «делаем все»): выходит только туда,
+    куда его поставил куратор ГИП или где он сам куратор ГИП. Печать и мастерская — без ограничения."""
+    return set(p.get("roles") or [p["role_code"]]) <= CREW_ONLY and not p.get("acting_role") and not p.get("_view_as")   # тест-сотрудник HEAD — без ограничения
 
 
 def crew_gate(conn, p: dict, object_id: int) -> None:
@@ -83,6 +87,8 @@ def crew_gate(conn, p: dict, object_id: int) -> None:
         return
     if conn.execute("SELECT 1 FROM object_crew WHERE object_id=%s AND person_id=%s", (object_id, p["id"])).fetchone():
         return
+    if conn.execute("SELECT 1 FROM objects WHERE id=%s AND %s IN (gip_person_id, gip2_person_id)", (object_id, p["id"])).fetchone():
+        return   # куратор ГИП объекта выходит на свой объект всегда
     if only_support(p):
         g = conn.execute("""SELECT string_agg(pe.full_name, ', ') AS who FROM objects o JOIN people pe ON pe.id IN (o.gip_person_id, o.gip2_person_id)
                             WHERE o.id=%s""", (object_id,)).fetchone()
@@ -137,20 +143,24 @@ def work_dict(p: dict = Depends(active)):
     with db.pool.connection() as conn:
         return {
             # объекты, куда человека поставили (object_crew, HEAD 09.11), — первыми, с пометкой mine
-            "objects": conn.execute("""SELECT o.id, o.title, o.city, c.person_id IS NOT NULL AS mine FROM objects o
-                                       LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%s
-                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s) AND (o.id=0 OR c.person_id IS NOT NULL OR NOT %s)
-                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK, only_support(p))).fetchall()
+            "objects": conn.execute("""SELECT o.id, o.title, o.city, (c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0))) AS mine FROM objects o
+                                       LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%(me)s
+                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%(st)s)
+                                         AND (o.id=0 OR c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0)) OR NOT %(only)s)
+                                       ORDER BY (c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0))) DESC, o.id DESC""",
+                                       {"me": p["id"], "st": sync_objects.WORK, "only": only_support(p)}).fetchall()
                        if not set(p.get("roles") or [p["role_code"]]) & set(WORKSHOP_ROLES) else
-                       [{**o, "title": WORKSHOP_TITLE.get(workshop_zone(p) or "", SHOP)} if o["id"] == 0 else o for o in conn.execute("""SELECT o.id, o.title, o.city, c.person_id IS NOT NULL AS mine
-                                       FROM objects o LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%s
-                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%s) AND (o.id=0 OR c.person_id IS NOT NULL OR NOT %s)
-                                       ORDER BY (c.person_id IS NOT NULL) DESC, o.id DESC""", (p["id"], sync_objects.WORK, only_support(p))).fetchall()],
+                       [{**o, "title": WORKSHOP_TITLE.get(workshop_zone(p) or "", SHOP)} if o["id"] == 0 else o for o in conn.execute("""SELECT o.id, o.title, o.city, (c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0))) AS mine
+                                       FROM objects o LEFT JOIN object_crew c ON c.object_id=o.id AND c.person_id=%(me)s
+                                       WHERE o.status='active' AND (o.id=0 OR o.bitrix_stage=%(st)s)
+                                         AND (o.id=0 OR c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0)) OR NOT %(only)s)
+                                       ORDER BY (c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0))) DESC, o.id DESC""",
+                                       {"me": p["id"], "st": sync_objects.WORK, "only": only_support(p)}).fetchall()],
             "categories": cats_for(conn, p["role_code"]),
             "zones": p["zones"],
             "printer": consts.latest(conn).get("print.tech.printer"),
             "role": p["role_code"],
-            "crew_only": only_support(p),   # саппорт видит только объекты, куда его поставили (HEAD 30.11)
+            "crew_only": only_support(p),   # роспись видит только объекты, куда поставили (саппорт — HEAD 30.11, художники — 01.12)
             "workshop": WORKSHOP_TASKS_BY[workshop_zone(p)] if workshop_zone(p) else None,
             "workshop_zone": workshop_zone(p), "workshop_title": WORKSHOP_TITLE.get(workshop_zone(p) or ""),
             "roles": p.get("roles") or [p["role_code"]],   # две роли: в какой роли смена — по зоне объекта, можно сменить

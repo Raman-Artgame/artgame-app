@@ -116,6 +116,14 @@ export function Deals({ initial, place, tools, openProject }) {
   const load = fresh => { setBusy(true); setErr(''); if (fresh) loadToday(true).catch(() => {})
     return api(`/bx/deals${fresh ? '?fresh=1' : ''}`).then(setData, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false); api('/bx/stages').then(setStages, () => {}) }, [])
+  // HEAD 01.12: «Сделки» не открываются на пустой доске — если в «Продажах» пусто, а в работе есть, сразу «В работе»
+  const picked = useRef(false)
+  useEffect(() => {
+    if (!data || picked.current) return
+    picked.current = true
+    const n = ids => data.deals.filter(d => d.category === 0 && ids.includes(d.stage)).length
+    if (!n(SALES) && n(WORK)) setBoard('work')
+  }, [data])
   if (card) return <DealCard id={card} back={() => { setCard(null); setMoved({}); load(true) }} place={place} openTools={card === initial ? tools : null} openProject={openProject} />
   if (err) return <div className="card"><h2>Сделки</h2><p className="muted">{err}</p></div>
   if (!data) return <Skeleton n={4} />
