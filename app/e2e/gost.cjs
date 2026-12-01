@@ -59,7 +59,7 @@ async function tab(p, name) {
   await h.locator('.hrform .segf button').first().click()
   await h.locator('.hracts').scrollIntoViewIfNeeded()
   await fits(h, 'гостевая неделя — назначить'); await h.locator('.hracts').screenshot({ path: `${shots}/guest-0-naznachit.png` })
-  await h.getByRole('button', { name: 'Гостевая неделя', exact: true }).click()
+  await h.getByRole('button', { name: 'Гостевая неделя — отправить указания' }).click()
   await h.locator('.hrguest').waitFor()
 
   // гость входит с тем же телефоном: знакомство, потом только «Смена» и «Кабинет»
