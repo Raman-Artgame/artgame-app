@@ -262,9 +262,10 @@ function CandCard({ id, back }) {
     <button className="ghost hrmore" onClick={() => setShow(false)}>Свернуть анкету</button>
     {rate}</>}
     <TrialBlock c={c} save={save} reload={load} />
-    <GuestBlock c={c} save={save} reload={() => save({})} setAct={setAct} />
-    <div className="card hracts">
-      <h3>Следующий шаг</h3>
+    <GuestBlock c={c} save={save} reload={load} setAct={setAct} />
+    {/* гостевая неделя: решения — в блоке гостя, «Следующий шаг» не дублируем (HEAD 01.12) */}
+    {(c.stage !== 'guest' || act || err) && <div className="card hracts">
+      {c.stage !== 'guest' && <><h3>Следующий шаг</h3>
       <div className="hrbtns">
         {c.stage === 'new' && <button className="ghost" onClick={() => save({ stage: 'talk' })}>Связались</button>}
         {['new', 'talk'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'interview' ? '' : 'interview')}>Собеседование</button>}
@@ -273,7 +274,7 @@ function CandCard({ id, back }) {
         {!['reserve', 'hired'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'reserve' ? '' : 'reserve')}>В резерв</button>}
         {!['rejected', 'hired'].includes(c.stage) && <button className="ghost" onClick={() => setAct(act === 'rejected' ? '' : 'rejected')}>Отказ</button>}
         {['reserve', 'rejected'].includes(c.stage) && <button className="ghost" onClick={() => save({ stage: 'talk' })}>Вернуть в работу</button>}
-      </div>
+      </div></>}
       {act === 'interview' && <div className="hrform"><label>Когда собеседование</label><input type="date" value={f.meet_on || ''} onChange={e => setF({ ...f, meet_on: e.target.value })} />
         <button disabled={!f.meet_on} onClick={() => save({ stage: 'interview', meet_on: f.meet_on })}>Назначить</button></div>}
       {act === 'trial' && <div className="hrform"><p className="small muted">Пробная оплачивается, только если человека примем: начисление в ФОТ появится само, когда он войдёт в приложение. Не приняли — не оплачивается.</p><Window f={f} setF={setF} />
@@ -302,7 +303,7 @@ function CandCard({ id, back }) {
         <div className="hrrow"><button className="ghost" onClick={() => setAct('')}>Отмена</button>
           <button className="hot" onClick={() => api(`/hr/candidates/${id}`, { method: 'DELETE' }).then(back, e => setErr(e.message))}>Удалить</button></div></div> :
         <button className="ghost mini hrdelbtn" onClick={() => setAct('delete')}>Удалить анкету</button>)}
-    </div>
+    </div>}
     <p className="small muted hrsheet">{c.in_sheet ? '✓ Строка в «Базе кандидатов» обновлена.' : 'Строка в «Базе кандидатов» появится после отправки анкеты.'}</p>
   </>
 }
@@ -327,13 +328,23 @@ function GuestStart({ c, f, setF, go }) {
     <p className="small muted">Куратору ГИП придёт, кто и когда к нему выходит. Через 7 дней или 3 смены — его рекомендация, решаешь ты.</p></div>
 }
 
-function GuestBlock({ c, save, setAct }) {
+function GuestBlock({ c, save, reload, setAct }) {
   const g = c.guest
+  const nx = c.trial_next || {}
   const [msg, setMsg] = useState('')
   const [txt, setTxt] = useState('')
+  // первый выход HEAD задаёт прямо здесь (HEAD 01.12: куратор мог не указать — «не указан»)
+  const [day, setDay] = useState(c.guest_first_on || (nx.kind === 'date' ? nx.day : '') || '')
+  const [note, setNote] = useState(c.guest_first_note || (nx.kind === 'date' ? nx.note || '' : ''))
+  const [edit, setEdit] = useState(!c.guest_first_on)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (!g || !edit) return; const t = setTimeout(() => api(`/hr/candidates/${c.id}/guest-text?` + new URLSearchParams({ ...(day ? { first_on: day } : {}), note }))
+    .then(x => setTxt(x.text), () => {}), 250); return () => clearTimeout(t) }, [day, note, edit])
   if (!g) return null
-  const resend = () => api(`/hr/candidates/${c.id}/guest-info`, { method: 'POST' }).then(x => { setTxt(x.text); setMsg(x.sent ? 'Указания отправлены в Telegram' : 'Telegram нет — отправь в WhatsApp') }, e => setMsg(e.message))
+  const send = () => { setBusy(true); api(`/hr/candidates/${c.id}/guest-info`, { method: 'POST', body: edit ? { first_on: day || null, note } : {} })
+    .then(x => { setTxt(x.text); setEdit(false); setMsg(x.sent ? '' : 'Telegram нет — отправь в WhatsApp кнопкой ниже'); reload() }, e => setMsg(e.message)).finally(() => setBusy(false)) }
   const until = g.until ? `${g.until.slice(8, 10)}.${g.until.slice(5, 7)}` : ''
+  const d5 = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
   const extend = () => api(`/hr/candidates/${c.id}/guest-extend`, { method: 'POST' }).then(() => { setMsg('Продлено на 7 дней'); save({ note: c.note || '' }) }, e => setMsg(e.message))
   return <div className={'card hrguest' + (g.asked ? ' late' : '')}><h3>Гостевая неделя{until ? ` до ${until}` : ''}</h3>
     {!g.in_app ? <p className="small hrerr">Ещё не вошёл в приложение. Бот уже пригласил его; если нет Telegram — кнопки вверху карточки.</p> :
@@ -341,15 +352,24 @@ function GuestBlock({ c, save, setAct }) {
     {g.at ? <div className="hrgrec"><div className="hrtv"><span className="hrtstars">{'★'.repeat(g.stars)}<i>{'★'.repeat(5 - g.stars)}</i></span><b>{g.verdict}</b></div>
       <p className="small muted">Рекомендация: {g.reviewer}</p><p className="hrpre">{g.comment}</p></div> :
       g.asked ? <p className="small muted">Неделя закончилась — ждём рекомендацию куратора. Решить можно и без неё.</p> : null}
-    <p className="small">Первый выход: <b>{c.guest_first_on ? `${c.guest_first_on.slice(8, 10)}.${c.guest_first_on.slice(5, 7)}` : 'не указан'}{c.guest_first_note ? `, ${c.guest_first_note}` : ''}</b> ·
-      {c.guest_info_at ? <span className="ok"> указания ушли {new Date(c.guest_info_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span> : <span className="why"> указания не отправлены</span>}</p>
-    <div className="hrrow"><button className="ghost mini" onClick={resend}>{c.guest_info_at ? 'Отправить указания ещё раз' : 'Отправить указания'}</button>
-      {txt && <a className="btn ghost mini" href={wa(c, txt)} target="_blank" rel="noreferrer">WhatsApp с указаниями</a>}</div>
+    <div className="hrgstart"><span className="kick">Первый выход</span>
+      {!edit ? <p className="small"><b>{c.guest_first_on ? d5(c.guest_first_on) : 'не указан'}{c.guest_first_note ? `, ${c.guest_first_note}` : ''}</b>
+        {' '}<button className="ghost mini" onClick={() => setEdit(true)}>Изменить</button></p> : <>
+        {nx.kind && nx.kind !== 'date' && <p className="small muted">Куратор написал: {nx.kind === 'none' ? 'не звать' : `пока не договаривались${nx.note ? ` — ${nx.note}` : ''}`}</p>}
+        {!nx.kind && <p className="small muted">Куратор день не указал — поставь сам или уточни у {g.curator || 'куратора'}.</p>}
+        <div className="hrrow"><input type="date" value={day} onChange={e => setDay(e.target.value)} />
+          <input value={note} maxLength={200} placeholder="Куда и во сколько: «Школа BI, 9:00»" onChange={e => setNote(e.target.value)} /></div></>}
+      <p className="small">{c.guest_info_at ? <span className="ok">✓ Указания ушли {new Date(c.guest_info_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+        : <span className="why">Указания ещё не отправлены</span>}</p>
+      {edit && txt && <><span className="kick">Что получит человек{c.bot ? ' в Telegram' : ' — Telegram нет, отправишь в WhatsApp'}</span><p className="hrpre hrgtext">{txt}</p></>}
+      <div className="hrrow"><button className={edit ? '' : 'ghost mini'} disabled={busy || (edit && !day)} onClick={send}>
+        {busy ? 'Отправляю…' : edit ? (c.guest_info_at ? 'Отправить уточнение' : 'Отправить указания') : c.guest_info_at ? 'Отправить указания ещё раз' : 'Отправить указания'}</button>
+        {txt && !edit && <a className="btn ghost mini" href={wa(c, txt)} target="_blank" rel="noreferrer">WhatsApp с указаниями</a>}</div>
+      {msg && <p className="small why">{msg}</p>}</div>
     <div className="hrbtns">
       <button className={g.asked || g.at ? '' : 'ghost'} onClick={() => (g.asked || g.at || confirm(`Неделя ещё идёт. Принять ${c.full_name} в команду уже сейчас?`)) && save({ stage: 'hired', hired_role: c.hired_role })}>Принять в команду</button>
       <button className="ghost" onClick={extend}>Продлить на неделю</button>
       <button className="ghost" onClick={() => setAct('rejected')}>Отказ</button></div>
-    {msg && <p className="small ok">{msg}</p>}
     <p className="small muted">Не решишь 2 дня после конца недели — продлится само. При «Принять» откроется герой, смены засчитаются, пробная начислится.</p></div>
 }
 

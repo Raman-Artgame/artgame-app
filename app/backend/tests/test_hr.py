@@ -186,7 +186,7 @@ def test_delete_test_candidate(client, monkeypatch):
 def test_trial_day_review(client, monkeypatch):
     """HEAD 28.11: пробный день — под руководством куратора ГИП сделки; он оценивает звёздами, 7 пунктами, итогом и
     подробным комментарием; HEAD видит оценку в карточке и строку в Пульте, если не оценено."""
-    from datetime import date, datetime, timedelta
+    from datetime import date, timedelta, datetime, timedelta
     from artgame import notify
     monkeypatch.setattr(drive, "Drive", FakeDrive)
     monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
@@ -386,6 +386,12 @@ def test_guest_week(client, monkeypatch):
     ex = client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()
     assert ex["sent"] and ex["text"].startswith("Предыдущее сообщение отправлено по ошибке")   # HEAD 01.12 «добавь»
     assert not client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()["text"].startswith("Предыдущее")   # один раз
+    # HEAD 01.12: «первый выход не указан» — HEAD ставит день и место прямо в блоке гостя
+    d3 = (date.today() + timedelta(days=3)).isoformat()
+    ex = client.post(f"/api/hr/candidates/{cid}/guest-info", json={"first_on": d3, "note": "Школа BI, 9:00"}, headers=hdr(1000)).json()
+    assert "Школа BI, 9:00" in ex["text"] and "куратор напишет" not in ex["text"]
+    c = client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()
+    assert c["guest_first_on"] == d3 and c["guest_first_note"] == "Школа BI, 9:00" and c["guest_info_at"]
     with db.pool.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM fin_accruals WHERE ref=%s AND status='active'", (f"candidate:{cid}",)).fetchone()["n"] == 0
         conn.execute("UPDATE shifts SET status='cancelled' WHERE person_id=(SELECT id FROM people WHERE tg_id=7777)")
