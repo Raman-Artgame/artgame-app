@@ -99,6 +99,11 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
             ("act", bxw.F_ACTS, "Подписанный акт (АВР)", "шаг «Договор» → блок «Документы» → «АВР» → «Загрузить файл»")):
         has = bool(d.get(f))
         add(key, title, has, "в сделке" if has else "не нужен: сделка «Без документов»" if no_docs else "нет файла", where, "МОП", skip=no_docs)
+    # HEAD 01.12 (сделка 1671: куратора не было — продакшн спросить не с кого): без куратора ГИП «На закрытие» не уходит.
+    # Заявку, которая уже у HEAD, не ломаем.
+    sent = bool(conn.execute("SELECT 1 FROM deal_close WHERE deal_id=%s AND status='sent'", (did,)).fetchone())
+    add("gip", "Куратор ГИП назначен", bool(o and o.get("gip_person_id")), o.get("gip") if o and o.get("gip") else
+        "куратора ГИП нет — назначьте: он отвечает за продакшн", "карточка сделки → «Куратор ГИП» (или «В производство»)", "МОП", skip=not o or sent or d.get("STAGE_ID") == WON)   # закрытую мимо паспорта не держим
     end = _day(d.get(F_END_FACT)) or o.get("done_on")
     add("end", "Окончание работ (факт)", end, "не нужно: при закрытии поставим дату закрытия" if no_docs and not end else
         (f"{_dmy(end)}" + (f" · отметил {o['done_by']}" if o.get("done_on") and o.get("done_by") else "")) if end else "дата не отмечена",
@@ -145,7 +150,7 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
 
 TITLES = {"debt": "Долг 0", "checked": "Оплаты сверены", "overpaid": "Переплата", "contract": "Подписанный договор", "invoice": "Счёт",
           "act": "АВР", "end": "Окончание работ (факт)", "photos": "Фото объекта", "prod": "Продакшн", "design": "Утверждённый дизайн",
-          "shifts": "Смены", "expenses": "Расходы и командировка"}
+          "gip": "Куратор ГИП", "shifts": "Смены", "expenses": "Расходы и командировка"}
 
 
 # ---------- паспорт сделки ----------
@@ -646,7 +651,7 @@ def closing_prod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
         obj = conn.execute("SELECT * FROM objects WHERE id=%s", (deal_id,)).fetchone()
         try:
             dr = drive.Drive()
-            prod = dr.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", dr, "photo"), f["name"])
+            prod = dr.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", dr, "photo"), drive.with_ext(f["name"], f["mime"]))
         except Exception as ex:  # noqa: BLE001
             raise drive.fail(ex)
         conn.execute("UPDATE files SET review='approved', reviewed_by=%s, reviewed_at=now(), prod_drive_id=%s WHERE id=%s", (p["id"], prod, file_id))
