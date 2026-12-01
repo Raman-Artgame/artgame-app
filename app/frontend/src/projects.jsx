@@ -126,14 +126,15 @@ function ProdBox({ id, me }) {
   useEffect(() => { load() }, [id])
   if (!x) return null
   const st = x.state || {}
-  const up = x.can_upload && !PROD_ROLES.has(me?.role_code) && !me?._view_as
+  const senior = PROD_ROLES.has(me?.role_code)   // их загрузка подтверждения не ждёт; вне ожидания грузят во вкладке «Продакшн»
+  const up = x.can_upload && !me?._view_as && (!senior || st.waiting)
   if (!st.waiting && !x.files.length && !up && !busy) return null
   const add = async (files, type) => {
     for (const [i, f] of [...files].entries()) {
       try { await uploadBig(id, 'media', f, p => setBusy(`Загружаю ${i + 1} из ${files.length}: ${Math.round(p * 100)}%`), { media_type: type }) }
       catch (e) { setBusy(`Не загрузилось «${f.name}»: ${e.message}`); return }
     }
-    setBusy('Загружено — куратор ГИП подтвердит.'); load()
+    setBusy(senior ? 'Загружено.' : 'Загружено — куратор ГИП подтвердит.'); load()
   }
   const ok = fid => api(`/files/${fid}/gip-ok`, { method: 'POST' }).then(r => { setBusy(r.bonus ? `Подтверждено. Бонус бригаде записан: ${r.bonus} чел.` : 'Подтверждено.'); load() }, e => setBusy(e.message))
   return <div className="card prodbox">
@@ -155,6 +156,7 @@ function ProdBox({ id, me }) {
 
 function ProjectCard({ x, me, back, openDeal }) {
   const [chat, setChat] = useState(false)
+  const [prodKey, setProdKey] = useState(0)   // «Работы сданы» → блок «Продакшн» перечитывается сразу
   const [st, cls] = STATE[x.state]
   const mkt = me?.role_code === 'marketer'   // маркетингу — только контент и съёмки (HEAD 14.11)
   const c = x.cond || {}
@@ -182,7 +184,9 @@ function ProjectCard({ x, me, back, openDeal }) {
       {openDeal && <button className="ghost" onClick={() => openDeal(x.id)}>Открыть сделку</button>}
     </div>
     {!mkt && <TeamBox x={x} me={me} />}
-    {!mkt && x.id > 0 && <ProdBox id={x.id} me={me} />}
+    {/* HEAD 01.12: «Сдача объекта» и «Продакшн» — рядом, одним шагом: отметил сдачу — кнопки «Фото» и «Видео» тут же */}
+    {!mkt && me && x.id > 0 && (x.working || x.closing) && <DoneBox id={x.id} onSaved={() => setProdKey(k => k + 1)} />}
+    {!mkt && x.id > 0 && <ProdBox key={prodKey} id={x.id} me={me} />}
     {me && x.id > 0 && (mkt || me.role_code === 'head' || isGip(x, me)) && <ShootsBox id={x.id} />}
     {!mkt && <>
     {me && x.id > 0 && <DesignBox id={x.id} me={me} obj={{ id: x.id, title: x.title }} />}
@@ -190,7 +194,6 @@ function ProjectCard({ x, me, back, openDeal }) {
     {me && x.id > 0 && <TripBox id={x.id} />}
     {me && x.id > 0 && MONEY.has(me.role_code) && <MoneyBox id={x.id} />}</>}
     <Gallery obj={{ id: x.id, title: x.title }} me={me} start="photo" skip={['design']} top={x.id > 0 && <PromoLine id={x.id} />} />
-    {!mkt && me && x.id > 0 && (x.working || x.closing) && <DoneBox id={x.id} />}
     {!mkt && me && (SEE_ALL.has(me.role_code) || isGip(x, me)) && <History id={x.id} mine={isGip(x, me)} head={me.role_code === 'head'} />}
   </>
 }

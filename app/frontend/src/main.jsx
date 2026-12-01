@@ -143,6 +143,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { if (tab !== 'design') setDesignView(null) }, [tab])
   const go = t => { if (t === 'deals') setDealId(null); if (t === 'leads') setLeadId(null)
     if (t.startsWith('deal:')) { openDeal(+t.slice(5)); return }
+    if (t.startsWith('project:')) { openProject(+t.slice(8)); return }
     if (t.startsWith('lead:')) { openLead(+t.slice(5)); return }   // рубрика «Отдел продаж» (HEAD 28.11)
     if (t.startsWith('review')) { setReviewView(t.slice(7) || null); setTab('review'); return }
     if (t.startsWith('design:')) { setDesignView(t.slice(7)); setTab('design'); return }
@@ -151,7 +152,7 @@ function Main({ me, onMe, web, logout }) {
     if (t === 'fin:cash') { setFinView('cash'); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^deal:\d+$/.test(g)) { go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|project:\d+|review|shift)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
