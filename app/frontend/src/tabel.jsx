@@ -70,8 +70,8 @@ function Day({ pid, d, onClose }) {
       {(s.stage_title || s.complexity) && <div className="tzkv"><span>Этап / сложность</span><b>{[s.stage_title, s.complexity, s.at_height && 'высота', s.outdoor && 'улица'].filter(Boolean).join(' · ')}</b></div>}
       {(s.m2 != null || s.plan != null) && <div className="tzkv"><span>Сделано / норма</span><b>{num(s.m2)} м² / {num(s.plan)} м²{s.kpd != null ? ` · КПД ${pct(s.kpd)}` : ''}</b></div>}
       {s.work_done && <div className="tzkv"><span>Что сделал</span><b>{s.work_done}</b></div>}
-      {progressText(s) && <div className="tzkv"><span>Ползунки</span><b>{[s.fill_pct != null && `заливка ${s.fill_pct}%`, s.detail_pct != null && `детализация ${s.detail_pct}%`, ...(s.works || []),
-        s.ready_pct != null && `готовность рисунка ${s.ready_pct}%`].filter(Boolean).join(' · ')}{s.progress_by ? ` · поправил ${s.progress_by}` : ''}</b></div>}
+      {progressText(s) && <div className="tzkv"><span>Этапы</span><b>{[...s.parts.map(partText), ...(s.works || []),
+        s.ready_pct != null && `готовность ${s.ready_pct}%`].filter(Boolean).join(' · ')}{s.progress_by ? ` · поправил ${s.progress_by}` : ''}</b></div>}
       <div className="tzkv"><span>Оценка</span><b>{s.cur_stars ? '★'.repeat(s.cur_stars) + '☆'.repeat(5 - s.cur_stars) : '—'}{s.cur_by ? ` · ${s.cur_by}` : ''}{s.cur_note ? ` «${s.cur_note}»` : ''}</b></div>
       <div className="tzkv"><span>Статус</span><b>{ST[s.status] || s.status}{s.checked_by ? ` · ${s.checked_by}` : ''}</b></div>
       {(s.photo_before_url || s.photo_after_url) && <div className="tzph">
@@ -207,34 +207,60 @@ export function DaysOff({ personId, title = 'Выходные' }) {
   </div>
 }
 
-// ---------- Ползунки в конце смены (HEAD 01.12): заливка, детализация, готовность рисунка, доп. работы ----------
-// Временная версия до КПД по видам работ (2027). Только роспись: у принтерщиков всё как было. Куратор ГИП правит при оценке.
-export const WORKS = { prep: 'Грунт', transfer: 'Перенос эскиза', tape: 'Проклейка', fix: 'Исправление', lacquer: 'Лак', clean: 'Подготовка и уборка' }
+// ---------- Этапы смены ползунками (HEAD 01.12): доля смены + ≈ м², готовность рисунка, доп. работы ----------
+// Временная версия до КПД по видам работ (2027). Роспись и печать — свои этапы (= tabel.STAGES). Куратор ГИП правит при оценке.
+// [ключ, название, есть ли ≈ м²]; у «Печати» м² — из поля «Напечатано, м²».
+export const STAGES = {
+  mural: [['transfer', 'Перенос эскиза', true], ['fill', 'Заливка', true], ['outline', 'Контур и обводка', true], ['detail', 'Детализация', true]],
+  print: [['print', 'Печать', false], ['prep', 'Подготовка стены', true], ['move', 'Перестановка принтера', false], ['setup', 'Настройка и калибровка', false]],
+}
+export const WORKS_BY = {
+  mural: { prep: 'Грунт', tape: 'Проклейка', fix: 'Исправление', lacquer: 'Лак', clean: 'Подготовка и уборка' },
+  print: { fix: 'Перепечатка, исправление', lacquer: 'Лак, ламинация', heads: 'Чистка головок', clean: 'Уборка' },
+}
+const WORKS = { ...WORKS_BY.print, ...WORKS_BY.mural, transfer: 'Перенос эскиза' }
+const n1 = x => String(+(+x).toFixed(1)).replace('.', ',')
 
-function Range({ label, value, set, max = 100, note }) {
+function Range({ label, value, set, max = 100, note, children }) {
   return <div className="tzrange"><div className="row small"><span>{label}</span><b>{value ?? 0}%</b></div>
     <input type="range" min="0" max="100" step="5" value={value ?? 0} onChange={e => set(Math.min(+e.target.value, max))} />
+    {children}
     {note && <p className="small muted">{note}</p>}</div>
 }
 
-export function ShiftSliders({ v, set, last }) {
-  const f = v.fill_pct ?? 0, d = v.detail_pct ?? 0
+// v.parts = { fill: { pct: 60, m2: '12' } } — пока вводят, м² строкой; на сервер уходит числом (partsBody)
+export const partsBody = parts => Object.fromEntries(Object.entries(parts || {}).map(([k, x]) => [k, { pct: x.pct || 0, m2: x.m2 === '' || x.m2 == null ? null : +String(x.m2).replace(',', '.') }])
+  .filter(([, x]) => x.pct || x.m2))
+export const partsM2 = parts => { const m = Object.values(partsBody(parts)).map(x => x.m2).filter(x => x > 0); return m.length ? +m.reduce((a, b) => a + b, 0).toFixed(1) : null }
+
+export function ShiftSliders({ zone = 'mural', v, set, last }) {
+  const st = STAGES[zone] || [], parts = v.parts || {}
+  const sum = st.reduce((a, [k]) => a + (parts[k]?.pct || 0), 0)
+  const put = (k, x) => set({ ...v, parts: { ...parts, [k]: { ...parts[k], ...x } } })
   const flip = k => set({ ...v, works: (v.works || []).includes(k) ? v.works.filter(x => x !== k) : [...(v.works || []), k] })
+  const m2 = zone === 'mural' ? partsM2(parts) : null
   return <div className="tzsliders">
     <label className="muted">На что ушла смена</label>
-    <Range label="Заливка" value={f} max={100 - d} set={x => set({ ...v, fill_pct: x })} />
-    <Range label="Детализация" value={d} max={100 - f} set={x => set({ ...v, detail_pct: x })}
-      note={f + d < 100 ? `Остальное (${100 - f - d}%) — отметь ниже, что ещё делал.` : null} />
+    {st.map(([k, t, hasM2], i) => <Range key={k} label={t} value={parts[k]?.pct || 0} max={100 - sum + (parts[k]?.pct || 0)} set={x => put(k, { pct: x })}
+      note={i === st.length - 1 && sum < 100 ? `Остальное (${100 - sum}%) — отметь ниже, что ещё делал.` : k === 'print' && parts[k]?.pct > 0 ? 'Сколько м² напечатал — в поле «Напечатано, м²» выше.' : null}>
+      {hasM2 && (parts[k]?.pct > 0 || parts[k]?.m2) ? <div className="tzm2"><span className="small muted">примерно</span>
+        <input inputMode="decimal" value={parts[k]?.m2 ?? ''} placeholder="0" onChange={e => put(k, { m2: e.target.value.replace(/[^\d.,]/g, '') })} /><span className="small muted">м²</span></div> : null}
+    </Range>)}
+    {zone === 'mural' && <p className="small">Сделано за смену ≈ <b>{m2 != null ? n1(m2) : '—'} м²</b> <span className="muted">— сумма по этапам</span></p>}
     <label className="muted">Ещё делал (можно несколько)</label>
-    <div className="chips">{Object.entries(WORKS).map(([k, t]) => <button key={k} className={(v.works || []).includes(k) ? 'on' : 'ghost'} onClick={() => flip(k)}>{t}</button>)}</div>
-    <Range label="Готовность рисунка на объекте" value={v.ready_pct ?? last ?? 0} set={x => set({ ...v, ready_pct: x })}
-      note={last != null ? `После прошлой смены на объекте было ${last}%.` : 'Насколько весь рисунок на объекте готов после этой смены.'} />
+    <div className="chips">{Object.entries(WORKS_BY[zone] || {}).map(([k, t]) => <button key={k} className={(v.works || []).includes(k) ? 'on' : 'ghost'} onClick={() => flip(k)}>{t}</button>)}</div>
+    <Range label={zone === 'print' ? 'Готовность печати на объекте' : 'Готовность рисунка на объекте'} value={v.ready_pct ?? last ?? 0} set={x => set({ ...v, ready_pct: x })}
+      note={last != null ? `После прошлой смены на объекте было ${last}%.` : 'Насколько всё на объекте готово после этой смены.'} />
   </div>
 }
 
+const partText = x => `${x.title.toLowerCase()} ${x.pct}%${x.m2 ? ` ≈ ${n1(x.m2)} м²` : ''}`
+const partsList = x => x.parts?.length ? x.parts
+  : Object.entries(x.parts && !Array.isArray(x.parts) ? x.parts : { ...(x.fill_pct ? { fill: { pct: x.fill_pct } } : {}), ...(x.detail_pct ? { detail: { pct: x.detail_pct } } : {}) })
+    .map(([k, p]) => ({ key: k, title: (STAGES[x.zone_code] || []).find(s => s[0] === k)?.[1] || k, ...p }))
 export const progressText = x => {
-  const parts = [x.fill_pct != null && `заливка ${x.fill_pct}%`, x.detail_pct != null && `детализация ${x.detail_pct}%`,
-    ...(x.works || []).map(w => WORKS[w] || w), x.ready_pct != null && `готовность ${x.ready_pct}%`].filter(Boolean)
+  const parts = [...partsList(x).map(partText), ...(x.works || []).map(w => (WORKS_BY[x.zone_code] || {})[w] || WORKS[w] || w),
+    x.ready_pct != null && `готовность ${x.ready_pct}%`].filter(Boolean)
   return parts.length ? parts.join(' · ') : ''
 }
 
@@ -242,11 +268,11 @@ export const progressText = x => {
 export function ProgressFix({ x, done }) {
   const [v, set] = useState(null)
   const [err, setErr] = useState('')
-  if (x.zone_code !== 'mural' || x.kind === 'workshop') return null
+  if (!STAGES[x.zone_code] || x.kind === 'workshop') return null
   const t = progressText(x)
   if (!v) return <div className="small tzprog">{t ? <>Смена: {t}</> : <span className="muted">Ползунки не заполнены.</span>}
-    {' '}<a className="fixlink" onClick={() => set({ fill_pct: x.fill_pct, detail_pct: x.detail_pct, ready_pct: x.ready_pct, works: x.works || [] })}>✎ Поправить</a></div>
-  const save = () => api(`/shift-progress/${x.id}`, { method: 'POST', body: v }).then(() => { set(null); done() }, e => setErr(e.message))
-  return <div className="fixbox"><ShiftSliders v={v} set={set} />{err && <p className="small why">{err}</p>}
+    {' '}<a className="fixlink" onClick={() => set({ parts: Object.fromEntries(partsList(x).map(p => [p.key, { pct: p.pct, m2: p.m2 ?? '' }])), ready_pct: x.ready_pct, works: x.works || [] })}>✎ Поправить</a></div>
+  const save = () => api(`/shift-progress/${x.id}`, { method: 'POST', body: { ...v, parts: partsBody(v.parts) } }).then(() => { set(null); done() }, e => setErr(e.message))
+  return <div className="fixbox"><ShiftSliders zone={x.zone_code} v={v} set={set} />{err && <p className="small why">{err}</p>}
     <div className="seg"><button className="mini" onClick={save}>Сохранить</button><button className="ghost mini" onClick={() => set(null)}>Отмена</button></div></div>
 }

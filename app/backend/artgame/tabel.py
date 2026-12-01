@@ -31,9 +31,57 @@ GROUP_ORDER = ["mural", "print", "shop", "design", "other"]
 OFF_FROM = date(2026, 12, 1)   # выходные запущены 01.12.2026: раньше отметок не было — прогулы до этой даты не считаем
 MIN_SHIFTS = 3                 # лидерборд КПД и звёзд — от трёх смен, чтобы одна удачная смена не делала первым
 WD = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
-# Доп. работы за смену — отметками (HEAD 01.12 «проклейка, исправление и так далее»). Временная версия до КПД по видам (2027).
-WORKS = {"prep": "Грунт", "transfer": "Перенос эскиза", "tape": "Проклейка", "fix": "Исправление", "lacquer": "Лак",
-         "clean": "Подготовка и уборка"}   # печати нет (HEAD 01.12): у принтерщиков всё как было
+# Этапы смены ползунками (HEAD 01.12 «подходит, делаем»; принтерщики «в таком же формате — перестановка, подготовка»):
+# доля смены в % + примерные м² там, где они есть. Сумма долей ≤ 100%. Временная версия до КПД по видам (2027).
+# (название, есть ли «≈ м²»). У «Печати» м² — из поля «Напечатано, м²» (на нём план и бонус), поэтому здесь без м².
+STAGES = {"mural": {"transfer": ("Перенос эскиза", True), "fill": ("Заливка", True), "outline": ("Контур и обводка", True),
+                    "detail": ("Детализация", True)},
+          "print": {"print": ("Печать", False), "prep": ("Подготовка стены", True), "move": ("Перестановка принтера", False),
+                    "setup": ("Настройка и калибровка", False)}}
+# Доп. работы — отметками, можно несколько (HEAD 01.12 «проклейка, исправление и так далее»)
+WORKS_BY = {"mural": {"prep": "Грунт", "tape": "Проклейка", "fix": "Исправление", "lacquer": "Лак", "clean": "Подготовка и уборка"},
+            "print": {"fix": "Перепечатка, исправление", "lacquer": "Лак, ламинация", "heads": "Чистка головок", "clean": "Уборка"}}
+WORKS = {**WORKS_BY["print"], **WORKS_BY["mural"], "transfer": "Перенос эскиза"}   # подписи для старых смен (до 131 перенос был отметкой)
+
+
+def clean_parts(zone: str, parts: dict | None, fill: int | None = None, detail: int | None = None) -> dict | None:
+    """Проверка этапов смены: только этапы своей зоны, доля 0–100 шагом в процент, сумма ≤ 100, м² ≥ 0 и только где они есть.
+    Старый телефон (офлайн-очередь до 131) шлёт fill_pct/detail_pct — переводим в этапы."""
+    st = STAGES.get(zone)
+    if not st:
+        return None
+    if parts is None and (fill or detail):
+        parts = {k: {"pct": v} for k, v in (("fill", fill), ("detail", detail)) if v}
+    out = {}
+    for k, x in (parts or {}).items():
+        if k not in st or not isinstance(x, dict):
+            continue
+        pct, m2 = x.get("pct"), x.get("m2")
+        pct = int(pct) if isinstance(pct, (int, float)) and 0 <= pct <= 100 else 0
+        m2 = round(float(m2), 1) if st[k][1] and isinstance(m2, (int, float)) and 0 < m2 <= 5000 else None
+        if pct or m2:
+            out[k] = {"pct": pct, **({"m2": m2} if m2 else {})}
+    if sum(x["pct"] for x in out.values()) > 100:
+        raise HTTPException(400, "Этапы вместе — не больше 100% смены")
+    return out or None
+
+
+def clean_works(zone: str, works: list[str] | None) -> list[str] | None:
+    return sorted({w for w in (works or []) if w in WORKS_BY.get(zone, {})}) or None
+
+
+def parts_m2(parts: dict | None) -> float | None:
+    """Сумма ≈ м² по этапам — «Сделано, м²» смены росписи (на ней норма и КПД, как раньше)."""
+    m = [x["m2"] for x in (parts or {}).values() if x.get("m2")]
+    return round(sum(m), 1) if m else None
+
+
+def parts_out(zone: str, parts: dict | None) -> list[dict]:
+    st = STAGES.get(zone, {})
+    return [{"key": k, "title": st[k][0] if k in st else k, "pct": x.get("pct", 0), "m2": x.get("m2")}
+            for k, x in sorted((parts or {}).items(), key=lambda kv: list(st).index(kv[0]) if kv[0] in st else 99)]
+
+
 STAGE = {"prep": "Грунт", "transfer": "Перенос эскиза", "paint": "Роспись", "detail": "Детали", "lacquer": "Лак", "handover": "Сдача"}   # promo.STAGES
 
 
@@ -251,7 +299,7 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
         rows = conn.execute(
             """SELECT s.id, s.object_id, o.title AS obj, s.zone_code, s.started_at, s.ended_at, s.area_m2, s.plan_m2, s.kpd, s.stage,
                       s.complexity, s.at_height, s.outdoor, s.kind, s.status, s.work_done, s.note, s.cur_stars, s.cur_note,
-                      s.fill_pct, s.detail_pct, s.ready_pct, s.works, s.progress_at, pb.full_name AS progress_by,
+                      s.fill_pct, s.detail_pct, s.ready_pct, s.works, s.parts, s.progress_at, pb.full_name AS progress_by,
                       cb.full_name AS cur_by, ch.full_name AS checked_by, s.photo_before, s.photo_after, s.role_code
                FROM shifts s LEFT JOIN objects o ON o.id=s.object_id LEFT JOIN people cb ON cb.id=s.cur_by LEFT JOIN people ch ON ch.id=s.checked_by
                LEFT JOIN people pb ON pb.id=s.progress_by
@@ -267,7 +315,8 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
         out.append({**{k: s[k] for k in ("id", "object_id", "obj", "zone_code", "started_at", "ended_at", "stage", "complexity", "at_height",
                                          "outdoor", "kind", "status", "work_done", "note", "cur_stars", "cur_note", "cur_by", "checked_by",
                                          "fill_pct", "detail_pct", "ready_pct", "progress_by", "progress_at")},
-                    "works": [WORKS.get(w, w) for w in (s["works"] or [])],
+                    "works": [WORKS_BY.get(s["zone_code"], {}).get(w) or WORKS.get(w, w) for w in (s["works"] or [])],
+                    "parts": parts_out(s["zone_code"], s["parts"]),
                     "stage_title": STAGE.get(s["stage"] or "", s["stage"]),
                     "hours": round(h, 1) if h is not None else None, "night": night_hours(v, s["started_at"], s["ended_at"]),
                     "m2": float(s["area_m2"]) if s["area_m2"] is not None else None, "plan": float(s["plan_m2"]) if s["plan_m2"] is not None else None,
@@ -277,19 +326,22 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
             "off": {"late": off["late"]} if off else None}
 
 
-# ---------- ползунки смены: заливка, детализация, готовность рисунка, доп. работы (HEAD 01.12) ----------
+# ---------- этапы смены ползунками + ≈ м², готовность рисунка, доп. работы (HEAD 01.12) ----------
 
 @router.get("/shift-progress/last")
-def progress_last(object_id: int, p: dict = Depends(active)):
-    """Последняя отмеченная готовность рисунка на объекте — ползунок в конце смены начинается с неё."""
+def progress_last(object_id: int, zone: str = "mural", p: dict = Depends(active)):
+    """Последняя отмеченная готовность рисунка на объекте — ползунок в конце смены начинается с неё; этапы и отметки зоны."""
     with db.pool.connection() as conn:
-        r = conn.execute("""SELECT ready_pct FROM shifts WHERE object_id=%s AND ready_pct IS NOT NULL AND status IN ('submitted','approved')
-                            ORDER BY ended_at DESC NULLS LAST LIMIT 1""", (object_id,)).fetchone()
-    return {"ready_pct": r["ready_pct"] if r else None, "works": [{"key": k, "title": t} for k, t in WORKS.items()]}
+        r = conn.execute("""SELECT ready_pct FROM shifts WHERE object_id=%s AND zone_code=%s AND ready_pct IS NOT NULL
+                              AND status IN ('submitted','approved') ORDER BY ended_at DESC NULLS LAST LIMIT 1""", (object_id, zone)).fetchone()
+    return {"ready_pct": r["ready_pct"] if r else None,   # готовность росписи и печати — отдельно
+            "stages": [{"key": k, "title": t, "m2": m} for k, (t, m) in STAGES.get(zone, {}).items()],
+            "works": [{"key": k, "title": t} for k, t in WORKS_BY.get(zone, {}).items()]}
 
 
 class ProgressIn(BaseModel):
-    fill_pct: int | None = Field(default=None, ge=0, le=100)
+    parts: dict[str, dict] | None = None
+    fill_pct: int | None = Field(default=None, ge=0, le=100)     # старый формат (до 131)
     detail_pct: int | None = Field(default=None, ge=0, le=100)
     ready_pct: int | None = Field(default=None, ge=0, le=100)
     works: list[str] | None = Field(default=None, max_length=12)
@@ -297,9 +349,8 @@ class ProgressIn(BaseModel):
 
 @router.post("/shift-progress/{sid}")
 def progress_fix(sid: int, b: ProgressIn, p: dict = Depends(active)):
-    """Куратор ГИП (или проверяющий зоны) поправляет ползунки смены при оценке; HEAD — всегда. Было → стало — в progress_was и журнале."""
-    if (b.fill_pct or 0) + (b.detail_pct or 0) > 100:
-        raise HTTPException(400, "Заливка и детализация вместе — не больше 100% смены")
+    """Куратор ГИП (или проверяющий зоны) поправляет этапы смены при оценке; HEAD — всегда. Было → стало — в progress_was и журнале.
+    У росписи правка ≈ м² пересчитывает «Сделано, м²» и КПД смены."""
     from .work import review_filter
     head = p["role_code"] == "head"
     with db.pool.connection() as conn, conn.transaction():
@@ -312,14 +363,24 @@ def progress_fix(sid: int, b: ProgressIn, p: dict = Depends(active)):
                               [sid, *args]).fetchone()
             if not ok:
                 raise HTTPException(403, "поправить может куратор ГИП объекта до оценки или HEAD")
-        was = {k: s[k] for k in ("fill_pct", "detail_pct", "ready_pct", "works")}
-        works = sorted({w for w in (b.works or []) if w in WORKS}) or None
+        z = s["zone_code"]
+        parts = clean_parts(z, b.parts, b.fill_pct, b.detail_pct)
+        works = clean_works(z, b.works)
+        area, kpd = s["area_m2"], s["kpd"]
+        m2 = parts_m2(parts) if z == "mural" else None
+        if m2 is not None:
+            area = m2
+            kpd = round(m2 / float(s["plan_m2"]), 3) if s["plan_m2"] else kpd
+        was = {k: (float(s[k]) if k in ("area_m2", "kpd") and s[k] is not None else s[k])
+               for k in ("parts", "fill_pct", "detail_pct", "ready_pct", "works", "area_m2", "kpd")}
         from psycopg.types.json import Jsonb
-        conn.execute("""UPDATE shifts SET fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s, progress_by=%s, progress_at=now(),
-                               progress_was=coalesce(progress_was, %s) WHERE id=%s""",
-                     (b.fill_pct, b.detail_pct, b.ready_pct, works, p["id"], Jsonb(was), sid))
-        db.audit(conn, p["id"], "shift_progress", "shifts", sid, {"was": was, "now": b.model_dump()})
-    return {"ok": True, "fill_pct": b.fill_pct, "detail_pct": b.detail_pct, "ready_pct": b.ready_pct, "works": works}
+        conn.execute("""UPDATE shifts SET parts=%s, fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s, area_m2=%s, kpd=%s,
+                               progress_by=%s, progress_at=now(), progress_was=coalesce(progress_was, %s) WHERE id=%s""",
+                     (Jsonb(parts) if parts else None, (parts or {}).get("fill", {}).get("pct"), (parts or {}).get("detail", {}).get("pct"),
+                      b.ready_pct, works, area, kpd, p["id"], Jsonb(was), sid))
+        db.audit(conn, p["id"], "shift_progress", "shifts", sid, {"was": was, "now": {**b.model_dump(), "parts": parts}})
+    return {"ok": True, "parts": parts_out(z, parts), "ready_pct": b.ready_pct, "works": works,
+            "area_m2": float(area) if area is not None else None}
 
 
 # ---------- выходные на неделю ----------
