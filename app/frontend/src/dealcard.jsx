@@ -8,7 +8,7 @@ import { shrink } from './work.jsx'
 import { CallOutcome, Contact, Feed, Skeleton, bxLink, cleanTitle, dt, money, strip, usePortal } from './crm.jsx'
 import { leftText } from './projects.jsx'
 import { FillBar, FillSheet, LOCK_DOCS, LOCK_KP, Locked, anketaKey, lockFor, missingFor } from './fill.jsx'
-import { ClosePanel, READY } from './closing.jsx'
+import { ClosePanel, DocsVia, READY } from './closing.jsx'
 import { ClientSheet, DOC_FIELDS, DocsBox } from './mopforms.jsx'
 import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
@@ -37,10 +37,16 @@ const MAT = [['ARTGAME_Price_2026_phone.pdf', 'Прайс 2026', 'для WhatsAp
   ['ARTGAME_Catalog_FixPrice_2026_phone.pdf', 'Каталог фикс-прайса', 'рисунки 01–32'], ['ARTGAME_Object_requirements_phone.pdf', 'Подготовка объекта', 'стены, доступ, условия'],
   ['ARTGAME_Warranty_care_phone.pdf', 'Гарантия и уход', 'срок, что покрывает'], ['ARTGAME_Company_card.pdf', 'Карточка компании', 'наши реквизиты']]
 
-function steps(d, calc) {
+// Шаг сделки — по стадии в Битриксе (HEAD 01.12 «каждый день вопросы»): у старых сделок расчёт делали не в приложении, и карточка
+// всегда открывалась на «Расчёте», даже у сделки в работе, — МОП не находил, куда грузить счёт и АВР. Теперь всё, что до самого
+// дальнего пройденного шага, считается пройденным (третье значение — «пропущен»: стадия ушла дальше, а в приложении не заполнено).
+export function steps(d, calc) {
   const has = t => d.files.some(f => f.title.startsWith(t))
-  return [['client', !!(d.client?.phone || d.client?.name)], ['calc', !!(calc?.out?.total) || !!d.norm.shifts || !!d.kp_agreed], ['kp', KP_ON.has(d.stage) || has('КП')],
+  const raw = [['client', !!(d.client?.phone || d.client?.name)], ['calc', !!(calc?.out?.total) || !!d.norm.shifts || !!d.kp_agreed], ['kp', KP_ON.has(d.stage) || has('КП')],
     ['docs', DOG_ON.has(d.stage) || has('Договор')], ['pay', d.pay.received > 0], ['work', WORK_ON.has(d.stage)], ['close', d.stage === 'WON']]
+  // считаем только с «Договора»: на стадии КП без расчёта честно ведём на «Расчёт» — без него КП не собрать
+  const last = Math.max(-1, ...raw.map((x, i) => x[1] && i >= 3 ? i : -1))
+  return raw.map(([k, ok], i) => [k, ok || i < last, !ok && i < last])
 }
 
 
@@ -601,12 +607,14 @@ export function DealCard({ id, back, place, openTools, openProject }) {
   const titleH = <h2>№ {d.id} · {cleanTitle(d.title, d.id)} <button className="pencil" aria-label="Изменить название" onClick={() => setSheet({ kind: 'title' })}>✎</button></h2>
   // «Закрыть неуспешно» — в шапке, на первом экране (HEAD 30.11 «как тут закрыть сделку? это то, что Ануар спрашивал»)
   const canLose = d.stage !== 'WON' && !isLost(d, stages)
+  // HEAD 01.12: у сделки с авансом или в работе красная кнопка в шапке пугает — она уходит в «Ещё действия»
+  const paidOrWork = d.pay.received > 0 || WORK_ON.has(d.stage)
   const lose = (code, said) => setSheet({ kind: 'lose', code: typeof code === 'string' ? code : '', said: typeof said === 'string' ? said : '' })
   // МОП сделки — тегом в шапке; HEAD меняет прямо по нему (HEAD 01.12 «как мне МОП поменять?»), в «Ещё действия» — тоже
   const tags = <div className="dealtags"><span className="tag">{d.stage_name}</span>
     {d.can_manager ? <button className="tag mgrtag" title="Сменить МОП" onClick={() => setSheet({ kind: 'manager' })}>{d.manager || 'МОП не назначен'} ✎</button>
       : d.manager && <span className="tag">{d.manager}</span>}
-    {canLose && <button className="ghost mini losebtn" onClick={lose}>Закрыть неуспешно</button>}</div>
+    {canLose && !paidOrWork && <button className="ghost mini losebtn" onClick={lose}>Закрыть неуспешно</button>}</div>
   return <>
     {/* компьютер (HEAD 28.11 «красиво на весь экран»): шапка во всю ширину — название, стадия, сумма и два главных действия;
         под ней три колонки: шаги | шаг и лента | показатели и подсказки. Телефон — как был. */}
@@ -617,7 +625,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
     </div>}
     <div className="hero">
       {!wide && <><a className="back" onClick={back}>← к сделкам</a>{titleH}{tags}</>}
-      <DealPath dealId={d.id} stage={d.stage} reload={d} />
+      <DealPath dealId={d.id} stage={d.stage} reload={d} noteOnly />
       <div className="kv">
         <div><span className="muted small">Сумма</span><b>{money(d.sum)}</b></div>
         <div><span className="muted small">Площадь</span><b>{d.area ? d.area + ' м²' : '—'}</b></div>
@@ -628,7 +636,8 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       <ContactFix key={d.modified} d={d} onDone={said} />
       {answer > 0 && <ReplyBox entity="deal" id={d.id} focus={answer} onClose={() => setAnswer(0)} onLose={canLose ? lose : null} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
       {wide && <div className="small muted stepscap">Шаги сделки</div>}
-      <div className="steps">{st.map(([k, ok], i) => <div key={k} className={(ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
+      <div className="steps">{st.map(([k, ok, skip], i) => <div key={k} className={(skip ? 'done skip' : ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')}
+        title={skip ? 'Стадия в Битриксе уже дальше, в приложении не заполнено' : undefined} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
       <div className="nextstep">{nextI >= 0 ? <><div><span className="small muted">Следующий шаг</span><b>{name(st[nextI][0])}</b></div>
         <button className="mini" onClick={() => setPanel(st[nextI][0])}>{NEXT[st[nextI][0]]}</button></>
@@ -647,6 +656,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
         <button className="ghost" onClick={() => setSheet({ kind: 'stage' })}>Стадия</button>
         {d.can_manager && <button className="ghost" onClick={() => setSheet({ kind: 'manager' })}>МОП сделки</button>}
         <button className={'ghost' + (cur === 'hist' ? ' on' : '')} onClick={() => setPanel('hist')}>История</button>
+        {canLose && paidOrWork && <button className="ghost" onClick={lose}>Закрыть неуспешно</button>}
       </div>}
     </div>
     {wide ? <DealSide d={d} calc={calc} openProject={openProject} /> : <DealProject d={d} openProject={openProject} />}
@@ -677,12 +687,14 @@ export function DealCard({ id, back, place, openTools, openProject }) {
     {cur === 'docs' && <>
       <div className="card">
         <div className="panelhead"><h3>Договор, счёт, акт</h3><button className="ghost mini" onClick={say}>Что ответить</button></div>
+        <DocsVia id={d.id} onSaved={() => load(true)} />
+        {d.no_docs ? <p className="small">Без ИП и документов: договор, счёт, АВР и реквизиты не нужны. Для закрытия — оплата с фото чека (шаг «Оплата») и Продакшн.</p> : <>
         <p className="small muted">{calc ? `Сумма ${money(calc.out.total)} и аванс ${money(calc.out.pay.prepay)} — из расчёта; ` : ''}клиент и реквизиты — из карточки клиента. Скачанный файл ложится в сделку, стадия — «Отправка счёта/договора».</p>
         <button className="ghost mini" onClick={() => setSheet({ kind: 'client' })}>{d.requisites?.cbin || c.type === 'Физлицо' ? 'Клиент и реквизиты' : 'Внести реквизиты клиента'}</button>
         {lockDocs.length ? <Locked what="Договор и счёт" miss={lockDocs} onFill={fillIt} onCalc={() => setPanel('calc')} />
-          : <div className="dealbtns wrapbtns"><button onClick={() => setTools('docs')}>Договор, счёт, акт в «Расчёт и КП»</button></div>}
+          : <div className="dealbtns wrapbtns"><button onClick={() => setTools('docs')}>Договор, счёт, акт в «Расчёт и КП»</button></div>}</>}
       </div>
-      <DocsBox d={d} onDone={(r, t) => said(t)} />
+      {!d.no_docs && <DocsBox d={d} onDone={(r, t) => said(t)} />}
       {d.files.some(f => !DOC_FIELDS.includes(f.title)) && <div className="card"><h3>Другие файлы сделки</h3>
         {d.files.filter(f => !DOC_FIELDS.includes(f.title)).map((f, i) => <div key={i} className="row"><span>{f.title}</span>{f.url ? <a href={f.url} target="_blank" rel="noreferrer">открыть</a> : <span className="muted small">в Битриксе</span>}</div>)}</div>}
     </>}
@@ -708,7 +720,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
           <button className="ghost mini" onClick={say}>Что ответить</button>
         </div>
       </div>
-      <DocsBox d={d} onDone={(r, t) => said(t)} />
+      {!d.no_docs && <DocsBox d={d} onDone={(r, t) => said(t)} />}
       <SalesSpend dealId={d.id} />
     </>}
     {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={na => setSheet({ kind: 'prod', noAdvance: !!na })} onFill={fillIt} />}

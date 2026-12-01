@@ -220,6 +220,7 @@ nav .cnt { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px;
 .steps i { display: block; height: 6px; border-radius: 99px; background: var(--dark-line); margin-bottom: 5px; }
 .steps .done i { background: var(--ok); }
 .steps .done { color: var(--dark-text); }
+.steps .skip i { background: var(--ok); opacity: .45; }   /* стадия ушла дальше, в приложении не заполнено (01.12) */
 .steps .next i { background: var(--accent); }
 .steps .next { color: #fff; font-weight: 700; }
 .steps .cur { background: var(--dark2); color: #fff; }
@@ -1940,3 +1941,11 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .qrow.sentrow { cursor: default; align-items: flex-start; }
 .qrow.sentrow .sentopen { cursor: pointer; }
 .qrow.sentrow .dealbtns { margin-top: 8px; }
+/* «Мои объекты» куратора ГИП (01.12) */
+.gipobj .gtodo { gap: 10px; align-items: center; }
+.gipobj .gtodo span { flex: 1; min-width: 0; }
+.pcard .pmine { margin-right: 6px; }
+/* «Вышло обновление» (01.12) */
+.newver { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 16px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
+.newver button { background: #fff; color: var(--accent); min-height: 36px; padding: 0 14px; }

@@ -217,3 +217,42 @@ def set_crew(oid: int, b: CrewIn, p: dict = Depends(active)):
         _send(pe["tg_id"], f"{p['full_name']} поставил(а) тебя на объект № {oid} «{o['title']}»{where}. В «Смене» он у тебя первым, "
                            "в «Проектах» — эскизы и адрес.")
     return {"crew": out, "limit": lim}
+
+
+# ---------- «Мои объекты» куратора ГИП (HEAD 01.12: «каждый день спрашивают, куда нажать») ----------
+# Один экран: по каждому своему объекту в работе — что сделать сейчас. Ничего не пишет, только собирает.
+
+@router.get("/gip/today")
+def gip_today(p: dict = Depends(active)):
+    from . import sync_objects
+    from .closing import prod_state
+    with db.pool.connection() as conn:
+        objs = conn.execute("""SELECT o.id, o.title, o.city, o.done_on, o.bitrix_stage FROM objects o
+                               WHERE o.id<>0 AND o.status='active' AND o.bitrix_stage=%s AND %s IN (o.gip_person_id, o.gip2_person_id)
+                               ORDER BY o.id DESC""", (sync_objects.WORK, p["id"])).fetchall()
+        out = []
+        for o in objs:
+            oid = o["id"]
+            crew = conn.execute("SELECT count(*) AS n FROM object_crew WHERE object_id=%s", (oid,)).fetchone()["n"]
+            sh = conn.execute("""SELECT count(*) FILTER (WHERE status='submitted') AS wait, count(*) FILTER (WHERE status IN ('submitted','approved')) AS all,
+                                        max((started_at AT TIME ZONE 'Asia/Almaty')::date) FILTER (WHERE status IN ('submitted','approved')) AS last
+                                 FROM shifts WHERE object_id=%s""", (oid,)).fetchone()
+            pr = prod_state(conn, oid)
+            gip_wait = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND gip_ok=false""",
+                                    (oid,)).fetchone()["n"]
+            todo = []
+            if not crew:
+                todo.append({"key": "crew", "hot": True, "text": "Поставь людей на объект: без этого художники и саппорты не начнут смену"})
+            if sh["wait"]:
+                todo.append({"key": "review", "hot": True, "text": f"Проверь смены: {sh['wait']}"})
+            if gip_wait:
+                todo.append({"key": "prod_ok", "hot": True, "text": f"Подтверди продакшн от бригады: {gip_wait}"})
+            if o["done_on"] and not pr["has"] and not gip_wait:
+                todo.append({"key": "prod", "hot": True, "text": "Работы сданы, продакшна нет — загрузи фото и видео"})
+            if not o["done_on"] and sh["all"]:
+                todo.append({"key": "done", "hot": False, "text": "Когда закончите — отметь «Работы сданы» в день сдачи"})
+            out.append({"id": oid, "title": o["title"], "city": o["city"], "crew": crew, "shifts": sh["all"],
+                        "last": sh["last"].isoformat() if sh["last"] else None, "done_on": o["done_on"].isoformat() if o["done_on"] else None,
+                        "prod": pr["has"], "todo": todo})
+        out.sort(key=lambda x: (-sum(t["hot"] for t in x["todo"]), -x["id"]))
+        return {"objects": out, "todo": sum(len(x["todo"]) for x in out)}

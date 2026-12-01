@@ -57,6 +57,7 @@ async function tab(p, name) {
   }
   // объект в работе (на сервере их заводит синхронизация со сделками) — прямо в тестовую базу
   execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qc "INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе e2e', 'Астана', 'UC_AV00QK') ON CONFLICT (id) DO UPDATE SET bitrix_stage='UC_AV00QK'"`)
+  execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qc "INSERT INTO object_crew (object_id, person_id) SELECT 731, id FROM people ON CONFLICT DO NOTHING"`)   // все — в команде объекта (HEAD 01.12: художники выходят только туда, куда поставили)
   const obj = (await call(3000, '/work/dict')).objects.find(o => o.id)
   assert.ok(obj, 'нужен активный объект')
 
@@ -73,7 +74,7 @@ async function tab(p, name) {
 
   // 2. Главный художник: «Сбор и сдача» по шагам — взяли (счётчики) → вернули → сдать
   const l = await open(b, 3000)
-  assert.deepStrictEqual(await navText(l), ['Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
+  assert.deepStrictEqual(await navText(l), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
   await tab(l, 'Сбор')
   await l.getByText(obj.title).waitFor()
   await l.locator('.kitobj', { hasText: obj.title }).getByRole('button', { name: /Роспись/ }).click()
@@ -188,7 +189,7 @@ async function tab(p, name) {
   // 6. И.о. (HEAD 09.11): художник исполняет обязанности Главного — меню Главного, ставка художника, повышение 15.12
   await call(1000, `/people/${ids[2000]}`, { acting_role: 'lead_artist', acting_promo: '2026-12-15', acting_note: 'День рождения команды!' })
   const io = await open(b, 2000)
-  assert.deepStrictEqual(await navText(io), ['Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
+  assert.deepStrictEqual(await navText(io), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
   await tab(io, 'Кабинет')
   await io.getByText('Ты — и.о. Главного художника').waitFor()
   await io.getByText('Повышение — 15 декабря.').waitFor()

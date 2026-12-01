@@ -96,7 +96,8 @@ export function Promo({ id, zone, compact, onData, role }) {
     {c.area ? <div className="lc-prog"><div className="lc-prog-top"><span>Сделано</span><b>{m2(c.done_m2 || 0)} из {m2(c.area)} м²{c.pct != null ? ` · ${c.pct}%` : ''}</b></div>
       <div className="bar"><i style={{ width: (c.pct || 0) + '%' }} /></div></div> : null}
     {c.plan_m2 ? <p className="small">Норма на твою смену — <b>{m2(c.plan_m2)} м²</b></p> : null}
-    {c.stages && <div className="lc-stages">{c.stages.map((s, i) => <span key={s.key} className={s.done ? 'done' : ''}><i>{s.done ? '✓' : i + 1}</i>{s.title}</span>)}</div>}
+    {/* этапы росписи (грунт, лак…) печати не показываем (HEAD 01.12) */}
+    {c.stages && zone !== 'print' && <div className="lc-stages">{c.stages.map((s, i) => <span key={s.key} className={s.done ? 'done' : ''}><i>{s.done ? '✓' : i + 1}</i>{s.title}</span>)}</div>}
     {c.sketches.length > 0 && <><h3>Эскизы</h3><div className="sketches">{c.sketches.map(f => f.thumb ?
       <button key={f.id} className={'sk' + (f.approved ? ' ok' : '')} onClick={() => setBig(f)}><img src={f.thumb} alt={f.name} loading="lazy" /></button> :
       <a key={f.id} className="sk pdf" href={f.url} target="_blank" rel="noreferrer">PDF<span>{f.name}</span></a>)}</div></>}

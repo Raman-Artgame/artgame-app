@@ -49,6 +49,7 @@ async function tab(p, name) {
   await call(1000, `/people/${dana}`, { role_code: 'artist', zones: ['mural'] })
   await call(2600, '/register', { full_name: 'Новенький' })
   execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qc "INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе e2e', 'Астана', 'UC_AV00QK') ON CONFLICT (id) DO UPDATE SET bitrix_stage='UC_AV00QK'"`)
+  execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qc "INSERT INTO object_crew (object_id, person_id) SELECT 731, id FROM people ON CONFLICT DO NOTHING"`)   // все — в команде объекта (HEAD 01.12: художники выходят только туда, куда поставили)
   const now = Date.now()
   // «сегодня» в Пульте — по Алматы (UTC+5): смена не раньше полуночи Алматы, иначе вечером тест падал
   const almatyMidnight = Math.floor((now + 5 * 3600e3) / 864e5) * 864e5 - 5 * 3600e3

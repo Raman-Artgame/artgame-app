@@ -39,7 +39,10 @@ export function Projects({ openDeal, me, focus, onFocus }) {
   if (!d) return <Skeleton n={4} />
   if (open) return <ProjectCard x={open} me={me} back={() => setOpen(null)} openDeal={openDeal} />
   if (co) return <><button className="ghost mini tbback" onClick={() => setCo(false)}>← Проекты</button><TalentBase kind="contractor" head={false} /></>
+  // свои объекты куратора ГИП и где человек в команде — первыми (HEAD 01.12)
+  const mineP = x => me && (x.gip?.id === me.id || x.gip2?.id === me.id)
   const list = d.projects.filter(x => seg === 'all' || (seg === 'work' ? x.working : seg === 'closing' ? x.closing : x.state === 'soon'))
+    .map((x, i) => [x, i]).sort((a, b) => (mineP(b[0]) - mineP(a[0])) || a[1] - b[1]).map(a => a[0])
   return <>
     {me && me.role_code !== 'marketer' && <MyShoots />}
     {me?.role_code === 'head' && <BxSync />}
@@ -55,13 +58,13 @@ export function Projects({ openDeal, me, focus, onFocus }) {
       </div>
       {!list.length && <p className="muted">{seg === 'work' ? 'Сейчас объектов в работе нет.' : 'Пусто.'}</p>}
     </div>
-    <div className="pcards">{list.map(x => <PCard key={x.id} x={x} onOpen={() => setOpen(x)} />)}</div>
+    <div className="pcards">{list.map(x => <PCard key={x.id} x={x} mine={mineP(x)} onOpen={() => setOpen(x)} />)}</div>
   </>
 }
 
 const pct = x => x.progress != null ? x.progress : x.working && x.norm.term && x.left != null ? Math.min(100, Math.max(0, Math.round((1 - x.left / x.norm.term) * 100))) : 0
 
-function PCard({ x, onOpen }) {
+function PCard({ x, onOpen, mine }) {
   const [st, cls] = STATE[x.state]
   return <div className="pcard" onClick={onOpen} role="button" tabIndex={0}>
     <div className="cover" style={x.cover ? { backgroundImage: `url(${x.cover})` } : undefined}>
@@ -71,7 +74,7 @@ function PCard({ x, onOpen }) {
       <span className={'left ' + (x.state === 'late' ? 'late' : x.left != null && x.left <= 2 ? 'soon' : '')}>{x.left == null ? '—' : x.left < 0 ? `−${-x.left} дн.` : `${x.left} дн.`}</span>
     </div>
     <div className="pbody">
-      <b>{cleanTitle(x.title, x.id)}</b>{x.gip && <span className="small muted"> · ГИП {gipNames(x, true)}</span>}
+      {mine && <span className="badge ok pmine">ты куратор</span>}<b>{cleanTitle(x.title, x.id)}</b>{x.gip && <span className="small muted"> · ГИП {gipNames(x, true)}</span>}
       <div className="meta">{[`№ ${x.id}`, x.city, x.area ? `${x.area} м²` : '', x.level].filter(Boolean).join(' · ')}</div>
       {x.working && <div className={'prog ' + (x.state === 'late' ? 'late' : x.progress >= 100 ? 'ok' : '')}><i style={{ width: pct(x) + '%' }} /></div>}
       <div className="pfoot">

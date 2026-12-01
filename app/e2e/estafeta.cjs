@@ -39,7 +39,7 @@ async function deal(p, id) {
   await tab(p, 'Сделки')
   await p.locator('.card input[placeholder^="Номер"]').fill(`${id}`)
   await p.locator('.kc', { hasText: `№ ${id}` }).first().click()
-  await p.locator('.hero .dpath').waitFor()
+  await p.locator('.hero .steps').waitFor()
 }
 
 ;(async () => {
@@ -75,9 +75,10 @@ async function deal(p, id) {
   await m.locator('.qrow', { hasText: 'передай в производство' }).waitFor()
   assert.match(await m.locator('.qrow', { hasText: 'передай в производство' }).textContent(), /№ 1601/)
   await m.screenshot({ path: `${shots}/est-1-mop-segodnya.png` })
-  // карточка: полоска пути — «Дизайн» и «Утверждён» зелёные, сейчас «Производство»
+  // карточка: одна полоска — шаги МОП (HEAD 01.12); от пути эстафеты — строка «Дальше: …», полный путь — в карточке проекта
   await deal(m, 1601)
-  assert.deepStrictEqual(await m.locator('.hero .dpbar .dp').evaluateAll(a => a.map(x => x.className.replace('dp ', ''))), ['done', 'done', 'now', 'todo', 'todo'])
+  assert.strictEqual(await m.locator('.hero .dpbar').count(), 0)
+  await m.locator('.hero .dpnow').waitFor()
   await m.screenshot({ path: `${shots}/est-1b-mop-sdelka.png` })
   await m.locator('.hero .steps > div', { hasText: 'Оплата' }).click()
   const pay = m.locator('.card', { has: m.locator('h3', { hasText: /^Оплата$/ }) })
