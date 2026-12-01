@@ -344,12 +344,14 @@ def api_calc(deal_id: int, body: CalcIn, p: dict = Depends(active)):
 
 # ---------- МОП сделки (HEAD 30.11) ----------
 # В карточке Битрикса смена «Ответственного» упирается в обязательные поля стадии (поле дизайна на ранних стадиях);
-# запись через приложение их не спрашивает. Только HEAD, только на МОП из «Команды» со связью с Битриксом.
+# запись через приложение их не спрашивает. Только HEAD, только на МОП и HEAD из «Команды» со связью с Битриксом
+# (HEAD 01.12 «Алину поставить»: сделку можно отдать и человеку с ролью HEAD — Алина ведёт сделки как МОП).
 
 def managers() -> list:
     with db.pool.connection() as conn:
         rows = conn.execute("""SELECT bitrix_user_id AS bx, full_name AS name FROM people WHERE status='active'
-                               AND bitrix_user_id IS NOT NULL AND role_code IN ('mop', 'mop_vip') ORDER BY full_name""").fetchall()
+                               AND bitrix_user_id IS NOT NULL AND role_code IN ('mop', 'mop_vip', 'head')
+                               ORDER BY role_code='head', full_name""").fetchall()
     return [dict(r) for r in rows]
 
 

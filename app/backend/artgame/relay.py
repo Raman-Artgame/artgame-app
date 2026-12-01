@@ -163,6 +163,7 @@ class ProdIn(BaseModel):
     gip2_id: int | None = None   # второй куратор ГИП (HEAD 28.11); None — не трогать, 0 — снять
     start: date
     end: date
+    no_advance: bool = False   # HEAD 01.12: «начали выполнение без аванса, смены уже были» — только HEAD, отметка в ленте
 
 
 @router.post("/bx/deals/{deal_id}/production")
@@ -172,6 +173,8 @@ def to_production(deal_id: int, b: ProdIn, p: dict = Depends(active)):
         raise HTTPException(403, "В производство передают МОП и HEAD")
     if b.end < b.start:
         raise HTTPException(400, "Сдача раньше старта")
+    if b.no_advance and p["role_code"] != "head":
+        raise HTTPException(403, "Начать без аванса может только HEAD")
     d = bx._deal(p, deal_id, fresh=True)
     cur = d.get("STAGE_ID") or ""
     if cur not in BEFORE | AFTER:
@@ -193,7 +196,8 @@ def to_production(deal_id: int, b: ProdIn, p: dict = Depends(active)):
     if cur not in AFTER:
         fields["STAGE_ID"] = WORK
     note = (f"передал в производство: куратор ГИП {gip['full_name']}, старт {b.start:%d.%m.%Y}, сдача {b.end:%d.%m.%Y}"
-            + (f", эскиз «{ok['name']}»" if ok else ", утверждённого эскиза нет"))
+            + (f", эскиз «{ok['name']}»" if ok else ", утверждённого эскиза нет")
+            + ("; начали без аванса — решение HEAD" if b.no_advance and cur not in AFTER else ""))
     r = bxw.write(p, deal_id, "в производство", fields, note)
     if r["bx"] == "error":
         raise HTTPException(502, r.get("error") or "Битрикс не записал")
@@ -206,7 +210,8 @@ def to_production(deal_id: int, b: ProdIn, p: dict = Depends(active)):
                      extra=f" Старт {b.start:%d.%m}, сдача {b.end:%d.%m}. "
                            + ("Утверждённый эскиз — первым в карточке проекта." if ok else "Утверждённого эскиза пока нет — спроси МОП."))
         out2 = assign(conn, p, deal_id, b.gip2_id, slot=2, extra=f" Старт {b.start:%d.%m}, сдача {b.end:%d.%m}.") if b.gip2_id is not None else None
-        db.audit(conn, p["id"], "to_production", "objects", deal_id, {"gip": b.gip_id, "start": b.start.isoformat(), "end": b.end.isoformat()})
+        db.audit(conn, p["id"], "to_production", "objects", deal_id, {"gip": b.gip_id, "start": b.start.isoformat(), "end": b.end.isoformat(),
+                                                                       "no_advance": b.no_advance})
     out()
     if out2:
         out2()

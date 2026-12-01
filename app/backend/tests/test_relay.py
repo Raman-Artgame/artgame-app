@@ -60,14 +60,18 @@ def test_relay(client, dz, monkeypatch):  # noqa: F811
                        headers=hdr(1000)).status_code == 400
     assert client.post("/api/bx/deals/1601/production", json={"gip_id": ids[7100], "start": "2026-12-01", "end": "2026-12-10"},
                        headers=hdr(1000)).status_code == 400   # дизайнер ГИП не бывает
-    # HEAD (замок карточки на него не действует): стадия, сроки и ГИП одной кнопкой
+    # «Начать без аванса» (HEAD 01.12) — только HEAD
+    assert client.post("/api/bx/deals/1601/production", json={"gip_id": gip, "start": "2026-12-01", "end": "2026-12-10", "no_advance": True},
+                       headers=hdr(6000)).status_code == 403
+    # HEAD (замок карточки на него не действует): стадия, сроки и ГИП одной кнопкой; без аванса — отметка в ленте
     n = len(calls)
-    r = client.post("/api/bx/deals/1601/production", json={"gip_id": gip, "start": "2026-12-01", "end": "2026-12-10"}, headers=hdr(1000)).json()
+    r = client.post("/api/bx/deals/1601/production", json={"gip_id": gip, "start": "2026-12-01", "end": "2026-12-10", "no_advance": True},
+                    headers=hdr(1000)).json()
     assert r["ok"] and r["stage_moved"]
     upd = [x for m, x in calls[n:] if m == "crm.deal.update"][0]["fields"]
     assert upd["STAGE_ID"] == "UC_AV00QK" and upd["UF_CRM_ARTGAME_PROJECT_START_ACTUAL"] == "2026-12-01"
     note = [x for m, x in calls[n:] if m == "crm.timeline.comment.add"][0]["fields"]["COMMENT"]
-    assert "куратор ГИП Главный" in note and "v2.png" in note
+    assert "куратор ГИП Главный" in note and "v2.png" in note and "начали без аванса — решение HEAD" in note
     with db.pool.connection() as c:
         o = c.execute("SELECT status, gip_person_id, bitrix_stage FROM objects WHERE id=1601").fetchone()
     assert (o["status"], o["gip_person_id"], o["bitrix_stage"]) == ("active", gip, "UC_AV00QK")

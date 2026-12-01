@@ -22,7 +22,7 @@ const iso = d => d.toISOString().slice(0, 10)
 const plus = (s, n) => { const d = new Date(s); d.setDate(d.getDate() + n); return iso(d) }
 const dm = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) : ''
 
-export function ProductionSheet({ dealId, onClose, onDone, onFill }) {
+export function ProductionSheet({ dealId, onClose, onDone, onFill, noAdvance = false }) {
   const [f, setF] = useState(null)
   const [gip, setGip] = useState(0)
   const [gip2, setGip2] = useState(0)
@@ -39,10 +39,11 @@ export function ProductionSheet({ dealId, onClose, onDone, onFill }) {
   }, [dealId])
   const ok = f && gip && start && end && end >= start && !f.missing.length
   const send = () => { setBusy(true); setErr('')
-    api(`/bx/deals/${dealId}/production`, { method: 'POST', body: { gip_id: gip, gip2_id: gip2 === gip ? 0 : gip2, start, end } })
+    api(`/bx/deals/${dealId}/production`, { method: 'POST', body: { gip_id: gip, gip2_id: gip2 === gip ? 0 : gip2, start, end, no_advance: noAdvance } })
       .then(r => onDone(r.bx === 'off' ? 'Передано в производство. В Битрикс не записано: запись выключена.' : 'Передано в производство: ГИП получил сообщение.'),
         e => { setErr(e.message); setBusy(false) }) }
-  return <Sheet title="В производство" onClose={onClose}>
+  return <Sheet title={noAdvance ? 'Начать без аванса' : 'В производство'} onClose={onClose}>
+    {noAdvance && <div className="hint"><div>Аванса нет. Сделка встанет в «Выполнение проекта», в ленте Битрикса будет отметка «начали без аванса — решение HEAD». Долг клиента останется в «Показателях» и на Пульте.</div></div>}
     {!f && !err && <p className="muted">Загрузка…</p>}
     {f && <>
       <p className="small muted">{f.in_work ? 'Сделка уже в работе: здесь меняются ГИП и сроки.' : 'Стадия станет «Выполнение проекта», ГИП получит сообщение, заметка в Битрикс запишется сама.'}</p>

@@ -122,9 +122,10 @@ function ManagerSheet({ d, onClose, onDone }) {
   return <Sheet title="МОП сделки" onClose={onClose}>
     <p className="small muted">Сейчас: {d.manager || '—'}. Поля дизайна для этого заполнять не нужно.</p>
     {!list && !err && <Skeleton n={1} />}
-    {list && <select value={bxId} onChange={e => setBx(e.target.value)}><option value="">Выберите МОП</option>
+    {list && <select value={bxId} onChange={e => setBx(e.target.value)}><option value="">Выберите, кто ведёт сделку</option>
       {list.map(m => <option key={m.bx} value={m.bx}>{m.name}{m.name === d.manager ? ' · сейчас' : ''}</option>)}</select>}
     {list && !list.length && <p className="small muted">В «Команде» нет МОП со связью с Битриксом.</p>}
+    <p className="small muted">В списке — МОП и HEAD, у кого в «Команде» указан пользователь Битрикса. Нет нужного человека — «Команда» → человек → «Битрикс ID».</p>
     {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
     <button disabled={!bxId || busy} onClick={send}>Записать</button>
   </Sheet>
@@ -283,12 +284,28 @@ function Materials({ place, d, portal }) {
   </div>
 }
 
-function WorkPanel({ d, portal, onProd }) {
+// «В работе» (HEAD 01.12 «почему не можем переместить в выполнение? начали без аванса, смены уже были»): здесь прямо
+// написано, чего не хватает и какую кнопку нажать. МОП передаёт в производство с заполненной карточкой, авансом и договором;
+// HEAD — и без этого: «Начать без аванса», в ленте Битрикса отметка «начали без аванса — решение HEAD».
+const LOST_ST = new Set(['LOSE', 'APOLOGY'])
+function WorkPanel({ d, portal, onProd, onFill }) {
   const [p, setP] = useState(null)
   useEffect(() => { api('/bx/projects').then(r => setP(r.projects.find(x => x.id === d.id) || false), () => setP(false)) }, [d.id])
+  const inWork = WORK_ON.has(d.stage)
+  const head = !!d.fill?.free
+  const miss = inWork ? [] : missingFor({ ...d.fill, free: false }, d.stage, 'UC_AV00QK').filter(m => !/^Старт|^Сдача/.test(m))   // старт и сдачу даёт само окно
+  const noPay = !(d.pay.received > 0)
   return <div className="card"><h3>В работе</h3>
+    {!inWork && !LOST_ST.has(d.stage) && <div className="towork">
+      <p className="small">Сделка ещё не в работе — проекта нет у команды во вкладке «Проекты». Переводит кнопка «В производство»: куратор ГИП, старт и сдача — стадия станет «Выполнение проекта», куратор получит сообщение.</p>
+      {miss.length > 0 && <div className="lockbox"><b>{head ? 'Не хватает (HEAD может передать и так):' : '🔒 «В производство» откроется, когда есть:'}</b>
+        <div>{miss.map(m => <span key={m} className="miss">{m}</span>)}</div>
+        {!head && <p className="small muted">Работы начали без аванса? Передать в производство может HEAD — кнопкой «Начать без аванса» в этом шаге.</p>}
+        {!head && onFill && <button className="ghost mini" onClick={onFill}>Заполнить карточку</button>}</div>}
+      {(head || !miss.length) && <button className="mini" onClick={() => onProd(head && noPay)}>{head && noPay ? 'Начать без аванса' : 'В производство'}</button>}
+    </div>}
     {p === null && <Skeleton n={1} />}
-    {p === false && <p className="small muted">{WORK_ON.has(d.stage) ? 'Проект пока не виден во вкладке «Проекты».' : 'Сделка ещё не переведена в работу. После подписанного договора и аванса переведите стадию — проект появится у всей команды во вкладке «Проекты».'}</p>}
+    {p === false && inWork && <p className="small muted">Проект пока не виден во вкладке «Проекты».</p>}
     {p && <>
       <div className="kv">
         <div><span className="muted small">Старт</span><b>{p.start ? p.start.split('-').reverse().join('.') : '—'}</b></div>
@@ -298,8 +315,7 @@ function WorkPanel({ d, portal, onProd }) {
       </div>
       {p.people.length ? <p className="small">На объекте: {p.people.join(', ')}</p> : <p className="small muted">Смен за последние дни не отмечено.</p>}
     </>}
-    {(d.pay.received > 0 || d.pay.on_check > 0 || WORK_ON.has(d.stage)) &&
-      <button className={'mini' + (WORK_ON.has(d.stage) ? ' ghost' : '')} onClick={onProd}>{WORK_ON.has(d.stage) ? 'ГИП и сроки' : 'В производство'}</button>}
+    {inWork && <button className="mini ghost" onClick={() => onProd(false)}>ГИП и сроки</button>}
     <p className="small muted">ГИП получает сообщение сам и ставит людей на объект. Дата старта называется клиенту только после подтверждения загрузки (скрипт С23).</p>
   </div>
 }
@@ -586,7 +602,10 @@ export function DealCard({ id, back, place, openTools, openProject }) {
   // «Закрыть неуспешно» — в шапке, на первом экране (HEAD 30.11 «как тут закрыть сделку? это то, что Ануар спрашивал»)
   const canLose = d.stage !== 'WON' && !isLost(d, stages)
   const lose = (code, said) => setSheet({ kind: 'lose', code: typeof code === 'string' ? code : '', said: typeof said === 'string' ? said : '' })
-  const tags = <div className="dealtags"><span className="tag">{d.stage_name}</span>{d.manager && <span className="tag">{d.manager}</span>}
+  // МОП сделки — тегом в шапке; HEAD меняет прямо по нему (HEAD 01.12 «как мне МОП поменять?»), в «Ещё действия» — тоже
+  const tags = <div className="dealtags"><span className="tag">{d.stage_name}</span>
+    {d.can_manager ? <button className="tag mgrtag" title="Сменить МОП" onClick={() => setSheet({ kind: 'manager' })}>{d.manager || 'МОП не назначен'} ✎</button>
+      : d.manager && <span className="tag">{d.manager}</span>}
     {canLose && <button className="ghost mini losebtn" onClick={lose}>Закрыть неуспешно</button>}</div>
   return <>
     {/* компьютер (HEAD 28.11 «красиво на весь экран»): шапка во всю ширину — название, стадия, сумма и два главных действия;
@@ -692,7 +711,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       <SignedUpload d={d} onDone={(r, t) => said(t)} />
       <SalesSpend dealId={d.id} />
     </>}
-    {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={() => setSheet({ kind: 'prod' })} />}
+    {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={na => setSheet({ kind: 'prod', noAdvance: !!na })} onFill={fillIt} />}
     {cur === 'close' && <><ClosePanel d={d} onDone={said} />
       {/* HEAD 30.11 (Анна: «у других завершённых объектов нет этой функции»): итог с клиентом — и здесь, без перехода в «Расчёт» */}
       {d.stage !== 'WON' && <div className="card"><h3>Сумма сделки</h3><SumLine d={d} /><KpAgree d={d} saved={calc} onDone={said} /></div>}</>}
@@ -716,7 +735,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
     {sheet?.kind === 'fill' && <FillSheet d={d} onClose={() => setSheet(null)} onDone={said}
       onClient={() => setSheet({ kind: 'client' })} onStep={k => { setSheet(null); setPanel(k) }} onProd={() => setSheet({ kind: 'prod' })}
       onDesign={() => { setSheet(null); setTimeout(() => document.querySelector('.dtdeal')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }} />}
-    {sheet?.kind === 'prod' && <ProductionSheet dealId={d.id} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
+    {sheet?.kind === 'prod' && <ProductionSheet dealId={d.id} noAdvance={sheet.noAdvance} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
     {sheet?.kind === 'note' && <NoteSheet d={d} initial={sheet.text} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'pay' && <PaySheet d={d} slot={sheet.slot} onClose={() => setSheet(null)} onDone={said} />}
   </>

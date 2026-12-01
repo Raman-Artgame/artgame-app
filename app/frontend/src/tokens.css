@@ -1900,6 +1900,9 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 /* «Закрыть неуспешно» в шапке сделки (30.11) — спокойная кнопка справа от стадии, не красная */
 .dealtags { display: flex; flex-wrap: wrap; align-items: center; gap: 0; }
 .dealtags .losebtn { margin: 4px 0 0 auto; }
+.dealtags button.mgrtag { width: auto; min-height: 0; padding: 4px 10px; background: var(--alt); color: var(--text); border: 1px solid var(--line); border-radius: 99px; font-size: 13px; font-weight: 600; box-shadow: none; cursor: pointer; }
+.dealtags button.mgrtag:hover { border-color: var(--muted); }
+.towork .lockbox { margin: 8px 0; }
 .replybox .losehint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
 .crewnext { flex: 1 1 100%; margin: 2px 0 0; }
 .skatnote { color: var(--text); opacity: .85; margin-top: 2px; }
