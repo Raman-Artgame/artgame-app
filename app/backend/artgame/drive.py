@@ -316,6 +316,15 @@ def _ext(mime: str) -> str:
     return ".png" if mime == "image/png" else ".pdf" if mime == "application/pdf" else ".jpg"
 
 
+def with_ext(name: str, mime: str | None) -> str:
+    """Имя копии для Диска: в files.name расширения нет, и копия в «Продакшн» ложилась без «.jpg» (HEAD 01.12) — не открывалась превью."""
+    import mimetypes
+    import os
+    if not name or os.path.splitext(name)[1]:
+        return name
+    return name + (".jpg" if (mime or "") == "image/jpeg" else mimetypes.guess_extension(mime or "") or "")
+
+
 def _own_conn(conn, fn):
     """conn=None — своё короткое соединение только на поиск папки (HEAD 16.11 «приложение зависает»): раньше фото
     и чеки грузились на Диск внутри транзакции, и 1–3 с (при сбое связи — до 30 с) соединение с базой стояло занятым;

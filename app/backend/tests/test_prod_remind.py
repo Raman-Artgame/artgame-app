@@ -111,3 +111,18 @@ def test_no_keys_only_first_reminder(client, team):  # noqa: F811
         assert not c.execute("SELECT prod_frozen_at FROM objects WHERE id=731").fetchone()["prod_frozen_at"]
         assert not prodladder.state(c, 731, due + timedelta(hours=100))["late"]
     assert notify.prod_remind(datetime(2026, 11, 30, 23, 0, tzinfo=notify.TZ)) == 0   # ночью не пишем
+
+
+def test_no_curator_reminds_mop_and_head(client, team):  # noqa: F811
+    """HEAD 01.12 (сделка 1671): куратора ГИП нет — про продакшн напоминаем МОП сделки и HEAD, а не в пустоту."""
+    _consts(KEYS)
+    mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(7100)).json()["id"]
+    client.post(f"/api/people/{mop}", json={"role_code": "mop"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET bitrix_user_id=77 WHERE id=%s", (mop,))
+        c.execute("UPDATE objects SET mop_bx_id=77, gip_person_id=NULL, gip2_person_id=NULL, prod_due_at=now() WHERE id=731")
+    sent = []
+    due = datetime.now(timezone.utc)
+    for h in (1, 30):
+        prodladder.run(lambda tg, t, *a: sent.append((tg, t)), lambda o: "№ 731", due + timedelta(hours=h))
+    assert sorted(tg for tg, _ in sent) == [1000, 1000, 7100, 7100] and all("куратора ГИП на объекте нет" in t for _, t in sent)
