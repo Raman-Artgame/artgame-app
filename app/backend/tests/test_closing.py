@@ -184,13 +184,16 @@ def test_close_flow(client, monkeypatch):
     assert COPIES == [("drv-vid", "prod_video-1700"), ("drv-ph", "prod_photo-1700")]
     assert client.get("/api/head/closing/1700", headers=hdr(1000)).json()["photos"][0]["prod"]
 
-    # «Вернуть»: без причины нельзя; с пунктом — МОП и ГИП получают сообщение в чате «HEAD», стадия та же
+    # «Вернуть»: без причины нельзя; с пунктом — МОП и ГИП получают сообщение в бот, стадия та же
     assert client.post("/api/head/closing/1700/return", json={}, headers=hdr(1000)).status_code == 400
+    sent.clear()
     r = client.post("/api/head/closing/1700/return", json={"reason": "Нужны фото фасада", "points": ["photos", "xxx"]}, headers=hdr(1000)).json()
     assert r["told"] == 2 and not calls
+    # HEAD 01.12: уведомление — в бот, в «Чат» не пишем
+    got = dict(sent)
+    assert set(got) == {6000, 3000} and "Доделать: Фото объекта" in got[6000] and "Нужны фото фасада" in got[3000]
     with db.pool.connection() as conn:
-        got = {x["person_id"]: x["text"] for x in conn.execute("SELECT person_id, text FROM dm WHERE from_head").fetchall()}
-    assert set(got) == {ids[6000], ids[3000]} and "Доделать: Фото объекта" in got[ids[6000]] and "Нужны фото фасада" in got[ids[3000]]
+        assert conn.execute("SELECT count(*) AS n FROM dm WHERE from_head").fetchone()["n"] == 0
     st = client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()
     assert st["request"]["status"] == "returned" and st["request"]["points"] == [{"key": "photos", "title": "Фото объекта"}]
 
@@ -210,7 +213,8 @@ def test_close_flow(client, monkeypatch):
         row = conn.execute("SELECT * FROM deal_close WHERE deal_id=1700 AND status='closed'").fetchone()
         assert row["pdf_drive_id"] == "pdf-1" and row["passport"]["result"]["profit"] == 985000 and row["bx"] == "ok"
         assert conn.execute("SELECT closed_at FROM objects WHERE id=1700").fetchone()["closed_at"]
-        assert conn.execute("SELECT count(*) AS n FROM dm WHERE text LIKE '%%закрыта. Паспорт сохранён%%'").fetchone()["n"] == 2
+        assert conn.execute("SELECT count(*) AS n FROM dm WHERE text LIKE '%%закрыта. Паспорт сохранён%%'").fetchone()["n"] == 0
+    assert sum("закрыта. Паспорт сохранён" in t for _, t in sent) == 2   # в бот
     ps = client.get("/api/head/closing/1700", headers=hdr(1000)).json()
     assert ps["frozen"] and ps["closed"]["by"] == "HEAD" and ps["request"]["pdf"].endswith("/pdf-1/view")
     assert client.post("/api/head/closing/1700/close", headers=hdr(1000)).status_code == 409

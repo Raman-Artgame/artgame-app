@@ -823,7 +823,10 @@ nav.scroll button { flex: 0 0 auto; min-width: 64px; padding: 7px 8px; scroll-sn
 .dm .dmav { border-radius: 50%; font-size: 13px; background: var(--alt); color: var(--text); }
 .dm .dmav.head { background: var(--dark); color: #fff; }
 .dm .dmav.hq { border-radius: 12px; background: var(--accent); color: #fff; font-size: 10px; letter-spacing: .3px; }
-.dm .dmhq { border-top: 0; padding-top: 4px; }
+.dm .dmhq { padding-top: 10px; }
+.dm .dmav.news { border-radius: 12px; background: var(--alt); font-size: 17px; }
+.dm .dmnews { border-top: 0; padding-top: 4px; }
+.dm .dmoldbtn { display: block; margin: 10px auto; }
 .dm .dmsearch { margin: 6px 0 4px; }
 .dm .dmsub { margin: 10px 0 0; }
 /* Проверка в две ступени (HEAD 11.11): оценка куратора */

@@ -354,6 +354,13 @@ def close_state(deal_id: int, p: dict = Depends(active)):
     return s
 
 
+def _bot_jobs(conn, pids, text: str) -> list[tuple[int, str]]:
+    """Уведомление людям сделки — в бот (не в «Чат»): (tg_id, текст) для тех, у кого настоящий Telegram."""
+    ids = list(pids)
+    rows = conn.execute("SELECT tg_id FROM people WHERE id = ANY(%s) AND status='active'", (ids,)).fetchall() if ids else []
+    return [(r["tg_id"], text) for r in rows if dm._real(r["tg_id"])]
+
+
 def _tell_heads(jobs: list[tuple[int, str]]) -> None:
     for tg, text in jobs:
         try:
@@ -595,16 +602,16 @@ def closing_close(deal_id: int, bg: BackgroundTasks, p: dict = Depends(require_h
         prodladder.start(conn, deal_id)
         db.audit(conn, p["id"], "deal_close", "deal", deal_id, {"request": row["id"], "via": via, "bx": r["bx"], "fields": list(fields)})
         text = (f"✅ Сделка № {deal_id} «{_name(d)}» закрыта. Паспорт сохранён; смены и расходы на объект больше не вносятся.")
-        for pid in _people_of(conn, d, o):
-            dm._add(conn, pid, p, True, None, text)
+        jobs = _bot_jobs(conn, _people_of(conn, d, o), text)   # HEAD 01.12: уведомления — только в бот, в «Чат» не пишем
+    bg.add_task(_tell_heads, jobs)
     bg.add_task(save_pdf, row["id"])
     return {"ok": True, "bx": r["bx"], "via": via, "id": row["id"]}
 
 
 @router.post("/head/closing/{deal_id}/return")
-def closing_return(deal_id: int, b: DecideIn, p: dict = Depends(require_head)):
+def closing_return(deal_id: int, b: DecideIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     """«Вернуть»: причина или отмеченные пункты; сделка остаётся на стадии (закрытую мимо паспорта — назад
-    в «Оплата+закрывающие документы»), МОП и ГИП получают сообщение со списком в чате «HEAD»."""
+    в «Оплата+закрывающие документы»), МОП и ГИП получают сообщение со списком в бот (HEAD 01.12: в «Чат» уведомления не пишем)."""
     reason = (b.reason or "").strip()
     points = [k for k in dict.fromkeys(b.points) if k in TITLES]
     if not reason and not points:
@@ -633,8 +640,8 @@ def closing_return(deal_id: int, b: DecideIn, p: dict = Depends(require_head)):
                 + (f"\nДоделать: {'; '.join(TITLES[k] for k in points)}" if points else "")
                 + "\nКогда готово — снова «На закрытие» в карточке сделки (шаг «Закрытие»).")
         sent = _people_of(conn, d, o)
-        for pid in sent:
-            dm._add(conn, pid, p, True, None, text)
+        jobs = _bot_jobs(conn, sent, text)   # HEAD 01.12: только в бот
+    bg.add_task(_tell_heads, jobs)
     return {"ok": True, "told": len(sent), "bx": r["bx"]}
 
 

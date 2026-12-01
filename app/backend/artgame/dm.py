@@ -1,6 +1,8 @@
 """«Чат» как в Telegram (HEAD 11.11, третья версия: «объявления и вопросы к HEAD — одним, личные переписки — друг с другом»).
 
-- «HEAD» — один чат у каждого сотрудника: объявления HEAD (всем/по ролям) + его вопросы руководству. Видят и отвечают
+- HEAD 01.12: «HEAD» — только живая переписка (вопросы и ответы); «Объявления» — отдельная лента сверху «Чата»;
+  уведомления системы — только в бот (старые — via='system', «Прошлые уведомления» в «Объявлениях»).
+- (до 01.12) «HEAD» — один чат у каждого сотрудника: объявления HEAD (всем/по ролям) + его вопросы руководству. Видят и отвечают
   ВСЕ HEAD (подпись — кто ответил); другие сотрудники чужие вопросы не видят. В dm: broadcast_id или head_id IS NULL.
 - Личные чаты: любой ↔ любой (сотрудник ↔ сотрудник, HEAD ↔ сотрудник), видят только двое — таблица pm.
 - Бот (HEAD 10–11.11): в Telegram уходят ТОЛЬКО объявления; о личном и вопросах бот молчит. Текст сотрудника боту → «HEAD».
@@ -84,7 +86,7 @@ def _heads(conn) -> list[dict]:
 
 def _room(conn, key: str) -> tuple[str, int | None]:
     """'hq' (чат «HEAD») | 'news' | 'group' | 'head:<id>' (до 11.11) → (вид, id HEAD)."""
-    if key in ("hq", "news", "group"):
+    if key in ("hq", "news", "group", "sys"):
         return key, None
     if key.startswith("head:") and key[5:].isdigit():
         h = conn.execute("SELECT id FROM people WHERE id=%s AND role_code='head' AND status='active'", (int(key[5:]),)).fetchone()
@@ -93,9 +95,16 @@ def _room(conn, key: str) -> tuple[str, int | None]:
     raise HTTPException(404, "нет такого чата")
 
 
+# HEAD 01.12 («Делаем»): чат «HEAD» — только живая переписка; объявления — отдельной лентой «Объявления»; уведомления системы
+# (via='system', старые «Сделка закрыта/возвращена») — в бот, в чате их больше нет; старые не удалены — «Прошлые уведомления».
+CONVO = "d.broadcast_id IS NULL AND d.head_id IS NULL AND d.via <> 'system'"
+
+
 def _where(kind: str, hid: int | None) -> tuple[str, tuple]:
     if kind == "hq":
-        return "(d.broadcast_id IS NOT NULL OR d.head_id IS NULL)", ()
+        return CONVO, ()
+    if kind == "sys":
+        return "d.via = 'system'", ()
     if kind == "news":
         return "d.broadcast_id IS NOT NULL", ()
     if kind == "group":
@@ -177,7 +186,7 @@ def unread(p: dict = Depends(active)):
             u = _head_unread(conn, p["id"])
             return {"n": u["group"] + u["mine"] + proj(conn, p)}
         hq = conn.execute("""SELECT count(*) AS n FROM dm WHERE person_id=%s AND from_head AND read_at IS NULL
-                             AND (broadcast_id IS NOT NULL OR head_id IS NULL)""", (p["id"],)).fetchone()["n"]
+                             AND (broadcast_id IS NOT NULL OR head_id IS NULL) AND via <> 'system'""", (p["id"],)).fetchone()["n"]
         return {"n": hq + _pm_unread(conn, p["id"]) + proj(conn, p)}
 
 
@@ -191,12 +200,19 @@ def chat_list(p: dict = Depends(active)):
         if _as_head(p):
             u = _head_unread(conn, me)
             last = conn.execute(f"""SELECT {LAST.format('d')} AS text, d.created_at, pe.full_name FROM dm d JOIN people pe ON pe.id=d.person_id
-                                   WHERE d.broadcast_id IS NULL AND d.head_id IS NULL ORDER BY d.created_at DESC LIMIT 1""").fetchone()
+                                   WHERE {CONVO} ORDER BY d.created_at DESC LIMIT 1""").fetchone()
             hq = {"unread": u["group"], "last_text": last and f"{last['full_name']}: {last['text']}", "last_at": last and last["created_at"]}
+            b = conn.execute("SELECT text, created_at FROM dm_broadcasts ORDER BY created_at DESC LIMIT 1").fetchone()
+            news = {"unread": 0, "last_text": b and b["text"], "last_at": b and b["created_at"]}
+            sys_n = 0
         else:
             hq = conn.execute(f"""SELECT count(*) FILTER (WHERE d.from_head AND d.read_at IS NULL) AS unread,
                                         (array_agg({LAST.format('d')} ORDER BY d.created_at DESC, d.id DESC))[1] AS last_text, max(d.created_at) AS last_at
-                                 FROM dm d WHERE d.person_id=%s AND (d.broadcast_id IS NOT NULL OR d.head_id IS NULL)""", (me,)).fetchone()
+                                 FROM dm d WHERE d.person_id=%s AND {CONVO}""", (me,)).fetchone()
+            news = conn.execute(f"""SELECT count(*) FILTER (WHERE d.read_at IS NULL) AS unread,
+                                        (array_agg({LAST.format('d')} ORDER BY d.created_at DESC, d.id DESC))[1] AS last_text, max(d.created_at) AS last_at
+                                 FROM dm d WHERE d.person_id=%s AND d.broadcast_id IS NOT NULL""", (me,)).fetchone()
+            sys_n = conn.execute("SELECT count(*) AS n FROM dm d WHERE d.person_id=%s AND d.via='system'", (me,)).fetchone()["n"]
         people = conn.execute(
             f"""SELECT * FROM (SELECT pe.id, pe.full_name, pe.role_code, r.title AS role_title,
                       l.text AS last_text, l.sender_id = %(me)s AS last_mine, l.created_at AS last_at,
@@ -209,7 +225,7 @@ def chat_list(p: dict = Depends(active)):
                ORDER BY unread > 0 DESC, last_at DESC NULLS LAST, role_code <> 'head', full_name""", {"me": me}).fetchall()
         from .projchat import chats
         projects = chats(conn, p)
-    return {"hq": hq, "people": people, "projects": projects}
+    return {"hq": hq, "news": news, "sys": sys_n, "people": people, "projects": projects}
 
 
 def _peer(conn, pid: int, me: int) -> dict:
@@ -266,7 +282,7 @@ def write_room(key: str, b: MsgIn, p: dict = Depends(active)):
         raise HTTPException(400, "HEAD пишет сотрудникам в своём «Чате»")
     with db.pool.connection() as conn, conn.transaction():
         kind, hid = _room(conn, key)
-        if kind == "news":
+        if kind in ("news", "sys"):
             raise HTTPException(400, "в «Объявления» пишет только HEAD")
         text, att, dup = _msg(conn, p, b)
         if dup:
@@ -287,7 +303,7 @@ def threads(p: dict = Depends(require_head)):
                          AND NOT u.from_head AND u.read_at IS NULL) AS unread
                FROM people pe LEFT JOIN roles r ON r.code=pe.role_code
                JOIN LATERAL (SELECT {LAST.format('d')} AS text, d.from_head, a.full_name AS author, d.created_at FROM dm d JOIN people a ON a.id=d.author_id
-                             WHERE d.person_id=pe.id AND d.broadcast_id IS NULL AND d.head_id IS NULL
+                             WHERE d.person_id=pe.id AND {CONVO}
                              ORDER BY d.created_at DESC, d.id DESC LIMIT 1) l ON true
                WHERE pe.status='active' AND pe.role_code<>'head') t
                ORDER BY unread > 0 DESC, last_at DESC, full_name""").fetchall()
@@ -359,7 +375,7 @@ def broadcast(b: CastIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
             raise HTTPException(409, "некому отправить: нет активных сотрудников с такими ролями")
         bid = conn.execute("INSERT INTO dm_broadcasts (author_id, text, roles, sent) VALUES (%s,%s,%s,%s) RETURNING id",
                            (p["id"], text, roles, len(people))).fetchone()["id"]
-        note = f"📣 {p['full_name']} · HEAD:\n{_short(text)}\n\nОтветить — в приложении: «Чат» → «HEAD»."
+        note = f"📣 {p['full_name']} · HEAD:\n{_short(text)}\n\nВ приложении — «Чат» → «Объявления». Вопрос руководству — «Чат» → «HEAD»."
         jobs = []
         for who in people:
             row = _add(conn, who["id"], p, True, p["id"], text, bid=bid)

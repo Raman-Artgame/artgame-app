@@ -66,8 +66,9 @@ const noScroll = async pg => assert.ok(await pg.evaluate(() => document.document
   await head.locator('button', { hasText: 'Чат' }).first().click()
   await head.locator('.dmproj').first().waitFor()
   assert.ok((await head.locator('.dmproj .dmcnt').first().innerText()) === '4')
-  // HEAD 14.11: где пишут — наверху; пустой чат проекта не поднимается
-  assert.ok(await head.locator('.card.dm').first().locator('.dmrow').first().evaluate(e => e.classList.contains('dmproj')), 'чат с новыми — не первый')
+  // HEAD 14.11: где пишут — наверху (под закреплённой строкой «Объявления», HEAD 01.12); пустой чат проекта не поднимается
+  assert.ok(await head.locator('.card.dm').first().locator('.dmrow').nth(0).evaluate(e => e.classList.contains('dmnews')), '«Объявления» — не первая')
+  assert.ok(await head.locator('.card.dm').first().locator('.dmrow').nth(1).evaluate(e => e.classList.contains('dmproj')), 'чат с новыми — не первый')
   await head.locator('.dmfoldh', { hasText: 'Проекты без сообщений' }).click()   // HEAD 28.11: пустые чаты проектов — в свёрнутой группе
   assert.strictEqual(await head.locator('.dmfold', { hasText: 'Проекты без сообщений' }).locator('.dmproj').count(), 1)   // 1701 — там
   await noScroll(head)

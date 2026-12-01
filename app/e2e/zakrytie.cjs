@@ -266,7 +266,7 @@ async function closeStep(p) {
   await h.waitForTimeout(300); await shot(h, 'close-head-return')
   await sh.getByRole('button', { name: 'Вернуть МОП и ГИП' }).click()
   await h.locator('.toast', { hasText: 'Вернули на доработку: сообщение ушло МОП и ГИП (2)' }).waitFor()
-  assert.strictEqual(psql("SELECT count(*) FROM dm WHERE from_head AND text LIKE '%возвращена с закрытия%Нет фото фасада%'"), '2')
+  assert.strictEqual(psql("SELECT count(*) FROM dm WHERE from_head AND text LIKE '%возвращена с закрытия%Нет фото фасада%'"), '0', 'возврат — в бот, не в «Чат»')
   assert.ok(!(await e2e('/bx_calls')).some(x => x.params.id === 1710 && x.method === 'crm.deal.update' && x.params.fields.STAGE_ID), 'стадию не трогали')
 
   // МОП видит, что вернули и почему; доделал — снова «На закрытие»
@@ -305,15 +305,16 @@ async function closeStep(p) {
   await fits(h, 'закрытая сделка')
   await shot(h, 'close-head-frozen')
 
-  // закрытый объект: ни смены, ни расхода задним числом; МОП (и ГИП) — сообщение в «Чат» → «HEAD»; закрытой сделки в списке больше нет
+  // закрытый объект: ни смены, ни расхода задним числом; МОП (и ГИП) — сообщение в бот; закрытой сделки в списке больше нет
   const late = await req(2000, '/shifts', { client_uid: uid(), object_id: 1710, zone_code: 'mural', started_at: `${day(-1)}T09:00:00+05:00`, ended_at: `${day(-1)}T12:00:00+05:00` })
   assert.strictEqual(late.status, 400); assert.match(late.body.detail, /закрыта HEAD/)
   assert.strictEqual((await req(2000, '/expenses', { client_uid: uid(), object_id: 1710, zone_code: 'mural', category: 'purchase', amount: 1000, receipt: CHEK })).status, 400)
   await p.reload()
   await tab(p, 'Чат')
-  await p.locator('.dmhq').click()
-  await p.locator('.dmb', { hasText: '✅ Сделка № 1710 «ШКОЛА №45 — АСТАНА» закрыта. Паспорт сохранён' }).waitFor()
-  await p.locator('.dmb', { hasText: '↩️ Сделка № 1710 «ШКОЛА №45 — АСТАНА» возвращена с закрытия' }).waitFor()
+  // HEAD 01.12: уведомления о закрытии/возврате — только в бот Telegram, в «Чат» не пишем
+  await p.locator('.dmhq').click(); await p.locator('.dm h2', { hasText: 'HEAD' }).waitFor(); await p.waitForTimeout(300)
+  assert.strictEqual(await p.locator('.dmb', { hasText: 'Сделка № 1710' }).count(), 0, 'уведомления не в чате')
+  assert.strictEqual(psql("SELECT count(*) FROM dm WHERE text LIKE '%Сделка № 1710%'"), '0')
   await fits(p, 'чат МОП')
   await shot(p, 'close-mop-chat')
 
