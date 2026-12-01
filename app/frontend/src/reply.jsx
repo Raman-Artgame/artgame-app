@@ -22,9 +22,12 @@ export function ReplyBox({ entity, id, onClose, onLose, scripts, focus, title = 
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState('')
   const box = useRef(null)
+  // Ануар 01.12 «занимает много места… сделать в виде кнопки»: в карточке свёрнуто кнопкой, раскрывается по нажатию;
+  // «Что ответить» из шапки/шагов (focus) и окно с «Скрыть» открываются сразу
+  const [open, setOpen] = useState(!!focus || !!onClose)
   const load = fresh => api(`/bx/reply/${entity}/${id}${fresh ? '?fresh=1' : ''}`).then(x => { setR(x); setText(x.text || '') }, e => setErr(e.message))
   useEffect(() => { load(false) }, [entity, id])
-  useEffect(() => { if (focus) box.current?.scrollIntoView({ block: 'start' }) }, [focus])
+  useEffect(() => { if (focus) { setOpen(true); box.current?.scrollIntoView({ block: 'start' }) } }, [focus])
   const link = bxLink(portal, entity, id)
   const copyOpen = () => {
     const go = () => { if (link) window.open(link, '_blank', 'noreferrer') }
@@ -35,9 +38,12 @@ export function ReplyBox({ entity, id, onClose, onLose, scripts, focus, title = 
     api(`/bx/reply/${entity}/${id}/send`, { method: 'POST', body: { text } })
       .then(() => setDone(`Отправлено клиенту${r?.channel ? ' в ' + CH[r.channel] : ''}. Переписка — в Битриксе.`), e => setErr(e.message))
       .finally(() => setBusy(false)) }
+  const wait = r?.waiting_min > 0 ? (r.waiting_min < 60 ? r.waiting_min + ' мин' : Math.floor(r.waiting_min / 60) + ' ч') : ''
+  if (!open) return <div className="replyfold" ref={box}>
+    <button className="ghost replytoggle" onClick={() => setOpen(true)}>💬 {title}{wait ? <span className="small why"> · клиент ждёт {wait}</span> : null}<span className="muted">▾</span></button></div>
   return <div className="card replybox" ref={box}>
     <div className="head"><h3>{title}{r?.channel ? <span className="muted small"> · {CH[r.channel] || r.channel}</span> : null}</h3>
-      {onClose && <button className="ghost mini" onClick={onClose}>Скрыть</button>}</div>
+      <button className="ghost mini" onClick={onClose || (() => setOpen(false))}>{onClose ? 'Скрыть' : 'Свернуть'}</button></div>
     {!r && !err && <Skeleton n={2} />}
     {r && <>
       {r.waiting_min > 0 && <p className="small why">Клиент ждёт ответа {r.waiting_min < 60 ? r.waiting_min + ' мин' : Math.floor(r.waiting_min / 60) + ' ч'}</p>}

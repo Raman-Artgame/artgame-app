@@ -236,7 +236,13 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await p.locator('.nextstep', { hasText: 'Договор' }).waitFor()
   // «Ответить клиенту» (HEAD 26.11): имя клиента, сумма, срок — из сделки; чего нет — [в скобках] подсвечено
   // 30.11 (HEAD «блок скрипты… внедрим в лиды?» → «Давай»): «Ответить клиенту» ведёт к блоку «Что ответить» наверху карточки — реплики шага RU/KZ
-  assert.strictEqual(await p.locator('.replybox').count(), 1, '«Что ответить» в карточке всегда, один')
+  // Ануар 01.12: в карточке «Что ответить» свёрнуто одной кнопкой, раскрывается по нажатию
+  assert.strictEqual(await p.locator('.replyfold .replytoggle', { hasText: '💬 Что ответить' }).count(), 1, '«Что ответить» в карточке всегда, один, свёрнут')
+  assert.strictEqual(await p.locator('.replybox').count(), 0, 'свёрнуто — текста не видно')
+  await p.locator('.replyfold .replytoggle').scrollIntoViewIfNeeded(); await p.screenshot({ path: `${shots}/otvet-svernuto.png` })
+  await p.locator('.replyfold .replytoggle').click()
+  await p.locator('.replybox').getByRole('button', { name: 'Свернуть' }).click()
+  await p.locator('.replyfold .replytoggle').waitFor()
   await p.locator('.hero').getByRole('button', { name: 'Ответить клиенту' }).click()
   const say = p.locator('.replybox')
   await say.locator('.steplines .scr').first().waitFor()

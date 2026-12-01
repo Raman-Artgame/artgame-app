@@ -1958,3 +1958,7 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .newver { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 10px 16px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14px; }
 .newver button { background: #fff; color: var(--accent); min-height: 36px; padding: 0 14px; }
+/* «Что ответить» свёрнуто кнопкой (Ануар 01.12) */
+.replyfold { margin: 10px 0; }
+.replyfold .replytoggle { width: 100%; display: flex; align-items: center; gap: 6px; justify-content: flex-start; text-align: left; }
+.replyfold .replytoggle .muted { margin-left: auto; }
