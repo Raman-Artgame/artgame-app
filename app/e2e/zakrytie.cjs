@@ -203,7 +203,7 @@ async function closeStep(p) {
   const h = await open(b, 1000)
   const ask = h.locator('.qrow', { hasText: 'Ждут закрытия: 1' })
   await ask.waitFor()
-  assert.match(await ask.textContent(), /№ 1710 · 1\s160\s000\s₸ · паспорт сделки/)
+  assert.match(await ask.textContent(), /№ 1710 · 1\s160\s000\s₸ · закрыть или вернуть прямо в списке/)
   const by = h.locator('.qrow', { hasText: 'Закрыты мимо вас в Битриксе: 1' })
   assert.match(await by.locator('.why').textContent(), /№ 1720 · принять или вернуть/)
   assert.ok(await h.locator('.qrow.hot', { hasText: 'Закрыты мимо вас' }).count(), 'закрытая мимо паспорта — красным')
