@@ -18,6 +18,13 @@ SEE_ROWS = {"lead_designer", "designer_asst", "head"}   # правки и еди
 KIND = {"design": "Дизайн проекта", "fix": "Правка / докидка"}
 
 
+def can_edit(conn, p: dict, oid: int) -> bool:
+    """Главный дизайнер и HEAD — любой проект; дизайнер — проект, где у него живое задание (Глеб 01.12: второй дизайнер
+    и доли — прямо в задании до «Утверждено»)."""
+    return p["role_code"] in EDIT or (p["role_code"] in DESIGNERS and bool(conn.execute(
+        "SELECT 1 FROM design_tasks WHERE deal_id=%s AND designer_id=%s AND status='active'", (oid, p["id"])).fetchone()))
+
+
 def _obj(conn, oid: int) -> dict:
     o = conn.execute("SELECT id, title FROM objects WHERE id=%s AND id<>0", (oid,)).fetchone()
     if not o:
@@ -44,9 +51,11 @@ def get(oid: int, p: dict = Depends(active)):
             d = {}
         size = size or ENUM_SIZE.get(str(d.get(F_SIZE) or ""))
         v = consts.latest(conn)
+        edit = can_edit(conn, p, oid)
         team = conn.execute("SELECT id, full_name FROM people WHERE status='active' AND role_code = ANY(%s) ORDER BY full_name",
-                            (sorted(DESIGNERS),)).fetchall() if p["role_code"] in EDIT else []
-        return {"size": size, "rows": _rows(conn, oid) if p["role_code"] in SEE_ROWS else [], "can_edit": p["role_code"] in EDIT, "can_decide": p["role_code"] == "head",
+                            (sorted(DESIGNERS),)).fetchall() if edit else []
+        return {"size": size, "rows": _rows(conn, oid) if p["role_code"] in SEE_ROWS else [], "can_edit": p["role_code"] in EDIT,
+                "can_designers": edit, "can_decide": p["role_code"] == "head",
                 "sizes": [{"code": s, "units": unit_of(v, s)} for s in SIZES], "team": team,
                 "designers": designers(conn, oid, d.get(F_DESIGNER)), "unit_total": unit_of(v, size),
                 "unit_got": bool(conn.execute("SELECT 1 FROM design_units WHERE deal_id=%s AND status='active'", (oid,)).fetchone())}
@@ -75,14 +84,14 @@ class DesignersIn(BaseModel):
 def set_designers(oid: int, b: DesignersIn, p: dict = Depends(active)):
     """Главный дизайнер или HEAD: кто дизайнер проекта и делится ли единица со вторым. Единица проекта идёт по долям
     (Кабинет, ФОТ). Дизайнер проекта пишется и в поле «Дизайнер» сделки — по нему единица заводится, когда проект ушёл в работу."""
-    if p["role_code"] not in EDIT:
-        raise HTTPException(403, "Дизайнеров проекта ставят Главный дизайнер и HEAD")
     if b.second == b.lead:
         raise HTTPException(400, "Второй дизайнер — другой человек")
     ids = [b.lead] + ([b.second] if b.second else [])
     share = round(b.lead_share, 4) if b.second else 1.0
     with db.pool.connection() as conn, conn.transaction():
         _obj(conn, oid)
+        if not can_edit(conn, p, oid):
+            raise HTTPException(403, "Дизайнеров проекта ставят Главный дизайнер, HEAD и дизайнер задания")
         ok = conn.execute("SELECT id, full_name, bitrix_user_id FROM people WHERE id = ANY(%s) AND status='active' AND role_code = ANY(%s)",
                           (ids, sorted(DESIGNERS))).fetchall()
         if len(ok) != len(ids):

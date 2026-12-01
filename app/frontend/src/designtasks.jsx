@@ -4,6 +4,7 @@ import { Sheet } from './ui.jsx'
 import { cleanTitle, loadToday } from './crm.jsx'
 import { Gallery, Viewer, uploadBig } from './objects.jsx'
 import { CamLabel } from './camera.jsx'
+import { ProjectDesigners } from './projects.jsx'
 
 // Задачи на дизайн при сделке (HEAD 25.11 «в целом норм, давай попробуем»): МОП жмёт «Нужен дизайн» в карточке сделки —
 // сделка остаётся на своей стадии, у дизайнера карточка во вкладке «Дизайн» с его привычными стадиями.
@@ -395,6 +396,16 @@ export function TaskBoard({ team, me, onUnits }) {
 }
 
 // Карточка задачи (HEAD 26.11): сверху всё ТЗ в одном месте — от МОП, от клиента, материалы, вопросы; ниже эскизы и решение.
+// Два дизайнера на задании (Глеб 01.12): до «Утверждено» прямо в задании — второй дизайнер и доли единицы ползунком,
+// тот же блок, что в карточке проекта. Ставят Главный дизайнер, HEAD и дизайнер этого задания.
+function TaskDesigners({ t }) {
+  const [d, setD] = useState(null)
+  const load = () => api(`/design/deal/${t.deal_id}/object`, { method: 'POST' }).then(() => api(`/design/object/${t.deal_id}`)).then(setD, () => setD(null))
+  useEffect(() => { load() }, [t.deal_id])
+  if (!d || (!d.can_designers && (d.designers || []).length < 2)) return null
+  return <div className="dtbox"><ProjectDesigners id={t.deal_id} d={d} onSaved={load} defLead={t.designer_id} /></div>
+}
+
 function TaskSheet({ t, d, team, me, onClose, onDone }) {
   const [err, setErr] = useState('')
   const [ask, setAsk] = useState(null)
@@ -455,6 +466,7 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
     <div className="dttwo"><div><label>Размер</label>
       <select value={t.size} disabled={!mine} onChange={e => save({ size: e.target.value || null })}><option value="">—</option>{d.sizes.map(s => <option key={s} value={s}>{s.toUpperCase()}{d.units?.[s] ? ` · ${num(d.units[s])} ед.` : ''}</option>)}</select></div>
       <div><label>Срок</label><input type="date" value={t.deadline} disabled={!mine} onChange={e => save({ deadline: e.target.value || null })} /></div></div>
+    <TaskDesigners t={t} />
     {err && <p className="small why">{err}</p>}
     {mine && t.stage !== 'done' && <div className="dttwo dtacts">
       {t.stage !== 'wait' ? <button className="ghost" onClick={() => save({ stage: 'wait' })}>Жду клиента</button> : <button className="ghost" onClick={() => save({ stage: 'work' })}>Клиент ответил</button>}

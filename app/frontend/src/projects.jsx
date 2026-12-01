@@ -440,12 +440,13 @@ function DesignBox({ id, me, obj }) {
 // Дизайнер проекта и второй дизайнер (HEAD 30.11, пожелание дизайнеров): кто ведёт задачу и делает итоговые макеты,
 // и с кем делится единица проекта — по умолчанию пополам. Ставят Главный дизайнер и HEAD, сумма долей — все единицы проекта.
 const n1 = x => String(Math.round(x * 100) / 100).replace('.', ',')
-function ProjectDesigners({ id, d, onSaved }) {
+// С 01.12 тот же блок в карточке задания дизайнера (Глеб: «два дизайнера и ползунок долей до „Утверждено“»); defLead — дизайнер задания
+export function ProjectDesigners({ id, d, onSaved, defLead }) {
   const cur = d.designers || [], lead = cur.find(x => x.lead), sec = cur.find(x => !x.lead)
   const [f, setF] = useState(null)
   const [msg, setMsg] = useState('')
   const total = d.unit_total || 0
-  const open = () => setF({ lead: lead?.id || d.team[0]?.id || '', second: sec?.id || '', share: sec ? lead.share : 0.5 })
+  const open = () => setF({ lead: lead?.id || defLead || d.team[0]?.id || '', second: sec?.id || '', share: sec ? lead.share : 0.5 })
   const save = () => api(`/design/object/${id}/designers`, { method: 'POST', body: { lead: +f.lead, second: +f.second || null, lead_share: f.share } })
     .then(r => { setF(null); setMsg(r.bx.startsWith('error') ? 'Сохранено, но в Битрикс не записалось — попробуйте ещё раз' : ''); onSaved() }, e => setMsg(e.message))
   const part = sh => total ? `${n1(total * sh)} ед.` : `${Math.round(sh * 100)}%`
@@ -458,7 +459,7 @@ function ProjectDesigners({ id, d, onSaved }) {
       <div>{lead ? <><b>{lead.full_name}</b>{sec && <span className="small muted"> · {part(lead.share)}</span>}</> : <span className="small muted">не назначен</span>}
         {sec && <div className="small"><span className="muted">Второй дизайнер:</span> <b>{sec.full_name}</b> <span className="muted">· {part(sec.share)}</span></div>}
         {total > 0 && <div className="small muted">За проект {n1(total)} ед.{d.unit_got ? ' · засчитано' : ' · засчитается, когда проект уйдёт в производство'}</div>}</div>
-      {d.can_edit && <button className="ghost mini" onClick={open}>{lead ? 'Изменить' : 'Назначить'}</button>}</div>}
+      {(d.can_designers ?? d.can_edit) && <button className="ghost mini" onClick={open}>{lead ? 'Изменить' : 'Назначить'}</button>}</div>}
     {f && <div className="warnbox">
       <label className="muted">Ведёт задачу и делает итоговые макеты</label>
       <select value={f.lead} onChange={e => setF({ ...f, lead: e.target.value, second: e.target.value === String(f.second) ? '' : f.second })}>{d.team.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}</select>
@@ -468,7 +469,8 @@ function ProjectDesigners({ id, d, onSaved }) {
       {!!f.second && <div className="dzsplit">
         <button className="ghost mini" aria-label="Меньше дизайнеру проекта" disabled={f.share <= lo} onClick={() => move(-1)}>−</button>
         <span>{(d.team.find(t => String(t.id) === String(f.lead))?.full_name || '').split(' ')[0]} <b>{part(f.share)}</b> · {(d.team.find(t => String(t.id) === String(f.second))?.full_name || '').split(' ')[0]} <b>{part(1 - f.share)}</b></span>
-        <button className="ghost mini" aria-label="Больше дизайнеру проекта" disabled={f.share >= hi} onClick={() => move(1)}>+</button></div>}
+        <button className="ghost mini" aria-label="Больше дизайнеру проекта" disabled={f.share >= hi} onClick={() => move(1)}>+</button>
+        <input type="range" aria-label="Доли единиц" min={lo} max={hi} step={step} value={f.share} onChange={e => setF({ ...f, share: Math.round(+e.target.value * 1e4) / 1e4 })} /></div>}
       <div className="seg"><button className="ghost" onClick={() => setF(null)}>Отмена</button><button disabled={!f.lead} onClick={save}>Сохранить</button></div>
     </div>}
     {msg && <p className="small why">{msg}</p>}

@@ -126,7 +126,11 @@ function Catalogs({ me }) {
         <div className={'small ' + (r.status === 'approved' ? 'ok' : r.status === 'returned' ? 'why' : 'muted')}>{c.is_head && r.status === 'sent' ? 'ждёт вашего решения' : CST[r.status]}</div>
         {!r.url && <div className="small why">Ссылки нет — верните с просьбой добавить</div>}
         {c.is_head && r.status === 'sent' && r.works > 0 && r.works < 60 && <div className="small why">Меньше 60 работ</div>}
-        {r.comment && <div className="small">HEAD: {r.comment}</div>}</div>
+        {r.comment && <div className="small">HEAD: {r.comment}
+          {/* Глеб 01.12: старое замечание после переделки/утверждения — убрать в архив (не удаляется) */}
+          {(c.is_head || (mine(r) && r.status !== 'returned')) && <button className="ghost mini catarch" onClick={() => act(`/design/catalogs/${r.id}/comment-archive`)}>Убрать замечание</button>}</div>}
+        {(r.comment_archive || []).length > 0 && <details className="small muted"><summary>Архив замечаний · {r.comment_archive.length}</summary>
+          {r.comment_archive.map((a, i) => <div key={i}>{a.text} <span className="muted">· убрал(а) {a.archived_by}</span></div>)}</details>}</div>
       <div className="qbtns">{r.url && <button className="ghost mini catopen" onClick={() => openUrl(r.url)}>Посмотреть ↗{host(r.url) ? <small>{host(r.url)}</small> : null}</button>}
         {mine(r) && ['draft', 'returned'].includes(r.status) && <>
           <button className="ghost mini" onClick={() => setForm({ id: r.id, title: r.title, style: r.style, url: r.url, works: r.works ?? '', authors: r.authors })}>Править</button>

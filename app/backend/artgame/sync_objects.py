@@ -231,6 +231,12 @@ def main():
         todo = folderguard.open_deals(reader())
         with p.connection() as conn:
             guard = folderguard.run(conn, todo)
+        try:   # стадия «Дизайн» в Битриксе без задания в приложении — заводим задание (01.12, ГРЭС Экибастуз)
+            from . import designtasks
+            with p.connection() as conn, conn.transaction():
+                guard["design_auto"] = designtasks.from_stage(conn, todo)
+        except Exception as ex:  # noqa: BLE001
+            print(f"design_auto: {type(ex).__name__}: {ex}")
     except Exception as ex:  # noqa: BLE001
         print(f"folderguard: {type(ex).__name__}: {ex}")
     print(f"deals={len(deals)} new={len(new)} folders={made} designs+={got} guard={guard}")

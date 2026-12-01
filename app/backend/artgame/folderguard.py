@@ -20,7 +20,8 @@ CATEGORIES = (0,)   # воронку «Дизайн РК» HEAD удалил 01.
 LIMIT = 15          # новых папок за проход: Диск не торопим, остальные — через 10 минут
 SUB_LIMIT = 15      # папок за проход, в которых проверяем подпапки
 SUB_RECHECK = "1 day"   # подпапку могли удалить руками — раз в сутки смотрим снова
-SELECT = ["ID", "TITLE", "CATEGORY_ID", "STAGE_ID", "DATE_CREATE", "ASSIGNED_BY_ID", FOLDER_FIELD, F_OBJECT, F_CITY]
+SELECT = ["ID", "TITLE", "CATEGORY_ID", "STAGE_ID", "DATE_CREATE", "ASSIGNED_BY_ID", FOLDER_FIELD, F_OBJECT, F_CITY,
+          "UF_CRM_ARTGAME_DESIGNER"]   # для автозадания дизайну по стадии «Дизайн» (designtasks.from_stage)
 
 
 def open_deals(rd) -> list[dict]:

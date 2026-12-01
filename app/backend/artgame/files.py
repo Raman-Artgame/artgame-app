@@ -50,10 +50,12 @@ def can_prod(p: dict) -> bool:
 def can_upload(p: dict, kind: str) -> bool:
     if kind == "photo":
         return True
+    # дизайнер — по роли, а не только по зоне «design» (01.12, Глеб: «Файлы пачкой» → «no access», зоны у него не было)
+    designer = p["role_code"] in ("lead_designer", "designer_asst") or "design" in (p.get("zones") or [])
     if kind == "design":
-        return p["role_code"] == "head" or "design" in p["zones"]
+        return p["role_code"] == "head" or designer
     if kind == "brief":   # фото стен, развёртки, примеры: МОП из «Нужен дизайн», дизайнер из задачи
-        return p["role_code"] in ("head", "mop", "mop_vip") or "design" in p["zones"]
+        return p["role_code"] in ("head", "mop", "mop_vip") or designer
     if kind == "media":
         return can_prod(p) or p["role_code"] == "marketer"   # маркетинг кладёт снятое в папку сделки (HEAD 14.11)
     return p["role_code"] in DOC_ROLES
@@ -217,7 +219,7 @@ def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Dep
             raise HTTPException(403, "no access")
         crew = not gip
     elif body.kind not in KINDS or not can_upload(p, body.kind):
-        raise HTTPException(403, "no access")
+        raise HTTPException(403, "Нет прав загружать сюда такие файлы — напиши HEAD")
     media = body.kind == "media"
     if media and body.media_type not in ("photo", "video", "reels"):
         raise HTTPException(400, "bad media_type")

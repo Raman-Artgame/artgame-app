@@ -6,6 +6,7 @@
   где заполнен «Ответственный дизайнер» (или дизайнер известен приложению). Если проект в работу не пошёл, HEAD снимает единицу с причиной.
 - Каталог референсов: 1–2 исполнителя → HEAD «утверждаю» → pay.design.catalog, двоим пополам (начисление в ФОТ месяца).
 """
+import json
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -376,6 +377,25 @@ def catalog_decide(cid: int, b: DecideIn, p: dict = Depends(active)):
         conn.execute("UPDATE design_catalogs SET status=%s, comment=%s, decided_by=%s, decided_at=now() WHERE id=%s",
                      ("approved" if b.approve else "returned", b.comment, p["id"], cid))
         db.audit(conn, p["id"], "catalog_" + ("approved" if b.approve else "returned"), "design_catalogs", cid, b.model_dump())
+    return {"ok": True}
+
+
+@router.post("/design/catalogs/{cid}/comment-archive")
+def catalog_comment_archive(cid: int, p: dict = Depends(active)):
+    """Убрать старое замечание HEAD (Глеб 01.12): не удаляем — переносим в архив каталога (comment_archive)."""
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM design_catalogs WHERE id=%s FOR UPDATE", (cid,)).fetchone()
+        if not c or (p["role_code"] != "head" and p["id"] not in c["authors"] and p["id"] != c["created_by"]):
+            raise HTTPException(403, "Убирает исполнитель каталога или HEAD")
+        if not (c["comment"] or "").strip():
+            return {"ok": True}
+        if c["status"] == "returned" and p["role_code"] != "head":
+            raise HTTPException(409, "Сначала поправьте и отправьте HEAD — потом замечание можно убрать")
+        item = {"text": c["comment"], "at": c["decided_at"].isoformat() if c.get("decided_at") else None,
+                "archived_by": p["full_name"], "archived_at": datetime.now().isoformat(timespec="seconds")}
+        conn.execute("UPDATE design_catalogs SET comment=NULL, comment_archive = comment_archive || %s::jsonb WHERE id=%s",
+                     (json.dumps([item], ensure_ascii=False), cid))
+        db.audit(conn, p["id"], "catalog_comment_archive", "design_catalogs", cid, item)
     return {"ok": True}
 
 

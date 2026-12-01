@@ -398,3 +398,40 @@ def late(conn) -> list[dict]:
     import re
     return [{"id": r["deal_id"], "title": f"{r['full_name'].split()[0] if r['full_name'] else 'без дизайнера'}, {r['days']} дн. · "
                                           + re.sub(rf"^№?\s*{r['deal_id']}\s*·?\s*", "", r["deal_title"] or "") + f" · {r['title']}"} for r in rows]
+
+
+DESIGN_STAGE = "UC_VZFPUP"   # «Оплата дизайна / Дизайн» в «Продажах РК»
+
+
+def from_stage(conn, deals: list[dict]) -> list[int]:
+    """Сделка в стадии «Дизайн» в Битриксе, а задания в приложении нет (01.12: Анна по привычке отправила ГРЭС Экибастуз
+    «в воронку дизайна», а воронку «Дизайн РК» HEAD удалил) — заводим задание сами, чтобы дизайнер его увидел.
+    Только если у сделки ещё нет ни одного задания: снятое, утверждённое или отменённое не воскрешаем.
+    Дизайнер — из поля «Дизайнер» сделки, автор — ответственный МОП (нет в приложении — HEAD). Срок — через 3 дня."""
+    cand = [d for d in deals if d.get("STAGE_ID") == DESIGN_STAGE and int(d.get("CATEGORY_ID") or 0) == 0]
+    if not cand:
+        return []
+    ids = [int(d["ID"]) for d in cand]
+    have = {r["deal_id"] for r in conn.execute("SELECT DISTINCT deal_id FROM design_tasks WHERE deal_id = ANY(%s)", (ids,))}
+    cand = [d for d in cand if int(d["ID"]) not in have]
+    if not cand:
+        return []
+    ppl = {r["bitrix_user_id"]: r["id"] for r in conn.execute(
+        "SELECT id, bitrix_user_id FROM people WHERE status='active' AND bitrix_user_id IS NOT NULL")}
+    head = conn.execute("SELECT id FROM people WHERE status='active' AND role_code='head' ORDER BY id LIMIT 1").fetchone()
+    made = []
+    for d in cand:
+        did = int(d["ID"])
+        by = ppl.get(int(d.get("ASSIGNED_BY_ID") or 0)) or (head and head["id"])
+        if not by:
+            continue
+        from .sync_objects import split_title
+        title, city = split_title(str(did), d.get("TITLE") or f"Сделка {did}")
+        r = conn.execute("""INSERT INTO design_tasks (deal_id, deal_title, city, title, note, stage, designer_id, created_by, deadline)
+                            VALUES (%s,%s,%s,%s,%s,'new',%s,%s,(now() AT TIME ZONE 'Asia/Almaty')::date + 3) RETURNING id""",
+                         (did, d.get("TITLE") or "", city or None, (title or f"Сделка {did}")[:120],
+                          "Заведено автоматически: сделка в стадии «Дизайн» в Битриксе. МОП, дополни ТЗ и срок.",
+                          ppl.get(int(d.get("UF_CRM_ARTGAME_DESIGNER") or 0)), by)).fetchone()
+        db.audit(conn, None, "design_task_auto", "design_tasks", r["id"], {"deal": did, "stage": DESIGN_STAGE})
+        made.append(did)
+    return made

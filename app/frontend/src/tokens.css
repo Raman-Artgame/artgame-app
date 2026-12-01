@@ -1851,6 +1851,8 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .dzdes { margin: 10px 0 4px; }
 .dzsplit { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
 .dzsplit span { flex: 1; text-align: center; }
+.dzsplit { flex-wrap: wrap; }
+.dzsplit input[type=range] { flex-basis: 100%; width: 100%; accent-color: var(--accent, #c9a227); }
 /* «Кому написать» у дизайнера (HEAD 30.11) */
 .dtnudge .dtnrow { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line2); }
 .dtnudge .dtnrow:first-of-type { border-top: 0; }
@@ -1940,3 +1942,4 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .qrow.sentrow { cursor: default; align-items: flex-start; }
 .qrow.sentrow .sentopen { cursor: pointer; }
 .qrow.sentrow .dealbtns { margin-top: 8px; }
+.catarch { margin-left: 8px; }
