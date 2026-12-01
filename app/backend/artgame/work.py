@@ -357,6 +357,10 @@ class FinishIn(BaseModel):
     printer: str | None = Field(default=None, max_length=100)
     note: str | None = Field(default=None, max_length=1000)
     stage: str | None = None            # этап, который закрыла смена (promo.STAGES)
+    fill_pct: int | None = Field(default=None, ge=0, le=100)     # ползунки (HEAD 01.12): доля смены на заливку
+    detail_pct: int | None = Field(default=None, ge=0, le=100)   # … на детализацию
+    ready_pct: int | None = Field(default=None, ge=0, le=100)    # готовность рисунка на объекте после смены
+    works: list[str] | None = Field(default=None, max_length=12)  # доп. работы отметками (tabel.WORKS)
     pressed_at: datetime | None = None  # когда нажал «Закончить»; ended_at — своё время, если «Закончил раньше?» (HEAD 11.11)
 
 
@@ -655,6 +659,10 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
         from .promo import STAGE_KEYS
         if b.stage and b.stage not in STAGE_KEYS:
             raise HTTPException(400, "bad stage")
+        if (b.fill_pct or 0) + (b.detail_pct or 0) > 100:
+            raise HTTPException(400, "Заливка и детализация вместе — не больше 100% смены")
+        from .tabel import WORKS
+        works = sorted({w for w in (b.works or []) if w in WORKS}) or None
         shop = row["kind"] == "workshop"
         if not shop and not (b.photo_after and len(b.photo_after) >= 30):
             raise HTTPException(422, "Нужно фото в конце смены")
@@ -666,10 +674,11 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
         row = conn.execute(
             """UPDATE shifts SET status='submitted', submitted_at=now(), ended_at=%s, area_m2=%s, work_done=%s, note=%s, photo_after=%s, printer=%s,
                    complexity=%s, at_height=%s, outdoor=%s, hard_surface=%s, plan_m2=%s, kpd=%s, bonus=%s, stage=%s,
-                   time_edited=%s, time_note=%s
+                   time_edited=%s, time_note=%s, fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s
                WHERE id=%s RETURNING *""",
             (b.ended_at, b.area_m2, b.work_done.strip(), b.note, ph, s.printer, s.complexity, s.at_height, s.outdoor, s.hard_surface,
-             n["plan_m2"], n["kpd"], n["bonus"], b.stage, bool(tnote), tnote, row["id"])).fetchone()
+             n["plan_m2"], n["kpd"], n["bonus"], b.stage, bool(tnote), tnote,
+             *((None, None, None, None) if shop or row["zone_code"] != "mural" else (b.fill_pct, b.detail_pct, b.ready_pct, works)), row["id"])).fetchone()
         db.audit(conn, p["id"], "shift_finish", "shifts", row["id"])
         return _shift_out(conn, row)
 

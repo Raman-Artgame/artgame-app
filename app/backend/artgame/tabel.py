@@ -31,6 +31,9 @@ GROUP_ORDER = ["mural", "print", "shop", "design", "other"]
 OFF_FROM = date(2026, 12, 1)   # выходные запущены 01.12.2026: раньше отметок не было — прогулы до этой даты не считаем
 MIN_SHIFTS = 3                 # лидерборд КПД и звёзд — от трёх смен, чтобы одна удачная смена не делала первым
 WD = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
+# Доп. работы за смену — отметками (HEAD 01.12 «проклейка, исправление и так далее»). Временная версия до КПД по видам (2027).
+WORKS = {"prep": "Грунт", "transfer": "Перенос эскиза", "tape": "Проклейка", "fix": "Исправление", "lacquer": "Лак",
+         "clean": "Подготовка и уборка"}   # печати нет (HEAD 01.12): у принтерщиков всё как было
 STAGE = {"prep": "Грунт", "transfer": "Перенос эскиза", "paint": "Роспись", "detail": "Детали", "lacquer": "Лак", "handover": "Сдача"}   # promo.STAGES
 
 
@@ -248,8 +251,10 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
         rows = conn.execute(
             """SELECT s.id, s.object_id, o.title AS obj, s.zone_code, s.started_at, s.ended_at, s.area_m2, s.plan_m2, s.kpd, s.stage,
                       s.complexity, s.at_height, s.outdoor, s.kind, s.status, s.work_done, s.note, s.cur_stars, s.cur_note,
+                      s.fill_pct, s.detail_pct, s.ready_pct, s.works, s.progress_at, pb.full_name AS progress_by,
                       cb.full_name AS cur_by, ch.full_name AS checked_by, s.photo_before, s.photo_after, s.role_code
                FROM shifts s LEFT JOIN objects o ON o.id=s.object_id LEFT JOIN people cb ON cb.id=s.cur_by LEFT JOIN people ch ON ch.id=s.checked_by
+               LEFT JOIN people pb ON pb.id=s.progress_by
                WHERE s.person_id=%s AND s.status IN ('submitted','approved') AND s.started_at >= %s AND s.started_at < %s
                ORDER BY s.started_at""", (person_id, a, a + timedelta(days=1))).fetchall()
         off = conn.execute("SELECT late, created_at FROM days_off WHERE person_id=%s AND day=%s AND removed_at IS NULL",
@@ -260,7 +265,9 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
     for s in rows:
         h = ((s["ended_at"] - s["started_at"]).total_seconds() / 3600) if s["ended_at"] else None
         out.append({**{k: s[k] for k in ("id", "object_id", "obj", "zone_code", "started_at", "ended_at", "stage", "complexity", "at_height",
-                                         "outdoor", "kind", "status", "work_done", "note", "cur_stars", "cur_note", "cur_by", "checked_by")},
+                                         "outdoor", "kind", "status", "work_done", "note", "cur_stars", "cur_note", "cur_by", "checked_by",
+                                         "fill_pct", "detail_pct", "ready_pct", "progress_by", "progress_at")},
+                    "works": [WORKS.get(w, w) for w in (s["works"] or [])],
                     "stage_title": STAGE.get(s["stage"] or "", s["stage"]),
                     "hours": round(h, 1) if h is not None else None, "night": night_hours(v, s["started_at"], s["ended_at"]),
                     "m2": float(s["area_m2"]) if s["area_m2"] is not None else None, "plan": float(s["plan_m2"]) if s["plan_m2"] is not None else None,
@@ -268,6 +275,51 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
                     **{k: x for k, x in photos({"photo_before": s["photo_before"], "photo_after": s["photo_after"]}).items() if k.endswith(("_url", "_full"))}})
     return {"person": who["full_name"] if who else "", "day": day.isoformat(), "shifts": out,
             "off": {"late": off["late"]} if off else None}
+
+
+# ---------- ползунки смены: заливка, детализация, готовность рисунка, доп. работы (HEAD 01.12) ----------
+
+@router.get("/shift-progress/last")
+def progress_last(object_id: int, p: dict = Depends(active)):
+    """Последняя отмеченная готовность рисунка на объекте — ползунок в конце смены начинается с неё."""
+    with db.pool.connection() as conn:
+        r = conn.execute("""SELECT ready_pct FROM shifts WHERE object_id=%s AND ready_pct IS NOT NULL AND status IN ('submitted','approved')
+                            ORDER BY ended_at DESC NULLS LAST LIMIT 1""", (object_id,)).fetchone()
+    return {"ready_pct": r["ready_pct"] if r else None, "works": [{"key": k, "title": t} for k, t in WORKS.items()]}
+
+
+class ProgressIn(BaseModel):
+    fill_pct: int | None = Field(default=None, ge=0, le=100)
+    detail_pct: int | None = Field(default=None, ge=0, le=100)
+    ready_pct: int | None = Field(default=None, ge=0, le=100)
+    works: list[str] | None = Field(default=None, max_length=12)
+
+
+@router.post("/shift-progress/{sid}")
+def progress_fix(sid: int, b: ProgressIn, p: dict = Depends(active)):
+    """Куратор ГИП (или проверяющий зоны) поправляет ползунки смены при оценке; HEAD — всегда. Было → стало — в progress_was и журнале."""
+    if (b.fill_pct or 0) + (b.detail_pct or 0) > 100:
+        raise HTTPException(400, "Заливка и детализация вместе — не больше 100% смены")
+    from .work import review_filter
+    head = p["role_code"] == "head"
+    with db.pool.connection() as conn, conn.transaction():
+        s = conn.execute("SELECT x.* FROM shifts x JOIN objects o ON o.id=x.object_id WHERE x.id=%s", (sid,)).fetchone()
+        if not s:
+            raise HTTPException(404, "нет такой смены")
+        if not head:
+            cond, args = review_filter(p)
+            ok = conn.execute(f"SELECT 1 FROM shifts x JOIN objects o ON o.id=x.object_id WHERE x.id=%s AND x.status='submitted' AND {cond}",
+                              [sid, *args]).fetchone()
+            if not ok:
+                raise HTTPException(403, "поправить может куратор ГИП объекта до оценки или HEAD")
+        was = {k: s[k] for k in ("fill_pct", "detail_pct", "ready_pct", "works")}
+        works = sorted({w for w in (b.works or []) if w in WORKS}) or None
+        from psycopg.types.json import Jsonb
+        conn.execute("""UPDATE shifts SET fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s, progress_by=%s, progress_at=now(),
+                               progress_was=coalesce(progress_was, %s) WHERE id=%s""",
+                     (b.fill_pct, b.detail_pct, b.ready_pct, works, p["id"], Jsonb(was), sid))
+        db.audit(conn, p["id"], "shift_progress", "shifts", sid, {"was": was, "now": b.model_dump()})
+    return {"ok": True, "fill_pct": b.fill_pct, "detail_pct": b.detail_pct, "ready_pct": b.ready_pct, "works": works}
 
 
 # ---------- выходные на неделю ----------

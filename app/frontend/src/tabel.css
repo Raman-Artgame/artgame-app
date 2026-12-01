@@ -69,3 +69,10 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .tzoffd button:disabled { opacity: .45; }
 .crewoff { color: var(--warn); }
 @media (min-width: 1100px) { .tzscroll { margin: 0 -24px; padding: 0 24px 6px; } .tzgrid .nm { min-width: 160px; } }
+/* ползунки смены (HEAD 01.12) */
+.tzsliders { margin: 8px 0; }
+.tzrange { margin: 4px 0 8px; }
+.tzrange .row { border: 0; padding: 2px 0; }
+.tzrange input[type=range] { width: 100%; margin: 2px 0; padding: 0; accent-color: var(--accent); background: transparent; border: 0; }
+.tzprog { margin: 4px 0; }
+.tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
