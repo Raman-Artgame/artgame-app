@@ -653,14 +653,23 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             "note": "Кандидату в бот уже ушло сообщение о решении — если нужно, напиши ему сам."}
 
 
+class GuestInfoIn(BaseModel):
+    first_on: date | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
 @router.post("/candidates/{cid}/guest-info")
-def guest_info(cid: int, p: dict = Depends(require_head)):
-    """Указания гостю: отправить в бот ещё раз; без Telegram — текст для WhatsApp (HEAD 01.12)."""
+def guest_info(cid: int, b: GuestInfoIn | None = None, p: dict = Depends(require_head)):
+    """Указания гостю: отправить в бот ещё раз; без Telegram — текст для WhatsApp (HEAD 01.12).
+    first_on/note — HEAD задаёт первый выход прямо в карточке гостя (куратор мог не указать)."""
     from . import hrbot
     with db.pool.connection() as conn, conn.transaction():
         c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
         if not c or c["stage"] != "guest":
             raise HTTPException(409, "Кандидат не на гостевой неделе")
+        if b and (b.first_on or b.note is not None):
+            c = conn.execute("""UPDATE candidates SET guest_first_on=coalesce(%s, guest_first_on), guest_first_note=coalesce(%s, guest_first_note)
+                                WHERE id=%s RETURNING *""", (b.first_on, (b.note or "").strip() or None if b.note is not None else None, cid)).fetchone()
         sent = hrbot.guest_start(conn, c)
         return {"sent": sent, "text": hrbot.guest_text(conn, c)}
 
