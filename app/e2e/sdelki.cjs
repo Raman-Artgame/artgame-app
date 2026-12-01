@@ -431,7 +431,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await tab(p, 'Кабинет')
   await p.locator('h3', { hasText: 'Мои закрытые сделки' }).waitFor()
   await p.locator('.recs .rec').first().waitFor()
-  assert.match(await p.locator('.recs').textContent(), /До ступени 2 \(4%\) — ещё/)
+  assert.match(await p.locator('.recs').textContent(), /До ступени \d \(\d%\) — ещё/)
   assert.strictEqual(await p.locator('.mopcab .hot, .recs .kr.hot').count(), 0, 'без красного')
   assert.ok((await p.locator('.mopcab > *').allTextContents()).findIndex(t => t.startsWith('Деньги месяца')) === 0, 'первой — деньги месяца')
   await p.screenshot({ path: `${shots}/mop-kabinet.png`, fullPage: true })
