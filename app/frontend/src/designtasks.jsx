@@ -98,14 +98,17 @@ export function Materials({ dealId, canAdd, onCount }) {
 }
 
 // Бриф клиенту ссылкой (HEAD 26.11): отправляют и МОП, и дизайнер — ссылка одна, ответы ложатся в эту же задачу.
+// Без задания (HEAD 01.12): task = { dealId } — ссылка от сделки, задание дизайнеру заведётся, когда клиент ответит.
 export function BriefLink({ task, onClose }) {
   const [url, setUrl] = useState('')
   const [msg, setMsg] = useState('')
-  useEffect(() => { api(`/design/tasks/${task.id}/brief-link`, { method: 'POST' }).then(r => setUrl(r.url), e => setMsg(e.message)) }, [task.id])
+  const draft = !task.id || task.status === 'brief'
+  const path = draft ? `/bx/deals/${task.dealId || task.deal_id}/brief-link` : `/design/tasks/${task.id}/brief-link`
+  useEffect(() => { api(path, { method: 'POST' }).then(r => setUrl(r.url), e => setMsg(e.message)) }, [path])
   const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, пройдите, пожалуйста, короткий бриф: 5 шагов, пара минут, только нажатия — стили выбираете по картинкам-примерам, можно сразу приложить фото стены: ${url}`
   const copy = () => navigator.clipboard?.writeText(text).then(() => setMsg('Скопировано — вставьте клиенту в переписку.'), () => setMsg('Не скопировалось — выделите текст и скопируйте вручную.'))
   return <Sheet title="Бриф клиенту" onClose={onClose}>
-    <p className="small muted">Клиент открывает ссылку без входа, на русском или казахском, и отвечает нажатиями. Ответы и фото стены сами попадут в задачу «{task.title}».</p>
+    <p className="small muted">Клиент открывает ссылку без входа, на русском или казахском, и отвечает нажатиями. {draft ? 'Задания на дизайн ещё нет: оно заведётся само, когда клиент ответит, срок — по ответу клиента. Фото стены лягут в папку сделки.' : `Ответы и фото стены сами попадут в задачу «${task.title}».`}</p>
     {url ? <><div className="dtlink">{text}</div>
       <button onClick={copy}>Скопировать сообщение</button>
       {navigator.share && <button className="ghost" onClick={() => navigator.share({ text }).catch(() => {})}>Поделиться…</button>}</> : !msg && <p className="muted small">Готовлю ссылку…</p>}
@@ -222,9 +225,10 @@ export function DealDesign({ dealId }) {
             <button className="mini" disabled={(ans[t.id] || '').trim().length < 2} onClick={() => reply(t)}>Ответить</button></>}</div>}
         {d.can_add && !closed(t) && !t.client_brief && <button className="ghost mini dtbl" onClick={() => setLink(t)}>🔗 {t.brief_sent ? 'Ссылка на бриф клиенту' : 'Бриф клиенту ссылкой'}</button>}
       </div> })}
-    {!d.items.length && <p className="small muted">Задач на дизайн по этой сделке пока нет.</p>}
+    {!d.items.length && <p className="small muted">Задач на дизайн по этой сделке пока нет. Бриф клиенту можно отправить и без задачи.</p>}
     <SeeFiles dealId={dealId} />
     {d.can_add && <button onClick={() => setAdd(true)}>+ Нужен дизайн</button>}
+    {d.can_add && !d.items.some(t => t.status === 'active' || t.status === 'brief') && <button className="ghost" onClick={() => setLink({ dealId })}>🔗 Бриф клиенту ссылкой</button>}
     {d.can_add && <p className="small muted">Сделка остаётся на своей стадии. Эскизы утверждает дизайнер у себя — здесь видны срок, статус и вопросы.</p>}
     {err && <p className="small why">{err}</p>}
     {add && <NeedSheet dealId={dealId} onClose={() => { setAdd(false); load() }} onDone={t => { setAdd(false); load(); t && setLink(t) }} />}
