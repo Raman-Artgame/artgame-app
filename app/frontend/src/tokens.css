@@ -1592,6 +1592,10 @@ label.check.bulkrow > span { flex: 1; }
 .dttask > .dtrow { border-top: 0; }
 .dttask .dtrow .due { flex: none; }
 .dtsub { margin: -6px 0 6px; }
+.dtcb { margin: 2px 0 8px; }
+.dtcb summary { cursor: pointer; color: var(--accent, #e0245e); list-style: none; }
+.dtcb summary::-webkit-details-marker { display: none; }
+.dtcb[open] summary { margin-bottom: 6px; }
 .dtask { background: var(--warnbg); border-radius: var(--r2); padding: 12px; margin: 4px 0 8px; }
 .dtask .dtcap { color: var(--warn); }
 .dtask p { margin: 0 0 8px; }

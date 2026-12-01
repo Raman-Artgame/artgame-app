@@ -22,8 +22,13 @@ from .work import active
 router = APIRouter(prefix="/api")
 
 # Вопросы брифа клиента: ключ → сколько вариантов можно выбрать. Тексты и варианты — на странице (RU/ҚАЗ).
-CLIENT_Q = {"place": 1, "where": 1, "who": 3, "mood": 3, "style": 3, "colors": 3}
-CLIENT_TEXT = ("size", "idea", "must", "avoid", "name", "phone")
+# Бриф-игра (HEAD 01.12): cat/sub — отрасль, как «Категория проекта» в сделке; likes/nos — стили из колоды; skip — «чего не надо».
+# Старые ключи (place, style, colors, size, must, avoid) оставлены — по ним уже есть ответы.
+CLIENT_Q = {"place": 1, "where": 1, "who": 7, "mood": 10, "style": 3, "colors": 3,
+            "cat": 1, "sub": 1, "same": 1, "surf": 1, "obst": 7, "likes": 14, "nos": 14, "pal": 1, "subj": 12, "tlang": 1,
+            "skip": 14, "budget": 1, "when": 1}
+CLIENT_TEXT = ("size", "idea", "must", "avoid", "name", "phone", "ttext")
+MAX_WALLS = 12
 MAX_CLIENT_PHOTOS = 10
 MAX_PHOTO = 8_000_000
 
@@ -132,6 +137,12 @@ def clean_client(a: dict) -> dict:
         v = a.get(k)
         if isinstance(v, str) and v.strip():
             out[k] = v.strip()[:600]
+    walls = a.get("walls")
+    if isinstance(walls, list):
+        w = [{f: str(x.get(f) or "").strip()[:40] for f in ("zone", "size")} for x in walls[:50] if isinstance(x, dict)]
+        w = [x for x in w if x["zone"] or x["size"]][:MAX_WALLS]
+        if w:
+            out["walls"] = w
     return out
 
 

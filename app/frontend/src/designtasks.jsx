@@ -46,9 +46,19 @@ const BRIEF = [['who', 'Для кого', ['Дети', 'Взрослые', 'Со
   ['style', 'Стиль', ['Графика', 'Реализм', 'Минимализм', 'Абстракция', 'Граффити', 'Каллиграфия']],
   ['mood', 'Настроение', ['Энергия', 'Уют', 'Премиум', 'Детское', 'Спокойное']]]
 // Ответы клиента из брифа по ссылке: подписи для дизайнера и МОП
-const CLIENT = [['place', 'Объект'], ['where', 'Стена'], ['size', 'Размер'], ['who', 'Для кого'], ['style', 'Стиль'], ['mood', 'Настроение'], ['colors', 'Цвета'],
-  ['idea', 'Идея'], ['must', 'Обязательно'], ['avoid', 'Не надо'], ['name', 'Утверждает'], ['phone', 'Телефон']]
+// Бриф-игра (01.12): отрасль → стены → стили свайпом → цвет и сюжет → «не надо», бюджет, срок. Старые ключи — для прежних ответов.
+const CLIENT = [['cat', 'Отрасль'], ['walls', 'Стены'], ['where', 'Где'], ['same', 'Разные стены'], ['surf', 'Из чего стены'], ['obst', 'На стенах'],
+  ['likes', 'Нравится ♥'], ['nos', 'Не нравится'], ['pal', 'Палитра'], ['subj', 'Что нарисовать'], ['ttext', 'Надпись'], ['tlang', 'Язык надписи'],
+  ['mood', 'Настроение'], ['who', 'Для кого'], ['skip', 'Чего не надо'], ['budget', 'Бюджет клиента'], ['when', 'Эскиз нужен'],
+  ['place', 'Объект'], ['size', 'Размер'], ['style', 'Стиль'], ['colors', 'Цвета'],
+  ['idea', 'Идея, пожелания'], ['must', 'Обязательно'], ['avoid', 'Не надо'], ['name', 'Утверждает'], ['phone', 'Телефон']]
 const filled = cb => CLIENT.filter(([k]) => cb?.[k]).length
+const join = v => Array.isArray(v) ? v.join(', ') : v
+function cbValue(cb, k) {
+  if (k === 'cat') return join(cb.cat) + (cb.sub ? ' → ' + join(cb.sub) : '')
+  if (k === 'walls') return cb.walls.map((w, i) => `${i + 1}) ${[w.zone, w.size].filter(Boolean).join(', ')}`).join('; ')
+  return join(cb[k])
+}
 
 function BriefChips({ value, onChange }) {
   const flip = (k, o) => { const cur = value[k] || []; onChange({ ...value, [k]: cur.includes(o) ? cur.filter(x => x !== o) : [...cur, o] }) }
@@ -92,7 +102,7 @@ export function BriefLink({ task, onClose }) {
   const [url, setUrl] = useState('')
   const [msg, setMsg] = useState('')
   useEffect(() => { api(`/design/tasks/${task.id}/brief-link`, { method: 'POST' }).then(r => setUrl(r.url), e => setMsg(e.message)) }, [task.id])
-  const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, ответьте, пожалуйста, на 6 коротких вопросов — это 2 минуты, просто нажимайте варианты: ${url}`
+  const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, пройдите, пожалуйста, короткий бриф: 5 шагов, пара минут, только нажатия — стили выбираете по нашим работам, можно сразу приложить фото стены: ${url}`
   const copy = () => navigator.clipboard?.writeText(text).then(() => setMsg('Скопировано — вставьте клиенту в переписку.'), () => setMsg('Не скопировалось — выделите текст и скопируйте вручную.'))
   return <Sheet title="Бриф клиенту" onClose={onClose}>
     <p className="small muted">Клиент открывает ссылку без входа, на русском или казахском, и отвечает нажатиями. Ответы и фото стены сами попадут в задачу «{task.title}».</p>
@@ -108,7 +118,8 @@ export function ClientBrief({ t }) {
   const cb = t.client_brief
   if (!cb) return t.brief_sent ? <p className="small muted">Бриф клиенту отправлен — ответа пока нет.</p> : null
   return <div className="dtbox"><p className="dtcap">Бриф клиента · {dm(t.client_brief_at)}{cb.lang === 'kk' ? ' · қаз' : ''}</p>
-    {CLIENT.filter(([k]) => cb[k]).map(([k, name]) => <div key={k} className="dtkv"><span className="muted">{name}</span><b>{Array.isArray(cb[k]) ? cb[k].join(', ') : cb[k]}</b></div>)}</div>
+    {CLIENT.filter(([k]) => cb[k]).map(([k, name]) => <div key={k} className="dtkv"><span className="muted">{name}</span><b>{cbValue(cb, k)}</b></div>)}
+    {cb.cat && <p className="small muted">Отрасль клиент выбрал сам — те же категории, что «Категория проекта» в сделке. В Битрикс она сама не пишется: МОП ставит её в «Заполнить недостающее».</p>}</div>
 }
 
 // Вопросы дизайнера и ответы МОП по задаче
@@ -203,6 +214,7 @@ export function DealDesign({ dealId }) {
         {t.drop && <div className="dtask dtdrop"><p className="dtcap">Дизайнер снял задание · {t.drop.by} · {dm(t.drop.at.slice(0, 10))}</p><p>{dropWhy(t)}</p>
           {d.can_add && <div className="dttwo">{!t.drop.seen ? <button className="ghost mini" onClick={() => act(t, 'seen')}>Понял</button> : <span className="small muted">Отмечено. Сделку закройте сами, если клиент ушёл.</span>}
             <button className="mini" onClick={() => act(t, 'revive')}>Снова нужен дизайн</button></div>}</div>}
+        {t.client_brief && <details className="dtcb"><summary className="small">Ответы клиента ▾</summary><ClientBrief t={t} /></details>}
         {(t.client_brief || t.sketches > 0) && <p className="small muted dtsub">{[t.client_brief ? `клиент заполнил бриф ${dm(t.client_brief_at)} · ${filled(t.client_brief)} ответов` : '',
           t.sketches ? `эскизы: утверждено ${t.sketches_ok} из ${t.sketches}` : ''].filter(Boolean).join(' · ')}</p>}
         {q && <div className="dtask"><p className="dtcap">Вопрос от дизайнера · {q.by}</p><p>«{q.text}»</p>
