@@ -376,8 +376,12 @@ def test_guest_week(client, monkeypatch):
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"] is None
     assert any(x and "вы в команде ARTGAME" in x for _, x in bot)
     # HEAD 01.12 «нажал гостевая неделя и потом принять — откати»: шаг назад — снова гость; ещё раз — снова решение после пробной
+    cleared = []
+    monkeypatch.setattr(hr_sheets, "staff_clear", lambda ph: cleared.append(ph))
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE candidates SET staff_at=now() WHERE id=%s", (cid,))
     u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
-    assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"]
+    assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"] and cleared == ["87771234567"]
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"]
     with db.pool.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM fin_accruals WHERE ref=%s AND status='active'", (f"candidate:{cid}",)).fetchone()["n"] == 0

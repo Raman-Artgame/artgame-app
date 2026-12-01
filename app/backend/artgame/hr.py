@@ -577,6 +577,13 @@ def step(cid: int, b: StepIn, bg: BackgroundTasks, p: dict = Depends(require_hea
     return _out(c)
 
 
+def _staff_clear_safe(ph: str) -> None:
+    try:
+        hr_sheets.staff_clear(ph)
+    except Exception as e:   # noqa: BLE001
+        print("hr undo staff:", e, file=sys.stderr)
+
+
 @router.post("/candidates/{cid}/undo")
 def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)):
     """«Отменить решение» (HEAD 01.12 «нажал гостевая неделя и потом принять — откати»): кандидат снова «Пробная, оценена —
@@ -588,6 +595,7 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             raise HTTPException(404, "Нет такого кандидата")
         if c["stage"] not in ("hired", "guest"):
             raise HTTPException(409, "Отменять нечего: кандидат не принят и не на гостевой неделе")
+        staff_g = False
         was_guest = c["stage"] == "hired" and bool(conn.execute(
             """SELECT 1 FROM audit_log WHERE entity='candidates' AND entity_id=%s AND action='hr_step' AND data->>'stage'='guest' LIMIT 1""",
             (str(cid),)).fetchone())
@@ -599,10 +607,18 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             if c["person_id"]:
                 conn.execute("UPDATE people SET guest_until=%s, updated_at=now() WHERE id=%s AND role_code<>'head'",
                              (date.today() + timedelta(days=GUEST_DAYS), c["person_id"]))
-            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, trial_acc=NULL, updated_at=now() WHERE id=%s", (cid,))
+            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, trial_acc=NULL, staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
             db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": "hired", "to": "guest"})
+            staff_g = bool(c["staff_at"])
             c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
-            return {**_out(c), "undone": ["снова гостевая неделя", *done], "note": "Сообщение «вы в команде» кандидату уже ушло — если нужно, напиши ему сам."}
+    if was_guest and staff_g:   # «Сотрудники и суппорты»: строку от приложения убрать — гость там не числится
+        bg.add_task(_staff_clear_safe, c["phone"])
+    if was_guest:
+        bg.add_task(SYNC, cid)
+        return {**_out(c), "undone": ["снова гостевая неделя", *done] + (["строка в «Сотрудниках» убирается"] if staff_g else []),
+                "note": "Сообщение «вы в команде» кандидату уже ушло — если нужно, напиши ему сам."}
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s FOR UPDATE", (cid,)).fetchone()
         if c["person_id"] and conn.execute("SELECT 1 FROM shifts WHERE person_id=%s AND status<>'cancelled' LIMIT 1", (c["person_id"],)).fetchone():
             raise HTTPException(409, "У человека уже есть смены — решение не отменить, только «Отказ»")
         done = []
