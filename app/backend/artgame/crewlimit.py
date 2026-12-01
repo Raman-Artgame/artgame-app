@@ -103,15 +103,52 @@ def pending(conn) -> list[dict]:
 
 
 def shifts_over(conn) -> list[dict]:
-    """Объекты в работе, где отработанных смен больше нормы (HEAD 30.11) — только показать, смены не блокируем."""
+    """Объекты, где отработанных смен больше нормы (HEAD 30.11) — смены не блокируем; HEAD 01.12: принять или спросить куратора ГИП."""
     out = []
-    for o in conn.execute("""SELECT o.id, o.title, count(s.id) AS done FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status <> 'rejected'
-                             WHERE o.status='active' AND o.id > 0 GROUP BY o.id, o.title
+    for o in conn.execute("""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id, count(s.id) AS done, a.asked_at
+                             FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status <> 'rejected'
+                             LEFT JOIN shifts_over_ack a ON a.object_id=o.id
+                             WHERE o.status='active' AND o.id > 0 AND a.accepted_at IS NULL GROUP BY o.id, o.title, a.asked_at
                              HAVING max(s.started_at) > now() - interval '30 days'""").fetchall():
         n = norm(conn, o["id"])["shifts"]
         if n and o["done"] > n:
-            out.append({"id": o["id"], "title": f"{o['title']} · смен {o['done']} из {n:g}"})
+            gids = [x for x in (o["gip_person_id"], o["gip2_person_id"]) if x]
+            gips = [r["full_name"] for r in conn.execute("SELECT full_name FROM people WHERE id = ANY(%s) ORDER BY id", (gids,)).fetchall()]
+            out.append({"id": o["id"], "title": f"{o['title']} · смен {o['done']} из {n:g}", "name": o["title"], "done": o["done"], "norm": n,
+                        "over": o["done"] - n, "gips": gips, "asked_at": o["asked_at"]})
     return out
+
+
+class OverIn(BaseModel):
+    action: str = Field(pattern="^(accept|ask)$")
+
+
+@router.post("/objects/{oid}/shifts-over")
+def over_decide(oid: int, b: OverIn, p: dict = Depends(active)):
+    """HEAD 01.12: «Принять перерасход» — строка уходит с Пульта; «Спросить куратора ГИП» — вопрос куратору в бот."""
+    if not is_head(p):
+        raise HTTPException(403, "Перерасход смен решает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        row = next((x for x in shifts_over(conn) if x["id"] == oid), None)
+        if not row:
+            raise HTTPException(409, "По этому объекту перерасхода уже нет в списке")
+        if b.action == "accept":
+            conn.execute("""INSERT INTO shifts_over_ack (object_id, accepted_at, accepted_by, accepted_done) VALUES (%s, now(), %s, %s)
+                            ON CONFLICT (object_id) DO UPDATE SET accepted_at=now(), accepted_by=EXCLUDED.accepted_by, accepted_done=EXCLUDED.accepted_done""",
+                         (oid, p["id"], row["done"]))
+            db.audit(conn, p["id"], "shifts_over_accept", "objects", oid, {"done": row["done"], "norm": row["norm"]})
+            return {"ok": True}
+        tgs = [r["tg_id"] for r in conn.execute("""SELECT pe.tg_id FROM objects o JOIN people pe ON pe.id IN (o.gip_person_id, o.gip2_person_id)
+                                                  WHERE o.id=%s AND pe.status='active' AND pe.tg_id IS NOT NULL""", (oid,)).fetchall()]
+        if not tgs:
+            raise HTTPException(409, "У объекта нет куратора ГИП в боте — спросить некого")
+        conn.execute("""INSERT INTO shifts_over_ack (object_id, asked_at, asked_by) VALUES (%s, now(), %s)
+                        ON CONFLICT (object_id) DO UPDATE SET asked_at=now(), asked_by=EXCLUDED.asked_by""", (oid, p["id"]))
+        db.audit(conn, p["id"], "shifts_over_ask", "objects", oid, {"done": row["done"], "norm": row["norm"]})
+    from .gip import _send
+    for tg in tgs:
+        _send(tg, f"❓ № {oid} «{row['name']}»: отработано смен {row['done']} при норме {row['norm']:g}. HEAD спрашивает: почему больше нормы и сколько смен ещё нужно? Ответьте HEAD в чате приложения.")
+    return {"ok": True, "sent": len(tgs)}
 
 
 def no_crew(conn) -> list[dict]:
