@@ -131,3 +131,42 @@ def test_vacancy_any_time_to_column(env, monkeypatch):
     upd = next(p for m, p in calls if m == "crm.lead.update")
     assert upd["fields"] == {"STATUS_ID": "UC_YHM21B", "TITLE": "Вакансия — Аскар — Астана — Художник"}
     assert go(h, t(30, 12, 10)) == [] and not tgs            # второй раз не шлёт, МОП не дёргает
+
+
+def test_triage_hot_and_doubt():
+    """HEAD 01.12: «3 корпуса школы, на много миллионов» — бот не спрашивает площадь, а срочно зовёт МОП и HEAD."""
+    p = sb.parse(hist([("client", "На много миллионов могу сказать, 3 корпуса школы", t(30, 22, 8))]))
+    assert sb.triage(p, sb.facts(p["msgs"]))[0] == "hot"
+    p = sb.parse(hist([("client", "Роспись детской 15 м2", t(30, 22, 8)), ("client", "Какие материалы используете?", t(30, 22, 9))]))
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("doubt", "вопрос вне скрипта")
+    h = hist([("client", "Хочу роспись", t(30, 22)), ("mop", "Какая примерно площадь? Можно на глаз: ширина × высота.", t(30, 22, 1)),
+              ("client", "Большая стена в зале", t(30, 22, 3))])
+    p = sb.parse(h)
+    sb.tag_bot(p["msgs"], ["Какая примерно площадь? Можно на глаз: ширина × высота."])
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("doubt", "бот не понял ответ клиента")
+    p = sb.parse(hist([("mop", "В каком городе объект?", t(30, 22)), ("client", "Кентау", t(30, 22, 1))]))
+    assert sb.facts(p["msgs"])["city"] == "Кентау"
+    p = sb.parse(hist([("client", "Роспись в детской, Астана", t(30, 22))]))
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("", "")
+
+
+def test_hot_night_hands_over_and_alerts(env, monkeypatch):
+    from artgame import bxw
+    from artgame.config import settings
+    tgs, sent = env
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://artgame.bitrix24.kz/rest/1/y")
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: {"result": True})
+    h = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8))])
+    assert go(h, t(30, 22, 10)) == ["hot:sent"]
+    assert "передаю руководителю" in sent[-1][1] and "завтра в 10:00" in sent[-1][1]
+    assert {x[0] for x in tgs} == {6000, 1000} and "Крупный клиент" in tgs[-1][1]
+    h2 = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8)),
+               ("client", "Ау?", t(30, 22, 20))])
+    assert go(h2, t(30, 22, 22)) == [] and len(sent) == 1      # после передачи бот молчит
+
+
+def test_hot_day_alert_immediately(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 12)), ("client", "Добрый день, роспись в ТЦ, 300 м2", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["hot"]
+    assert {x[0] for x in tgs} == {6000, 1000} and not sent

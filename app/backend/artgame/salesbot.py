@@ -182,6 +182,12 @@ def facts(msgs: list) -> dict:
     low = " \n".join(texts).lower()
     f: dict = {"photos": sum(1 for m in msgs if m["who"] == "client" for k in m["files"] if k == "image")}
     f["city"] = next((c for k, c in CITY if k in low), "")
+    if not f["city"]:   # «В каком городе?» → «Кентау»: короткий ответ на вопрос о городе и есть город
+        for i, m in enumerate(msgs):
+            if m["who"] in ("bot", "out") and "в каком городе" in m["text"].lower():
+                nxt = next((x for x in msgs[i + 1:] if x["who"] == "client" and x["text"]), None)
+                if nxt and len(nxt["text"].split()) <= 3 and not re.search(r"\d|\?", nxt["text"]):
+                    f["city"] = nxt["text"].strip(" .!").title()
     f["service"] = next((s for k, s in SERVICES if k in low), "")
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:м2|м²|кв\.?\s*м|квадрат|метр\w* квадрат)", low) or \
         re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м|метр)", low)
@@ -267,6 +273,50 @@ def price_phrase(f: dict, v: dict) -> str:
 
 def big(f: dict) -> bool:
     return bool((f.get("area") or 0) > 1000 or f.get("ceiling") and f.get("service") == "mural")
+
+
+# HEAD 01.12 («когда он сомневается — переносить на МОП срочно»; скрин: «3 корпуса школы, на много миллионов» — бот спрашивал
+# площадь дальше): крупный проект и сомнение бота — сразу МОП (и HEAD), клиенту одно сообщение, дальше бот молчит.
+HOT = re.compile(r"школ|корпус|\bтц\b|торгов\w* (?:центр|дом)|отел|гостиниц|бизнес.?центр|\bбц\b|миллион|\bмлн|тендер|госзакуп|"
+                 r"акимат|несколько объект|сеть (?:кафе|магазин|ресторан|клиник)|завод|больниц|поликлиник|детск\w* сад|"
+                 r"университет|колледж|жк\b|жил\w* комплекс|застройщик|аэропорт|вокзал|стадион|фасад", re.I)
+OFFSCRIPT = re.compile(r"когда (?:сможете|начн|приступ)|сколько (?:дней|времени)|материал|краск\w* как|гаранти|пример\w* (?:работ|похож)|"
+                       r"портфолио|отзыв|адрес (?:офис|студи)|где вы находитесь|вы (?:ип|тоо)|работаете ли", re.I)
+ASK_KEYS = [("в каком городе", "city"), ("что хотите сделать", "service"), ("примерно площадь", "area")]
+
+
+def triage(p: dict, f: dict) -> tuple[str, str]:
+    """→ (вид, почему): ("hot", …) — крупный проект, ("doubt", …) — бот не уверен; ("", "") — бот продолжает сам."""
+    client = [m for m in p["msgs"] if m["who"] == "client" and m["text"]]
+    low = " ".join(m["text"].lower() for m in client)
+    hit = HOT.search(low)
+    if hit:
+        return "hot", f"крупный проект («{hit.group(0)}»)"
+    if (f.get("area") or 0) >= 100:
+        return "hot", f"крупный проект ({f['area']:g} м²)"
+    if big(f):
+        return "hot", "сложный объект"
+    last = client[-1]["text"] if client else ""
+    if OFFSCRIPT.search(last):
+        return "doubt", "вопрос вне скрипта"
+    # бот спросил, клиент ответил текстом, а бот ответ не понял
+    mine = [m for m in p["msgs"] if m["who"] == "bot"]
+    if mine:
+        q = mine[-1]
+        after = [m for m in client if (m["at"] or q["at"]) > q["at"]] if q["at"] else []
+        for phrase, key in ASK_KEYS:
+            if phrase in q["text"].lower() and after and not f.get(key):
+                return "doubt", "бот не понял ответ клиента"
+    asked = [_norm(m["text"]) for m in mine]
+    if len(asked) != len(set(asked)):
+        return "doubt", "бот повторил вопрос"
+    return "", ""
+
+
+def dialog_url(hist: dict) -> str:
+    from . import bxw
+    base = bxw.portal()
+    return f"{base}/online/?IM_DIALOG=chat{hist.get('chatId')}" if base and hist.get("chatId") else ""
 
 
 # ---------- ответ клиенту ----------
@@ -468,6 +518,29 @@ def timeline(ent: str, eid: int, text: str) -> None:
         print("salesbot timeline:", ex)
 
 
+def urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night: bool) -> bool:
+    """Срочно МОП (и HEAD: ночью — всегда, днём — по крупным): кто, почему, последнее от клиента, кнопка в диалог."""
+    if not mop:
+        return False
+    last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
+    title = "🔥 Крупный клиент" if kind == "hot" else "❓ Бот не уверен, нужен МОП"
+    body = f"{title}\n{card(p, f, d['entity'], d['eid'], channel)}\nПочему: {why}."
+    if last:
+        body += f"\nПоследнее от клиента: «{last[:200]}»"
+    if night:
+        body += "\nБот ответил клиенту, что передал диалог, и больше сам не пишет."
+    url = dialog_url(hist)
+    rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
+    sent = False
+    if _once(conn, mop["id"], f"sb:urgent:{d['sid']}"):
+        sent = tg(mop["tg_id"], body, rows) or sent
+    if night or kind == "hot":
+        for h in heads:
+            if h["id"] != mop["id"] and _once(conn, h["id"], f"sb:urgent:{d['sid']}"):
+                sent = tg(h["tg_id"], body, rows) or sent
+    return sent
+
+
 # ---------- один проход ----------
 
 def _dialogs() -> list[dict]:
@@ -600,6 +673,16 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             return done   # на это сообщение уже ответили (или черновик уже у МОП)
         if sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) >= MAX_BOT_MSGS:
             return done
+        kind, why = triage(p, f)
+        if kind:
+            text = (f"Спасибо! Ваш проект передаю руководителю, он свяжется с вами {next_open(v, now)}." if kind == "hot" else
+                    f"Спасибо за вопрос! Передал его менеджеру, он ответит {next_open(v, now)}.")
+            ok = client_send(text)
+            done.append(f"{kind}:{'sent' if ok else 'draft'}")
+            save(facts=f, summary=why, stopped=True)
+            urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=True)
+            timeline(d["entity"], d["eid"], f"🤖 Бот передал диалог: {why}.")
+            return done
         c = compose(p, f, v, channel, now)
         if c.get("job"):
             return done   # следующий проход отправит анкету
@@ -618,6 +701,11 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     # РАБОЧЕЕ ВРЕМЯ: подсказки МОП
     if not mop:
         return done
+    kind, why = triage(p, f)
+    if kind == "hot" and fresh >= TYPING_SEC and not any(m["who"] == "out" for m in p["msgs"]):
+        if urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=False):
+            done.append("hot")
+            return done
     start = max(wait, now.astimezone(TZ).replace(hour=int(_hour(v["mop.work_from"])), minute=0, second=0, microsecond=0))
     mins = (now - start).total_seconds() / 60
     new = not any(m["who"] in ("out", "bot") for m in p["msgs"])
