@@ -683,12 +683,18 @@ function PurchaseForm({ cat, done, cancel }) {
   const upd = (k, f) => setLines(l => l.map(x => x.key === k ? { ...x, ...f } : x))
   const flags = lines.map(x => +x.qty > 0 && +x.amount > 0 ? flagOf(+x.amount / +x.qty, x.item_code && byCode[x.item_code]) : null)
   const total = lines.reduce((s, x) => s + (+x.amount || 0), 0)
-  const ready = lines.length && lines.every(x => +x.qty > 0 && +x.amount > 0 && (x.item_code || x.name.trim())) && v.receipt
-  const toHead = flags.some(f => f === 'over_cap' || f === 'no_ref')
+  // HEAD 01.12 («почему не могу добавить цифру расхода»): накладная на много позиций — можно одной суммой по чеку, без выбора из списка
+  const [one, setOne] = useState({ name: '', amount: '' })
+  const oneOk = !lines.length && +one.amount > 0
+  const ready = (oneOk || (lines.length && lines.every(x => +x.qty > 0 && +x.amount > 0 && (x.item_code || x.name.trim())))) && v.receipt
+  const why = ready || busy ? '' : !lines.length && !(+one.amount > 0) ? 'Чтобы записать: впишите сумму по чеку или выберите позиции из списка.'
+    : !v.receipt ? 'Чтобы записать: приложите чек.' : 'Чтобы записать: у каждой позиции — количество и сумма.'
+  const toHead = !cat.head && (oneOk || flags.some(f => f === 'over_cap' || f === 'no_ref'))
   const send = async () => {
     setBusy(true)
     const n = await enqueue('/stock/purchase', { dept, paid_by: v.paid_by, receipt: v.receipt, note: v.note || null, deal_id: +v.deal_id || null,
-      lines: lines.map(x => ({ item_code: x.item_code || null, name: x.item_code ? null : x.name.trim(), qty: +x.qty, amount: +x.amount })) })
+      lines: oneOk ? [{ item_code: null, name: one.name.trim() || 'Покупка по чеку', qty: 1, amount: +one.amount }]
+        : lines.map(x => ({ item_code: x.item_code || null, name: x.item_code ? null : x.name.trim(), qty: +x.qty, amount: +x.amount })) })
     setBusy(false)
     done(n ? 'Сохранено на телефоне, отправится, когда будет сеть.' : toHead ? 'Покупка ушла на одобрение HEAD.' : 'Покупка записана.')
   }
@@ -718,12 +724,17 @@ function PurchaseForm({ cat, done, cancel }) {
             <button className="ghost mini" onClick={() => setLines(l => l.filter(y => y.key !== x.key))} aria-label="Убрать">✕</button></div>
           {f && <div className="small">{FL[f][0]} {money(Math.round(+x.amount / +x.qty))} за ед. — {FL[f][1]}</div>}</div> })}
       <div className="row"><span>Итого по чеку</span><b>{money(total)}</b></div></div>}
+    {!lines.length && <div className="cart"><b>Или одной суммой по чеку</b>
+      <p className="small muted">Если в чеке много позиций — не выбирайте каждую, впишите итог.</p>
+      <input value={one.name} onChange={e => setOne({ ...one, name: e.target.value })} placeholder="Что купили (например: расходники, накладная ЦВА-73613)" />
+      <input inputMode="numeric" value={one.amount} onChange={e => setOne({ ...one, amount: e.target.value.replace(/\D/g, '') })} placeholder="Сумма по чеку, ₸" aria-label="Сумма по чеку" /></div>}
     <div className="segf"><button className={v.paid_by === 'own' ? 'on' : ''} onClick={() => set({ ...v, paid_by: 'own' })}>Свои деньги</button>
       <button className={v.paid_by === 'company' ? 'on' : ''} onClick={() => set({ ...v, paid_by: 'company' })}>Деньги компании</button></div>
     <input value={v.note} onChange={e => set({ ...v, note: e.target.value })} placeholder="Комментарий (магазин, зачем срочно)" />
     <input inputMode="numeric" value={v.deal_id} onChange={e => set({ ...v, deal_id: e.target.value.replace(/\D/g, '') })} placeholder="№ сделки, если под проект (не обязательно)" />
     <Receipt value={v.receipt} need pick={async f => set({ ...v, receipt: await shrink(f) })} />
-    {lines.length > 0 && <p className={'small ' + (toHead ? 'why' : 'muted')}>{toHead ? 'Есть цена выше потолка или позиция без ориентира — покупка уйдёт на одобрение HEAD.' : 'Все цены в пределах потолка — покупка примется сразу.'}</p>}
+    {(lines.length > 0 || oneOk) && <p className={'small ' + (toHead ? 'why' : 'muted')}>{toHead ? (oneOk ? 'Одной суммой — покупка уйдёт на одобрение HEAD.' : 'Есть цена выше потолка или позиция без ориентира — покупка уйдёт на одобрение HEAD.') : oneOk ? 'Покупка примется сразу.' : 'Все цены в пределах потолка — покупка примется сразу.'}</p>}
+    {why && <p className="small why">{why}</p>}
     <div className="dealbtns"><button disabled={busy || !ready} onClick={send}>Записать покупку</button>
       <button className="ghost" onClick={cancel}>Отмена</button></div>
   </div>
