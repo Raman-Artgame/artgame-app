@@ -13,7 +13,7 @@ def _kp(crew, shifts, head_id):
                      (Jsonb({"crew": crew, "shifts": shifts}), head_id))
 
 
-def test_crew_limit_and_more(client, team):  # noqa: F811
+def test_crew_limit_and_more(client, team, monkeypatch):  # noqa: F811
     lead, a, b = team[3000], team[5000], team[2000]
     c = client.post("/api/register", json={"full_name": "Третий"}, headers=hdr(7600)).json()["id"]
     client.post(f"/api/people/{c}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
@@ -54,6 +54,18 @@ def test_crew_limit_and_more(client, team):  # noqa: F811
     over = client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"]
     assert [x["id"] for x in over] == [731] and "смен 2 из 1" in over[0]["title"]
     assert client.get("/api/objects/731/crew", headers=hdr(3000)).json()["limit"]["shifts"] == {"norm": 1.0, "done": 2, "over": True}
+    # HEAD 01.12: решение прямо на Пульте — спросить куратора ГИП или принять перерасход
+    assert (over[0]["norm"], over[0]["done"], over[0]["over"], over[0]["gips"]) == (1.0, 2, 1.0, ["P3000"])
+    from artgame import gip as gipmod
+    asked = []
+    monkeypatch.setattr(gipmod, "_send", lambda tg, text: asked.append((tg, text)))
+    assert client.post("/api/objects/731/shifts-over", json={"action": "ask"}, headers=hdr(3000)).status_code == 403
+    assert client.post("/api/objects/731/shifts-over", json={"action": "ask"}, headers=hdr(1000)).json()["sent"] == 1
+    assert asked[-1][0] == 3000 and "смен 2 при норме 1" in asked[-1][1]
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"][0]["asked_at"]
+    assert client.post("/api/objects/731/shifts-over", json={"action": "accept"}, headers=hdr(1000)).status_code == 200
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"] == []
+    assert client.post("/api/objects/731/shifts-over", json={"action": "accept"}, headers=hdr(1000)).status_code == 409
 
 
 def test_support_only_where_assigned_and_auto_crew(client, team, monkeypatch):  # noqa: F811

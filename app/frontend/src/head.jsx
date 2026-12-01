@@ -63,13 +63,16 @@ export function Pulse({ me, pulse, go }) {
   const crewDecide = (x, approve) => { const note = approve ? '' : (prompt('Почему отказ? Куратор ГИП увидит.') || '').trim()
     if (!approve && note.length < 3) return
     api(`/crew-more/${x.id}/decide`, { method: 'POST', body: { approve, note } }).then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
+  // Перерасход смен (HEAD 01.12 «что мне с этим делать?»): принять или спросить куратора ГИП
+  const overDo = (x, action) => { if (action === 'accept' && !confirm(`Принять перерасход по № ${x.id}? Строка уйдёт с Пульта, смены оплатятся как обычно.`)) return
+    api(`/objects/${x.id}/shifts-over`, { method: 'POST', body: { action } }).then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
   const noSubs = (p.folders || []).filter(x => !x.no_folder && x.no_subs)
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
     p.no_crew?.length && { list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
-    p.shifts_over?.length && { list: p.shifts_over, t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем по норме · нажмите — список объектов', hot: true },
+    p.shifts_over?.length && { act: 'over', t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем заложено в КП · нажмите: принять или спросить куратора ГИП', hot: true },
     noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
     noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
     r.shifts && { k: 'review:shifts', t: `Смены на утверждение: ${r.shifts}`, s: [r.rated_good ? `${r.rated_good} с оценкой 4–5★ — одним нажатием` : '',
@@ -115,8 +118,8 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
-        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
+        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
       {a.act === 'objects' && askOpen === a.t && <div className="askact">
@@ -130,6 +133,13 @@ export function Pulse({ me, pulse, go }) {
         <p className="small">{x.by} просит ещё <b>{x.n} чел.</b> Сейчас {x.used} из {x.limit ?? '—'}{x.shifts?.norm ? ` · смен ${x.shifts.done} из ${String(x.shifts.norm).replace('.', ',')}` : ''}</p>
         <p className="small muted">Причина: {x.reason}</p>
         <div className="seg"><button className="mini" onClick={() => crewDecide(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => crewDecide(x, false)}>Отказать</button></div>
+      </div>)}</div>}
+      {a.act === 'over' && askOpen === a.t && <div className="crewasks">{p.shifts_over.map(x => <div key={x.id} className="crewask">
+        <b>№ {x.id} · {(x.name || '').replace(/^\d+\s*·\s*/, '')}</b>
+        <p className="small">По норме <b>{String(x.norm).replace('.', ',')}</b> смен, отработано <b>{x.done}</b>. Сверх нормы: <b>{String(x.over).replace('.', ',')}</b>.</p>
+        <p className="small muted">{x.gips?.length ? 'Куратор ГИП: ' + x.gips.join(', ') : 'Куратор ГИП не назначен'}{x.asked_at ? ' · спросили ' + new Date(x.asked_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }) : ''}</p>
+        <div className="seg"><button className="mini" onClick={() => overDo(x, 'accept')}>Принять перерасход</button>
+          {x.gips?.length > 0 && <button className="ghost mini" onClick={() => overDo(x, 'ask')}>{x.asked_at ? 'Спросить ещё раз' : 'Спросить куратора ГИП'}</button>}</div>
       </div>)}</div>}
       {a.list && askOpen === a.t && <div className="asklist">{a.list.map(x => <button key={x.id} className="ghost" onClick={() => go('deal:' + x.id)}>
         <span>№ {x.id}{x.title ? ' · ' + x.title.replace(/^\d+\s*·\s*/, '') : ''}</span><span className="muted">›</span></button>)}</div>}</React.Fragment>)}
