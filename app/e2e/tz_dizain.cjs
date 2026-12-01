@@ -1,5 +1,5 @@
 // Сквозной тест «ТЗ дизайнеру» (HEAD 26.11 «все окей, давай начинаем работу»): МОП на одном экране ставит задачу со сроком,
-// материалами и лёгким брифом → клиент по ссылке без входа отвечает на бриф (RU/ҚАЗ) и прикладывает фото → у дизайнера «Сегодня»,
+// материалами и лёгким брифом → клиент по ссылке без входа проходит бриф-игру из 5 уровней (RU/ҚАЗ) и прикладывает фото → у дизайнера «Сегодня»,
 // доска со сроками и карточка с ТЗ → «Вопрос МОП» → строка у МОП в «Сегодня» → ответ возвращает задачу в работу.
 // API — e2e/fake_api.py (Битрикс подменён); экран — vite preview :4173.
 const { chromium } = require('playwright')
@@ -80,33 +80,52 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await m.locator('.dtdeal .dtrow', { hasText: 'Школа' }).waitFor()
   assert.strictEqual((await bxCalls()).length, before, 'постановка задачи в Битрикс не пишет')
 
-  // 2. Клиент: ссылка без входа и без Telegram, казахский, шесть шагов кнопками, фото стены
+  // 2. Клиент: ссылка без входа и без Telegram — бриф-игра из 5 уровней (01.12): отрасль, стены, свайп стилей, цвет и сюжет, фото
   const cctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, timezoneId: 'Asia/Almaty' })
   const c = await cctx.newPage()
   await c.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   await c.goto('http://127.0.0.1:4173/?' + url.split('?')[1])
-  await c.locator('.cbcard h2', { hasText: 'Что за объект?' }).waitFor()
-  assert.match(await c.locator('.cbhead').textContent(), /Школа: коридоры и столовая · 1 из 6/)
+  await c.locator('.cbq', { hasText: 'Где будем рисовать?' }).waitFor()
+  assert.match(await c.locator('.cbtask').textContent(), /Школа: коридоры и столовая/)
+  assert.match(await c.locator('.cblvl').textContent(), /Уровень 1 из 5/)
   assert.strictEqual(await c.locator('nav').count(), 0, 'клиенту приложение не показываем')
-  await c.locator('.cbopts button', { hasText: 'Школа' }).click()
+  assert.ok(await c.getByRole('button', { name: 'Дальше' }).isDisabled(), 'без отрасли дальше нельзя')
+  await c.locator('.cbtiles button', { hasText: 'Дети и школы' }).click()
+  await c.locator('.cbchips button', { hasText: 'Школа, вуз' }).click()
   await c.getByRole('button', { name: 'Дальше' }).click()
-  await c.locator('.cbopts button', { hasText: 'Внутри' }).click(); await c.locator('.cbfield input').fill('коридор 24 × 3 м')
-  await c.getByRole('button', { name: 'Дальше' }).click()
-  await c.locator('.cbopts button', { hasText: 'Дети' }).click()
-  await c.getByRole('button', { name: 'Дальше' }).click()
-  await c.locator('.cbopts button', { hasText: 'Графика' }).click(); await c.locator('.cbopts button', { hasText: 'Энергия' }).click()
+  // уровень 2: две стены
+  await c.locator('.cbchips button', { hasText: '2–3' }).click()
+  await c.locator('.cbwall').nth(0).locator('button', { hasText: 'Коридор' }).click()
+  await c.locator('.cbwall').nth(0).locator('button', { hasText: '30–100 м²' }).click()
+  await c.locator('.cbwall').nth(1).locator('button', { hasText: 'Главная стена' }).click()
+  await c.locator('.cbwall').nth(1).locator('button', { hasText: '10–30 м²' }).click()
+  await c.locator('.cbchips button', { hasText: 'Все в одном стиле' }).click()
   await fits(c, 'бриф клиента')
   await c.screenshot({ path: `${shots}/tz-3-klient-brif.png` })
   await c.locator('.cblang button', { hasText: 'ҚАЗ' }).click()
-  await c.locator('.cbcard h2', { hasText: 'Қандай стиль ұнайды?' }).waitFor()
+  await c.locator('.cbq', { hasText: 'Қандай қабырғалар?' }).waitFor()
   await c.screenshot({ path: `${shots}/tz-3b-klient-brif-kaz.png` })
   await c.locator('.cblang button', { hasText: 'RU' }).click()
   await c.getByRole('button', { name: 'Дальше' }).click()
-  await c.locator('.cbopts button', { hasText: 'Тёплые' }).click(); await c.locator('.cbfield input').first().fill('Космос и планеты')
+  // уровень 3: колода стилей — первый ♥, остальные ✕
+  const n = +(await c.locator('.cbswipe .cbmuted').textContent()).split('/')[1]
+  assert.ok(n >= 7, 'в колоде отрасли не меньше 7 картинок')
+  await c.locator('.cbswipe .yes').click()
+  for (let k = 1; k < n; k++) await c.locator('.cbswipe .no').click()
+  await c.locator('.cbend', { hasText: 'Стиль понятен!' }).waitFor()
   await c.getByRole('button', { name: 'Дальше' }).click()
-  await c.locator('.cbpic.add input').setInputFiles({ name: 'stena.png', mimeType: 'image/png', buffer: PNG })
+  // уровень 4: палитра и сюжет
+  await c.locator('.cbpals button', { hasText: 'Тёплые сливки' }).click()
+  await c.locator('.cbchips button', { hasText: 'Звери' }).click()
+  await c.locator('.cbchips button', { hasText: 'Энергия' }).click()
+  await c.getByRole('button', { name: 'Дальше' }).click()
+  // уровень 5: фото стены, бюджет, контакт
+  await c.locator('.cbupload input').setInputFiles({ name: 'stena.png', mimeType: 'image/png', buffer: PNG })
   await c.locator('.cbpic.ok').waitFor()
-  await c.locator('.cbfield input').first().fill('завуч Айгерим')
+  await c.locator('.cbchips button', { hasText: '1–3 млн ₸' }).click()
+  await c.locator('.cbfield input').nth(0).fill('Космос и планеты')
+  await c.locator('.cbfield input').nth(1).fill('завуч Айгерим')
+  await fits(c, 'бриф клиента, последний шаг')
   await c.screenshot({ path: `${shots}/tz-4-klient-foto.png` })
   await c.getByRole('button', { name: 'Отправить' }).click()
   await c.locator('.cbdone').waitFor()
@@ -124,7 +143,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const ds = d.locator('.sheetbox')
   await ds.locator('.dtstrip .dtthumb').nth(3).waitFor()
   assert.match(await ds.locator('.dtbox').first().textContent(), /ТЗ от МОП · Ануар.*Дети.*Графика.*Энергия.*Без чёрного/)
-  assert.match(await ds.locator('.dtbox').nth(1).textContent(), /Бриф клиента.*Школа, детский сад.*коридор 24 × 3 м.*Космос и планеты.*завуч Айгерим/)
+  assert.match(await ds.locator('.dtbox').nth(1).textContent(), /Бриф клиента.*Дети и школы → Школа, вуз.*1\) Коридор, 30–100 м²; 2\) Главная стена, 10–30 м².*Нравится ♥.*Тёплые сливки.*Звери.*1–3 млн ₸.*Космос и планеты.*завуч Айгерим/)
   await d.waitForTimeout(400)
   await fits(d, 'карточка задачи')
   await d.screenshot({ path: `${shots}/tz-7-dizainer-kartochka.png` })
