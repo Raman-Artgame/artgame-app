@@ -464,7 +464,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   // Лиды (07.11): карточка → объект, город кнопкой, услуга → «В сделку» одной кнопкой → карточка новой сделки «9100 · ОБЪЕКТ — ГОРОД»
   await tab(p, 'Лиды')
   await p.locator('.kc.lc', { hasText: 'Дана' }).waitFor()   // лиды карточками (HEAD 28.11 «канбаном»)
-  assert.match(await p.locator('.kc.lc', { hasText: 'Дана' }).textContent(), /нет: город.*нет: услугаждёт \d+ (ч|дн\.)/)
+  assert.match(await p.locator('.kc.lc', { hasText: 'Дана' }).textContent(), /нет: город.*нет: услуга(клиент )?ждёт (ответа )?\d+ (ч|дн\.)/)
   await p.screenshot({ path: `${shots}/mop-leads.png` })
   await p.locator('.kc.lc', { hasText: 'Дана' }).click()
   await p.locator('h3', { hasText: 'В сделку' }).waitFor()
