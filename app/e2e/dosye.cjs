@@ -53,6 +53,8 @@ async function tab(p, name) {
     psql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status, cur_stars, cur_note, cur_by, cur_at)
       SELECT gen_random_uuid(), p.id, ${obj}, 'mural', now() - interval '${d} days', now() - interval '${d} days' + interval '9 hours', 'approved', ${stars}, ${note ? `'${note}'` : 'NULL'},
         g.id, now() - interval '${d - 1} days' FROM people p, people g WHERE p.tg_id=2003 AND g.tg_id=2001`)
+  psql(`INSERT INTO wheel_marks (source, cand_id, by_id, marks) SELECT 'trial', c.id, g.id, '{"time":10,"neat":9,"care":8,"quality":7,"speed":4,"task":8,"safety":10,"team":8,"init":6,"resp":8,"comm":9,"skill":7}'::jsonb
+    FROM candidates c, people g WHERE c.token='tok-ali' AND g.tg_id=2001`)
   psql(`INSERT INTO talent_ratings (talent_id, stars, comment, object_id, by_id, at) SELECT t.id, 4, 'Можно звать на большие стены', 1502, g.id, now() - interval '9 days'
     FROM talent t, people g WHERE t.sheet='Художники' AND t.phone='87010000111' AND g.tg_id=2001`)
   // надёжность по фактам: не пришёл на пробную — ненадёжный, хотя в базе «хорошие работы»
@@ -76,6 +78,8 @@ async function tab(p, name) {
   assert.deepStrictEqual(await h.locator('.dstiles b').allInnerTexts(), ['4', '2', '4.2', '0'])
   await fits(h, 'Досье')
   await h.screenshot({ path: `${shots}/1-dosye-verh.png` })
+  await h.locator('.ds .radar').scrollIntoViewIfNeeded()
+  await h.screenshot({ path: `${shots}/5-karta.png` })
   await h.locator('.ds .dstime').scrollIntoViewIfNeeded()
   await h.screenshot({ path: `${shots}/2-dosye-istoriya.png` })
   await h.locator('.modal .x').click()

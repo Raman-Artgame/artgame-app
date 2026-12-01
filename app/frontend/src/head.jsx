@@ -82,6 +82,7 @@ export function Pulse({ me, pulse, go }) {
     r.payments && { k: 'review:pays', t: `Оплаты клиентов на сверку: ${r.payments}`, s: `на ${money(r.payments_sum)} · сверить чек и выписку` },
     p.bills?.length && { k: 'fin:cash', t: `Оплатить сегодня: ${p.bills.length}`, s: p.bills.map(b => b.title + (b.amount ? ' ' + money(b.amount) : '')).join(' · '),
       hot: p.bills.some(b => b.status === 'overdue') },
+    p.hr?.trial_done?.length && { act: 'trial', t: `Пробный день оценён — реши: ${p.hr.trial_done.length}`, s: p.hr.trial_done.map(x => `${x.name.split(' ')[0]} — ${x.noshow ? 'не пришёл' : x.verdict}`).join(' · '), hot: true },
     p.hr?.guest_wait && { k: 'people:hr', t: `Гостевая неделя — реши: ${p.hr.guest_wait}`, s: 'Принять в команду, продлить или отказ. Не решишь 2 дня — продлится само', hot: true },
     p.hr?.trial_late && { k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
     p.hr?.co_new && { k: 'people:co', t: `Подрядчики от команды: ${p.hr.co_new}`, s: 'Команда → Подрядчики · проверь контакт и нажми «Подтвердить»' },
@@ -118,8 +119,8 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
-        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
+        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
       {a.act === 'objects' && askOpen === a.t && <div className="askact">
@@ -134,6 +135,14 @@ export function Pulse({ me, pulse, go }) {
         <p className="small muted">Причина: {x.reason}</p>
         <div className="seg"><button className="mini" onClick={() => crewDecide(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => crewDecide(x, false)}>Отказать</button></div>
       </div>)}</div>}
+      {/* HEAD 01.12 «ответ куратора пришёл, а на Пульте нет»: оценка целиком и вход в решение */}
+      {a.act === 'trial' && askOpen === a.t && <div className="crewasks">{p.hr.trial_done.map(x => <div key={x.id} className={'crewask trialask v-' + (x.noshow ? 'no' : x.verdict_code)}>
+        <b>{x.name}</b>
+        <p className="small">{x.day ? `Пробная ${new Date(x.day).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })} · ` : ''}{x.noshow ? <b className="why">не пришёл</b> : <><span className="trstars">{'★'.repeat(x.stars || 0)}</span> <b>{x.verdict}</b></>}{x.by ? ` · оценил ${x.by}` : ''}</p>
+        {x.next && <p className="small">Следующий выход: <b className={x.next_kind === 'none' ? 'why' : ''}>{x.next}</b></p>}
+        {x.comment && !x.noshow && <p className="small muted trcomment">«{x.comment}»</p>}
+        <div className="seg"><button className="mini" onClick={() => go('cand:' + x.id)}>{x.noshow ? 'Отказ или перенос' : 'Решить: гость, в команду или отказ'}</button></div>
+      </div>)}<p className="small muted">Пробная оплачивается, только если примешь — начислится в ФОТ, когда человек войдёт в приложение.</p></div>}
       {a.act === 'over' && askOpen === a.t && <div className="crewasks">{p.shifts_over.map(x => <div key={x.id} className="crewask">
         <b>№ {x.id} · {(x.name || '').replace(/^\d+\s*·\s*/, '')}</b>
         <p className="small">По норме <b>{String(x.norm).replace('.', ',')}</b> смен, отработано <b>{String(x.done).replace('.', ',')}</b> ({String(x.hours).replace('.', ',')} ч, смена — {x.per} ч). Сверх нормы: <b>{String(x.over).replace('.', ',')}</b>.</p>

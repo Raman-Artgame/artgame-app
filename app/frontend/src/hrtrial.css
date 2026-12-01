@@ -43,3 +43,10 @@
 .trcontact { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; padding: 12px; border-radius: 14px; background: var(--alt); border: 1px solid var(--line); }
 .trphone { font-size: 22px; font-weight: 800; color: var(--text); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 .trcbtns { display: flex; gap: 8px; flex-wrap: wrap; }
+/* колесо баланса (HEAD 01.12) */
+.trwheel p { margin: 0 0 6px; }
+.trnum { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; }
+.trnum button { padding: 10px 0; font-size: 14px; font-weight: 700; border-radius: 9px; background: var(--alt); border: 1px solid var(--line); color: var(--muted); min-width: 0; }
+.trnum button.on.n1, .trnum button.on.n2, .trnum button.on.n3, .trnum button.on.n4 { background: var(--hotbg); border-color: var(--hot); color: var(--hot); }
+.trnum button.on.n5, .trnum button.on.n6, .trnum button.on.n7 { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
+.trnum button.on.n8, .trnum button.on.n9, .trnum button.on.n10 { background: var(--okbg); border-color: var(--ok); color: var(--ok); }

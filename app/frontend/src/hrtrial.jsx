@@ -99,18 +99,20 @@ export function TrialInbox({ me, children }) {
 
 function TrialForm({ id, close }) {
   const [c, setC] = useState(null)
-  const [v, setV] = useState({ stars: 0, items: {}, verdict: '', comment: '' })
+  const [v, setV] = useState({ stars: 0, wheel: {}, verdict: '', comment: '', next_kind: '', next_day: '', next_note: '' })
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState(false)
+  const today = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 10)   // Алматы
   useEffect(() => { api(`/hr/trials/${id}`).then(setC, e => setErr(e.message)); window.scrollTo?.(0, 0) }, [])
   if (!c) return <div className="wrap"><div className="card muted">{err || 'Загрузка…'}</div></div>
-  const left = c.items.filter(([k]) => !v.items[k]).length
+  const left = c.wheel.filter(([k]) => !v.wheel[k]).length
   const need = Math.max(0, c.comment_min - v.comment.trim().replace(/\s+/g, ' ').length)
-  const ready = v.stars && !left && v.verdict && !need
+  const nextOk = v.next_kind && (v.next_kind !== 'date' || v.next_day >= today)
+  const ready = v.stars && !left && v.verdict && !need && nextOk
   const send = async () => {
     setBusy(true); setErr('')
-    try { await api(`/hr/trials/${id}`, { method: 'POST', body: v }); close() } catch (e) { setErr(e.message) }
+    try { await api(`/hr/trials/${id}`, { method: 'POST', body: { ...v, next_day: v.next_kind === 'date' ? v.next_day : null } }); close() } catch (e) { setErr(e.message) }
     setBusy(false)
   }
   const noshow = async () => {
@@ -133,10 +135,11 @@ function TrialForm({ id, close }) {
     <div className="card"><h3>Общая оценка</h3>
       <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>
 
-    <div className="card"><h3>Обязательные пункты</h3>
-      {c.items.map(([k, t]) => <div key={k} className="tritem"><p>{t}</p>
-        <div className="trseg">{Object.entries(c.marks).map(([m, mt]) => <button key={m} type="button" className={(v.items[k] === m ? 'on ' : '') + m}
-          onClick={() => setV({ ...v, items: { ...v.items, [k]: m } })}>{mt}</button>)}</div></div>)}</div>
+    {/* HEAD 01.12 «по колесу баланса… чтобы карта человека рисовалась»: 12 пунктов по 1–5 */}
+    <div className="card"><h3>Колесо баланса</h3><p className="small muted">Каждый пункт от 1 до 10: 1–4 — плохо, 5–7 — нормально, 8–10 — отлично. Из них рисуется карта человека.</p>
+      {c.wheel.map(([k, t, hint]) => <div key={k} className="tritem trwheel"><p><b>{t}</b> <span className="muted small">· {hint}</span></p>
+        <div className="trnum">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <button key={n} type="button" className={'n' + n + (v.wheel[k] === n ? ' on' : '')}
+          onClick={() => setV({ ...v, wheel: { ...v.wheel, [k]: n } })}>{n}</button>)}</div></div>)}</div>
 
     <div className="card"><h3>Итог: подходит человек?</h3>
       <div className="trseg big">{Object.entries(c.verdicts).map(([m, mt]) => <button key={m} type="button" className={(v.verdict === m ? 'on ' : '') + m}
@@ -146,9 +149,19 @@ function TrialForm({ id, close }) {
         placeholder="Например: пришёл в 9:05, сразу включился в подготовку. Проклейку делал аккуратно, но медленно. Кисть держит уверенно, фон ровный. Указания понимает с первого раза…" />
       <p className={'small ' + (need ? 'muted' : 'trok')}>{need ? `Ещё ${need} знаков` : '✓ Достаточно подробно'}</p></div>
 
+    {/* HEAD 01.12: обязательно — когда следующий выход, если договорились */}
+    <div className="card trnext"><h3>Следующий выход</h3>
+      <div className="trseg big">{[['date', 'Договорились'], ['wait', 'Пока нет'], ['none', 'Не звать']].map(([m, t]) =>
+        <button key={m} type="button" className={(v.next_kind === m ? 'on ' : '') + (m === 'date' ? 'yes' : m === 'none' ? 'no' : 'part')} onClick={() => setV({ ...v, next_kind: m })}>{t}</button>)}</div>
+      {v.next_kind === 'date' && <><label className="small muted trlbl">Какого числа выходит</label>
+        <input type="date" min={today} value={v.next_day} onChange={e => setV({ ...v, next_day: e.target.value })} /></>}
+      {v.next_kind && <input value={v.next_note} maxLength={200} onChange={e => setV({ ...v, next_note: e.target.value })}
+        placeholder={v.next_kind === 'date' ? 'Куда и во сколько: «Школа BI, 9:00»' : v.next_kind === 'wait' ? 'Например: свободен с 7 декабря, ждёт звонка' : 'Почему: коротко'} />}
+      <p className="small muted">{v.next_kind === 'wait' ? 'HEAD решит и сообщит кандидату.' : v.next_kind === 'date' ? 'HEAD увидит дату на Пульте.' : 'Обязательно: HEAD должен знать, что дальше.'}</p></div>
+
     <div className="trfoot"><div className="wrap">
       {err && <p className="hrerr">{err}</p>}
-      {!ready && <p className="small muted trleft">{[!v.stars && 'звёзды', left && `пункты (${left})`, !v.verdict && 'итог', need && 'комментарий'].filter(Boolean).join(' · ')}</p>}
+      {!ready && <p className="small muted trleft">{[!v.stars && 'звёзды', left && `пункты (${left})`, !v.verdict && 'итог', need && 'комментарий', !nextOk && 'следующий выход'].filter(Boolean).join(' · ')}</p>}
       <button disabled={!ready || busy} onClick={send}>{busy ? 'Отправляю…' : 'Отправить оценку HEAD'}</button></div></div>
   </div>
 }

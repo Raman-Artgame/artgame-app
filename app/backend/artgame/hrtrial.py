@@ -6,6 +6,7 @@ HEAD может выбрать другого. Оценщику — сообще
 Оценка: 1–5 звёзд, 7 пунктов (да / частично / нет), итог, комментарий от COMMENT_MIN знаков — без них не отправить.
 HEAD видит оценку в карточке кандидата; не оценили к вечеру следующего дня — строка в Пульте.
 """
+import html
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,7 +28,25 @@ ITEMS = [
     ("team", "Отношение и работа в команде"),
     ("skill", "Навыки по направлению: рисунок, покраска, печать"),
 ]
-MARKS = {"yes": "Да", "part": "Частично", "no": "Нет"}
+MARKS = {"yes": "Да", "part": "Частично", "no": "Нет"}   # старые оценки (до 01.12) — да / частично / нет по ITEMS
+# Колесо баланса (HEAD 01.12): 12 пунктов по 1–10 («по 10-балльной шкале») — из них рисуется карта человека в Досье
+WHEEL_MAX = 10
+WHEEL = [
+    ("time", "Пунктуальность", "пришёл вовремя, предупреждал о задержке"),
+    ("neat", "Чистоплотность", "порядок на объекте, убирает за собой"),
+    ("care", "Аккуратность", "чистые края, без подтёков и брака"),
+    ("quality", "Качество", "результат как на эскизе"),
+    ("speed", "Скорость", "успевает норму смены"),
+    ("task", "Понимание", "понимает задачу, слушает указания"),
+    ("safety", "ТБ", "техника безопасности: бережёт себя и других"),
+    ("team", "Командность", "помогает, не конфликтует"),
+    ("init", "Инициатива", "сам видит, что сделать"),
+    ("resp", "Ответственность", "инструмент, материалы, обещания"),
+    ("comm", "Общение", "вежлив с командой и клиентом"),
+    ("skill", "Навыки", "рисунок, покраска, печать — по направлению"),
+]
+WHEEL_KEYS = [k for k, _, _ in WHEEL]
+WHEEL_TITLE = {k: t for k, t, _ in WHEEL}
 VERDICT = {"take": "Брать", "maybe": "Под вопросом", "no": "Не брать"}
 COMMENT_MIN = 150   # «полноценный подробный комментарий» — 3–4 предложения
 EVALUATORS = ("lead_artist", "artist_pro", "print_master", "lead_designer", "head")   # кого HEAD может поставить вместо ГИП
@@ -83,7 +102,7 @@ def _out(conn, c: dict, full: bool = False) -> dict:
          "phone": c["phone"]}   # HEAD 28.11 «дыры»: куратору нужно созвониться с кандидатом, чтобы встретить на объекте
     if full:
         ph = conn.execute("SELECT id FROM candidate_files WHERE cand_id=%s AND kind='photo' AND drive_id<>'' ORDER BY id LIMIT 6", (c["id"],)).fetchall()
-        r |= {"brief": _brief(c), "photos": [_thumb_url(x["id"]) for x in ph], "items": ITEMS, "marks": MARKS, "verdicts": VERDICT,
+        r |= {"brief": _brief(c), "photos": [_thumb_url(x["id"]) for x in ph], "items": ITEMS, "marks": MARKS, "wheel": WHEEL, "verdicts": VERDICT,
               "comment_min": COMMENT_MIN}
     return r
 
@@ -117,9 +136,27 @@ def card(cid: int, p: dict = Depends(active)):
 
 class ReviewIn(BaseModel):
     stars: int = Field(ge=1, le=5)
-    items: dict[str, str]
+    wheel: dict[str, int] = {}           # колесо баланса, 12 пунктов по 1–10 (HEAD 01.12)
+    items: dict[str, str] = {}           # до 01.12 — да / частично / нет
     verdict: str
     comment: str = Field(max_length=4000)
+    # HEAD 01.12 «обязательную строку — когда следующий выход, если он есть»
+    next_kind: str = ""                  # date — договорились, wait — не договаривались / ждёт решения HEAD, none — не звать
+    next_day: date | None = None
+    next_note: str = Field(default="", max_length=200)
+
+
+NEXT = {"date": "договорились", "wait": "не договаривались — ждёт решения HEAD", "none": "больше не звать"}
+
+
+def next_text(n: dict | None) -> str | None:
+    """«Следующий выход: 03.12, Школа BI» — одной строкой для Пульта, бота и карточки."""
+    if not n:
+        return None
+    if n.get("kind") == "date" and n.get("day"):
+        d = date.fromisoformat(n["day"])
+        return f"{d:%d.%m}" + (f", {n['note']}" if n.get("note") else "")
+    return NEXT.get(n.get("kind"), "") + (f": {n['note']}" if n.get("note") else "")
 
 
 class ConfirmIn(BaseModel):
@@ -193,15 +230,17 @@ def noshow(cid: int, p: dict = Depends(active)):
         conn.execute("""UPDATE candidates SET trial_verdict='no', trial_review=%s, trial_reviewed_at=now(), trial_reviewed_by=%s,
                         updated_at=now() WHERE id=%s""", (Jsonb({"noshow": True, "comment": "Не пришёл на пробный день"}), p["id"], cid))
         db.audit(conn, p["id"], "hr_trial_noshow", "candidates", cid, {})
-    _tell_head(p, f"Пробный день {c['full_name']}: не пришёл (отметил {p['full_name']}). Команда → Кандидаты.")
+    _tell_head(p, f"Пробный день {c['full_name']}: не пришёл (отметил {p['full_name']}). Реши в Пульте → «Пробный день оценён»: отказ или перенести.", cid)
     return {"ok": True}
 
 
-def _tell_head(p: dict, text: str) -> None:
+def _tell_head(p: dict, text: str, cid: int | None = None) -> None:
+    """HEAD в бот. С cid — кнопка сразу в карточку кандидата (HEAD 01.12 «где она? дальнейшие действия»)."""
     if settings.head_tg_id and settings.bot_token and p.get("role_code") != "head":
         try:
             from . import notify as nt
-            nt.SEND(settings.head_tg_id, text)
+            rows = cid and [[{"text": "Решить по кандидату", "web_app": {"url": settings.public_origin.rstrip("/") + f"/?go=cand:{cid}"}}]]
+            nt.SEND(settings.head_tg_id, text, rows) if rows else nt.SEND(settings.head_tg_id, text)
         except Exception as e:  # noqa: BLE001
             print("trial head notify:", e)
 
@@ -210,23 +249,31 @@ def _tell_head(p: dict, text: str) -> None:
 def review(cid: int, b: ReviewIn, p: dict = Depends(active)):
     if p.get("_view_as"):
         raise HTTPException(403, "view only")
-    miss = [t for k, t in ITEMS if b.items.get(k) not in MARKS]
+    miss = [t for k, t, _ in WHEEL if b.wheel.get(k) not in range(1, WHEEL_MAX + 1)]
     if miss:
-        raise HTTPException(400, "Отметь все пункты: " + "; ".join(miss))
+        raise HTTPException(400, "Оцени все пункты от 1 до 10: " + ", ".join(miss))
     if b.verdict not in VERDICT:
         raise HTTPException(400, "Итог: брать, под вопросом или не брать")
     text = " ".join(b.comment.split())
     if len(text) < COMMENT_MIN:
         raise HTTPException(400, f"Комментарий подробнее: что делал, что получилось, что нет, брать ли и почему (ещё {COMMENT_MIN - len(text)} знаков)")
+    if b.next_kind not in NEXT:
+        raise HTTPException(400, "Следующий выход: дата, «не договаривались» или «не звать»")
+    if b.next_kind == "date" and (not b.next_day or b.next_day < date.today()):
+        raise HTTPException(400, "Следующий выход: поставь дату — сегодня или позже")
+    nxt = {"kind": b.next_kind, "day": b.next_kind == "date" and b.next_day.isoformat() or None, "note": " ".join(b.next_note.split()) or None}
     with db.pool.connection() as conn, conn.transaction():
         c = _mine(conn, cid, p)
         if c["trial_reviewed_at"]:
             raise HTTPException(409, "Пробный день уже оценён")
         conn.execute("""UPDATE candidates SET trial_stars=%s, trial_verdict=%s, trial_review=%s, trial_reviewed_at=now(),
                         trial_reviewed_by=%s, updated_at=now() WHERE id=%s""",
-                     (b.stars, b.verdict, Jsonb({"items": {k: b.items[k] for k, _ in ITEMS}, "comment": text}), p["id"], cid))
+                     (b.stars, b.verdict, Jsonb({"wheel": {k: b.wheel[k] for k in WHEEL_KEYS}, "comment": text, "next": nxt}), p["id"], cid))
+        conn.execute("""INSERT INTO wheel_marks (source, cand_id, person_id, object_id, by_id, marks) VALUES ('trial', %s, %s, %s, %s, %s)""",
+                     (cid, c["person_id"], c["trial_object"], p["id"], Jsonb({k: b.wheel[k] for k in WHEEL_KEYS})))
         db.audit(conn, p["id"], "hr_trial_review", "candidates", cid, {"stars": b.stars, "verdict": b.verdict})
-    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}». Команда → Кандидаты.")
+    _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} — {'★' * b.stars}, «{VERDICT[b.verdict]}».\n«{html.escape(text[:300])}»\nСледующий выход: {html.escape(next_text(nxt))}\n"
+                  "Реши в Пульте → «Пробный день оценён»: гостевая неделя, сразу в команду или отказ. Пробная оплачивается, только если примешь.", cid)
     return {"ok": True}
 
 
@@ -244,7 +291,8 @@ def for_head(conn, c: dict) -> dict | None:
     tg = c["trial_by"] and (conn.execute("SELECT tg_id FROM people WHERE id=%s", (c["trial_by"],)).fetchone() or {}).get("tg_id")
     return {"by": c["trial_by"], "by_name": who(c["trial_by"]), "by_bot": bool(tg), "noshow": bool(rv.get("noshow")), "gip": evaluator_for(conn, c["trial_object"]),
             "stars": c["trial_stars"], "verdict": c["trial_verdict"] and VERDICT[c["trial_verdict"]], "verdict_code": c["trial_verdict"],
-            "comment": rv.get("comment"), "items": [[t, MARKS.get((rv.get("items") or {}).get(k), "")] for k, t in ITEMS] if rv else [],
+            "comment": rv.get("comment"), "next": next_text(rv.get("next")), "next_kind": (rv.get("next") or {}).get("kind"), "items": [[t, MARKS.get((rv.get("items") or {}).get(k), "")] for k, t in ITEMS] if rv.get("items") else [],
+            "wheel": [[WHEEL_TITLE[k], rv["wheel"][k]] for k in WHEEL_KEYS if k in rv["wheel"]] if rv.get("wheel") else [],
             "at": c["trial_reviewed_at"], "reviewer": who(c["trial_reviewed_by"]),
             "late": bool(not c["trial_reviewed_at"] and c["trial_on"] and c["trial_on"] < date.today()),
             "invite": hrbot_invite(conn, c), "cand_bot": bool(c["tg_id"])}
@@ -294,6 +342,21 @@ def extend_guest(conn, c: dict) -> None:
     if c["person_id"]:
         conn.execute("UPDATE people SET guest_until=greatest(coalesce(guest_until, current_date), current_date) + 7 WHERE id=%s",
                      (c["person_id"],))
+
+
+def trial_done(conn) -> list[dict]:
+    """Пульт HEAD (HEAD 01.12 «ответ куратора пришёл, а на Пульте нет»): пробная оценена — решение за HEAD."""
+    rows = conn.execute("""SELECT c.id, c.full_name, c.dir, c.trial_on, c.trial_stars, c.trial_verdict, c.trial_review, c.trial_reviewed_at,
+                                  p.full_name AS by_name
+                           FROM candidates c LEFT JOIN people p ON p.id=c.trial_reviewed_by
+                           WHERE c.stage='trial' AND c.trial_reviewed_at IS NOT NULL ORDER BY c.trial_reviewed_at""").fetchall()
+    out = []
+    for c in rows:
+        rv = c["trial_review"] or {}
+        out.append({"id": c["id"], "name": c["full_name"], "day": c["trial_on"] and c["trial_on"].isoformat(), "stars": c["trial_stars"],
+                    "verdict": VERDICT.get(c["trial_verdict"]), "verdict_code": c["trial_verdict"], "noshow": bool(rv.get("noshow")),
+                    "comment": rv.get("comment"), "next": next_text(rv.get("next")), "next_kind": (rv.get("next") or {}).get("kind"), "by": c["by_name"], "at": c["trial_reviewed_at"].isoformat()})
+    return out
 
 
 def guest_wait(conn) -> int:
