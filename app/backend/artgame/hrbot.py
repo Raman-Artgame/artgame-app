@@ -138,7 +138,12 @@ def guest_text(conn, c: dict) -> str:
     where = f", {c['guest_first_note']}" if c.get("guest_first_note") else ""
     who = f"\nКуратор — {by['full_name']}" + (f", тел. {by['phone']}" if by and by["phone"] else "") + "." if by else ""
     bring = c.get("trial_bring") or "удобная одежда, которую не жалко испачкать, и закрытая обувь"
-    return (f"{first(c)}, приглашаем на гостевую неделю в ARTGAME!\n\n"
+    # HEAD 01.12 «добавь»: после «Отменить решение» (принят → гость) — честно сказать, что «вы в команде» ушло по ошибке
+    oops = c.get("id") and conn.execute(
+        """SELECT 1 FROM audit_log WHERE entity='candidates' AND entity_id=%s AND action='hr_undo' AND data->>'to'='guest'
+           AND at > coalesce(%s, '-infinity'::timestamptz) LIMIT 1""", (str(c["id"]), c.get("guest_info_at"))).fetchone()
+    lead = "Предыдущее сообщение отправлено по ошибке — вы на гостевой неделе.\n\n" if oops else ""
+    return (lead + f"{first(c)}, приглашаем на гостевую неделю в ARTGAME!\n\n"
             f"Первый выход: {when}{where}.{who}\nС собой: {bring}.\n\n"
             "Как начать:\n"
             f"1. Нажмите «Открыть ARTGAME» ниже и введите имя и этот номер — {c['phone']}.\n"

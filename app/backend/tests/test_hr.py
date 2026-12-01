@@ -383,6 +383,9 @@ def test_guest_week(client, monkeypatch):
     u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
     assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"] and cleared == ["87771234567"]
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"]
+    ex = client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()
+    assert ex["sent"] and ex["text"].startswith("Предыдущее сообщение отправлено по ошибке")   # HEAD 01.12 «добавь»
+    assert not client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()["text"].startswith("Предыдущее")   # один раз
     with db.pool.connection() as conn:
         assert conn.execute("SELECT count(*) AS n FROM fin_accruals WHERE ref=%s AND status='active'", (f"candidate:{cid}",)).fetchone()["n"] == 0
         conn.execute("UPDATE shifts SET status='cancelled' WHERE person_id=(SELECT id FROM people WHERE tg_id=7777)")
