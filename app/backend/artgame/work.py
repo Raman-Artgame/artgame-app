@@ -71,11 +71,11 @@ def check_zone(conn, p: dict, zone: str, object_id: int, past: bool = False):
         raise HTTPException(400, "object closed or missing")
 
 
-CREW_ONLY = {"support", "artist", "artist_pro", "lead_artist"}
+CREW_ONLY = {"support"}   # HEAD 01.12: «это только саппортов касается» — художники, Про и Главные выходят на любой объект
 
 
 def only_support(p: dict) -> bool:
-    """Роспись без второй роли (саппорт — HEAD 30.11; художники, Про и Главные — HEAD 01.12 «делаем все»): выходит только туда,
+    """Саппорт без второй роли (HEAD 30.11; 01.12 — только саппорт, не художники): выходит только туда,
     куда его поставил куратор ГИП или где он сам куратор ГИП. Печать и мастерская — без ограничения."""
     return set(p.get("roles") or [p["role_code"]]) <= CREW_ONLY and not p.get("acting_role") and not p.get("_view_as")   # тест-сотрудник HEAD — без ограничения
 
@@ -160,7 +160,7 @@ def work_dict(p: dict = Depends(active)):
             "zones": p["zones"],
             "printer": consts.latest(conn).get("print.tech.printer"),
             "role": p["role_code"],
-            "crew_only": only_support(p),   # роспись видит только объекты, куда поставили (саппорт — HEAD 30.11, художники — 01.12)
+            "crew_only": only_support(p),   # саппорт видит только объекты, куда поставили (HEAD 30.11)
             "workshop": WORKSHOP_TASKS_BY[workshop_zone(p)] if workshop_zone(p) else None,
             "workshop_zone": workshop_zone(p), "workshop_title": WORKSHOP_TITLE.get(workshop_zone(p) or ""),
             "roles": p.get("roles") or [p["role_code"]],   # две роли: в какой роли смена — по зоне объекта, можно сменить

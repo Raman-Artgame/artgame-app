@@ -107,10 +107,9 @@ def test_support_only_where_assigned_and_auto_crew(client, team, monkeypatch):  
     assert client.get("/api/head/pulse", headers=hdr(1000)).json()["no_crew"] == []
 
 
-@pytest.mark.crew_strict
-def test_artists_only_where_assigned(client, team):  # noqa: F811
-    """HEAD 01.12 «делаем все»: художник, как и саппорт, начинает смену только там, куда его поставил куратор ГИП;
-    куратор ГИП выходит на свой объект без команды; печать — без ограничения."""
+def test_artists_start_anywhere(client, team):  # noqa: F811
+    """HEAD 01.12 «это только саппортов касается»: художник начинает смену на любом объекте и сам попадает в команду;
+    саппорт — только куда поставили; куратор ГИП выходит на свой объект; печать — без ограничения."""
     import uuid
     from datetime import datetime, timezone
     from test_files import JPEG
@@ -124,17 +123,15 @@ def test_artists_only_where_assigned(client, team):  # noqa: F811
     start = lambda tg, z="mural": client.post("/api/shifts/start", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": z,  # noqa: E731
                                                                         "started_at": datetime.now(timezone.utc).isoformat(), "photo_before": JPEG}, headers=hdr(tg))
     d = client.get("/api/work/dict", headers=hdr(5000)).json()
-    assert d["crew_only"] and [o["id"] for o in d["objects"] if o["id"]] == []
-    r = start(5000)
-    assert r.status_code == 403 and "не поставили на этот объект" in r.json()["detail"]
+    assert not d["crew_only"] and 731 in [o["id"] for o in d["objects"]]
     # куратор ГИП — свой объект виден и смена начинается без команды
     g = client.get("/api/work/dict", headers=hdr(3000)).json()
     assert [(o["id"], o["mine"]) for o in g["objects"] if o["id"]] == [(731, True)]
     assert start(3000).status_code == 200
-    # поставил художника — объект появился, смена началась
-    assert client.post("/api/objects/731/crew", json={"person_id": team[5000]}, headers=hdr(3000)).status_code == 200
-    assert [o["id"] for o in client.get("/api/work/dict", headers=hdr(5000)).json()["objects"] if o["id"]] == [731]
+    # художник без команды: вышел сам и попал в команду
     assert start(5000).status_code == 200
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT 1 FROM object_crew WHERE object_id=731 AND person_id=%s", (team[5000],)).fetchone()
     # печать — как раньше: вышел сам и попал в команду
     assert not client.get("/api/work/dict", headers=hdr(7900)).json()["crew_only"]
     assert start(7900, "print").status_code == 200

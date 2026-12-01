@@ -84,12 +84,3 @@ def design_sync_every_call(monkeypatch):
     from artgame import design
     monkeypatch.setattr(design, "SYNC_EVERY", 0)
 
-
-@pytest.fixture(autouse=True)
-def crew_rule_support_only(monkeypatch, request):
-    """HEAD 01.12: художники тоже выходят только на свои объекты. Старые тесты про другое (смены, проверка, финансы) ставят
-    художника на объект без команды — для них правило прежнее (только саппорт); новое правило проверяют тесты с меткой crew_strict."""
-    if request.node.get_closest_marker("crew_strict"):
-        return
-    from artgame import work
-    monkeypatch.setattr(work, "CREW_ONLY", {"support"})

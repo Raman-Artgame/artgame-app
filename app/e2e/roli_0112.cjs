@@ -1,7 +1,7 @@
 // Прогон ролей (HEAD 01.12 «каждый день вопросы, сырое приложение» → «делаем все»): МОП — шаг карточки по стадии Битрикса,
 // одна полоска, выбор ИП в «Договоре» и «Без ИП» без документов, «Закрыть неуспешно» после аванса — в «Ещё действия»,
-// «Сделки» открываются на доске со сделками; куратор ГИП — «Мои объекты» первой вкладкой; художник — смена только там,
-// куда поставили; HEAD — «Ждёт вашего решения» наверху Пульта. Скриншоты на ширине iPhone.
+// «Сделки» открываются на доске со сделками; куратор ГИП — «Мои объекты» первой вкладкой; художник — на любой объект,
+// саппорт — только куда поставили; HEAD — «Ждёт вашего решения» наверху Пульта. Скриншоты на ширине iPhone.
 // API — e2e/fake_api.py (Битрикс подменён); экран — vite preview :4173.
 const { chromium } = require('playwright')
 const { execSync } = require('child_process')
@@ -104,10 +104,12 @@ const fits = async (p, what) => assert.ok(await p.evaluate(() => document.docume
   await g.getByRole('button', { name: '← Проекты' }).click()
   assert.match(await g.locator('.pcard').first().innerText(), /ты куратор/)
 
-  // 4. Художник: его не поставили — объекта нет, смену не начать
+  // 4. Художник (HEAD 01.12 «только саппортов касается»): не поставили — объект всё равно виден, смену начать можно
   const a = await open(b, 6300)
-  await a.getByText('Тебя пока не поставили ни на один объект').waitFor()
-  await a.screenshot({ path: `${shots}/roli-5-artist-ne-postavili.png` })
+  await a.locator('nav').waitFor(); await a.waitForTimeout(500)
+  assert.strictEqual(await a.getByText('Тебя пока не поставили ни на один объект').count(), 0, 'художника не держим')
+  const dict = await call(6300, '/work/dict')
+  assert.ok(!dict.crew_only && dict.objects.some(o => o.id), 'художник видит объект без команды')
 
   // 5. HEAD: «Ждёт вашего решения» выше кнопок расходов
   const h = await open(b, 1000)
@@ -122,5 +124,5 @@ const fits = async (p, what) => assert.ok(await p.evaluate(() => document.docume
   await h.locator('.newver', { hasText: 'Вышло обновление' }).waitFor()
   await h.screenshot({ path: `${shots}/roli-7-novaya-versiya.png` })
   await b.close()
-  console.log('OK: шаг сделки по стадии, ИП в «Договоре», «Без ИП» без документов, «Мои объекты» куратора, смена только где поставили, решения наверху Пульта, полоса «Обновить»')
+  console.log('OK: шаг сделки по стадии, ИП в «Договоре», «Без ИП» без документов, «Мои объекты» куратора, художник выходит на любой объект, решения наверху Пульта, полоса «Обновить»')
 })().catch(e => { console.error(e); process.exit(1) })
