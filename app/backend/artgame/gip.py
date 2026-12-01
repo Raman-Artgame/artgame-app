@@ -179,6 +179,10 @@ def crew(oid: int, p: dict = Depends(active)):
                 """SELECT pe.id, pe.full_name, r.title AS role_title FROM people pe JOIN roles r ON r.code=pe.role_code
                    WHERE pe.status='active' AND pe.tg_id > 0 AND (pe.role_code = ANY(%s) OR pe.extra_roles && %s::text[])
                    ORDER BY r.title, pe.full_name""", (list(CREW_ROLES), list(CREW_ROLES))).fetchall()
+        from .tabel import off_soon   # выходные на 7 дней вперёд — кого можно ставить (HEAD 01.12)
+        off = off_soon(conn, [x["id"] for x in out["crew"] + out.get("candidates", [])])
+        for x in out["crew"] + out.get("candidates", []):
+            x["off"] = off.get(x["id"], [])
     return out
 
 

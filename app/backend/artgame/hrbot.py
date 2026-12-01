@@ -279,6 +279,9 @@ def tick(conn, now: datetime | None = None) -> dict:
                                       "Отправь ссылку ещё раз: карточка кандидата → «Отправить в Telegram».")
         conn.execute("UPDATE candidates SET nostart_sent_at=now() WHERE id=%s", (c["id"],))
         n["nostart"] = n.get("nostart", 0) + 1
+    from . import tabel   # воскресенье вечером: «отметь выходные на неделю» (HEAD 01.12)
+    if tabel.tick(conn, now):
+        n["dayoff"] = 1
     from . import staffing   # «Нужны люди»: за сутки не набрали — HEAD
     if staffing.tick(conn, now):
         n["staff_late"] = 1

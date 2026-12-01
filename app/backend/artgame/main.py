@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
-from . import bxsync, crewlimit, prodladder, replydraft, scriptprop
+from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel
 from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
@@ -59,6 +59,7 @@ app.include_router(meta.router)        # загрузчик Meta: расход �
 app.include_router(brand.router)       # «Бренд»: книга бренда и паки с Диска (HEAD 14.11)
 app.include_router(media.router)   # до work: там общий /{kind}/{id}/review
 app.include_router(appeals.router)   # до work: /appeals/{id}/rate|cancel, а не общий /{kind}/{id}/…
+app.include_router(tabel.router)   # табель месяца и выходные на неделю (HEAD 01.12); до work: /tabel/day ≠ /{kind}/{id}
 app.include_router(work.router)
 app.include_router(grow.router)   # «Мой путь»: отметки и наставник (HEAD 11.11)
 app.include_router(files.router)
