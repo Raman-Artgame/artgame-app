@@ -169,6 +169,10 @@ DEALS["1700"] = {"ID": "1700", "TITLE": "1700 · ШКОЛА — ШЫМКЕНТ",
 # «Отдел продаж» (HEAD 28.11): проигранная сделка месяца — ответили через 5 дней
 DEALS["1663"] = {"ID": "1663", "TITLE": "1663 · ГАРАЖ — КАРАГАНДА", "STAGE_ID": "LOSE", "CATEGORY_ID": "0", "OPPORTUNITY": "200000.00",
                  "ASSIGNED_BY_ID": "4565", "MOVED_TIME": datetime.now(timezone.utc).isoformat()}
+# «Месяц» МОП (sdelki.cjs: 2,5 млн, ступень 1): успешная 1590 закрыта в ТЕКУЩЕМ месяце — 1-го числа, а не 03.11
+# (в тестовых данных бэкенда дата зашита ноябрём; 1 декабря e2e падал)
+_m1 = datetime.now(timezone(timedelta(hours=5))).replace(day=1, hour=10, minute=0, second=0, microsecond=0).isoformat()
+DEALS["1590"] = {**DEALS["1590"], "CLOSEDATE": _m1, "DATE_MODIFY": _m1}
 BX_CALLS = []
 
 

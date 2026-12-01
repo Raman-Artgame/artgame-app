@@ -139,8 +139,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot button', { hasText: 'Ответить' }).count(), 1, '«Ответить» — карточка лида с готовым ответом (HEAD 30.11, e2e otvet.cjs)')
   await p.locator('.strip').waitFor()
-  // сумма месяца — по сделкам тестовых данных, закрытым в ноябре 2026: в другом месяце она другая (точный расчёт — в pytest)
-  assert.match(await p.locator('.strip').textContent(), /Месяц: .+ из \d+ млн.*(%|ступени нет)/)
+  assert.match(await p.locator('.strip').textContent(), /Месяц: 2,5 млн из 7 млн3% · до 4% ещё 4,5 млн/)
   await p.screenshot({ path: `${shots}/mop-today.png`, fullPage: true })
 
   // Сделки (HEAD 26.11): только свои. Телефон — стадии кнопками и карточки во всю ширину (канбан там неудобен), компьютер — канбан;
@@ -431,7 +430,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   await tab(p, 'Кабинет')
   await p.locator('h3', { hasText: 'Мои закрытые сделки' }).waitFor()
   await p.locator('.recs .rec').first().waitFor()
-  assert.match(await p.locator('.recs').textContent(), /До ступени \d \(\d%\) — ещё/)
+  assert.match(await p.locator('.recs').textContent(), /До ступени 2 \(4%\) — ещё/)
   assert.strictEqual(await p.locator('.mopcab .hot, .recs .kr.hot').count(), 0, 'без красного')
   assert.ok((await p.locator('.mopcab > *').allTextContents()).findIndex(t => t.startsWith('Деньги месяца')) === 0, 'первой — деньги месяца')
   await p.screenshot({ path: `${shots}/mop-kabinet.png`, fullPage: true })
