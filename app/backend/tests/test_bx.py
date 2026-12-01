@@ -145,13 +145,13 @@ def test_link_and_my_deals(bxc):
     assert [u["name"] for u in c.get("/api/bx/users", headers=hdr(1000)).json()] == ["Ануар Минкеев", "Тимур Жандосов"]
     assert c.get("/api/bx/users", headers=hdr(6000)).status_code == 403
     r = c.get("/api/bx/deals", headers=hdr(6000)).json()
-    assert [d["id"] for d in r["deals"]] == [1601, 1647] and not r["all"]   # продажи и дизайн, воронку выбирает экран
+    assert [d["id"] for d in r["deals"]] == [1601] and not r["all"]   # только «Продажи РК»: воронку «Дизайн РК» HEAD удалил 01.12
     d = r["deals"][0]
     assert d["stage_name"] == "Встреча/Отправка КП" and d["city"] == "Астана" and d["sum"] == 589250 and d["area"] == 25
     # HEAD видит всех и имя менеджера; художник — нет доступа
     h = c.get("/api/bx/deals", headers=hdr(1000)).json()
-    assert {x["id"] for x in h["deals"]} == {1601, 1651, 1647} and h["all"]
-    assert h["funnels"] == {"0": "Продажи", "13": "Дизайн"} and [n for _, n in h["managers"]] == ["Ануар Минкеев", "Тимур Жандосов"]
+    assert {x["id"] for x in h["deals"]} == {1601, 1651} and h["all"]
+    assert h["funnels"] == {"0": "Продажи"} and [n for _, n in h["managers"]] == ["Ануар Минкеев", "Тимур Жандосов"]
     assert {x["manager"] for x in h["deals"]} == {"Ануар Минкеев", "Тимур Жандосов"}
     assert c.get("/api/bx/deals", headers=hdr(2000)).status_code == 403
     # снять связку
@@ -211,7 +211,7 @@ def test_place_page_crm_get(bxc, tmp_path, monkeypatch):
     assert c.post(base + "/_bx/crm_get", json={"entity": "deal", "id": 1651}).status_code == 403
     f = c.post(base + "/_bx/crm_fields", json={"entity": "deal"}).json()
     assert f["ufCrm_6881101914D8D"]["items"] == [{"id": "12077", "value": "Казахстан, Астана"}]
-    assert [x["id"] for x in c.post(base + "/_bx/my_deals", json={}).json()["deals"]] == [1601, 1647]
+    assert [x["id"] for x in c.post(base + "/_bx/my_deals", json={}).json()["deals"]] == [1601]
     assert c.get("/api/p/_bx.js").status_code == 200
 
 
@@ -330,8 +330,8 @@ def test_full_and_today(bxc):
     t = c.get("/api/bx/today", headers=hdr(6000)).json()
     assert t["tasks"] == [{"id": 501, "title": "Перезвонить по КП", "deadline": f"{_date.today()}T10:00:00+03:00", "deal": 1601}]
     assert [x["id"] for x in t["kp"]] == [1601] and t["limits"]["kp_days"] == 2   # сделка на КП с 04.11 — без ответа
-    # дизайн-сделка в C13:NEW — не «новая заявка», а «без движения» в «позже»
-    assert [x["id"] for x in t["new"]] == [] and any(x["id"] == 1647 and x["why"].startswith("дизайн: без движения") for x in t["queue"]["later"])
+    # сделка бывшей воронки «Дизайн РК» (C13) в «Сегодня» не попадает — воронку HEAD удалил 01.12
+    assert [x["id"] for x in t["new"]] == [] and not any(x["id"] == 1647 for q in t["queue"].values() for x in q)
 
 
 def test_month(bxc):

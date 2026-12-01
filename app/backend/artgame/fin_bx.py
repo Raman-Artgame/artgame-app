@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 from . import bx
 
 START = date(2026, 11, 1)          # учёт в приложении ведётся с ноября 2026 (HEAD 06.11)
-DESIGN = 13                        # воронка «Дизайн РК» — предоплата за дизайн
 PAY = [(n, f"UF_CRM_ARTGAME_FIN03_PAY{n}_AMOUNT", f"UF_CRM_ARTGAME_FIN03_PAY{n}_DATE") for n in (1, 2, 3, 4)]
 
 
@@ -85,7 +84,7 @@ def import_payments(conn, since: date = START, until: date | None = None, ids: l
             conn.execute(
                 """INSERT INTO fin_ledger (client_uid, op_date, account_code, direction, amount, article_code, period, deal_id, note, source, source_ref)
                    VALUES (%s,%s,%s,'in',%s,%s,%s,%s,%s,'bitrix',%s)""",
-                (uuid.uuid4(), day, acc, amount, "design_prepay" if int(d.get("CATEGORY_ID") or 0) == DESIGN else "client_payment",
+                (uuid.uuid4(), day, acc, amount, "client_payment",
                  f"{day:%Y-%m}", did, f"{(d.get('TITLE') or '')[:120]} · поступление {n}" + (" · дата не указана в сделке" if undated else ""), ref))
             added += 0 if old else 1
     return {"deals": len(deals), "added": added, "changed": changed}

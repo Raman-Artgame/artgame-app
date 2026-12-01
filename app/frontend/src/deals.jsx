@@ -7,7 +7,7 @@ import { Skeleton, ageDays, cleanTitle, loadToday, money, useNarrow, useToday } 
 export const DEAL_ROLES = new Set(['mop', 'mop_vip', 'head'])
 const IDLE = 3   // дней без движения — красный бейдж (как mop.today.idle_days)
 
-// Сделки (HEAD 05.11 → 26.11): было «лента стадий + список», теперь канбан основной воронки; воронка «Дизайн» — прежним списком.
+// Сделки (HEAD 05.11 → 26.11): было «лента стадий + список», теперь канбан основной воронки (воронки «Дизайн» больше нет, HEAD 01.12).
 // По умолчанию открыта стадия, где есть застрявшие сделки. Вся работа — в карточке сделки (HEAD 06.11: единое рабочее поле).
 // Канбан (HEAD 26.11 «нужен нормальный канбан как в Битриксе»): колонки стадий листаются вбок, карточку тянем в другую
 // стадию (замок карточки проверяет сервер), сумма крупно, итог по колонке. Продажи и «В работе» (договор → выполнение →
@@ -98,9 +98,8 @@ export function Deals({ initial, place, tools, openProject }) {
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
-  const [cat, setCat] = useState(0)        // воронка: 0 Продажи (основная), 13 Дизайн
+  const cat = 0   // одна воронка «Продажи РК»: «Дизайн РК» HEAD удалил 01.12
   const [mgr, setMgr] = useState(0)        // HEAD: фильтр по менеджеру
-  const [st, setSt] = useState(null)       // стадия: id | 'all' | null — сама выберет
   const [board, setBoard] = useState('sales')   // sales | work — доски основной воронки
   const [tone, setTone] = useState('')            // фильтр по напоминанию
   const [stages, setStages] = useState([])
@@ -124,7 +123,6 @@ export function Deals({ initial, place, tools, openProject }) {
   const mine = data.deals.filter(d => !mgr || d.manager_id === mgr)
   const list = mine.filter(d => d.category === cat && (!s || String(d.id).includes(s) || d.title.toLowerCase().includes(s) || (d.manager || '').toLowerCase().includes(s)))
   const total = list.reduce((a, d) => a + (d.sum || 0), 0)
-  const funnels = Object.entries(data.funnels || { 0: 'Продажи', 13: 'Дизайн' }).map(([k, name]) => [+k, name, mine.filter(d => d.category === +k).length])
   const rem = reminders(today)
   const stageOf = d => moved[d.id] || d.stage
   const fact = list.filter(d => d.price === 'fact').reduce((a, d) => a + (d.sum || 0), 0), nosum = list.filter(d => !d.sum).length
@@ -134,15 +132,12 @@ export function Deals({ initial, place, tools, openProject }) {
     {add && <NewDealSheet onClose={() => setAdd(false)} onDone={id => { setAdd(false); setCard(id) }} />}
     <p className="small kbsplit">{fact ? <span className="ok">✓ {money(fact)} согласовано клиентом</span> : null}{total - fact ? <span>≈ {money(total - fact)} ориентир и расчёт</span> : null}
       {nosum ? <span className="warn">без суммы: {nosum}</span> : null}</p>
-    <div className="segf kbseg">{funnels.map(([k, name, n]) => k === 0
-      ? [['sales', 'Продажи', SALES], ['work', 'В работе', WORK], ['parked', 'Отложено и отказы', [POSTPONED]]].map(([b, bn, ids]) => <button key={b} className={cat === 0 && board === b ? 'on' : ''}
-        onClick={() => { setCat(0); setBoard(b); setTone(''); setPst(null) }}>{bn} <span>{mine.filter(d => d.category === 0 && ids.includes(stageOf(d))).length}</span></button>)
-      : <button key={k} className={cat === k ? 'on' : ''} onClick={() => { setCat(k); setSt(null) }}>{name} <span>{n}</span></button>)}</div>
+    <div className="segf kbseg">{[['sales', 'Продажи', SALES], ['work', 'В работе', WORK], ['parked', 'Отложено и отказы', [POSTPONED]]].map(([b, bn, ids]) => <button key={b} className={board === b ? 'on' : ''}
+        onClick={() => { setBoard(b); setTone(''); setPst(null) }}>{bn} <span>{mine.filter(d => d.category === 0 && ids.includes(stageOf(d))).length}</span></button>)}</div>
     {data.all && data.managers.length > 1 && <div className="chips sub"><button className={!mgr ? 'on' : ''} onClick={() => setMgr(0)}>Все</button>
       {data.managers.map(([id, name]) => <button key={id} className={mgr === id ? 'on' : ''} onClick={() => setMgr(id)}>{name.split(' ')[0]}</button>)}</div>}
     <input value={q} onChange={e => setQ(e.target.value)} placeholder="Номер, название или менеджер" />
   </div>
-  if (cat !== 0) return <>{head}<FunnelList list={list} all={data.all} st={st} setSt={setSt} s={s} open={setCard} /></>
 
   if (board === 'parked' && !s) return <>{head}<Parked postponed={list.filter(d => d.category === 0 && stageOf(d) === POSTPONED)} all={data.all} mgr={mgr} open={setCard} /></>
 
@@ -217,37 +212,6 @@ export function Deals({ initial, place, tools, openProject }) {
     {!shown.length && <p className="muted kbnone">{tone ? 'Таких сделок нет — снимите фильтр.' : s ? 'Ничего не найдено.' : 'На этой доске сделок нет.'}</p>}
     {canDrag && <p className="small muted kbhint">Карточку тяните мышью в другую стадию. Если для стадии чего-то не хватает, сделка останется на месте и покажет, что заполнить.</p>}
     {!canDrag && <p className="small muted kbhint">Дальше по работе сделку ведут кнопки в карточке: «В производство», «Работы сданы», «На закрытие».</p>}
-  </>
-}
-
-// Воронка «Дизайн» — прежним списком по стадиям (её уберём, когда задачи на дизайн заменят воронку).
-function FunnelList({ list, all, st, setSt, s, open }) {
-  const groups = {}
-  list.forEach(d => { (groups[d.stage] ||= { name: d.stage_name, sort: d.stage_sort, items: [], sum: 0, stale: 0 }); const g = groups[d.stage]; g.items.push(d); g.sum += d.sum || 0; if (ageDays(d.active || d.modified) >= IDLE) g.stale++ })
-  const stages = Object.entries(groups).sort((a, b) => a[1].sort - b[1].sort)
-  const cur = s ? 'all' : st && (st === 'all' || groups[st]) ? st : (stages.find(([, g]) => g.stale) || stages[0] || ['all'])[0]
-  const shown = cur === 'all' ? stages : stages.filter(([id]) => id === cur)
-  const row = d => { const age = ageDays(d.active || d.modified)
-    return <div key={d.id} className="qrow deal" onClick={() => open(d.id)}>
-      <span className="ic deal">№</span>
-      <div className="qmain"><div className="qt"><b>№ {d.id}</b> {cleanTitle(d.title, d.id)}</div>
-        <div className="small muted">{[d.city, d.area ? d.area + ' м²' : '', money(d.sum), all ? d.manager : ''].filter(Boolean).join(' · ')}</div></div>
-      <span className={'badge' + (age >= IDLE ? ' hot' : '')}>{age ? `${age} дн.` : 'сегодня'}</span>
-    </div> }
-  return <>
-    {stages.length > 0 && <div className="chips scroll">
-      <button className={cur === 'all' ? 'on' : ''} onClick={() => setSt('all')}>Все <span>{list.length}</span></button>
-      {stages.map(([id, g]) => <button key={id} className={cur === id ? 'on' : ''} onClick={() => setSt(id)}>{g.name} <span>{g.items.length}</span>{g.stale ? <i className="dot" /> : null}</button>)}
-    </div>}
-    <div className="card">
-      {!list.length && <p className="muted">В этой воронке открытых сделок нет.</p>}
-      {shown.map(([id, g]) => <div key={id} className="stage">
-        {cur === 'all' ? <div className="stagehead"><span>{g.name}</span>
-          <span className="small"><b>{g.items.length}</b> · {money(g.sum)}{g.stale ? <span className="badge hot">{g.stale} стоят</span> : null}</span></div>
-          : <p className="small muted stagesum">{money(g.sum)}{g.stale ? <span className="badge hot">{g.stale} стоят</span> : null}</p>}
-        {g.items.map(row)}
-      </div>)}
-    </div>
   </>
 }
 

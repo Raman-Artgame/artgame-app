@@ -140,7 +140,7 @@ def test_mop_enters_payment_with_receipt(client, monkeypatch):
     client.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     deals = {"1347": {**deal(1347, opp=1_600_000), "ASSIGNED_BY_ID": "4565"},
              "1400": {**deal(1400, opp=500_000), "ASSIGNED_BY_ID": "4693"},
-             "1647": {**deal(1647, stage="C13:PREPARATION", opp=90_000), "CATEGORY_ID": "13", "ASSIGNED_BY_ID": "4565"}}
+             "1647": {**deal(1647, stage="PREPARATION", opp=90_000), "ASSIGNED_BY_ID": "4565"}}
     monkeypatch.setattr(bx, "READ", lambda m, p: {"result": deals.get(str(p["id"]))} if m == "crm.deal.get" else {"result": []})
     saved = []
     monkeypatch.setattr(drive, "save_income_receipt", lambda conn, name, data, deal_id: saved.append((deal_id, name)) or "drv-income")
@@ -159,9 +159,9 @@ def test_mop_enters_payment_with_receipt(client, monkeypatch):
     assert client.post("/api/bx/deals/1347/payment", json={**pay, "client_uid": uid(), "op_date": tomorrow}, headers=hdr(6000)).status_code == 400
     assert client.post("/api/bx/deals/1347/payment", json={**pay, "client_uid": uid(), "account": "hist"}, headers=hdr(6000)).status_code == 400
     assert client.post("/api/bx/deals/1347/payment", json={**pay, "client_uid": uid(), "receipt": ""}, headers=hdr(6000)).status_code == 422
-    # дизайн — «Предоплата за дизайн»
+    # вторая сделка; воронки «Дизайн РК» больше нет (HEAD 01.12) — статья всегда «Оплата клиента»
     r = client.post("/api/bx/deals/1647/payment", json={**pay, "client_uid": uid(), "amount": 90000}, headers=hdr(6000))
-    assert r.json()["row"]["article_code"] == "design_prepay"
+    assert r.json()["row"]["article_code"] == "client_payment"
     # замок «Аванс поступил» открыт по журналу
     from artgame import fill
     st = fill.state(deals["1347"], {"stage": "UC_AV00QK", "pay": dm.card(deals["1347"])}, None)

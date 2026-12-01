@@ -146,9 +146,6 @@ def test_design_units_from_work_deals(client, dz):
 def dz(client, monkeypatch):
     DEALS.clear()
     DEALS.update({
-        "1647": {"ID": "1647", "TITLE": "Дизайн кафе", "STAGE_ID": "C13:NEW", "CATEGORY_ID": "13", "ASSIGNED_BY_ID": "4565"},
-        "1648": {"ID": "1648", "TITLE": "Дизайн школы", "STAGE_ID": "C13:PREPARATION", "CATEGORY_ID": "13", "ASSIGNED_BY_ID": "4565",
-                 "UF_CRM_ARTGAME_DESIGNER": "7001"},
         "1601": {"ID": "1601", "TITLE": "Продажа", "STAGE_ID": "NEW", "CATEGORY_ID": "0", "ASSIGNED_BY_ID": "4565"}})
     monkeypatch.setattr(bx, "READ", fake)
     bx._cache.clear()
@@ -167,41 +164,6 @@ def dz(client, monkeypatch):
     return ids, calls
 
 
-def test_design_funnel_units(client, dz):
-    ids, calls = dz
-    assert client.get("/api/design/deals", headers=hdr(2000)).status_code == 403
-    lead = client.get("/api/design/deals", headers=hdr(7000)).json()
-    assert {d["id"] for d in lead["deals"]} == {1647, 1648} and lead["can_assign"]
-    assert [s["id"] for s in lead["stages"]] == ["C13:NEW", "C13:PREPARATION", "C13:EXECUTING", "C13:WON"]
-    assert [s["units"] for s in lead["sizes"]] == [0.5, 1, 2, 4, 8]
-    asst = client.get("/api/design/deals", headers=hdr(7100)).json()
-    assert [d["id"] for d in asst["deals"]] == [1648] and not asst["can_assign"]
-    # помощник не назначает размер и не трогает чужую сделку
-    assert client.post("/api/design/deals/1648", json={"size": "m"}, headers=hdr(7100)).status_code == 403
-    assert client.post("/api/design/deals/1647", json={"stage": "C13:PREPARATION"}, headers=hdr(7100)).status_code == 403
-    assert client.post("/api/design/deals/1601", json={"stage": "C13:NEW"}, headers=hdr(7000)).status_code == 404
-    # Главный назначает XS (в Битриксе нет — хранится в приложении)
-    r = client.post("/api/design/deals/1648", json={"size": "xs", "deadline": "2026-11-12"}, headers=hdr(7000)).json()
-    assert r["bx"] == "ok" and "UF_CRM_ARTGAME_DESIGN_COMPLEXITY" not in calls[0][1]["fields"]
-    # круги правок: каждый переход в «Правки» — новый круг
-    for n in (1, 2):
-        assert client.post("/api/design/deals/1648", json={"stage": "C13:EXECUTING"}, headers=hdr(7100)).json()["round"] == n
-        client.post("/api/design/deals/1648", json={"stage": "C13:PREPARATION"}, headers=hdr(7100))
-    # «УТВЕРЖДЕНО» без эскиза — нельзя
-    r = client.post("/api/design/deals/1648", json={"stage": "C13:WON"}, headers=hdr(7100))
-    assert r.status_code == 409 and "эскиз" in r.json()["detail"]
-    assert client.post("/api/design/deals/1648", json={"stage": "C13:WON", "layout": "https://drive/x"}, headers=hdr(7100)).json()["bx"] == "ok"
-    u = client.get("/api/design/units", headers=hdr(7100)).json()
-    assert u["mine"] == 0.5 and u["rows"][0]["rounds"] == 2 and not u["can_cancel"]
-    # повторное чтение воронки единицу не дублирует
-    client.get("/api/design/deals", headers=hdr(7000))
-    assert len(client.get("/api/design/units", headers=hdr(7000)).json()["rows"]) == 1
-    # проект в работу не пошёл — HEAD снимает с причиной
-    assert client.post("/api/design/units/1648/cancel", json={"reason": "клиент отказался"}, headers=hdr(7000)).status_code == 403
-    assert client.post("/api/design/units/1648/cancel", json={"reason": "клиент отказался"}, headers=hdr(1000)).json()["ok"]
-    assert client.get("/api/design/units", headers=hdr(7100)).json()["mine"] == 0
-
-
 def test_catalog_and_pay(client, dz):
     ids, _ = dz
     b = {"title": "Лофт", "style": "лофт", "authors": [ids[7000], ids[7100]]}
@@ -217,7 +179,9 @@ def test_catalog_and_pay(client, dz):
     assert client.post(f"/api/design/catalogs/{c['id']}/decide", json={"approve": False}, headers=hdr(1000)).status_code == 400
     assert client.post(f"/api/design/catalogs/{c['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()["ok"]
     # ФОТ месяца: оклад Главного дизайнера, каталог пополам; норма единиц ждёт решения — предупреждение
-    client.post("/api/design/deals/1647", json={"size": "l", "designer_bx": 7000, "layout": "https://d/1", "stage": "C13:WON"}, headers=hdr(7000))
+    with db.pool.connection() as conn:   # единица Главного дизайнера за месяц (L = 4) — по утверждённому проекту
+        conn.execute("INSERT INTO design_units (deal_id, title, person_id, bitrix_user_id, size, units, approved_at) VALUES (1601, 'Продажа', %s, 7000, 'l', 4, now())",
+                     (ids[7000],))
     ym = __import__("datetime").date.today().strftime("%Y-%m")
     out = client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000)).json()
     assert any("норма pay.design.norm_units" in w for w in out["warn"])
@@ -236,55 +200,7 @@ def test_design_team_from_bitrix_and_expense_cats(client, dz, monkeypatch):
                                               {"id": 4565, "name": "Ануар Минкеев", "position": "МОП", "phone": ""}])
     t = client.get("/api/design/team", headers=hdr(7000)).json()
     assert [x["bitrix_user_id"] for x in t if x.get("bx_only")] == [4341]
-    DEALS["1647"]["UF_CRM_ARTGAME_DESIGNER"] = "4341"
-    bx._cache.clear()
-    d = {x["id"]: x for x in client.get("/api/design/deals?fresh=1", headers=hdr(7000)).json()["deals"]}
-    assert d[1647]["designer"] == "Малика Жұмаділдина"
     cats = [c["code"] for c in client.get("/api/work/dict", headers=hdr(7100)).json()["categories"]]
     assert cats == ["transport", "other"]
 
 
-def test_designer_sees_own_assigned_without_field(client, dz):
-    """HEAD 20.11: дизайнер видит и сделки, где «Ответственный дизайнер» пуст, а ответственный в Битриксе — он."""
-    DEALS["1649"] = {"ID": "1649", "TITLE": "Дизайн салона", "STAGE_ID": "C13:NEW", "CATEGORY_ID": "13", "ASSIGNED_BY_ID": "7001"}
-    DEALS["1650"] = {"ID": "1650", "TITLE": "Чужой", "STAGE_ID": "C13:NEW", "CATEGORY_ID": "13", "ASSIGNED_BY_ID": "7001",
-                     "UF_CRM_ARTGAME_DESIGNER": "7000"}
-    bx._cache.clear()
-    mine = {d["id"] for d in client.get("/api/design/deals", headers=hdr(7100)).json()["deals"]}
-    assert mine == {1648, 1649}   # своё по полю + пустое поле, ответственный — он; назначенное другому — нет
-
-
-def test_design_wait_client(client, dz, monkeypatch):
-    """HEAD 22.11: «Ждём клиента» — из «Горит» в отдельный блок, через 7 дней МОП напоминание, «Клиент ответил» сдвигает срок."""
-    from datetime import date, datetime, timedelta, timezone
-    from artgame import notify
-    ids, calls = dz
-    DEALS["1648"]["UF_CRM_ARTGAME_DESIGN_DEADLINE"] = (date.today() - timedelta(days=1)).isoformat()
-    bx._cache.clear()
-    # чужую сделку дизайнер не ставит на ожидание; причина обязательна
-    assert client.post("/api/design/deals/1647/wait", json={"reason": "молчит"}, headers=hdr(7100)).status_code == 403
-    assert client.post("/api/design/deals/1648/wait", json={"reason": ""}, headers=hdr(7100)).status_code == 422
-    assert client.post("/api/design/deals/1648/wait", json={"reason": "клиент молчит по эскизу"}, headers=hdr(7100)).json()["ok"]
-    assert client.post("/api/design/deals/1648/wait", json={"reason": "ещё раз"}, headers=hdr(7100)).status_code == 409
-    x = next(d for d in client.get("/api/design/deals", headers=hdr(7100)).json()["deals"] if d["id"] == 1648)
-    assert x["wait"]["reason"] == "клиент молчит по эскизу" and x["wait"]["days"] == 0
-    assert not calls   # в Битрикс ничего не пишем
-    # ждём 8 дней: МОП (Битрикс 4565) получает одно напоминание
-    mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(4565)).json()["id"]
-    client.post(f"/api/people/{mop}", json={"role_code": "mop", "bitrix_user_id": 4565}, headers=hdr(1000))
-    with db.pool.connection() as conn:
-        conn.execute("UPDATE design_wait SET started_at = now() - interval '8 days' WHERE deal_id=1648")
-    sent = []
-    monkeypatch.setattr(notify, "SEND", lambda tg, text: sent.append((tg, text)))
-    noon = datetime.now(timezone.utc).replace(hour=7)   # 12:00 Алматы
-    assert notify.design_wait_remind(noon) == 1 and sent[0][0] == 4565 and "клиент молчит" in sent[0][1]
-    assert notify.design_wait_remind(noon) == 0   # один раз
-    x = next(d for d in client.get("/api/design/deals", headers=hdr(7000)).json()["deals"] if d["id"] == 1648)
-    assert x["wait"]["days"] == 8
-    # клиент ответил — снова в работе, срок сдвинут на 8 дней
-    r = client.post("/api/design/deals/1648/resume", headers=hdr(7100)).json()
-    assert r["days"] == 8 and r["total"] == 8
-    assert client.post("/api/design/deals/1648/resume", headers=hdr(7100)).status_code == 409
-    x = next(d for d in client.get("/api/design/deals", headers=hdr(7100)).json()["deals"] if d["id"] == 1648)
-    assert x["wait"] is None and x["waited_days"] == 8
-    assert x["deadline_eff"] == (date.today() + timedelta(days=7)).isoformat() and x["deadline"] == (date.today() - timedelta(days=1)).isoformat()

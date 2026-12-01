@@ -229,7 +229,7 @@ def test_bitrix_payments(client, monkeypatch):
     deals = [{"ID": "831", "TITLE": "Кафе", "CATEGORY_ID": "0", "UF_CRM_ARTGAME_FIN03_PAY1_AMOUNT": "500000|KZT",
               "UF_CRM_ARTGAME_FIN03_PAY1_DATE": "2026-11-03T03:00:00+05:00", "UF_CRM_ARTGAME_FIN03_PAY2_AMOUNT": "300000|KZT",
               "UF_CRM_ARTGAME_FIN03_PAY2_DATE": "2026-10-20T03:00:00+05:00"},   # октябрь — до запуска учёта, не берём
-             {"ID": "900", "TITLE": "Дизайн квартиры", "CATEGORY_ID": "13", "UF_CRM_ARTGAME_FIN03_PAY1_AMOUNT": "90000|KZT",
+             {"ID": "900", "TITLE": "Дизайн квартиры", "CATEGORY_ID": "0", "UF_CRM_ARTGAME_FIN03_PAY1_AMOUNT": "90000|KZT",
               "UF_CRM_ARTGAME_FIN03_PAY1_DATE": "2026-11-04"}]
     monkeypatch.setattr(bx, "read_all", lambda m, p, fresh=False: deals)
     run = lambda: fin_bx_run(fin_bx)  # noqa: E731
@@ -237,7 +237,7 @@ def test_bitrix_payments(client, monkeypatch):
     led = lambda: [x for x in client.get("/api/fin/ledger", params={"ym": YM}, headers=hdr(1000)).json() if x["source"] == "bitrix"]  # noqa: E731
     rows = {x["deal_id"]: x for x in led()}
     assert rows[831]["article_code"] == "client_payment" and float(rows[831]["amount"]) == 500000 and rows[831]["account_code"] == "kaspi"
-    assert rows[900]["article_code"] == "design_prepay"
+    assert rows[900]["article_code"] == "client_payment"   # воронки «Дизайн РК» нет (HEAD 01.12)
     # HEAD меняет счёт, МОП исправляет сумму в сделке: новая строка, счёт сохраняется
     assert client.post(f"/api/fin/ledger/{rows[831]['id']}/account", json={"account": "cash"}, headers=hdr(1000)).json()["ok"]
     deals[0]["UF_CRM_ARTGAME_FIN03_PAY1_AMOUNT"] = "550000|KZT"

@@ -7,7 +7,7 @@ const MKT_JOB = { lead: 'руководитель отдела', smm: 'конт�
 const ROLE_ZONE = { support: 'mural', artist: 'mural', artist_pro: 'mural', lead_artist: 'mural', print_operator: 'print', print_master: 'print',
   mop: 'sales', mop_vip: 'sales', lead_designer: 'design', designer_asst: 'design', marketer: 'marketing' }
 const DZ_ROLES = new Set(['lead_designer', 'designer_asst'])
-// Связь с пользователем Битрикса: МОП — свои сделки, дизайнеры — свои задачи воронки «Дизайн РК» (без неё «Дизайн» не открывается).
+// Связь с пользователем Битрикса: МОП — свои сделки, дизайнеры — единицы по сделкам, где они «Ответственный дизайнер».
 const BX_ROLES = new Set(['mop', 'mop_vip', 'head', ...DZ_ROLES])   // head — Алина ведёт сделки (HEAD 01.12)
 
 // Только HEAD: назначить роль и зоны, закрыть вход ушедшему (история остаётся).

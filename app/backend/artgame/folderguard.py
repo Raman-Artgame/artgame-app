@@ -16,7 +16,7 @@ drive.SUBFOLDERS (ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, РАСХОДЫ �
 from . import db, drive
 from .sync_objects import F_CITY, F_OBJECT, FOLDER_FIELD, _city, split_title
 
-CATEGORIES = (0, 13)
+CATEGORIES = (0,)   # воронку «Дизайн РК» HEAD удалил 01.12
 LIMIT = 15          # новых папок за проход: Диск не торопим, остальные — через 10 минут
 SUB_LIMIT = 15      # папок за проход, в которых проверяем подпапки
 SUB_RECHECK = "1 day"   # подпапку могли удалить руками — раз в сутки смотрим снова

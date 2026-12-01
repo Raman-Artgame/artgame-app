@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from . import bx, bxw, db, drive, finance
 from .config import settings
 from .deps import require_head
-from .fin_bx import DESIGN, PAY, START, _day
+from .fin_bx import PAY, START, _day
 from .work import active, with_receipt
 
 router = APIRouter(prefix="/api")
@@ -341,7 +341,7 @@ def add_payment(deal_id: int, b: PaymentIn, bg: BackgroundTasks, p: dict = Depen
     d = _deal_for_pay(p, deal_id)
     cat = int(d.get("CATEGORY_ID") or 0)
     if cat not in bx.CATEGORIES:
-        raise HTTPException(400, "оплату вносим по сделкам «Продажи РК» и «Дизайн РК»")
+        raise HTTPException(400, "оплату вносим по сделкам «Продажи РК»")
     if bx.is_test(d):
         raise HTTPException(400, TEST_DEAL)
     today = datetime.now(TZ).date()
@@ -378,7 +378,7 @@ def add_payment(deal_id: int, b: PaymentIn, bg: BackgroundTasks, p: dict = Depen
         note = " · ".join(x for x in (title, f"внёс {p['full_name']}", "до ноября" if hist else "", "наличными" if hist and cash else "",
                                       f"вместо «Поступление {b.slot}» без даты" if ref else "", (b.note or "").strip()) if x)
         row = finance.add_ledger(conn, p, client_uid=b.client_uid, op_date=b.op_date, account=account, direction="in", amount=b.amount,
-                                 article="design_prepay" if cat == DESIGN else "client_payment", period=f"{b.op_date:%Y-%m}",
+                                 article="client_payment", period=f"{b.op_date:%Y-%m}",
                                  deal_id=deal_id, note=note[:500], receipt_file_id=fid, source="app", source_ref=ref)
         if p["role_code"] == "head" and not p.get("_view_as"):   # оплата, которую внёс сам HEAD, сверять не нужно
             row = conn.execute("UPDATE fin_ledger SET checked_at=now(), checked_by=%s WHERE id=%s RETURNING *", (p["id"], row["id"])).fetchone()
@@ -419,7 +419,7 @@ def pay_deal(deal_id: int, p: dict = Depends(active)):
         raise HTTPException(403, "оплаты по любой сделке вносят HEAD и те, кому он поставил галочку в «Команде»")
     d = _deal_for_pay(p, deal_id)
     if int(d.get("CATEGORY_ID") or 0) not in bx.CATEGORIES:
-        raise HTTPException(400, "оплату вносим по сделкам «Продажи РК» и «Дизайн РК»")
+        raise HTTPException(400, "оплату вносим по сделкам «Продажи РК»")
     if bx.is_test(d):
         raise HTTPException(400, TEST_DEAL)
     return {**_brief(d), "pay": card(d)}

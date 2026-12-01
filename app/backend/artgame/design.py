@@ -1,26 +1,23 @@
-"""Дизайн в воронке Битрикса «Дизайн РК» (HEAD 06–07.11.2026) и каталог референсов.
+"""Дизайн: единицы дизайнеров и каталог референсов (HEAD 06–07.11.2026).
 
-- Сделки воронки 13: Главный дизайнер и HEAD видят все и назначают дизайнера, размер и срок; дизайнер (designer_asst) — где он в поле
-  «Ответственный дизайнер». Стадии двигают сами (только открытые стадии воронки и «УТВЕРЖДЕНО»).
-- Круги правок: каждый переход в «Правки» — новый круг в счётчике карточки, без доплаты (HEAD 07.11).
-- Единицы: XS 0,5 / S 1 / M 2 / L 4 / XL 8 (design.unit.* в «Значениях»). Засчитываются, только когда макет и эскиз
-  утверждены — сделка в «УТВЕРЖДЕНО». Если проект в работу не пошёл, HEAD снимает единицу с причиной.
+- Воронки «Дизайн РК» больше нет (HEAD 01.12: «воронку удалил, её можно убирать из приложения»): работа дизайнеров — в «Задачах»
+  (designtasks.py), сделки — в основной воронке «Продажи РК».
+- Единицы: XS 0,5 / S 1 / M 2 / L 4 / XL 8 (design.unit.* в «Значениях») — по сделкам основной воронки в работе или завершённым,
+  где заполнен «Ответственный дизайнер» (или дизайнер известен приложению). Если проект в работу не пошёл, HEAD снимает единицу с причиной.
 - Каталог референсов: 1–2 исполнителя → HEAD «утверждаю» → pay.design.catalog, двоим пополам (начисление в ФОТ месяца).
-Запись в Битрикс — тем же вебхуком, что у МОП (bxw.CALL), только поля дизайна, каждая запись в audit_log и сверяется.
 """
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, bxw, db
+from . import bx, db
 from . import constants as consts
 from .work import active
 
 router = APIRouter(prefix="/api")
 
-CAT = 13
 DESIGNERS = {"lead_designer", "designer_asst"}
 ALL = {"lead_designer", "head"}            # видят все сделки дизайна и назначают
 F_DESIGNER, F_SIZE, F_DEADLINE = "UF_CRM_ARTGAME_DESIGNER", "UF_CRM_ARTGAME_DESIGN_COMPLEXITY", "UF_CRM_ARTGAME_DESIGN_DEADLINE"
@@ -29,7 +26,6 @@ F_FOLDER, F_LAYOUT = "UF_CRM_ARTGAME_PROJECT_URL", "UF_CRM_ARTGAME_APPROVED_LAYO
 SIZE_ENUM = {"s": "43343", "m": "43345", "l": "43347", "xl": "43351"}
 ENUM_SIZE = {v: k for k, v in SIZE_ENUM.items()}
 SIZES = ["xs", "s", "m", "l", "xl"]
-WON, REVISE = f"C{CAT}:WON", f"C{CAT}:EXECUTING"
 SELECT = ["ID", "TITLE", "STAGE_ID", "ASSIGNED_BY_ID", "DATE_MODIFY", "CLOSEDATE", F_DESIGNER, F_SIZE, F_DEADLINE, F_FOLDER, F_LAYOUT,
           bx.CITY, bx.OBJECT]
 
@@ -58,31 +54,6 @@ def _size(d: dict, local: dict) -> str | None:
 def _rounds(conn, ids: list[int]) -> dict:
     return {r["deal_id"]: r["n"] for r in conn.execute(
         "SELECT deal_id, max(round) AS n FROM design_rounds WHERE deal_id = ANY(%s) GROUP BY deal_id", (ids,)).fetchall()}
-
-
-def _date(v) -> str | None:
-    return str(v)[:10] if v else None
-
-
-def sync_units(conn, rows: list[dict], v: dict, local: dict, people: dict) -> int:
-    """Сделки в «УТВЕРЖДЕНО» → единица дизайнеру из поля «Ответственный дизайнер» (один раз на сделку)."""
-    added = 0
-    rounds = _rounds(conn, [int(d["ID"]) for d in rows])
-    for d in rows:
-        if d.get("STAGE_ID") != WON:
-            continue
-        did = int(d["ID"])
-        if conn.execute("SELECT 1 FROM design_units WHERE deal_id=%s", (did,)).fetchone():
-            continue
-        uid = int(d.get(F_DESIGNER) or 0) or None
-        size = _size(d, local)
-        at = d.get("CLOSEDATE") or d.get("DATE_MODIFY")
-        conn.execute("""INSERT INTO design_units (deal_id, title, person_id, bitrix_user_id, size, units, rounds, approved_at)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (deal_id) DO NOTHING""",
-                     (did, d.get("TITLE"), (people.get(uid) or {}).get("id"), uid, size, unit_of(v, size), rounds.get(did, 0),
-                      at or datetime.now(timezone.utc)))
-        added += 1
-    return added
 
 
 # HEAD 24.11: «чтобы отображался учёт единиц в соответствии с утверждёнными проектами, которые в работе либо завершены».
@@ -235,75 +206,9 @@ TZ = ZoneInfo("Asia/Almaty")
 WAIT_REMIND_DAYS = 7
 
 
-def _day(t) -> date:
-    return t.astimezone(TZ).date()
-
-
-def _waits(conn, ids: list[int]) -> dict:
-    """«Ждём клиента» (HEAD 22.11): {deal_id: {"open": открытое ожидание или None, "days": всего дней ожидания}}.
-    Дни ожидания сдвигают срок дизайна в приложении; в Битриксе срок не трогаем."""
-    out: dict = {}
-    today = datetime.now(TZ).date()
-    for r in conn.execute("SELECT * FROM design_wait WHERE deal_id = ANY(%s) ORDER BY started_at", (ids,)).fetchall():
-        w = out.setdefault(r["deal_id"], {"open": None, "days": 0})
-        w["days"] += ((_day(r["ended_at"]) if r["ended_at"] else today) - _day(r["started_at"])).days
-        if not r["ended_at"]:
-            w["open"] = r
-    return out
-
-
 def month_start(ym: str | None = None) -> date:
     t = date.today() if not ym else date(int(ym[:4]), int(ym[5:7]), 1)
     return t.replace(day=1)
-
-
-@router.get("/design/deals")
-def deals(fresh: int = 0, p: dict = Depends(active)):
-    need(p)
-    me_bx = bx.bx_id(p)
-    if p["role_code"] not in ALL and not me_bx:
-        raise HTTPException(409, "HEAD ещё не связал вас с пользователем Битрикса (вкладка «Команда»)")
-    rows = bx.read_all("crm.deal.list", {"filter": {"CATEGORY_ID": [CAT], "STAGE_SEMANTIC_ID": "P"}, "select": SELECT,
-                                         "order": {"ID": "DESC"}}, fresh=bool(fresh))
-    start = month_start()
-    won = bx.read_all("crm.deal.list", {"filter": {"CATEGORY_ID": [CAT], "STAGE_SEMANTIC_ID": "S", ">=CLOSEDATE": start.isoformat(),
-                                                   "<CLOSEDATE": date(start.year + start.month // 12, start.month % 12 + 1, 1).isoformat()},
-                                        "select": SELECT}, fresh=bool(fresh))
-    st = bx.stages()
-    with db.pool.connection() as conn, conn.transaction():
-        v = consts.latest(conn)
-        people = _people_by_bx(conn)
-        ids = [int(d["ID"]) for d in rows + won]
-        local = {r["deal_id"]: r["size"] for r in conn.execute("SELECT deal_id, size FROM design_sizes WHERE deal_id = ANY(%s)", (ids,)).fetchall()}
-        sync_units(conn, won, v, local, people)
-        rounds = _rounds(conn, ids)
-        waits = _waits(conn, ids)
-    out = []
-    bxn = {u["id"]: u["name"] for u in bx_designers()} if any(int(d.get(F_DESIGNER) or 0) not in people for d in rows if d.get(F_DESIGNER)) else {}
-    for d in rows:
-        uid = int(d.get(F_DESIGNER) or 0) or None
-        # дизайнер видит свои сделки; «Ответственный дизайнер» пуст — и те, где он ответственный в Битриксе (HEAD 20.11:
-        # «в Предложенных видны не все сделки, где я участвовала» — у 6 из 7 поле дизайнера не заполнено)
-        if p["role_code"] not in ALL and uid != me_bx and (uid or int(d.get("ASSIGNED_BY_ID") or 0) != me_bx):
-            continue
-        size = _size(d, local)
-        w = waits.get(int(d["ID"])) or {"open": None, "days": 0}
-        dl = _date(d.get(F_DEADLINE))
-        wo = w["open"]
-        out.append({"id": int(d["ID"]), "title": d.get("TITLE") or "", "stage": d.get("STAGE_ID"),
-                    "stage_name": (st.get(d.get("STAGE_ID")) or {}).get("name", d.get("STAGE_ID")),
-                    "designer_bx": uid, "designer": (people.get(uid) or {}).get("full_name") or bxn.get(uid), "size": size,
-                    "units": unit_of(v, size), "deadline": _date(d.get(F_DEADLINE)), "folder": d.get(F_FOLDER) or "",
-                    "layout": d.get(F_LAYOUT) or "", "rounds": rounds.get(int(d["ID"]), 0), "city": bx.city_name(d.get(bx.CITY)),
-                    "manager_bx": int(d.get("ASSIGNED_BY_ID") or 0),
-                    "wait": {"since": _day(wo["started_at"]).isoformat(), "reason": wo["reason"],
-                             "days": (datetime.now(TZ).date() - _day(wo["started_at"])).days} if wo else None,
-                    "waited_days": w["days"],
-                    "deadline_eff": (date.fromisoformat(dl) + timedelta(days=w["days"])).isoformat() if dl and w["days"] else dl})
-    stages = sorted([{"id": k, "name": s["name"], "sort": s["sort"]} for k, s in st.items()
-                     if k.startswith(f"C{CAT}:") and (s["semantic"] == "process" or k == WON)], key=lambda x: x["sort"])
-    return {"deals": out, "stages": stages, "sizes": [{"code": s, "title": s.upper(), "units": unit_of(v, s)} for s in SIZES],
-            "can_assign": p["role_code"] in ALL, "bx": bxw.enabled()}
 
 
 @router.get("/design/team")
@@ -324,157 +229,6 @@ def bx_designers() -> list:
         return [u for u in bx.users() if "дизайн" in (u.get("position") or "").lower() and u["name"]]
     except Exception:   # Битрикс недоступен — выбор из своих
         return []
-
-
-class DealIn(BaseModel):
-    stage: str | None = None
-    designer_bx: int | None = None
-    size: str | None = None
-    deadline: date | None = None
-    folder: str | None = Field(default=None, max_length=500)
-    layout: str | None = Field(default=None, max_length=500)
-
-
-@router.post("/design/deals/{deal_id}")
-def update(deal_id: int, b: DealIn, p: dict = Depends(active)):
-    need(p)
-    j = bx.read("crm.deal.get", {"id": deal_id}, fresh=True)
-    d = j.get("result", j) if isinstance(j, dict) else None
-    if not d or int(d.get("CATEGORY_ID") or -1) != CAT:
-        raise HTTPException(404, "Это не сделка воронки «Дизайн РК»")
-    lead = p["role_code"] in ALL
-    cur_uid = int(d.get(F_DESIGNER) or 0) or None
-    if not lead and cur_uid != bx.bx_id(p) and (cur_uid or int(d.get("ASSIGNED_BY_ID") or 0) != bx.bx_id(p)):
-        raise HTTPException(403, "Это задача другого дизайнера")
-    if not lead and (b.designer_bx is not None or b.size is not None):
-        raise HTTPException(403, "Дизайнера и размер назначает Главный дизайнер")
-    fields, note = {}, []
-    if b.designer_bx is not None:
-        fields[F_DESIGNER] = b.designer_bx or ""
-        note.append("дизайнер назначен")
-    if b.size is not None:
-        if b.size not in SIZES:
-            raise HTTPException(400, "размер: XS, S, M, L или XL")
-        if b.size in SIZE_ENUM:
-            fields[F_SIZE] = SIZE_ENUM[b.size]
-        note.append(f"размер {b.size.upper()}")
-    if b.deadline is not None:
-        fields[F_DEADLINE] = b.deadline.isoformat()
-        note.append(f"срок {b.deadline:%d.%m}")
-    if b.folder is not None:
-        fields[F_FOLDER] = b.folder.strip()
-    if b.layout is not None:
-        fields[F_LAYOUT] = b.layout.strip()
-    with db.pool.connection() as conn:
-        local = conn.execute("SELECT size FROM design_sizes WHERE deal_id=%s", (deal_id,)).fetchone()
-    size = b.size or (local or {}).get("size") or ENUM_SIZE.get(str(d.get(F_SIZE) or ""))
-    if b.stage is not None:
-        st = bx.stages()
-        ok = b.stage.startswith(f"C{CAT}:") and b.stage in st and (st[b.stage]["semantic"] == "process" or b.stage == WON)
-        if not ok:
-            raise HTTPException(400, "Такой стадии в воронке дизайна нет")
-        if b.stage == WON:
-            layout = b.layout if b.layout is not None else d.get(F_LAYOUT)
-            if not layout:   # HEAD 26.11: эскиз грузят файлом в карточке — ссылка руками больше не нужна
-                with db.pool.connection() as conn:
-                    layout = conn.execute("SELECT 1 FROM files WHERE object_id=%s AND kind='design' AND status='ready' LIMIT 1",
-                                          (deal_id,)).fetchone()
-            designer = b.designer_bx if b.designer_bx is not None else cur_uid
-            miss = [t for t, x in (("размер", size), ("эскиз файлом в карточке", layout), ("дизайнер", designer)) if not x]
-            if miss:
-                raise HTTPException(409, "Перед «УТВЕРЖДЕНО» заполните: " + ", ".join(miss))
-        if b.stage != d.get("STAGE_ID"):
-            fields["STAGE_ID"] = b.stage
-            note.append("стадия «" + st[b.stage]["name"] + "»")
-    log = {"what": "design", "fields": fields}
-    if fields and bxw.enabled():
-        try:
-            bxw.CALL("crm.deal.update", {"id": deal_id, "fields": fields, "params": {"REGISTER_SONET_EVENT": "Y"}})
-            if note:
-                bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal",
-                                                                 "COMMENT": f"{p['full_name']} (приложение, дизайн): {', '.join(note)}"}})
-            bx._cache.clear()
-            j2 = bx.read("crm.deal.get", {"id": deal_id}, fresh=True)
-            after = j2.get("result", j2) if isinstance(j2, dict) else {}
-            bad = [k for k, x in fields.items() if not bxw._same(after.get(k), x)]
-            log["bx"] = "error" if bad else "ok"
-            if bad:
-                log["error"] = "не записалось: " + ", ".join(bad)
-            d = after or d
-        except Exception as ex:  # noqa: BLE001
-            log["bx"], log["error"] = "error", str(ex)[:300]
-    else:
-        log["bx"] = "off" if fields else "nothing"
-    with db.pool.connection() as conn, conn.transaction():
-        if b.size is not None:
-            conn.execute("""INSERT INTO design_sizes (deal_id, size, set_by) VALUES (%s,%s,%s)
-                            ON CONFLICT (deal_id) DO UPDATE SET size=EXCLUDED.size, set_by=EXCLUDED.set_by, set_at=now()""",
-                         (deal_id, b.size, p["id"]))
-        moved = log.get("bx") in ("ok", "off") and "STAGE_ID" in fields
-        if moved and fields["STAGE_ID"] == REVISE:
-            n = (conn.execute("SELECT max(round) AS n FROM design_rounds WHERE deal_id=%s", (deal_id,)).fetchone()["n"] or 0) + 1
-            conn.execute("INSERT INTO design_rounds (deal_id, round, person_id) VALUES (%s,%s,%s)", (deal_id, n, p["id"]))
-            log["round"] = n
-        if moved and fields["STAGE_ID"] == WON:
-            v = consts.latest(conn)
-            d2 = {**d, "STAGE_ID": WON, F_DESIGNER: fields.get(F_DESIGNER, cur_uid), "CLOSEDATE": datetime.now(timezone.utc)}
-            sync_units(conn, [d2], v, {deal_id: size} if size else {}, _people_by_bx(conn))
-            from .relay import mark   # эстафета (HEAD 26.11): последний эскиз сделки — «В работу»
-            if not conn.execute("SELECT 1 FROM files WHERE object_id=%s AND kind='design' AND approved_at IS NOT NULL", (deal_id,)).fetchone():
-                mark(conn, deal_id, None, p["id"])
-        db.audit(conn, p["id"], "bx_write", "deal", deal_id, log)
-    if log["bx"] == "error":
-        raise HTTPException(502, "Битрикс: " + log.get("error", "ошибка"))
-    return {"ok": True, "bx": log["bx"], "round": log.get("round")}
-
-
-def _deal_for(deal_id: int, p: dict) -> dict:
-    """Сделка воронки дизайна, которую этот человек может вести: Главный дизайнер и HEAD — любую; дизайнер — свою
-    (по полю, а при пустом поле — где он ответственный)."""
-    need(p)
-    j = bx.read("crm.deal.get", {"id": deal_id}, fresh=True)
-    d = j.get("result", j) if isinstance(j, dict) else None
-    if not d or int(d.get("CATEGORY_ID") or -1) != CAT:
-        raise HTTPException(404, "Это не сделка воронки «Дизайн РК»")
-    if p["role_code"] not in ALL:
-        me, uid = bx.bx_id(p), int(d.get(F_DESIGNER) or 0) or None
-        if uid != me and (uid or int(d.get("ASSIGNED_BY_ID") or 0) != me):
-            raise HTTPException(403, "Это задача другого дизайнера")
-    return d
-
-
-class WaitIn(BaseModel):
-    reason: str = Field(min_length=3, max_length=300)
-
-
-@router.post("/design/deals/{deal_id}/wait")
-def wait(deal_id: int, b: WaitIn, p: dict = Depends(active)):
-    """«Ждём клиента»: сделка уходит из «Горит», просрочка не копится, дни ожидания потом добавятся к сроку."""
-    d = _deal_for(deal_id, p)
-    if d.get("STAGE_ID") == WON:
-        raise HTTPException(409, "Сделка уже утверждена")
-    with db.pool.connection() as conn, conn.transaction():
-        if conn.execute("SELECT 1 FROM design_wait WHERE deal_id=%s AND ended_at IS NULL", (deal_id,)).fetchone():
-            raise HTTPException(409, "Уже ждём клиента")
-        row = conn.execute("""INSERT INTO design_wait (deal_id, title, mop_bx, reason, started_by) VALUES (%s,%s,%s,%s,%s) RETURNING id""",
-                           (deal_id, d.get("TITLE"), int(d.get("ASSIGNED_BY_ID") or 0) or None, b.reason.strip(), p["id"])).fetchone()
-        db.audit(conn, p["id"], "design_wait", "deal", deal_id, {"reason": b.reason.strip(), "wait_id": row["id"]})
-    return {"ok": True}
-
-
-@router.post("/design/deals/{deal_id}/resume")
-def resume(deal_id: int, p: dict = Depends(active)):
-    """«Клиент ответил»: сделка снова в работе, срок сдвигается на дни ожидания."""
-    _deal_for(deal_id, p)
-    with db.pool.connection() as conn, conn.transaction():
-        r = conn.execute("UPDATE design_wait SET ended_at=now(), ended_by=%s WHERE deal_id=%s AND ended_at IS NULL RETURNING started_at",
-                         (p["id"], deal_id)).fetchone()
-        if not r:
-            raise HTTPException(409, "Сделка и так в работе")
-        days = (datetime.now(TZ).date() - _day(r["started_at"])).days
-        total = _waits(conn, [deal_id]).get(deal_id, {}).get("days", 0)
-        db.audit(conn, p["id"], "design_resume", "deal", deal_id, {"days": days, "total": total})
-    return {"ok": True, "days": days, "total": total}
 
 
 # Два дизайнера на проекте (HEAD 30.11): если по сделке заданы доли (design_unit_shares), единицы проекта делятся по ним;

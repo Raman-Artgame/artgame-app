@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api")
 
 SEE_ALL = {"head"}
 BX_ROLES = {"mop", "mop_vip", "head"}
-CATEGORIES = (0, 13)                       # 1.1 Продажи РК, Дизайн РК
+CATEGORIES = (0,)                          # 1.1 Продажи РК (воронку «Дизайн РК» HEAD удалил 01.12)
 CITY = "UF_CRM_6881101914D8D"
 ADDR = "UF_CRM_1755520919823"
 SERVICE = "UF_CRM_1753294730602"
@@ -43,7 +43,7 @@ LIST_SELECT = ["ID", "TITLE", "STAGE_ID", "CATEGORY_ID", "OPPORTUNITY", "ASSIGNE
                *[f"UF_CRM_ARTGAME_FIN03_PAY{n}_AMOUNT" for n in (1, 2, 3, 4)], "UF_CRM_ARTGAME_PROJECT_CURATOR",
                "UF_CRM_ARTGAME_PROJECT_START_ACTUAL", "UF_CRM_ARTGAME_PROJECT_END_PLAN",
                "UF_CRM_1753202415"]   # файл КП — для «Не заполнено» в рубрике «Отдел продаж» (HEAD 28.11)
-FUNNELS = {0: "Продажи", 13: "Дизайн"}
+FUNNELS = {0: "Продажи"}
 WORK_STAGES = ("FINAL_INVOICE", "UC_AV00QK", "UC_BMKDS4")   # доска «В работе» в «Сделках»
 TTL, TTL_DICT, MAX_PAGES = 120, 3600, 10
 
