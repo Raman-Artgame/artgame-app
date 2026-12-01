@@ -233,3 +233,47 @@ def test_post_parts_and_media_state(client, team):
     client.post(f"/api/mkt/posts/{p['id']}/review", json={"approve": True}, headers=hdr(1000))
     assert client.post(f"/api/mkt/posts/{p['id']}/published", json={"url": "https://instagram.com/reel/x"}, headers=hdr(2000)).status_code == 200
     assert st("state=out") == [900, 901] and st("state=work") == []
+
+
+def test_was_published_from_ig(client, team):
+    """HEAD 01.12: «папкой Вышло заняться полноценно» — готовый ролик до приложения отмечаем «Уже выходило» и привязываем к посту Instagram."""
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, src_folder, note)
+                     VALUES (950, gen_random_uuid(), 0, 'pub', 'игротека.MOV', 'video/quicktime', 8, 'drvpub1', (SELECT id FROM people WHERE tg_id=1000),
+                             'ready', 'reels', '03 ВЫШЛО/Готовые ролики', 'Диск: 03 ВЫШЛО/Готовые ролики'),
+                            (951, gen_random_uuid(), 0, 'pub', 'второй.mp4', 'video/mp4', 8, 'drvpub2', (SELECT id FROM people WHERE tg_id=1000),
+                             'ready', 'reels', '03 ВЫШЛО/Готовые ролики', 'Диск: 03 ВЫШЛО/Готовые ролики')""")
+        c.execute("""INSERT INTO mkt_ig_media (id, kind, media_type, permalink, caption, posted_at, views) VALUES
+                     ('ig1', 'REELS', 'VIDEO', 'https://www.instagram.com/reel/AbC123/', 'Игротека в ТРЦ. Расписали за 3 дня', '2026-10-14 15:00+05', 5400),
+                     ('ig2', 'STORY', 'VIDEO', 'https://www.instagram.com/stories/x/1/', 'сторис', '2026-10-15 15:00+05', 10)""")
+    FakeDrive.store.update({"drvpub1": {"parents": ["gr"], "size": "8"}, "drvpub2": {"parents": ["gr"], "size": "8"}})
+    assert client.get("/api/mkt/ig/unlinked", headers=hdr(3000)).status_code == 403
+    assert client.get("/api/mkt/ig/unlinked", headers=hdr(2100)).status_code == 403          # видеограф не публикует
+    ig = client.get("/api/mkt/ig/unlinked", headers=hdr(2000)).json()
+    assert [x["id"] for x in ig] == ["ig1"]                                                    # сторис не предлагаем
+    assert client.post("/api/mkt/files/900/was_published", json={"ig_id": "ig1"}, headers=hdr(2000)).status_code == 404   # не готовое
+    assert client.post("/api/mkt/files/950/was_published", json={"url": "https://ya.ru"}, headers=hdr(2000)).status_code == 400
+    r = client.post("/api/mkt/files/950/was_published", json={"ig_id": "ig1"}, headers=hdr(2000)).json()
+    assert r["title"] == "Игротека в ТРЦ" and r["when"] == "2026-10-14" and r["saved"].startswith("03 ВЫШЛО / 2026 / 10")
+    with db.pool.connection() as c:
+        post = c.execute("SELECT * FROM mkt_posts WHERE id=%s", (r["post_id"],)).fetchone()
+        f = c.execute("SELECT name, note FROM files WHERE id=950").fetchone()
+    assert post["status"] == "published" and post["url"].endswith("AbC123/") and post["kind"] == "reels" and post["file_ids"] == [950]
+    assert f["note"] == "final" and "2026" in f["name"]
+    assert client.get("/api/mkt/ig/unlinked", headers=hdr(2000)).json() == []                # пост уже привязан
+    assert client.post("/api/mkt/files/950/was_published", json={"ig_id": "ig1"}, headers=hdr(2000)).status_code == 409
+    assert client.post("/api/mkt/files/951/was_published", json={"ig_id": "ig1"}, headers=hdr(2000)).status_code == 409
+    assert client.post("/api/mkt/files/951/was_published", json={"url": "https://www.instagram.com/p/Zz9/"}, headers=hdr(2000)).status_code == 400  # нет даты
+    r2 = client.post("/api/mkt/files/951/was_published", json={"url": "https://www.instagram.com/p/Zz9/", "when": "2026-09-01"}, headers=hdr(2000)).json()
+    assert r2["title"] == "второй" and r2["when"] == "2026-09-01"
+    out = {x["id"]: x["state"] for x in client.get("/api/mkt/library?vid=ready", headers=hdr(2000)).json()["items"]}
+    assert out[950] == "out" and out[951] == "out"
+
+
+def test_library_more(client, team, monkeypatch):
+    from artgame import mktlib
+    monkeypatch.setattr(mktlib, "PAGE", 1)
+    d = client.get("/api/mkt/library", headers=hdr(2000)).json()
+    assert len(d["items"]) == 1 and d["more"]
+    d2 = client.get("/api/mkt/library?offset=1", headers=hdr(2000)).json()
+    assert not d2["more"] and {x["id"] for x in d2["items"]}.isdisjoint({x["id"] for x in d["items"]})

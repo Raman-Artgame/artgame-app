@@ -429,6 +429,8 @@ function Review({ onOpen, lead }) {
 }
 
 function Plan({ can, onOpen, onNew }) {
+  // HEAD 01.12: на телефоне шесть полосок закрывали план — свёрнуто в строку «отстаём по N из M», на компьютере раскрыто
+  const [normsOpen, setNormsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100)
   const review = false
   const [ym, setYm] = useState(ymNow())
   const [d, setD] = useState(null)
@@ -440,8 +442,10 @@ function Plan({ can, onOpen, onNew }) {
     {d && !review && <div className="mstats mkt4">
       <div><b>{d.counts.draft + d.counts.rejected}</b><span>черновики</span></div><div><b>{d.counts.pending + (d.counts.check || 0)}</b><span>на утверждении</span></div>
       <div><b>{d.counts.approved}</b><span>к выходу</span></div><div><b>{d.counts.published}</b><span>вышло</span></div></div>}
-    {d?.norms?.length > 0 && <div className="mktnorms"><span className="small muted">Объём месяца по договору</span>
-      {d.norms.map(n => <div key={n.kind} className="mktnorm"><div><b>{n.title}{n.behind && <span className="badge hot">отстаёт</span>}</b><span className="small muted">в плане {n.planned} из {n.per_month} · вышло {n.done}</span></div>
+    {d?.norms?.length > 0 && <div className="mktnorms"><button className="mktnormsum" aria-expanded={normsOpen} onClick={() => setNormsOpen(o => !o)}>
+        <span className="small muted">Объём месяца по договору</span>
+        <span className="small">{(() => { const b = d.norms.filter(n => n.behind).length; return b ? `отстаём по ${b} из ${d.norms.length}` : 'всё по плану' })()} {normsOpen ? '▴' : '▾'}</span></button>
+      {normsOpen && d.norms.map(n => <div key={n.kind} className="mktnorm"><div><b>{n.title}{n.behind && <span className="badge hot">отстаёт</span>}</b><span className="small muted">в плане {n.planned} из {n.per_month} · вышло {n.done}</span></div>
         <i><em className={n.planned >= n.per_month ? 'ok' : ''} style={{ width: Math.min(100, n.per_month ? n.planned / n.per_month * 100 : 0) + '%' }} /><u style={{ width: Math.min(100, n.per_month ? n.done / n.per_month * 100 : 0) + '%' }} /></i></div>)}</div>}
     <div className="seg">{can && <button onClick={onNew}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> :
@@ -610,6 +614,7 @@ function Media({ picked, onPick, canUp, head }) {
   const [d, setD] = useState(null)
   const [f, setF] = useState({ q: '', year: '', city: '', tag: '', cat: '', sub: '', vid: '', state: '' })    // поиск и фильтры (HEAD 24.11; вид и статус — 26.11)
   const [tagsOf, setTagsOf] = useState(null)
+  const [outOf, setOutOf] = useState(null)   // «Уже выходило» (HEAD 01.12): готовый ролик → вышедшая публикация
   const [open, setOpen] = useState(null)
   const [sel, setSel] = useState(picked || [])
   const [tick, setTick] = useState(0)
@@ -684,10 +689,16 @@ function Media({ picked, onPick, canUp, head }) {
         <div className="mbody"><a onClick={() => onPick ? flip(x) : setOpen(x)}><b>{x.name}</b></a>
           <div className="small muted">{x.state && x.state !== 'free' && <span className={'badge ' + MSTATE[x.state][1]} style={{ marginLeft: 0, marginRight: 6 }}>{MSTATE[x.state][0]}</span>}{x.kind === 'src' ? `Исходники · ${x.src_folder}` : x.kind === 'pub' ? (x.src_folder ? `Готовое · ${x.src_folder}` : 'Готовое · из публикации') : `№${x.object_id} ${x.object_title}`} · {(x.note || '').startsWith('Диск:') ? 'с Диска' : x.by} · {new Date(x.created_at).toLocaleDateString('ru-RU')}{x.review === 'approved' ? ' · в Продакшн' : ''}</div>
           {(x.tags.length > 0 || (d.can_tag && !onPick)) && <div className="mtags">{x.tags.map(t => <span key={t}>{rname(t)}</span>)}
-            {d.can_tag && !onPick && <a onClick={() => setTagsOf(x)}>{x.tags.length ? 'изменить' : '+ метка'}</a>}</div>}</div>
+            {d.can_tag && !onPick && <a onClick={() => setTagsOf(x)}>{x.tags.length ? 'изменить' : '+ метка'}</a>}</div>}
+          {!onPick && canUp && x.kind === 'pub' && x.state === 'free' && <a className="small mout" onClick={() => setOutOf(x)}>✓ Уже выходило</a>}</div>
         {onPick ? <button className={'mini' + (on(x) ? '' : ' ghost')} aria-label="Выбрать" onClick={() => flip(x)}>{on(x) ? '✓' : '+'}</button>
           : <button className="ghost mini" aria-label="Скачать" onClick={() => download(x)}>⬇</button>}
       </div>)}
+    {d?.more && <button className="ghost" disabled={d.loadingMore} onClick={() => {
+      const qs = new URLSearchParams({ type, ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)), offset: d.items.length })
+      setD(x => ({ ...x, loadingMore: true }))
+      api('/mkt/library?' + qs).then(r => setD(x => ({ ...x, items: [...x.items, ...r.items], more: r.more, loadingMore: false })), () => setD(x => ({ ...x, loadingMore: false })))
+    }}>{d.loadingMore ? 'Загружаю…' : 'Показать ещё'}</button>}
     {onPick && <button onClick={() => onPick(sel)}>Готово · выбрано {sel.length}</button>}
     {tagsOf && <Sheet title="Метки" onClose={() => setTagsOf(null)}>
       <p className="small muted">{tagsOf.name}</p>
@@ -695,8 +706,43 @@ function Media({ picked, onPick, canUp, head }) {
         onClick={() => setTagsOf({ ...tagsOf, tags: tagsOf.tags.includes(r.id) ? tagsOf.tags.filter(t => t !== r.id) : [...tagsOf.tags, r.id] })}>{r.title}</button>)}</div>
       <button onClick={() => api(`/mkt/files/${tagsOf.id}/tags`, { method: 'POST', body: { rubric_ids: tagsOf.tags } }).then(() => { setTagsOf(null); setTick(t => t + 1) })}>Сохранить</button>
     </Sheet>}
+    {outOf && <WasOut f={outOf} onClose={done => { setOutOf(null); if (done) setTick(t => t + 1) }} />}
     <Viewer f={open} onClose={() => setOpen(null)} />
   </div>
+}
+
+// «Уже выходило» (HEAD 01.12, «Вышло» полноценно): ролик до приложения — выбрать пост из Instagram или вставить ссылку.
+// Приложение заводит вышедшую публикацию (в «Итоги») и переносит файл в «03 ВЫШЛО / год / месяц».
+function WasOut({ f, onClose }) {
+  const [ig, setIg] = useState(null)
+  const [pick, setPick] = useState('')
+  const [url, setUrl] = useState('')
+  const [when, setWhen] = useState('')
+  const [st, setSt] = useState(null)   // {busy, err, ok}
+  useEffect(() => { api('/mkt/ig/unlinked').then(setIg, () => setIg([])) }, [])
+  const KIND = { REELS: 'Рилс', FEED: 'Пост' }
+  const go = async () => {
+    setSt({ busy: true })
+    try {
+      const r = await api(`/mkt/files/${f.id}/was_published`, { method: 'POST', body: pick ? { ig_id: pick } : { url, when: when || null } })
+      setSt({ ok: `Готово: «${r.title}», ${new Date(r.when).toLocaleDateString('ru-RU')}. ${r.saved && !r.saved.startsWith('не ') ? 'Файл лёг в ' + r.saved + '.' : r.saved || ''}` })
+    } catch (e) { setSt({ err: e.message }) }
+  }
+  return <Sheet title="Уже выходило" onClose={() => onClose(!!st?.ok)}>
+    <p className="small muted">{f.name}</p>
+    {st?.ok ? <><p className="small">{st.ok}</p><button onClick={() => onClose(true)}>Закрыть</button></> : <>
+      <p className="small muted">Выбери пост, в котором вышел этот ролик. Приложение отметит его «Вышло» и само переложит файл в «03 ВЫШЛО» по дате поста.</p>
+      {!ig ? <p className="muted small">Загружаю посты Instagram…</p> : !ig.length ? <p className="muted small">Постов Instagram без пары нет — вставь ссылку ниже.</p> :
+        <div className="igpick">{ig.map(m => <button key={m.id} className={'igrow' + (pick === m.id ? ' on' : '')} onClick={() => { setPick(pick === m.id ? '' : m.id); setUrl('') }}>
+          <b>{new Date(m.posted_at).toLocaleDateString('ru-RU')} · {m.media_type === 'CAROUSEL_ALBUM' ? 'Карусель' : KIND[m.kind] || m.kind}{m.views != null ? ` · ${m.views.toLocaleString('ru-RU')} просм.` : ''}</b>
+          <span>{m.caption || 'без подписи'}</span></button>)}</div>}
+      <label className="muted small">Или ссылка на пост</label>
+      <input placeholder="https://instagram.com/reel/…" value={url} onChange={e => { setUrl(e.target.value); setPick('') }} />
+      {url && <><label className="muted small">Дата выхода</label><input type="date" value={when} onChange={e => setWhen(e.target.value)} /></>}
+      {st?.err && <p className="small why">{st.err}</p>}
+      <button disabled={st?.busy || !(pick || (url && when))} onClick={go}>{st?.busy ? 'Отмечаю…' : 'Отметить «Вышло»'}</button>
+    </>}
+  </Sheet>
 }
 
 // Итог вышедшей публикации (HEAD 14.11: «что даёт результат, а что нет»): просмотры, заявки, «дала результат» / «без результата».
