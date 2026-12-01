@@ -155,6 +155,12 @@ DIALOGS.append({"ID": "1", "OWNER_TYPE_ID": "1", "OWNER_ID": "3001", "ASSOCIATED
 HISTORY[71] = {"chatId": 2411, "chat": {"2411": {"entityId": "wz_whatsapp_x|3|84ce|4995"}},   # «Ответ клиенту» (otvet.cjs)
               "users": {"4995": {"connector": True}}, "message": {"1": {"id": "1", "senderid": "4995", "text": "Сколько стоит роспись?",
                                                                         "date": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}}}
+# «Лиды» → «Новые сообщения» (HEAD 01.12): клиент написал в проигранную сделку 1663 15 мин назад — в списке лидов её нет
+DIALOGS.append({"ID": "2", "OWNER_TYPE_ID": "2", "OWNER_ID": "1663", "ASSOCIATED_ENTITY_ID": "75", "RESPONSIBLE_ID": "4565",
+                "SUBJECT": 'Чат открытой линии - "Гараж - WZ" (WAZZUP: WhatsApp)', "LAST_UPDATED": datetime.now(timezone.utc).isoformat()})
+HISTORY[75] = {"users": {"4996": {"connector": True, "name": "Ерлан"}},
+               "message": {"1": {"id": "1", "senderid": "4996", "text": "Мы передумали, давайте всё-таки гараж сделаем",
+                                 "date": (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()}}}
 
 # Запись в Битрикс: вебхук подменён, вызовы складываются в BX_CALLS (смотрит тест через /api/_e2e/bx_calls)
 from artgame import bxw  # noqa: E402

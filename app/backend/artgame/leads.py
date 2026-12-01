@@ -5,7 +5,7 @@ HEAD — все. Поля «Услуга» и «Площадь» лида соз
 приложение их не спрашивает и не пишет. Ничего не удаляется; каждая запись — в audit_log (bx_write, entity=lead).
 """
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -66,7 +66,15 @@ def _phone(l: dict) -> str:
 
 def _name(l: dict) -> str:
     n = " ".join(x.strip() for x in (l.get("NAME"), l.get("LAST_NAME")) if x and x.strip())
-    return n or l.get("TITLE") or f"Лид № {l.get('ID')}"
+    for v in (n, l.get("TITLE") or ""):   # Ваззап ставит имя из профиля: «.», «-» — такой лид в списке не узнать (HEAD 01.12)
+        v = re.sub(r"\s*-\s*(WZ|Instagram)\s*$", "", v.strip())
+        if re.search(r"[^\W_]", v):
+            return v
+    return _blank_name(l)
+
+
+def _blank_name(l: dict) -> str:
+    return _phone(l) or f"Лид № {l.get('ID')}"
 
 
 def missing(l: dict, have: dict, extra: "ConvertIn | None" = None) -> list[str]:
@@ -124,8 +132,45 @@ def my_leads(p: dict, fresh: bool = False) -> dict:
     stages = [{"id": k, "name": v["name"]} for k, v in sorted(st.items(), key=lambda kv: kv[1]["sort"])
               if v["semantic"] == "process" and k != CONVERTED and k not in vac]
     new_h = float(bx._vals().get("mop.today.new_hours") or 4)
-    return {"leads": [_row(l, st, have, names, src) for l in rows if l.get("STATUS_ID") not in vac], "all": uid is None,
-            "stages": stages, "new_hours": new_h, "new_ids": sorted(NEW)}
+    out = [_row(l, st, have, names, src) for l in rows if l.get("STATUS_ID") not in vac]
+    pings, chat_err = _chats(out, uid, names, fresh, {int(l["ID"]) for l in rows if l.get("STATUS_ID") in vac})
+    return {"leads": out, "all": uid is None, "stages": stages, "new_hours": new_h, "new_ids": sorted(NEW),
+            "pings": pings, "chat_warn": chat_err}
+
+
+def _iso(t) -> str | None:
+    return t.isoformat() if t else None
+
+
+def _chats(out: list, uid: int | None, names: dict, fresh: bool, skip: set = frozenset()) -> tuple[list, str]:
+    """HEAD 01.12 «всё, что новое пишется, должно отображаться!!!»: на карточке лида — что клиент написал последним и когда
+    (свежие переписки — наверх колонки); переписки, которых в списке лидов нет (клиент написал в отказной или
+    сконвертированный лид, в сделку), — полосой «Новые сообщения» над канбаном. МОП видит только свои диалоги."""
+    from . import chats
+    try:
+        dialogs, err = chats.recent(fresh)
+    except Exception as e:  # noqa: BLE001 — переписка не должна ронять «Лиды»
+        print("leads chats:", e)
+        return [], ""
+    by_id = {l["id"]: l for l in out}
+    day = datetime.now(timezone.utc) - timedelta(hours=24)
+    pings = []
+    for d in dialogs:
+        info = {"text": d["text"], "at": _iso(d["at"]), "who": d["who"], "client_at": _iso(d["client_at"]),
+                "client_text": d["client_text"], "wait": _iso(d["wait"]), "channel": d["channel"]}
+        l = by_id.get(d["id"]) if d["entity"] == "lead" else None
+        if l is not None:
+            l["chat"] = info
+            if l["name"] in (l["phone"], f"Лид № {l['id']}") and d["name"] and re.search(r"[^\W_]", d["name"]):
+                l["name"] = d["name"]
+            continue
+        if d["entity"] == "lead" and d["id"] in skip:   # соискатель («Вакансии…») — не клиент
+            continue
+        if not d["client_at"] or d["client_at"] < day or (uid is not None and d["resp"] != uid):
+            continue
+        pings.append({"entity": d["entity"], "id": d["id"], "name": d["name"] if re.search(r"[^\W_]", d["name"] or "") else "",
+                      "manager": names.get(d["resp"], ""), **info})
+    return pings[:20], (f"переписку прочитать нельзя ({err[:120]})" if err else "")
 
 
 def _lead(p: dict, lead_id: int, fresh: bool = False) -> dict:

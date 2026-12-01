@@ -229,7 +229,16 @@ const leadWait = (l, newH, isNew = l.new) => { const h = Math.max(0, Math.round(
   if (isNew) return { late: h >= newH, text: h ? `ждёт ${h < 24 ? h + ' ч' : Math.floor(h / 24) + ' дн.'}` : 'только что', key: h }
   const d = ageDays(l.modified); return { late: d >= 3, text: d ? `без движения ${d} дн.` : 'сегодня', key: d } }
 
-export function Leads({ openLead }) {
+// HEAD 01.12 «всё, что новое пишется, должно отображаться!!!»: на карточке — что клиент написал последним; свежие переписки
+// наверху колонки; клиент написал в отказной лид или в сделку — полоса «Новые сообщения» над канбаном; список сам
+// обновляется раз в минуту.
+const agoT = s => { const m = Math.max(0, Math.round((Date.now() - new Date(s)) / 60000))
+  return m < 1 ? 'только что' : m < 60 ? `${m} мин` : m < 1440 ? `${Math.floor(m / 60)} ч` : `${Math.floor(m / 1440)} дн.` }
+const lastAt = l => Math.max(new Date(l.created || 0).getTime() || 0, l.chat?.client_at ? new Date(l.chat.client_at).getTime() : 0)
+const ChatLine = ({ c }) => <div className={'kmsg' + (c.wait ? ' w' : '')}>{c.who === 'client' ? '💬 ' : '↩ '}{c.text}
+  <span className="muted"> · {agoT(c.at)}</span></div>
+
+export function Leads({ openLead, openDeal }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
   const [q, setQ] = useState('')
@@ -246,13 +255,14 @@ export function Leads({ openLead }) {
   const narrow = useNarrow()
   const load = fresh => { setBusy(true); setErr(''); return api(`/bx/leads${fresh ? '?fresh=1' : ''}`).then(x => { setD(x); setMoved({}) }, e => setErr(e.message)).finally(() => setBusy(false)) }
   useEffect(() => { load(false) }, [])
+  useEffect(() => { const t = setInterval(() => { if (!document.hidden) api('/bx/leads').then(x => setD(x), () => {}) }, 60000); return () => clearInterval(t) }, [])
   useEffect(() => { if (narrow) document.querySelector('.kstages button.on')?.scrollIntoView?.({ inline: 'center', block: 'nearest' }) }, [narrow, pst, d])
   if (err) return <div className="card"><h2>Лиды</h2><p className="muted">{err}</p></div>
   if (!d) return <Skeleton n={4} />
   const newH = d.new_hours || 4
   const stOf = l => moved[l.id] || l.status
   const fresh = l => d.new_ids ? d.new_ids.includes(stOf(l)) : l.new   // перенесли из «Нового» — уже не «ждёт»
-  const wait = l => leadWait(l, newH, fresh(l))
+  const wait = l => l.chat?.wait ? { late: true, text: `клиент ждёт ответа ${agoT(l.chat.wait)}`, key: 1e6 } : leadWait(l, newH, fresh(l))
   const s = q.trim().toLowerCase()
   const found = d.leads.filter(l => !s || (l.name + ' ' + l.title + ' ' + l.phone + ' ' + (l.manager || '') + ' ' + l.id).toLowerCase().includes(s))
   const count = (key, arr) => { const m = {}; arr.forEach(l => { const k = l[key] || ''; m[k] = (m[k] || 0) + 1 }); return Object.entries(m).sort((a, b) => b[1] - a[1]) }
@@ -262,8 +272,9 @@ export function Leads({ openLead }) {
   // колонки: рабочие статусы Битрикса по порядку; статус лида, которого нет в списке, — своей колонкой в конце
   const stages = [...(d.stages || [])]
   list.forEach(l => { if (!stages.some(x => x.id === stOf(l))) stages.push({ id: stOf(l), name: l.status_name || stOf(l) }) })
-  const cols = stages.map(st => ({ ...st, items: list.filter(l => stOf(l) === st.id).sort((a, b) => wait(b).key - wait(a).key) }))
+  const cols = stages.map(st => ({ ...st, items: list.filter(l => stOf(l) === st.id).sort((a, b) => lastAt(b) - lastAt(a)) }))
   const news = list.filter(fresh).length, late = list.filter(l => wait(l).late).length
+  const pings = (d.pings || []).filter(x => !mgr || x.manager === mgr)
   const say = t => { setMsg(t); setTimeout(() => setMsg(m => m === t ? '' : m), 8000) }
   const drop = to => {
     const l = list.find(x => x.id === drag.current); drag.current = null; setOver('')
@@ -281,7 +292,7 @@ export function Leads({ openLead }) {
       <div className="kn">{[l.source, l.city].filter(Boolean).join(' · ') || `Лид № ${l.id}`}</div>
       <div className="kt">{l.name}</div>
       {l.phone ? <div className="kw">{l.phone}</div> : null}
-      {l.want || l.service ? <div className="kw kwant">{l.want || l.service}</div> : null}
+      {l.chat ? <ChatLine c={l.chat} /> : l.want || l.service ? <div className="kw kwant">{l.want || l.service}</div> : null}
       {!!l.missing.length && <div>{l.missing.map(m => <span key={m} className="miss">нет: {m}</span>)}</div>}
       <span className={'kr ' + (w.late ? 'wait' : 'idle')}>{w.text}</span>
       {d.all && l.manager ? <div className="kw">{l.manager.split(' ')[0]}</div> : null}
@@ -291,7 +302,13 @@ export function Leads({ openLead }) {
         <button className={'ghost mini' + (job ? ' on' : '')} onClick={() => setJob(!job)}>Работа в ARTGAME</button>
         <button className="ghost mini" disabled={busy} onClick={() => load(true)}>{busy ? '…' : 'Обновить'}</button></div></div>
     {job && <JobReply close={() => setJob(false)} />}
-    <p className="small kbsplit">{news ? <span>новых: <b>{news}</b></span> : <span className="ok">новых нет</span>}{late ? <span className="warn">ждут ответа дольше нормы: {late}</span> : null}</p>
+    <p className="small kbsplit">{news ? <span>новых: <b>{news}</b></span> : <span className="ok">новых нет</span>}{late ? <span className="warn">ждут ответа: {late}</span> : null}</p>
+    {!!pings.length && <div className="lpings"><div className="small muted">Новые сообщения вне списка — клиент написал в закрытый лид или в сделку</div>
+      {pings.map(x => <div key={x.entity + x.id} className={'lping' + (x.wait ? ' w' : '')} onClick={() => x.entity === 'lead' ? openLead(x.id) : openDeal && openDeal(x.id)}>
+        <b>{x.name || (x.entity === 'lead' ? 'Лид' : 'Сделка') + ' № ' + x.id}</b>
+        <span className="muted small"> · {[x.entity === 'lead' ? 'лид № ' + x.id : 'сделка № ' + x.id, x.channel, d.all && x.manager ? x.manager.split(' ')[0] : ''].filter(Boolean).join(' · ')}</span>
+        <ChatLine c={x} /></div>)}</div>}
+    {d.chat_warn ? <p className="small warn">{d.chat_warn}</p> : null}
     {srcs.length > 1 && <div className="chips scroll lsrc"><button className={!src ? 'on' : ''} onClick={() => setSrc('')}>Все <span>{byMgr.length}</span></button>
       {srcs.map(([k, n]) => <button key={k || '-'} className={src === k ? 'on' : ''} onClick={() => setSrc(src === k ? '' : k)}>{k || 'Без источника'} <span>{n}</span></button>)}</div>}
     {mgrs.length > 1 && <div className="chips sub"><button className={!mgr ? 'on' : ''} onClick={() => setMgr('')}>Все</button>

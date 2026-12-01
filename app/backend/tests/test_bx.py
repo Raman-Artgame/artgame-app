@@ -815,3 +815,39 @@ def test_deal_manager_head_only(bxc, monkeypatch):
     finally:
         DEALS["1601"]["ASSIGNED_BY_ID"] = old
         bx._cache.clear()
+
+
+def test_leads_show_new_messages(bxc):
+    """HEAD 01.12 «всё, что новое пишется, должно отображаться»: текст клиента на карточке лида, переписка вне списка —
+    в «Новых сообщениях» (только свои у МОП), имя «.» из Ваззапа не показываем."""
+    from datetime import datetime, timedelta, timezone
+    from artgame import leads
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    t0 = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).isoformat(timespec="seconds")  # noqa: E731
+    users = {"15": {"id": "15", "type": "user"}, "4995": {"id": "4995", "connector": True, "name": "."}}
+    DIALOGS[:] = [{"ID": "1", "OWNER_TYPE_ID": "1", "OWNER_ID": "3001", "ASSOCIATED_ENTITY_ID": "81", "LAST_UPDATED": t0(1), "RESPONSIBLE_ID": "4565"},
+                  {"ID": "2", "OWNER_TYPE_ID": "2", "OWNER_ID": "1663", "ASSOCIATED_ENTITY_ID": "82", "LAST_UPDATED": t0(1), "RESPONSIBLE_ID": "4565",
+                   "SUBJECT": 'Чат открытой линии - ". - WZ" (WAZZUP: WhatsApp)'},
+                  {"ID": "3", "OWNER_TYPE_ID": "2", "OWNER_ID": "1700", "ASSOCIATED_ENTITY_ID": "83", "LAST_UPDATED": t0(1), "RESPONSIBLE_ID": "4693"}]
+    HISTORY.clear()
+    HISTORY.update({81: {"users": users, "message": {"1": {"id": "1", "senderid": "4995", "date": t0(40), "text": "3 корпуса школы"}}},
+                    82: {"users": users, "message": {"1": {"id": "1", "senderid": "4995", "date": t0(20), "text": "Передумали"},
+                                                     "2": {"id": "2", "senderid": "15", "date": t0(5), "text": "Отлично!"}}},
+                    83: {"users": users, "message": {"1": {"id": "1", "senderid": "4995", "date": t0(5), "text": "чужое"}}}})
+    try:
+        r = c.get("/api/bx/leads?fresh=1", headers=hdr(6000)).json()
+        dana = next(l for l in r["leads"] if l["id"] == 3001)
+        assert dana["chat"]["text"] == "3 корпуса школы" and dana["chat"]["wait"] and dana["chat"]["who"] == "client"
+        assert [(x["entity"], x["id"]) for x in r["pings"]] == [("deal", 1663)]
+        p = r["pings"][0]
+        assert p["text"] == "Отлично!" and p["who"] == "out" and p["wait"] is None and p["client_text"] == "Передумали"
+        assert p["name"] == "" and p["channel"] == "WhatsApp"
+        h = c.get("/api/bx/leads?fresh=1", headers=hdr(1000)).json()
+        assert {x["id"] for x in h["pings"]} == {1663, 1700}   # HEAD видит все
+    finally:
+        DIALOGS.clear()
+        HISTORY.clear()
+    assert leads._name({"ID": "6813", "NAME": ".", "TITLE": ". - WZ", "PHONE": [{"VALUE": "+77001234567"}]}) == "+77001234567"
+    assert leads._name({"ID": "6813", "NAME": "", "TITLE": "Tigr - WZ"}) == "Tigr"
+    assert leads._name({"ID": "6813", "NAME": "", "TITLE": "."}) == "Лид № 6813"
