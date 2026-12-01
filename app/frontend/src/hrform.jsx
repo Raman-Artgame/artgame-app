@@ -204,7 +204,7 @@ export function CandStatus({ token, inline }) {
       {s.who && <div><span>Встретит</span><b>{s.who}{s.who_phone ? <> · <a href={`tel:${s.who_phone}`}>{s.who_phone}</a></> : null}</b></div>}
       {s.bring && <div><span>Взять с собой</span><b>{s.bring}</b></div>}
     </div>
-    <p className="hjmuted">Весь день работаешь с куратором на объекте. Пробный день оплачивается, если тебя возьмут в команду.
+    <p className="hjmuted">Весь день работаешь с куратором на объекте. Пробный день оплачивается, если тебя возьмут в команду или позовут на гостевую неделю.
       Не получается прийти — выбери другой день ниже или позвони{s.who ? ` ${s.who.split(' ')[0]}` : ''}.</p>
     {move ? <>{days(s.days, s.day)}{err && <p className="hjerr">{err}</p>}</> : <button className="hjlink" onClick={() => setMove(true)}>Не получается — перенести</button>}{tg}</>)
   if (s.step === 'meet') return box(<><span className="hjtag">Собеседование</span><h1>{hi}ждём на разговор</h1>

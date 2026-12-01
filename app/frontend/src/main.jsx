@@ -33,7 +33,7 @@ import { Catalogs } from './catalogs.jsx'
 import { JobPage, CandStatus } from './hrform.jsx'
 import { TeamTabs } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
-import { TrialInbox } from './hrtrial.jsx'
+import { TrialInbox, GuestTerms } from './hrtrial.jsx'
 import { GipToday } from './gip.jsx'
 import { NewVersionBar } from './update.jsx'
 import { DaysOff, MyMonth, Tabel } from './tabel.jsx'
@@ -237,7 +237,7 @@ function Main({ me, onMe, web, logout }) {
       <RoleSwitch me={me} />
       {!PLAIN.has(tab) && tab !== 'home' && tab !== 'chat' && !isHead && <div className="card"><h1>{me.full_name}{me.nickname && <span className="nick"> · {me.nickname}</span>}</h1><span className="tag">{me.acting ? `${ROLE[me.role_main]} · и.о. ${gen(me.role_code)}` : me.role_code === 'marketer' && MKT_TITLE[me.mkt_job] ? MKT_TITLE[me.mkt_job] : ROLE[me.role_code]}</span>{me.zones.map(z => <span key={z} className="tag">{ZONE[z]}</span>)}
         {guest && <span className="tag guesttag">Гость до {me.guest_until.slice(8, 10)}.{me.guest_until.slice(5, 7)}</span>}
-        {guest && <p className="small muted">Гостевая неделя: отмечай смены — они оплачиваются по понедельникам, как у всех. Герой, ранги и учёба откроются, когда тебя примут в команду.</p>}</div>}
+        {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && !isHead && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
       {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :

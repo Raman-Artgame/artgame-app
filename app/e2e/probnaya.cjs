@@ -88,7 +88,7 @@ async function tab(p, name) {
   const now = h.locator('.hrnow')
   await now.waitFor()
   const nt = await now.innerText()
-  assert.ok(nt.includes('Гостевая неделя') && nt.includes('оплатится, только если примешь'), nt)
+  assert.ok(nt.includes('Гостевая неделя') && nt.includes('оплатится при гостевой неделе или приёме'), nt)
   await fits(h, 'Карточка')
   await h.screenshot({ path: `${shots}/2-kartochka.png` })
   await h.locator('.hrtrial .radar').scrollIntoViewIfNeeded()
