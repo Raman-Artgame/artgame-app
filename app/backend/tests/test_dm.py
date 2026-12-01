@@ -2,7 +2,7 @@
 from conftest import hdr
 from test_production import VALS, Copying, team  # noqa: F401
 
-from artgame import dm, tgbot
+from artgame import db, dm, tgbot
 
 
 def _second_head(client):
@@ -51,9 +51,14 @@ def test_chat_hq_and_pm(client, team, monkeypatch):  # noqa: F811
     assert b["sent"] == 3 and sorted(x[0] for x in sent) == [1000, 2000, 3000, 5000, 6000] and "Алина" in sent[0][1]   # + копия всем HEAD (15.11)
     assert client.get("/api/dm/threads", headers=hdr(1000)).json()["broadcasts"][0]["in_bot"] == 3
     hq = client.get("/api/dm/room/hq", headers=hdr(2000)).json()["items"]
-    assert [(x["author"], x["text"], x["broadcast"]) for x in hq] == [
-        ("P2000", "Не грузится фото", False), ("Алина", "Посмотрим", False), ("Алина", "Сбор в 9", True)]
-    assert client.get("/api/dm/unread", headers=hdr(2000)).json() == {"n": 2}                   # HEAD прочитан, личные — нет
+    # HEAD 01.12: в «HEAD» — только переписка; объявление — в ленте «Объявления»
+    assert [(x["author"], x["text"], x["broadcast"]) for x in hq] == [("P2000", "Не грузится фото", False), ("Алина", "Посмотрим", False)]
+    lst = client.get("/api/dm/list", headers=hdr(2000)).json()
+    assert lst["news"]["unread"] == 1 and lst["news"]["last_text"] == "Сбор в 9" and lst["hq"]["last_text"] == "Посмотрим"
+    news = client.get("/api/dm/room/news", headers=hdr(2000)).json()["items"]
+    assert [(x["author"], x["text"], x["broadcast"]) for x in news] == [("Алина", "Сбор в 9", True)]
+    assert client.post("/api/dm/room/news", json={"text": "я тоже"}, headers=hdr(2000)).status_code == 400
+    assert client.get("/api/dm/unread", headers=hdr(2000)).json() == {"n": 2}                   # HEAD и объявления прочитаны, личные — нет
     assert client.post("/api/dm/broadcast", json={"text": "x", "roles": ["mop"]}, headers=hdr(1000)).status_code == 409
     assert client.get("/api/dm/threads", headers=hdr(2000)).status_code == 403
     assert client.get("/api/head/pulse", headers=hdr(1000)).json()["dm"]["unread"] == 0
@@ -120,3 +125,19 @@ def test_chat_attachments(client, team):  # noqa: F811
     big = "data:application/zip;base64," + base64.b64encode(b"0" * (20 * 1024 * 1024 + 1)).decode()
     r = client.post("/api/dm/room/hq", json={"file": {"name": "big.zip", "data": big}}, headers=hdr(2000))
     assert r.status_code == 413 and "20 МБ" in r.json()["detail"]
+
+
+def test_old_system_notices_moved(client, team):  # noqa: F811
+    """HEAD 01.12: старые «Сделка № … закрыта» из диалога «HEAD» — не в переписке, а в «Прошлых уведомлениях»; ничего не удалено."""
+    import pathlib
+    with db.pool.connection() as conn:
+        head = conn.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        for t in ("✅ Сделка № 1700 «Школа» закрыта. Паспорт сохранён.", "Живой ответ"):
+            conn.execute("INSERT INTO dm (person_id, from_head, author_id, text) VALUES (%s, true, %s, %s)", (team[2000], head, t))
+        conn.execute(pathlib.Path(__file__).parent.parent.joinpath("migrations/128_dm_system.sql").read_text())
+    hq = client.get("/api/dm/room/hq", headers=hdr(2000)).json()["items"]
+    assert [x["text"] for x in hq] == ["Живой ответ"]
+    assert [x["text"] for x in client.get("/api/dm/room/sys", headers=hdr(2000)).json()["items"]] == ["✅ Сделка № 1700 «Школа» закрыта. Паспорт сохранён."]
+    lst = client.get("/api/dm/list", headers=hdr(2000)).json()
+    assert lst["sys"] == 1 and lst["hq"]["last_text"] == "Живой ответ"
+    assert client.get("/api/dm/unread", headers=hdr(2000)).json()["n"] == 0   # переписку прочитали; уведомление в счётчик не идёт

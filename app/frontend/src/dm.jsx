@@ -152,6 +152,7 @@ export function Chat({ head }) {
   useEffect(() => { if (wide && open) { const t = setTimeout(load, 800); return () => clearTimeout(t) } }, [open, wide])   // прочитали — цифры в списке
   const back = () => { setOpen(null); load() }
   const room = open === 'hq' ? (head ? <HeadInbox key="hq" back={back} /> : <HqRoom key="hq" back={back} />)
+    : open === 'news' ? (head ? <HeadNews key="news" back={back} /> : <NewsRoom key="news" back={back} sys={+d?.sys || 0} />)
     : open?.proj ? <ProjChat key={'p' + open.proj} id={open.proj} back={back} /> : open ? <Pm key={'u' + open.id} who={open} back={back} /> : null
   if (room && !wide) return room
   if (!d) return <div className="card muted">Загрузка…</div>
@@ -160,14 +161,22 @@ export function Chat({ head }) {
   // только когда в нём пишут (пустые чаты проектов — в свёрнутой группе).
   const ql = q.trim().toLowerCase()
   const hit = (...t) => !ql || t.some(v => (v || '').toLowerCase().includes(ql))
-  const isOn = k => open && (k === 'hq' ? open === 'hq' : k[0] === 'p' ? open.proj === +k.slice(1) : !open.proj && open !== 'hq' && open.id === +k.slice(1))
+  const isOn = k => open && (k === 'hq' || k === 'news' ? open === k : k[0] === 'p' ? open.proj === +k.slice(1) : !open.proj && typeof open === 'object' && open.id === +k.slice(1))
   const cls = (k, x) => 'qrow dmrow ' + x + (isOn(k) ? ' on' : '')
   const hqRow = { key: 'hq', at: d.hq.last_at, unread: +d.hq.unread || 0, el: <div key="hq" className={cls('hq', 'dmhq')} onClick={() => setOpen('hq')}>
     <span className="ic dmav hq">HEAD</span>
     <div className="qmain"><b>HEAD</b>{cnt(d.hq.unread)}
-      <div className="small muted">{head ? 'вопросы команды и объявления · видят все HEAD' : 'объявления и вопросы руководству'}{d.hq.last_at ? ' · ' + when(d.hq.last_at) : ''}</div>
+      <div className="small muted">{head ? 'вопросы команды · видят все HEAD' : 'вопросы руководству и ответы'}{d.hq.last_at ? ' · ' + when(d.hq.last_at) : ''}</div>
       {d.hq.last_text && <div className={'small dmlast' + (+d.hq.unread ? ' new' : '')}>{d.hq.last_text}</div>}
     </div><span className="muted">›</span></div> }
+  // «Объявления» (HEAD 01.12): отдельная лента, всегда первая строка «Чата»; в диалоге «HEAD» — только переписка
+  const nw = d.news || {}
+  const newsRow = <div key="news" className={cls('news', 'dmnews')} onClick={() => setOpen('news')}>
+    <span className="ic dmav news">📣</span>
+    <div className="qmain"><b>Объявления</b>{cnt(nw.unread)}
+      <div className="small muted">{head ? 'написать всем или по ролям · уходят и в бот' : 'от HEAD всем · только чтение'}{nw.last_at ? ' · ' + when(nw.last_at) : ''}</div>
+      {nw.last_text && <div className={'small dmlast' + (+nw.unread ? ' new' : '')}>{nw.last_text}</div>}
+    </div><span className="muted">›</span></div>
   const projRow = x => ({ key: 'p' + x.id, at: x.last_at, unread: +x.unread || 0, el: <div key={'p' + x.id} className={cls('p' + x.id, 'dmproj')} onClick={() => setOpen({ proj: x.id })}>
     <span className="ic dmav proj">№</span>
     <div className="qmain"><b>{cleanName(x.title, x.id)}</b>{cnt(x.unread)}
@@ -191,6 +200,7 @@ export function Chat({ head }) {
     <div className="card dm dmmain">
       <h2>Чат</h2>
       <input className="dmsearch" placeholder="Найти чат, человека или проект" value={q} onChange={e => setQ(e.target.value)} />
+      {hit('объявления', 'HEAD') && newsRow}
       {live.map(x => x.el)}
       {!live.length && !quiet.length && !rest.length && <p className="small muted">Ничего не нашлось.</p>}
     </div>
@@ -217,10 +227,44 @@ function HqRoom({ back }) {
   useEffect(() => { load() }, [])
   return <div className="card dm">
     <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
-    <h2>HEAD</h2><p className="small muted">Объявления руководства и твои вопросы. Отвечает любой HEAD.</p>
+    <h2>HEAD</h2><p className="small muted">Твои вопросы руководству и ответы. Отвечает любой HEAD. Объявления — в «Объявлениях».</p>
     {items === null ? <p className="small muted">Загрузка…</p> : <Bubbles items={items} mine={m => !m.from_head} names />}
     <p className="small dmwho">Увидит руководство (все HEAD). Другие сотрудники не видят.</p>
     <Composer ph="Написать руководству" send={(t, f, u) => api('/dm/room/hq', { method: 'POST', body: body(t, f, u) }).then(load)} />
+  </div>
+}
+
+// «Объявления» сотрудника (HEAD 01.12): лента объявлений HEAD, только чтение; внизу — прошлые уведомления системы,
+// которые раньше лежали в чате «HEAD» (не удалены, теперь уведомления идут только в бот)
+function NewsRoom({ back, sys }) {
+  const [items, setItems] = useState(null)
+  const [old, setOld] = useState(null)
+  useEffect(() => { api('/dm/room/news').then(x => { setItems(x.items); done() }, () => setItems([])) }, [])
+  const showOld = () => old ? setOld(null) : api('/dm/room/sys').then(x => setOld(x.items), () => setOld([]))
+  return <div className="card dm">
+    <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
+    <h2>Объявления</h2><p className="small muted">Объявления руководства всей команде. Вопрос HEAD — в чате «HEAD».</p>
+    {items === null ? <p className="small muted">Загрузка…</p> : items.length ? <Bubbles items={items} mine={() => false} names /> : <p className="small muted dmempty">Объявлений пока нет.</p>}
+    {sys > 0 && <><button className="ghost mini dmoldbtn" onClick={showOld}>Прошлые уведомления · {sys} {old ? '▴' : '▾'}</button>
+      {old && <><p className="small muted">Раньше приходили сюда. Теперь такие уведомления — только в бот Telegram.</p><Bubbles items={old} mine={() => false} /></>}</>}
+  </div>
+}
+
+// HEAD: «Объявления» — написать всем или по ролям и что уже ушло
+function HeadNews({ back }) {
+  const [d, setD] = useState(null)
+  const [write, setWrite] = useState(false)
+  const load = () => api('/dm/threads').then(setD, e => setD({ err: e.message }))
+  useEffect(() => { load() }, [])
+  if (write) return <Broadcast roles={d?.roles || []} back={() => { setWrite(false); load() }} backText="‹ Объявления" />
+  return <div className="card dm">
+    <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
+    <h2>Объявления</h2>
+    <p className="small muted">Всем или по ролям: придёт каждому в «Объявления» и в бот Telegram, с вашим именем. Ответов здесь нет — вопросы приходят в «HEAD».</p>
+    <button onClick={() => setWrite(true)}>📣 Написать всем</button>
+    {!d ? <p className="small muted">Загрузка…</p> : d.err ? <p className="small muted">{d.err}</p> : d.broadcasts.length ? d.broadcasts.map(b => <div key={b.id} className="dmcastrow">
+      <div className="small muted">{when(b.created_at)} · {b.author} · {b.roles?.length ? b.roles.map(r => d.roles.find(x => x.code === r)?.title || r).join(', ') : 'всем'} · получили {b.sent} · в боте {b.in_bot}</div>
+      <Msg text={b.text} /></div>) : <p className="small muted">Объявлений пока не было.</p>}
   </div>
 }
 
@@ -250,14 +294,12 @@ function HeadInbox({ back }) {
   const load = () => { api('/dm/threads').then(setD, e => setD({ err: e.message }))
     api('/feedback').then(r => setFb(r.items.filter(f => f.status !== 'done')), () => setFb([])) }
   useEffect(() => { load() }, [])
-  if (open === 'all') return <Broadcast roles={d?.roles || []} back={() => { setOpen(null); load() }} />
   if (open) return <HeadDialog pid={open} back={() => { setOpen(null); load() }} />
   return <>
     <div className="card dm">
       <button className="ghost mini dmback dmall" onClick={back}>‹ Все чаты</button>
       <h2>HEAD</h2>
-      <p className="small muted">Вопросы команды руководству и ваши объявления. Видят и отвечают все HEAD, под ответом — кто ответил.</p>
-      <button onClick={() => setOpen('all')}>📣 Написать всем</button>
+      <p className="small muted">Вопросы команды руководству. Видят и отвечают все HEAD, под ответом — кто ответил. Объявления — в «Объявлениях».</p>
     </div>
     {fb?.length > 0 && <FeedbackInbox items={fb} reload={load} />}
     {!d ? <div className="card muted">Загрузка…</div> : d.err ? <div className="card muted">{d.err}</div> : <>
@@ -268,11 +310,6 @@ function HeadInbox({ back }) {
             {x.last_text && <div className={'small dmlast' + (+x.unread ? ' new' : '')}>{x.last_from_head ? (x.last_author || 'HEAD') + ': ' : ''}{x.last_text}</div>}
           </div><span className="muted">›</span></div>) : <p className="small muted">Вопросов пока нет.</p>}
       </div>
-      {d.broadcasts.length > 0 && <div className="card dm"><h3>Объявления</h3>
-        {d.broadcasts.map(b => <div key={b.id} className="dmcastrow">
-          <div className="small muted">{when(b.created_at)} · {b.author} · {b.roles?.length ? b.roles.map(r => d.roles.find(x => x.code === r)?.title || r).join(', ') : 'всем'} · получили {b.sent} · в боте {b.in_bot}</div>
-          <Msg text={b.text} /></div>)}
-      </div>}
     </>}
   </>
 }
@@ -295,15 +332,15 @@ function HeadDialog({ pid, back }) {
   </div>
 }
 
-function Broadcast({ roles, back }) {
+function Broadcast({ roles, back, backText = '‹ Чат HEAD' }) {
   const [pick, setPick] = useState([])
   const [ok, setOk] = useState('')
   const total = roles.reduce((n, r) => n + +r.n, 0)
   const flip = c => setPick(pick.includes(c) ? pick.filter(x => x !== c) : [...pick, c])
   return <div className="card dm">
-    <button className="ghost mini dmback" onClick={back}>‹ Чат HEAD</button>
+    <button className="ghost mini dmback" onClick={back}>{backText}</button>
     <h2>Написать всем</h2>
-    <p className="small muted">Кому: всем или выберите роли. Придёт каждому в чат «HEAD» и в бот Telegram, с вашим именем.</p>
+    <p className="small muted">Кому: всем или выберите роли. Придёт каждому в «Объявления» и в бот Telegram, с вашим именем.</p>
     <div className="chips">
       <button className={pick.length ? '' : 'on'} onClick={() => setPick([])}>Всем<span>{total}</span></button>
       {roles.map(r => <button key={r.code} className={pick.includes(r.code) ? 'on' : ''} onClick={() => flip(r.code)}>{r.title}<span>{r.n}</span></button>)}
