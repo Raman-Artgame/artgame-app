@@ -156,7 +156,7 @@ function ProjectCard({ x, me, back, openDeal }) {
   const mkt = me?.role_code === 'marketer'   // маркетингу — только контент и съёмки (HEAD 14.11)
   const c = x.cond || {}
   const kv = [['Город', x.city], ...(mkt ? [['ГИП', gipNames(x) || 'не назначен']] : []), ['Площадь', x.area ? `${x.area} м²` : ''], ['Сложность', x.level || 'МОП ещё не указал'],
-    ['Старт', x.start ? dmy(x.start) : ''], ['Сдача', x.due ? dmy(x.due) : ''], ['Смены', x.norm.shifts ? `${x.done.shifts} из ${x.norm.shifts}` : x.done.shifts ? String(x.done.shifts) : ''],
+    ['Старт', x.start ? dmy(x.start) : ''], ['Сдача', x.due ? dmy(x.due) : ''], ['Смены', (x.norm.shifts ? `${x.done.shifts} из ${x.norm.shifts}` : x.done.shifts ? String(x.done.shifts) : '').replace(/\./g, ',')],
     ['Состав по норме', x.norm.crew ? `${x.norm.crew} чел.` : ''], ['МОП', x.manager]].filter(([, v]) => v)
   if (chat) return <ProjChat id={x.id} back={() => { setChat(false); if (x.chat) x.chat.unread = 0 }} backText={'← ' + cleanTitle(x.title, x.id)} />
   return <>
@@ -525,7 +525,7 @@ function Crew({ id }) {
   return <div className="crew"><label className="muted">Назначены на объект</label>
     {L && (d.can_edit || d.crew.length > 0) && <div className="crewlim">
       <span className={'tag' + (L.limit != null && L.used > L.limit ? ' hott' : full ? ' none' : '')}>Люди {L.used} из {L.limit ?? '—'}</span>
-      {L.shifts.norm ? <span className={'tag' + (L.shifts.over ? ' hott' : '')}>Смены {L.shifts.done} из {num(L.shifts.norm)}</span> : null}
+      {L.shifts.norm ? <span className={'tag' + (L.shifts.over ? ' hott' : '')}>Смены {num(L.shifts.done)} из {num(L.shifts.norm)}</span> : null}
       {L.extra > 0 && <span className="small muted">в том числе +{L.extra} одобрил HEAD</span>}
       {d.can_edit && <p className={'small crewnext' + (L.limit != null && L.used < L.limit ? ' why' : ' muted')}>{L.limit == null ? 'Лимит появится, когда МОП отметит «Клиент согласовал КП». Людей ставить уже можно.'
         : L.used > L.limit ? `На объекте на ${L.used - L.limit} больше нормы: кто-то вышел сам. Снимите лишнего или попросите больше.`

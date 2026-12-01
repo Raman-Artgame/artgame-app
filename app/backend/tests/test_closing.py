@@ -164,7 +164,7 @@ def test_close_flow(client, monkeypatch):
     fot = next(g for g in ps["costs"] if g["key"] == "fot")
     assert fot["total"] == 15000 and fot["rows"][0]["name"] == "P2000" and fot["rows"][0]["hours"] == 10
     assert ps["result"] == {"net": 1000000, "costs": 15000, "profit": 985000, "margin": 98.5, "model": 70}
-    assert ps["plan"]["shifts_plan"] == 2 and ps["plan"]["shifts_fact"] == 1 and ps["plan"]["days"] == 9
+    assert ps["plan"]["shifts_plan"] == 2 and ps["plan"]["shifts_fact"] == 1 and ps["plan"]["shifts_hours"] == 10 and ps["plan"]["shift_len"] == 10 and ps["plan"]["days"] == 9
     assert any(f.startswith("Срок сорван: сдали 10.11.2026, по плану 08.11.2026") for f in ps["flags"])
     assert not any(f.startswith("Не выполнено") for f in ps["flags"])   # невыполненные пункты — в «Пунктах закрытия»
     assert [x["short"] for x in ps["checks"]][:3] == ["Долг 0", "Оплаты сверены", "Переплата"]

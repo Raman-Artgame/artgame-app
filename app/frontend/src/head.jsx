@@ -130,13 +130,13 @@ export function Pulse({ me, pulse, go }) {
         <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
       {a.act === 'crew' && askOpen === a.t && <div className="crewasks">{p.crew_more.map(x => <div key={x.id} className="crewask">
         <b>№ {x.object_id} · {x.title.replace(/^\d+\s*·\s*/, '')}</b>
-        <p className="small">{x.by} просит ещё <b>{x.n} чел.</b> Сейчас {x.used} из {x.limit ?? '—'}{x.shifts?.norm ? ` · смен ${x.shifts.done} из ${String(x.shifts.norm).replace('.', ',')}` : ''}</p>
+        <p className="small">{x.by} просит ещё <b>{x.n} чел.</b> Сейчас {x.used} из {x.limit ?? '—'}{x.shifts?.norm ? ` · смен ${String(x.shifts.done).replace('.', ',')} из ${String(x.shifts.norm).replace('.', ',')}` : ''}</p>
         <p className="small muted">Причина: {x.reason}</p>
         <div className="seg"><button className="mini" onClick={() => crewDecide(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => crewDecide(x, false)}>Отказать</button></div>
       </div>)}</div>}
       {a.act === 'over' && askOpen === a.t && <div className="crewasks">{p.shifts_over.map(x => <div key={x.id} className="crewask">
         <b>№ {x.id} · {(x.name || '').replace(/^\d+\s*·\s*/, '')}</b>
-        <p className="small">По норме <b>{String(x.norm).replace('.', ',')}</b> смен, отработано <b>{x.done}</b>. Сверх нормы: <b>{String(x.over).replace('.', ',')}</b>.</p>
+        <p className="small">По норме <b>{String(x.norm).replace('.', ',')}</b> смен, отработано <b>{String(x.done).replace('.', ',')}</b> ({String(x.hours).replace('.', ',')} ч, смена — {x.per} ч). Сверх нормы: <b>{String(x.over).replace('.', ',')}</b>.</p>
         <p className="small muted">{x.gips?.length ? 'Куратор ГИП: ' + x.gips.join(', ') : 'Куратор ГИП не назначен'}{x.asked_at ? ' · спросили ' + new Date(x.asked_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }) : ''}</p>
         <div className="seg"><button className="mini" onClick={() => overDo(x, 'accept')}>Принять перерасход</button>
           {x.gips?.length > 0 && <button className="ghost mini" onClick={() => overDo(x, 'ask')}>{x.asked_at ? 'Спросить ещё раз' : 'Спросить куратора ГИП'}</button>}</div>

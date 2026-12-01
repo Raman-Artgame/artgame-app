@@ -217,9 +217,12 @@ def costs(conn, did: int) -> dict:
         total = round(sum(float(r["sum"]) for r in g["rows"]), 2)
         if g["rows"] or k == "fot":
             out.append({"key": k, "title": g["title"], "total": total, "rows": g["rows"], "items": items[k]})
-    fact = sum(1 for s in rows if s["kind"] in (None, "work"))
+    # HEAD 01.12: факт смен по часам — сумма часов ÷ shift.hours, а не число выходов
+    per = float(v.get("shift.hours") or 10)
+    fact_h = sum((s["ended_at"] - s["started_at"]).total_seconds() / 3600 if s["ended_at"] else per for s in rows if s["kind"] in (None, "work"))
+    fact = round(fact_h / per, 1)
     last = max((s["started_at"].astimezone(TZ).date() for s in rows), default=None)
-    return {"groups": out, "total": round(sum(g["total"] for g in out), 2), "warn": sorted(warn), "shifts_fact": fact, "last_shift": last}
+    return {"groups": out, "total": round(sum(g["total"] for g in out), 2), "warn": sorted(warn), "shifts_fact": fact, "shifts_hours": round(fact_h, 1), "shift_len": per, "last_shift": last}
 
 
 def _docs(d: dict) -> list[dict]:
@@ -258,7 +261,7 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
     norm = bx._num(d.get(bx.F_SHIFTS))
     flags = []
     if norm and c["shifts_fact"] > norm:
-        flags.append(f"Затраты выше расчёта: смен {c['shifts_fact']} при расчёте {norm:g} (+{round((c['shifts_fact'] / norm - 1) * 100)}%)")
+        flags.append(f"Затраты выше расчёта: смен {c['shifts_fact']:g} ({c['shifts_hours']:g} ч) при расчёте {norm:g} (".replace(".", ",") + f"+{round((c['shifts_fact'] / norm - 1) * 100)}%)")
     if end_plan and end_fact and end_fact > end_plan:
         flags.append(f"Срок сорван: сдали {_dmy(end_fact)}, по плану {_dmy(end_plan)} (+{(end_fact - end_plan).days} дн.)")
     if model is not None and margin is not None and margin < model:
@@ -289,7 +292,7 @@ def passport(conn, p: dict, d: dict, money: dict, cks: list[dict], o: dict) -> d
         "costs": c["groups"], "costs_total": c["total"],
         "result": {"net": net, "costs": c["total"], "profit": profit, "margin": margin, "model": model},
         "plan": {"term": term or None, "days": (end_fact - start).days + 1 if start and end_fact else None,
-                 "shifts_plan": norm or None, "shifts_fact": c["shifts_fact"]},
+                 "shifts_plan": norm or None, "shifts_fact": c["shifts_fact"], "shifts_hours": c["shifts_hours"], "shift_len": c["shift_len"]},
         "docs": _docs(d), "photos": photos, "photos_total": n_photos,
         "folder": f"https://drive.google.com/drive/folders/{o['drive_folder']}" if o.get("drive_folder") else "",
         "bitrix": (bxw.portal() + f"/crm/deal/details/{did}/") if bxw.portal() else "",
@@ -723,7 +726,7 @@ def pdf_html(pas: dict) -> str:
           _t([["Выручка без НДС", _fmt(r["net"])], ["Затраты", _fmt(r["costs"])], ["Прибыль", _fmt(r["profit"])],
               ["Маржа", (f"{r['margin']:g}%" if r["margin"] is not None else "—") + (f" (норма {r['model']:g}%)" if r["model"] is not None else "")],
               ["Срок, дней: план / факт", f"{pl['term'] or '—'} / {pl['days'] or '—'}"],
-              ["Смены: по расчёту / факт", f"{pl['shifts_plan'] if pl['shifts_plan'] is not None else '—'} / {pl['shifts_fact']}"]]),
+              ["Смены: по расчёту / факт", f"{pl['shifts_plan'] if pl['shifts_plan'] is not None else '—'} / {pl['shifts_fact']:g}" + (f" ({pl['shifts_hours']:g} ч)" if pl.get("shifts_hours") else "")]]),
           "<h2>Красные флаги</h2>", ("<ul>" + "".join(f"<li>{escape(f)}</li>" for f in pas["flags"]) + "</ul>") if pas["flags"] else "<p>нет</p>",
           "<h2>Пункты закрытия</h2>", _t([[x["title"], "не нужно" if x.get("skip") else "да" if x["ok"] else "нет", x.get("detail") or ""]
                                           for x in pas.get("checks") or []]),

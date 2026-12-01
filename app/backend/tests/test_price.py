@@ -117,7 +117,17 @@ def test_projects(bxc):
         p = r["projects"][0]
         # старт 01.11 (вс), 4 рабочих дня → сдача 05.11; сегодня 06.11 и позже → просрочен
         assert p["id"] == 1601 and p["working"] and p["start"] == "2026-11-01" and p["due"] == "2026-11-05" and p["left"] < 0 and p["state"] == "late"
-        assert p["done"] == {"shifts": 2, "m2": 22.0, "last": p["done"]["last"]} and p["progress"] == 33 and p["people"] == ["P2000"]
+        assert p["done"] == {"shifts": 2, "visits": 2, "hours": 20.0, "m2": 22.0, "last": p["done"]["last"]} and p["progress"] == 33 and p["people"] == ["P2000"]
+        # HEAD 01.12: смены по часам — три выезда по 2 часа это 0,6 смены, а не 3
+        with db.pool.connection() as conn:
+            conn.execute("""INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, area_m2, status)
+                            SELECT gen_random_uuid(), %s, 1601, 'mural', now() - make_interval(days => 5 + g), now() - make_interval(days => 5 + g) + interval '2 hours', 0, 'approved'
+                            FROM generate_series(1, 3) g""", (ids[2000],))
+        bx._cache.clear()
+        p = c.get("/api/bx/projects", headers=hdr(6000)).json()["projects"][0]
+        assert (p["done"]["shifts"], p["done"]["visits"], p["done"]["hours"]) == (2.6, 5, 26.0) and p["progress"] == 43
+        with db.pool.connection() as conn:
+            conn.execute("DELETE FROM shifts WHERE object_id=1601 AND ended_at - started_at = interval '2 hours'")
         # «Старт факт» из сделки важнее истории стадий; «Оплата+закрывающие» — отдельно, не «в работе»
         DEALS["1601"]["UF_CRM_ARTGAME_PROJECT_START_ACTUAL"] = "2026-11-03T03:00:00+03:00"
         DEALS["1651"]["STAGE_ID"] = "UC_BMKDS4"

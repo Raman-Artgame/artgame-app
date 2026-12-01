@@ -90,13 +90,13 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   await gip.locator('.crew').scrollIntoViewIfNeeded()
   await gip.locator('.crew').screenshot({ path: `${shots}/limit-4-odobreno.png` })
   // Перерасход смен (HEAD 01.12): решение прямо на Пульте — спросить куратора ГИП или принять
-  sql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status) SELECT gen_random_uuid(), ${ids[7911]}, 1700, 'mural', now() - (g || ' days')::interval, now() - (g || ' days')::interval + interval '8 hours', 'approved' FROM generate_series(1, 7) g`)
+  sql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status) SELECT gen_random_uuid(), ${ids[7911]}, 1700, 'mural', now() - (g || ' days')::interval, now() - (g || ' days')::interval + interval '10 hours', 'approved' FROM generate_series(1, 7) g`)   // HEAD 01.12: факт по часам — 7 × 10 ч = 7 смен
   head.on('dialog', d => d.accept())
   await head.reload()
   const orow = head.locator('.qrow', { hasText: 'Перерасход смен: 1' })
   await orow.click()
   const oc = head.locator('.crewask', { hasText: 'По норме' })
-  assert.match(await oc.innerText(), /№ 1700.*По норме 6 смен, отработано 7\. Сверх нормы: 1\..*Куратор ГИП: Ангелина Ким/s)
+  assert.match(await oc.innerText(), /№ 1700.*По норме 6 смен, отработано 7 \(70 ч, смена — 10 ч\)\. Сверх нормы: 1\..*Куратор ГИП: Ангелина Ким/s)
   await oc.getByRole('button', { name: 'Спросить куратора ГИП' }).click()
   await oc.getByText('спросили', { exact: false }).waitFor()
   await oc.evaluate(e => e.scrollIntoView({ block: 'center' })); await head.waitForTimeout(300); await noScroll(head)

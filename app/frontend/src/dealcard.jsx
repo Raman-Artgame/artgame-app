@@ -311,7 +311,7 @@ function WorkPanel({ d, portal, onProd, onFill }) {
         <div><span className="muted small">Старт</span><b>{p.start ? p.start.split('-').reverse().join('.') : '—'}</b></div>
         <div><span className="muted small">Сдача</span><b>{p.due ? p.due.split('-').reverse().join('.') : 'срок не задан'}</b></div>
         <div><span className="muted small">Осталось</span><b className={p.state === 'late' ? 'left late' : ''}>{leftText(p)}</b></div>
-        <div><span className="muted small">Смен</span><b>{p.done.shifts}{p.norm.shifts ? ` из ${p.norm.shifts}` : ''}</b></div>
+        <div><span className="muted small">Смен</span><b>{String(p.done.shifts).replace('.', ',')}{p.norm.shifts ? ` из ${String(p.norm.shifts).replace('.', ',')}` : ''}</b></div>
       </div>
       {p.people.length ? <p className="small">На объекте: {p.people.join(', ')}</p> : <p className="small muted">Смен за последние дни не отмечено.</p>}
     </>}

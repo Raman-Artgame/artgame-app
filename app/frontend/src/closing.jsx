@@ -225,7 +225,7 @@ export function Passport({ id, back, onDecided }) {
     <div className="card"><h3>План и факт</h3>
       <div className="kvgrid">
         <div><span>Срок, дней</span><b>{pl.days ?? '—'}{pl.term ? ` · план ${num(pl.term)}` : ''}</b></div>
-        <div><span>Смены</span><b>{pl.shifts_fact}{pl.shifts_plan ? ` · по расчёту ${num(pl.shifts_plan)}` : ''}</b></div>
+        <div><span>Смены{pl.shift_len ? ` (по ${num(pl.shift_len)} ч)` : ''}</span><b>{num(pl.shifts_fact)}{pl.shifts_hours ? ` · ${num(pl.shifts_hours)} ч` : ''}{pl.shifts_plan ? ` · по расчёту ${num(pl.shifts_plan)}` : ''}</b></div>
       </div></div>
 
     <div className="card"><h3>Документы и медиа</h3>
@@ -276,11 +276,11 @@ export function Closing({ initial }) {
   return <>
     {toast && <div className="toast">{toast}</div>}
     <div className="card"><h2>Закрытие сделок</h2>
-      <p className="small muted">МОП отправляет сделку «На закрытие», когда выполнены все пункты, в том числе Продакшн. В «Оплата получена» её переводите вы — кнопкой «Закрыть» в паспорте. Пока хоть один пункт не выполнен, закрыть нельзя.</p>
+      <p className="small muted">МОП отправляет сделку «На закрытие», когда выполнены все пункты. Закрыть или вернуть — прямо в строке. Пока хоть один пункт не выполнен, закрыть нельзя.</p>
       {d.error && <p className="small why">{d.error}</p>}</div>
     <div className="card"><h3>Ждут решения · {d.sent.length}</h3>
       {!d.sent.length && <p className="small muted">Заявок нет.</p>}
-      {d.sent.map(x => row(x, 's', `${tg(x.amount)} · ${x.sent_by || 'МОП'} · ${dm(x.sent_at)}`))}</div>
+      {d.sent.map(x => <SentRow key={'s' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} onDecided={t => { setToast(t); load(); setTimeout(() => setToast(''), 6000) }} />)}</div>
     {d.bypass.length > 0 && <div className="card bypass"><h3>Закрыты мимо вас · {d.bypass.length}</h3>
       <p className="small muted">Перевели в «Оплата получена» прямо в Битриксе. Назад сами не двигаются: откройте паспорт. Принять можно, только когда выполнены все пункты, иначе — вернуть.</p>
       {d.bypass.map(x => <BypassRow key={'b' + x.deal_id} x={x} open={() => setOpen(x.deal_id)} />)}</div>}
@@ -288,6 +288,35 @@ export function Closing({ initial }) {
       {!d.closed.length && <p className="small muted">Пока ни одной.</p>}
       {d.closed.map(x => row(x, 'c', `${tg(x.amount)} · ${dm(x.decided_at)}${x.result?.margin != null ? ` · маржа ${pct(x.result.margin)}` : ''}${x.via === 'bitrix' ? ' · мимо паспорта' : ''}`))}</div>
   </>
+}
+
+// HEAD 01.12: «почему я не могу закрыть без проваливания в сделку?» — «Закрыть» и «Вернуть» прямо в строке, пункты видно сразу
+function SentRow({ x, open, onDecided }) {
+  const [c, setC] = useState(null)
+  const [e, setE] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ret, setRet] = useState(false)
+  useEffect(() => { api(`/bx/deals/${x.deal_id}/close`).then(setC, er => setE(er.message || 'не загрузилось')) }, [x.deal_id])
+  const bad = (c?.checks || []).filter(k => !k.ok)
+  const ready = c && !bad.length
+  const stop = f => ev => { ev.stopPropagation(); f() }
+  const close = () => { setBusy(true); setE('')
+    api(`/head/closing/${x.deal_id}/close`, { method: 'POST' }).then(r => onDecided(r.bx === 'off' ? `№ ${x.deal_id} закрыта в приложении, в Битрикс не записано.` : `№ ${x.deal_id} закрыта: «Оплата получена», паспорт сохранён, PDF — в «ДОКУМЕНТЫ».`),
+      er => { setBusy(false); setE(er.message) }) }
+  return <div className="qrow sentrow">
+    <div className="qmain"><div className="sentopen" onClick={open} role="button"><b>№ {x.deal_id} · {cleanTitle(x.title, x.deal_id)}</b>
+      <div className="small muted">{tg(x.amount)} · {x.sent_by || 'МОП'} · {dm(x.sent_at)}</div>
+      {e ? <div className="small why">{e}</div>
+        : !c ? <div className="small muted">Проверяю пункты…</div>
+        : bad.length ? <div className="bymiss"><span className="small">Не выполнено {bad.length} из {c.checks.length}:</span>{bad.map(k => <span key={k.key} className="miss">{k.short || k.title}</span>)}</div>
+        : <div className="small okmark">Все {c.checks.length} пунктов выполнены</div>}</div>
+      <div className="dealbtns wrapbtns">
+        {ready && <button className="mini" disabled={busy} onClick={stop(close)}>{busy ? 'Закрываю…' : 'Закрыть'}</button>}
+        {c && <button className="ghost mini" disabled={busy} onClick={stop(() => setRet(true))}>Вернуть</button>}
+        <button className="ghost mini" onClick={stop(open)}>Паспорт ›</button>
+      </div></div>
+    {ret && <ReturnSheet id={x.deal_id} p={c} onClose={() => setRet(false)} onDone={t => { setRet(false); onDecided(t) }} />}
+  </div>
 }
 
 // HEAD 20.11: «по этим проектам не загружаются, какие именно пункты не выполнены» — пункты сразу в строке, без входа в паспорт

@@ -9,10 +9,28 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from . import constants as consts
 from . import db
 from .work import active
 
 router = APIRouter(prefix="/api")
+
+
+# HEAD 01.12: «смены считай по часам 10 часов из значений, если человек приезжал по пару часов это же не 3 смены».
+# Факт смен = сумма часов ÷ shift.hours из «Значений»; открытая смена — по сей час (не больше 48 ч, как и запись смены).
+HOURS = "extract(epoch FROM least(coalesce({a}ended_at, now()), {a}started_at + interval '48 hours') - {a}started_at) / 3600.0"
+
+
+def shift_len(conn) -> float:
+    return float(consts.latest(conn).get("shift.hours") or 10)
+
+
+def as_shifts(hours, per: float) -> float:
+    return round(float(hours or 0) / per, 1)
+
+
+def _g(x) -> str:
+    return f"{x:g}".replace(".", ",")
 
 
 def _num(x) -> float:
@@ -37,7 +55,10 @@ def state(conn, oid: int) -> dict:
     extra = conn.execute("SELECT coalesce(sum(n), 0) AS n FROM crew_more WHERE object_id=%s AND status='approved'", (oid,)).fetchone()["n"]
     used = conn.execute("""SELECT count(*) AS n FROM object_crew c JOIN people pe ON pe.id=c.person_id
                            WHERE c.object_id=%s AND pe.status='active'""", (oid,)).fetchone()["n"]
-    done = conn.execute("SELECT count(*) AS n FROM shifts WHERE object_id=%s AND status <> 'rejected'", (oid,)).fetchone()["n"]
+    hours = float(conn.execute(f"SELECT coalesce(sum({HOURS.format(a='')}), 0) AS h FROM shifts WHERE object_id=%s AND status <> 'rejected'",
+                               (oid,)).fetchone()["h"])
+    per = shift_len(conn)
+    done = as_shifts(hours, per)
     ask = conn.execute("""SELECT m.id, m.n, m.reason, m.created_at, pe.full_name AS by FROM crew_more m JOIN people pe ON pe.id=m.by_id
                           WHERE m.object_id=%s AND m.status='pending'""", (oid,)).fetchone()
     last = conn.execute("""SELECT m.status, m.n, m.note, m.decided_at FROM crew_more m
@@ -45,7 +66,7 @@ def state(conn, oid: int) -> dict:
     limit = n["crew"] + int(extra) if n["crew"] else None
     return {"limit": limit, "norm": n["crew"] or None, "extra": int(extra), "used": int(used),
             "free": None if limit is None else max(0, limit - int(used)),
-            "shifts": {"norm": n["shifts"] or None, "done": int(done), "over": bool(n["shifts"]) and done > n["shifts"]},
+            "shifts": {"norm": n["shifts"] or None, "done": done, "hours": round(hours, 1), "per": per, "over": bool(n["shifts"]) and done > n["shifts"]},
             "ask": ask, "last": last}
 
 
@@ -104,18 +125,19 @@ def pending(conn) -> list[dict]:
 
 def shifts_over(conn) -> list[dict]:
     """Объекты, где отработанных смен больше нормы (HEAD 30.11) — смены не блокируем; HEAD 01.12: принять или спросить куратора ГИП."""
-    out = []
-    for o in conn.execute("""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id, count(s.id) AS done, a.asked_at
+    out, per = [], shift_len(conn)
+    for o in conn.execute(f"""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id, coalesce(sum({HOURS.format(a='s.')}), 0) AS hours, a.asked_at
                              FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status <> 'rejected'
                              LEFT JOIN shifts_over_ack a ON a.object_id=o.id
                              WHERE o.status='active' AND o.id > 0 AND a.accepted_at IS NULL GROUP BY o.id, o.title, a.asked_at
                              HAVING max(s.started_at) > now() - interval '30 days'""").fetchall():
         n = norm(conn, o["id"])["shifts"]
-        if n and o["done"] > n:
+        done = as_shifts(o["hours"], per)
+        if n and done > n:
             gids = [x for x in (o["gip_person_id"], o["gip2_person_id"]) if x]
             gips = [r["full_name"] for r in conn.execute("SELECT full_name FROM people WHERE id = ANY(%s) ORDER BY id", (gids,)).fetchall()]
-            out.append({"id": o["id"], "title": f"{o['title']} · смен {o['done']} из {n:g}", "name": o["title"], "done": o["done"], "norm": n,
-                        "over": o["done"] - n, "gips": gips, "asked_at": o["asked_at"]})
+            out.append({"id": o["id"], "title": f"{o['title']} · смен {_g(done)} из {_g(n)}", "name": o["title"], "done": done, "norm": n,
+                        "hours": round(float(o["hours"]), 1), "per": per, "over": round(done - n, 1), "gips": gips, "asked_at": o["asked_at"]})
     return out
 
 
@@ -147,7 +169,7 @@ def over_decide(oid: int, b: OverIn, p: dict = Depends(active)):
         db.audit(conn, p["id"], "shifts_over_ask", "objects", oid, {"done": row["done"], "norm": row["norm"]})
     from .gip import _send
     for tg in tgs:
-        _send(tg, f"❓ № {oid} «{row['name']}»: отработано смен {row['done']} при норме {row['norm']:g}. HEAD спрашивает: почему больше нормы и сколько смен ещё нужно? Ответьте HEAD в чате приложения.")
+        _send(tg, f"❓ № {oid} «{row['name']}»: отработано смен {_g(row['done'])} ({_g(row['hours'])} ч) при норме {_g(row['norm'])}. HEAD спрашивает: почему больше нормы и сколько смен ещё нужно? Ответьте HEAD в чате приложения.")
     return {"ok": True, "sent": len(tgs)}
 
 

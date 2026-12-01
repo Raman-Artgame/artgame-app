@@ -1936,3 +1936,7 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .docsbox .docrow > div { display: grid; gap: 2px; min-width: 0; }
 .docsbox .docrow button { white-space: nowrap; }
 .ck .ghost.mini { margin-top: 6px; align-self: flex-start; }
+/* «Ждут решения»: кнопки прямо в строке (HEAD 01.12) */
+.qrow.sentrow { cursor: default; align-items: flex-start; }
+.qrow.sentrow .sentopen { cursor: pointer; }
+.qrow.sentrow .dealbtns { margin-top: 8px; }
