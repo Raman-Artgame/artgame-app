@@ -9,7 +9,7 @@ import { CallOutcome, Contact, Feed, Skeleton, bxLink, cleanTitle, dt, money, st
 import { leftText } from './projects.jsx'
 import { FillBar, FillSheet, LOCK_DOCS, LOCK_KP, Locked, anketaKey, lockFor, missingFor } from './fill.jsx'
 import { ClosePanel, READY } from './closing.jsx'
-import { ClientSheet, SignedUpload } from './mopforms.jsx'
+import { ClientSheet, DOC_FIELDS, DocsBox } from './mopforms.jsx'
 import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
 import { CatalogSend } from './catalogs.jsx'
@@ -682,9 +682,9 @@ export function DealCard({ id, back, place, openTools, openProject }) {
         {lockDocs.length ? <Locked what="Договор и счёт" miss={lockDocs} onFill={fillIt} onCalc={() => setPanel('calc')} />
           : <div className="dealbtns wrapbtns"><button onClick={() => setTools('docs')}>Договор, счёт, акт в «Расчёт и КП»</button></div>}
       </div>
-      <SignedUpload d={d} onDone={(r, t) => said(t)} />
-      {!!d.files.length && <div className="card"><h3>Документы в сделке</h3>
-        {d.files.map((f, i) => <div key={i} className="row"><span>{f.title}</span>{f.url ? <a href={f.url} target="_blank" rel="noreferrer">открыть</a> : <span className="muted small">в Битриксе</span>}</div>)}</div>}
+      <DocsBox d={d} onDone={(r, t) => said(t)} />
+      {d.files.some(f => !DOC_FIELDS.includes(f.title)) && <div className="card"><h3>Другие файлы сделки</h3>
+        {d.files.filter(f => !DOC_FIELDS.includes(f.title)).map((f, i) => <div key={i} className="row"><span>{f.title}</span>{f.url ? <a href={f.url} target="_blank" rel="noreferrer">открыть</a> : <span className="muted small">в Битриксе</span>}</div>)}</div>}
     </>}
     {cur === 'pay' && <>
       <div className="card"><h3>Оплата</h3>
@@ -708,11 +708,11 @@ export function DealCard({ id, back, place, openTools, openProject }) {
           <button className="ghost mini" onClick={say}>Что ответить</button>
         </div>
       </div>
-      <SignedUpload d={d} onDone={(r, t) => said(t)} />
+      <DocsBox d={d} onDone={(r, t) => said(t)} />
       <SalesSpend dealId={d.id} />
     </>}
     {cur === 'work' && <WorkPanel d={d} portal={portal} onProd={na => setSheet({ kind: 'prod', noAdvance: !!na })} onFill={fillIt} />}
-    {cur === 'close' && <><ClosePanel d={d} onDone={said} />
+    {cur === 'close' && <><ClosePanel d={d} onDone={said} onDocs={() => setPanel('docs')} />
       {/* HEAD 30.11 (Анна: «у других завершённых объектов нет этой функции»): итог с клиентом — и здесь, без перехода в «Расчёт» */}
       {d.stage !== 'WON' && <div className="card"><h3>Сумма сделки</h3><SumLine d={d} /><KpAgree d={d} saved={calc} onDone={said} /></div>}</>}
     {!answer && cur !== 'hist' && <ReplyBox entity="deal" id={d.id} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}

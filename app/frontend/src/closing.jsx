@@ -15,14 +15,16 @@ const plural = (n, a, b, c) => { const m = Math.floor(Math.abs(n)); return m % 1
 const num = v => (+v || 0).toLocaleString('ru-RU', { maximumFractionDigits: 1 })
 
 // Пункты закрытия: что не выполнено — сверху, с тем, где и кто делает; выполненные свёрнуты в одну строку
-function Checks({ list, full }) {
+const DOC_KEYS = new Set(['contract', 'invoice', 'act'])   // ведут в блок «Документы» (HEAD 01.12)
+function Checks({ list, full, onDocs }) {
   const [all, setAll] = useState(false)
   const good = list.filter(x => x.ok)
   const show = all ? list : list.filter(x => !x.ok)
   return <div className="cklist">{show.map(x => <div key={x.key} className={'ck' + (x.ok ? ' ok' : ' bad') + (x.skip ? ' skip' : '')}>
     <i aria-hidden="true">{x.skip ? '–' : x.ok ? '✓' : '✕'}</i>
     <div><b>{x.title}</b><span className="small">{x.detail}</span>
-      {!x.ok && (full !== false) && <span className="small where">{x.where} · {x.who}</span>}</div>
+      {!x.ok && (full !== false) && <span className="small where">{x.where} · {x.who}</span>}
+      {!x.ok && !x.skip && onDocs && DOC_KEYS.has(x.key) && <button className="ghost mini" onClick={onDocs}>Загрузить в «Документах»</button>}</div>
   </div>)}
     {good.length > 0 && <button className="ckmore" onClick={() => setAll(!all)}><i aria-hidden="true">✓</i>
       {all ? 'Свернуть выполненные' : good.length === list.length ? `Все ${list.length} ${plural(list.length, 'пункт выполнен', 'пункта выполнены', 'пунктов выполнены')} · показать`
@@ -55,7 +57,7 @@ export function DoneBox({ id, onSaved, compact }) {
 }
 
 // Шаг «Закрытие» в карточке сделки
-export function ClosePanel({ d, onDone }) {
+export function ClosePanel({ d, onDone, onDocs }) {
   const [s, setS] = useState(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
@@ -85,7 +87,7 @@ export function ClosePanel({ d, onDone }) {
     {!closed && !sent && s.can_via ? <ViaPick id={d.id} via={s.via} list={s.via_list} onSaved={load} />
       : s.no_docs && <p className="small muted">Сделка без ИП и документов: договор, счёт и АВР не нужны.</p>}
     {s.test && <p className="small why">Тестовая сделка — её не закрываем.</p>}
-    <Checks list={s.checks} />
+    <Checks list={s.checks} onDocs={onDocs} />
     {!closed && s.object && (!s.checks.find(x => x.key === 'end')?.ok || (rq?.status === 'returned' && rq.points?.some(x => x.key === 'end'))) &&
       <DoneBox id={d.id} compact onSaved={load} />}
     {!closed && !sent && !s.head && s.ready && !s.test && (miss.length ? <div className="lockbox"><b>🔒 «На закрытие» откроется, когда будет готово:</b>

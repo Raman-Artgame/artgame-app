@@ -145,27 +145,45 @@ export function ClientSheet({ dealId, onClose, onDone }) {
 
 // ---------- подписанный договор ----------
 const readFile = file => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file) })
-export function SignedUpload({ d, onDone }) {
+// Блок «Документы» (HEAD 01.12 «доработаем личные кабинеты»: Ануар не понимал, куда грузить счёт и акт — в «Подписанный договор»?).
+// Три места — у каждого своя кнопка и ✓: файл ложится в своё поле сделки в Битриксе и в папку «ДОКУМЕНТЫ».
+// У «Без ИП, без документов» договор, счёт и АВР не нужны — так и написано. Пункты закрытия ведут сюда.
+const DOCS = [
+  ['signed', 'Договор подписанный', 'Договор подписанный', 'скан или фото с подписями'],
+  ['invoice', 'Счёт', 'Счета', 'счёт на оплату, который ушёл клиенту'],
+  ['avr', 'АВР', 'АВР', 'акт выполненных работ с подписью клиента'],
+]
+function DocRow({ d, kind, title, field, hint, onDone }) {
   const inp = useRef(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const have = (d.files || []).filter(x => (x.title || '').startsWith('Договор подписанный'))
+  const have = (d.files || []).filter(x => (x.title || '') === field || (x.title || '').startsWith(field + ' '))
   const pick = async file => {
     if (!file) return
     setBusy(true); setErr('')
     try {
       if (file.size > 12 * 1024 * 1024 && file.type === 'application/pdf') throw new Error('PDF больше 12 МБ — сожмите его или снимите фото')
       const data = file.type.startsWith('image/') ? await shrink(file) : await readFile(file)
-      const r = await api(`/bx/deals/${d.id}/signed`, { method: 'POST', body: { name: file.name, data } })
-      onDone(r, 'Подписанный договор в сделке' + (r.drive ? ' и в папке «ДОКУМЕНТЫ».' : '.') + (r.held?.length ? ' Стадия не сменилась — не хватает: ' + r.held.join(', ') : ''))
+      const r = await api(`/bx/deals/${d.id}/signed`, { method: 'POST', body: { name: file.name, data, kind } })
+      onDone(r, `${title}: файл в сделке` + (r.drive ? ' и в папке «ДОКУМЕНТЫ».' : '.') + (r.held?.length ? ' Стадия не сменилась — не хватает: ' + r.held.join(', ') : ''))
     } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
-  return <div className="card signed">
-    <h3>Подписанный договор</h3>
-    {have.length ? <p className="small">В сделке: {have.length} {have.length === 1 ? 'файл' : 'файла'}. Можно добавить ещё страницу.</p>
-      : <p className="small muted">Скан или фото подписанного договора. Ляжет в сделку и в папку «ДОКУМЕНТЫ»; когда аванс уже внесён — сделка сама перейдёт в работу.</p>}
+  return <div className={'docrow' + (have.length ? ' ok' : '')}>
+    <i aria-hidden="true">{have.length ? '✓' : ''}</i>
+    <div><b>{title}</b><span className="small muted">{have.length ? <>в сделке: {have.map((f, i) => f.url
+        ? <a key={i} href={f.url} target="_blank" rel="noreferrer">{have.length > 1 ? `файл ${i + 1}` : 'открыть'}</a> : <span key={i}>файл{have.length > 1 ? ` ${i + 1}` : ''}</span>)
+        .reduce((a, x) => a.length ? [...a, ' · ', x] : [x], [])}</> : hint}</span>
+      {err && <span className="small why">{err}</span>}</div>
     <input ref={inp} type="file" hidden accept="application/pdf,image/jpeg,image/png" onChange={e => { pick(e.target.files[0]); e.target.value = '' }} />
-    <button className={have.length ? 'ghost' : ''} disabled={busy} onClick={() => inp.current?.click()}>{busy ? 'Загружаю…' : have.length ? '+ Ещё файл' : 'Загрузить подписанный договор'}</button>
-    {err && <p className="small why">{err}</p>}
+    <button className="ghost mini" disabled={busy} onClick={() => inp.current?.click()}>{busy ? 'Загружаю…' : have.length ? '+ Ещё' : 'Загрузить файл'}</button>
+  </div>
+}
+export const DOC_FIELDS = DOCS.map(x => x[2])
+export function DocsBox({ d, onDone }) {
+  return <div className="card docsbox" id="docsbox">
+    <h3>Документы</h3>
+    {d.no_docs ? <p className="small muted">Сделка «Без ИП, без документов»: договор, счёт и АВР не нужны. Закрытие — оплата с чеком и фото.</p>
+      : <><p className="small muted">Каждый файл — в своё место: договор, счёт и акт не смешиваем. Ляжет в сделку в Битриксе и в папку «ДОКУМЕНТЫ».</p>
+        {DOCS.map(([kind, title, field, hint]) => <DocRow key={kind} d={d} kind={kind} title={title} field={field} hint={hint} onDone={onDone} />)}</>}
   </div>
 }

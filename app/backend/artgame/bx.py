@@ -552,6 +552,8 @@ def deal_full(p: dict, deal_id: int, fresh: bool = False) -> dict:
     card["hints"] = for_deal(deal_id)   # подсказки ботов-аналитиков за сегодня (боковой блок на компьютере)
     card["fill"].update(required=fill.REQUIRED, step_of=fill.STAGE_STEP, free=p["role_code"] == "head")   # для замка в приложении
     card["can_manager"] = p["role_code"] == "head"   # «МОП сделки» в «Ещё действия» (HEAD 30.11)
+    from .closing import NO_DOCS   # блок «Документы» (HEAD 01.12): «Без ИП, без документов» — договор, счёт и АВР не нужны
+    card["no_docs"] = str(d.get("MYCOMPANY_ID") or "") == NO_DOCS
     return card
 
 

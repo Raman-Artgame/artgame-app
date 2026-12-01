@@ -125,17 +125,25 @@ async function tab(p, name) {
   await p.locator('.sheetbox button.x').click()
   await p.locator('.sheetbox').waitFor({ state: 'detached' })
 
-  // 3. Подписанный договор: шаг «Договор» → «Загрузить подписанный договор» → поле сделки
+  // 3. Блок «Документы» (HEAD 01.12): шаг «Договор» → у договора, счёта и АВР своя «Загрузить файл» → своё поле сделки
   await p.locator('.hero .steps > div', { hasText: 'Договор' }).click()
-  const up = p.locator('.card.signed')
+  const up = p.locator('.card.docsbox')
   await up.waitFor()
+  assert.deepStrictEqual(await up.locator('.docrow b').allTextContents(), ['Договор подписанный', 'Счёт', 'АВР'])
   await noScroll(p)
   await up.scrollIntoViewIfNeeded()
   await p.screenshot({ path: `${shots}/mopvvod-4-dogovor.png` })
-  await up.locator('input[type=file]').setInputFiles({ name: 'скан.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 подписано') })
-  await p.locator('.toast', { hasText: 'Подписанный договор в сделке' }).waitFor()
-  const upd = (await bxCalls()).filter(x => x.method === 'crm.deal.update').pop()
-  assert.strictEqual(upd.params.fields.UF_CRM_1753202391, 'файл')
+  const row = t => up.locator('.docrow', { has: p.locator('b', { hasText: new RegExp(`^${t}$`) }) })
+  for (const [t, field, toast] of [['Договор подписанный', 'UF_CRM_1753202391', 'Договор подписанный: файл в сделке'],
+    ['Счёт', 'UF_CRM_ARTGAME_DOC05_INVOICES', 'Счёт: файл в сделке'], ['АВР', 'UF_CRM_ARTGAME_DOC05_ACTS', 'АВР: файл в сделке']]) {
+    await row(t).locator('input[type=file]').setInputFiles({ name: 'скан.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 подписано') })
+    await p.locator('.toast', { hasText: toast }).waitFor()
+    const upd = (await bxCalls()).filter(x => x.method === 'crm.deal.update').pop()
+    assert.ok(upd.params.fields[field], `${t} → своё поле сделки`)
+    await p.locator('.toast', { hasText: toast }).waitFor({ state: 'detached', timeout: 10000 }).catch(() => {})
+  }
+  await up.scrollIntoViewIfNeeded()
+  await p.screenshot({ path: `${shots}/mopvvod-4b-dokumenty.png` })
   console.log('mopvvod ok')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })

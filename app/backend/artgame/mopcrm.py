@@ -441,14 +441,24 @@ def api_client_save(deal_id: int, body: ClientIn, p: dict = Depends(active)):
 class SignedIn(BaseModel):
     name: str
     data: str        # data:<mime>;base64,…
+    kind: str = "signed"   # блок «Документы» (HEAD 01.12): signed — договор, invoice — счёт, avr — акт
+
+
+# вид → (поле сделки, начало имени файла, что записать в ленту, переход стадии)
+DOC_KINDS = {"signed": (bxw.F_CONTRACT, "Договор подписанный", "подписанный договор", "signed"),
+             "invoice": (bxw.F_INVOICES, "Счёт", "счёт", None),
+             "avr": (bxw.F_ACTS, "АВР подписанный", "подписанный АВР", None)}
 
 
 @router.post("/bx/deals/{deal_id}/signed")
 def api_signed(deal_id: int, body: SignedIn, p: dict = Depends(active)):
     head, _, b64 = body.data.partition(",")
     mime = head.removeprefix("data:").removesuffix(";base64")
+    if body.kind not in DOC_KINDS:
+        raise HTTPException(400, "нет такого документа")
+    field, prefix, what, stage_for = DOC_KINDS[body.kind]
     if mime not in ("application/pdf", "image/jpeg", "image/png"):
-        raise HTTPException(400, "нужен PDF или фото договора")
+        raise HTTPException(400, "нужен PDF или фото документа")
     try:
         raw = base64.b64decode(b64, validate=True)
     except ValueError:
@@ -456,8 +466,8 @@ def api_signed(deal_id: int, body: SignedIn, p: dict = Depends(active)):
     if not raw or len(raw) > MAX_SIGNED:
         raise HTTPException(400, "файл больше 12 МБ — сожмите PDF или снимите фото")
     ext = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png"}[mime]
-    stem = re.sub(r"[\\/:*?\"<>|]+", " ", Path(body.name).stem).strip()[:80] or "договор"
-    name = f"Договор подписанный {deal_id} {stem}{ext}"
+    stem = re.sub(r"[\\/:*?\"<>|]+", " ", Path(body.name).stem).strip()[:80] or "документ"
+    name = f"{prefix} {deal_id} {stem}{ext}"
     bx._deal(p, deal_id, fresh=True)
     # сначала Диск (без открытого соединения с базой надолго), потом поле сделки
     drive_id, drive_err = None, None
@@ -475,8 +485,8 @@ def api_signed(deal_id: int, body: SignedIn, p: dict = Depends(active)):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / ("f" + ext)
         path.write_bytes(raw)
-        r = bxw.write(p, deal_id, f"подписанный договор: {name}", {}, f"загрузил подписанный договор «{name}»",
-                      (path, name, bxw.F_CONTRACT), stage_for="signed")
+        r = bxw.write(p, deal_id, f"{what}: {name}", {}, f"загрузил {what} «{name}»",
+                      (path, name, field), stage_for=stage_for)
     if r["bx"] == "error":
         raise HTTPException(502, r["error"])
     r.update(drive=drive_id, drive_error=drive_err, name=name)

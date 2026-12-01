@@ -171,6 +171,14 @@ def test_signed_contract(bxc, monkeypatch):
     f = upd["fields"]["UF_CRM_1753202391"]
     assert f[-1]["fileData"][0] == "Договор подписанный 1601 скан договора.pdf"
     assert base64.b64decode(f[-1]["fileData"][1]) == b"%PDF-1.4 signed"
+    # блок «Документы» (HEAD 01.12): счёт и АВР — каждый в своё поле, стадию не двигают
+    for kind, field, name in (("invoice", "UF_CRM_ARTGAME_DOC05_INVOICES", "Счёт 1601 счёт.pdf"), ("avr", "UF_CRM_ARTGAME_DOC05_ACTS", "АВР подписанный 1601 акт.pdf")):
+        calls.clear()
+        r = c.post("/api/bx/deals/1601/signed", json={"name": name.split()[-1], "data": data, "kind": kind}, headers=hdr(6000)).json()
+        assert r["name"] == name
+        upd = next(p for m, p in calls if m == "crm.deal.update")["fields"]
+        assert upd[field][-1]["fileData"][0] == name and "STAGE_ID" not in upd and "UF_CRM_1753202391" not in upd
+    assert c.post("/api/bx/deals/1601/signed", json={"name": "x.pdf", "data": data, "kind": "kp"}, headers=hdr(6000)).status_code == 400
 
 
 def test_deal_gip(bxc, monkeypatch):
