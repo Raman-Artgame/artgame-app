@@ -557,7 +557,7 @@ export function Mine() {
     <Appeals reload={re} />
     <div className="card"><h2>Мои смены</h2>
       {m.shifts.length ? m.shifts.map(s => <div key={s.id} className="row">
-        <div><b>{s.object_title}</b><br /><span className="muted small">{when(s.started_at, s.ended_at)}{s.area_m2 ? ` · ${+s.area_m2} м²` : ''}{s.backfill ? ' · задним числом' : ''}{s.time_edited ? ' · время поправлено' : ''}</span>
+        <div><b>{s.object_title}</b>{m.roles?.length > 1 && s.role_code && <span className="tag">{(m.roles.find(r => r[0] === s.role_code) || [])[1] || s.role_code}</span>}<br /><span className="muted small">{when(s.started_at, s.ended_at)}{s.area_m2 ? ` · ${+s.area_m2} м²` : ''}{s.backfill ? ' · задним числом' : ''}{s.time_edited ? ' · время поправлено' : ''}</span>
           {s.plan_m2 && <div className="small">{s.zone_code === 'print' ? 'План' : 'Норма'} {m2(s.plan_m2)} м²{s.kpd != null && <> · КПД <b>{pct(s.kpd)}</b></>}{+s.bonus > 0 && <> · бонус <b>{money(s.bonus)}</b></>}</div>}
           {s.pay > 0 && <div className="small okmark">Начислено <b>{money(s.pay)}</b>{m.weekly ? ' · к выплате в понедельник' : ' · в расчёте за месяц'}</div>}
           {s.work_done && <div className="small">Сделал: {s.work_done}</div>}
@@ -566,7 +566,7 @@ export function Mine() {
           {s.backfill && s.status === 'submitted' && s.object_id ? <AddPics id={s.id} done={load} /> : null}
           {s.reason && <div className="small">Причина: {s.reason}</div>}
           <CurMark x={s} />
-          {['submitted', 'approved', 'rejected'].includes(s.status) && <FixAppeal k="shift" x={s} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
+          {['submitted', 'approved', 'rejected'].includes(s.status) && <FixAppeal k="shift" x={s} roles={m.roles} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={s.status} />
         {s.status === 'submitted' && <a onClick={() => cancel('shift', s.id)}>отменить</a>}
       </div>) : <p className="muted">Пока нет</p>}
@@ -666,7 +666,7 @@ function RateBox({ path, stars, done }) {
 }
 
 const AK = { shift_late: 'Не внёс смену', expense_late: 'Не внёс расход', shift_fix: 'Ошибка в смене', expense_fix: 'Ошибка в расходе' }
-const FIELD = { start_time: 'начало', hours: 'часов', area_m2: 'м²', work_done: 'сделал', amount: 'сумма', note: 'комментарий' }
+const FIELD = { start_time: 'начало', hours: 'часов', area_m2: 'м²', work_done: 'сделал', amount: 'сумма', note: 'комментарий', role: 'тип работы' }
 const fv = (k, x) => x == null || x === '' ? '—' : k === 'amount' ? money(x) : k === 'hours' ? String(x).replace('.', ',') + ' ч' : String(x)
 const dshort = x => new Date(x).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 export function AppealView({ a }) {
@@ -674,7 +674,7 @@ export function AppealView({ a }) {
   return <>
     <div><b>{AK[a.kind]}</b> · {dshort(a.day)} · {a.object_title}{a.closed && <span className="tag draft">месяц закрыт</span>}</div>
     <div className="small">Почему: {a.why}</div>
-    {a.old ? <div className="small">{Object.keys(d).map(k => <div key={k}>{FIELD[k] || k}: <s className="muted">{fv(k, a.old[k])}</s> → <b>{fv(k, d[k])}</b></div>)}
+    {a.old ? <div className="small">{Object.keys(d).map(k => <div key={k}>{FIELD[k] || k}: <s className="muted">{k === 'role' ? a.role_titles?.[a.old[k]] || a.old[k] : fv(k, a.old[k])}</s> → <b>{k === 'role' ? a.role_titles?.[d[k]] || d[k] : fv(k, d[k])}</b></div>)}
       {a.old.status === 'rejected' && <div className="muted">запись была отклонена</div>}</div>
       : a.kind === 'shift_late' ? <div className="small">с {d.start_time}, {fv('hours', d.hours)}{d.area_m2 ? ` · ${d.area_m2} м²` : ''}{d.workshop ? ` · ${d.workshop}` : ''} · {d.work_done}</div>
       : <div className="small">{money(d.amount)} · {a.category_title || d.category} · {d.paid_by === 'own' ? 'свои' : 'компании'}{d.note ? ` · ${d.note}` : ''}
@@ -685,17 +685,19 @@ export function AppealView({ a }) {
 }
 
 // «Ошибка? Обращение» у своей смены / расхода: что исправить + почему. Пока HEAD не утвердил, запись не меняется.
-function FixAppeal({ k, x, done }) {
+// Несколько ролей (HEAD 02.12): «Тип работы» — печать записал как роспись → выбрать верную роль; после одобрения меняются тип и ставка.
+function FixAppeal({ k, x, done, roles = [] }) {
   const hrs = x.ended_at ? Math.round((new Date(x.ended_at) - new Date(x.started_at)) / 36e5 * 10) / 10 : ''
   const [open, setOpen] = useState(false)
-  const [v, set] = useState(k === 'shift' ? { start_time: x.started_at ? clockAt(x.started_at) : '', hours: String(hrs), area_m2: x.area_m2 != null ? String(+x.area_m2) : '', work_done: x.work_done || '' }
+  const [v, set] = useState(k === 'shift' ? { start_time: x.started_at ? clockAt(x.started_at) : '', hours: String(hrs), area_m2: x.area_m2 != null ? String(+x.area_m2) : '', work_done: x.work_done || '', role: x.role_code || '' }
     : { amount: String(+x.amount), note: x.note || '' })
   const [why, setWhy] = useState('')
   const [err, setErr] = useState('')
   if (!open) return <a className="small fixlink" onClick={() => setOpen(true)}>Ошибка? Обращение</a>
   const num = t => t.replace(',', '.').replace(/[^\d.]/g, '')
   const send = () => {
-    const body = k === 'shift' ? { start_time: v.start_time || null, hours: v.hours ? +v.hours : null, area_m2: v.area_m2 === '' ? null : +v.area_m2, work_done: v.work_done }
+    const body = k === 'shift' ? { start_time: v.start_time || null, hours: v.hours ? +v.hours : null, area_m2: v.area_m2 === '' ? null : +v.area_m2, work_done: v.work_done,
+      role: v.role && v.role !== x.role_code ? v.role : null }
       : { amount: v.amount ? +v.amount : null, note: v.note }
     api('/appeals', { method: 'POST', body: { client_uid: uuid(), kind: k + '_fix', target_id: x.id, why, ...body } })
       .then(() => { setOpen(false); done('Обращение ушло: сначала куратору, потом HEAD.') }, e => setErr(e.message))
@@ -703,6 +705,8 @@ function FixAppeal({ k, x, done }) {
   return <div className="fixbox">
     <p className="small muted">Напиши, как правильно. Пока HEAD не утвердит, запись не меняется.</p>
     {k === 'shift' ? <>
+      {roles.length > 1 && <><label className="muted small">Тип работы — за какую роль смена</label>
+        <div className="chips">{roles.map(([r, t]) => <button key={r} className={v.role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{t}</button>)}</div></>}
       <div className="pair"><div><label className="muted small">Начали в</label><input type="time" value={v.start_time} onChange={e => set({ ...v, start_time: e.target.value })} /></div>
         <div><label className="muted small">Часов (до 48)</label><input inputMode="decimal" value={v.hours} onChange={e => set({ ...v, hours: num(e.target.value) })} /></div></div>
       {x.object_id ? <><label className="muted small">Сделано, м²</label><input inputMode="decimal" value={v.area_m2} onChange={e => set({ ...v, area_m2: num(e.target.value) })} /></> : null}
