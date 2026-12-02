@@ -8,7 +8,7 @@ import { shrink } from './work.jsx'
 import { CallOutcome, Contact, Feed, Skeleton, bxLink, cleanTitle, dt, money, strip, usePortal } from './crm.jsx'
 import { leftText } from './projects.jsx'
 import { FillBar, FillSheet, LOCK_DOCS, LOCK_KP, Locked, anketaKey, lockFor, missingFor } from './fill.jsx'
-import { ClosePanel, DocsVia, READY } from './closing.jsx'
+import { ClosePanel, DealGipPick, DocsVia, READY } from './closing.jsx'
 import { ClientSheet, DOC_FIELDS, DocsBox } from './mopforms.jsx'
 import { DealDesign } from './designtasks.jsx'
 import { DealPath, ProductionSheet } from './relay.jsx'
@@ -506,6 +506,7 @@ export function DealProject({ d, openProject }) {
     {!x.exists && <p className="small muted">Проекта в приложении ещё нет: МОП жмёт «В производство» — там куратор ГИП, старт и сдача.</p>}
     {x.exists && <>
       {row('Куратор ГИП', x.gip ? x.gip + (x.gip2 ? ', ' + x.gip2 : '') : 'не назначен', x.gip ? '' : 'warn')}
+      {!x.gip && <DealGipPick dealId={d.id} onSaved={() => api(`/bx/deals/${d.id}/project`).then(setX, () => {})} />}
       {row('На объекте', (x.crew || []).map(c => c.name).join(', ') || 'никого')}
       {row('Дизайнер', des || '—')}
       {row('Старт · сдача', x.start || x.end ? [dmy(x.start) || '—', dmy(x.end) || '—'].join(' → ') : '—')}

@@ -32,6 +32,30 @@ function Checks({ list, full, onDocs }) {
   </div>
 }
 
+// Куратор ГИП прямо из сделки (02.12, сделка 1701: в «Выполнении проекта» кнопки «В производство» уже нет, а выбрать было негде).
+// Назначают HEAD и МОП; у остальных /bx/deals/{id}/gip отвечает 403 — блок не показываем.
+export function DealGipPick({ dealId, onSaved }) {
+  const [d, setD] = useState(null)
+  const [msg, setMsg] = useState('')
+  const load = () => api(`/bx/deals/${dealId}/gip`).then(setD, () => setD(false))
+  useEffect(() => { load() }, [dealId])
+  if (!d) return null
+  const list = d.candidates || []
+  const opt = c => <option key={c.id} value={c.id}>{c.full_name} · {c.acting ? 'и.о. ' : ''}{c.role_title}</option>
+  const save = (slot, id) => { setMsg('Сохраняю…')
+    api(`/bx/deals/${dealId}/gip`, { method: 'POST', body: { person_id: id, slot } }).then(r => {
+      setD({ ...d, gip_id: r.gip_id, gip2_id: r.gip2_id })
+      setMsg(id ? `${slot === 2 ? 'Второй куратор ГИП' : 'Куратор ГИП'} — ${slot === 2 ? r.gip2_name : r.gip_name}, ему пришло сообщение.` : 'Снят.')
+      onSaved && onSaved() }, e => setMsg(e.message)) }
+  return <div className="gippick"><label className="muted">Куратор ГИП</label>
+    <select value={d.gip_id || 0} onChange={e => save(1, +e.target.value)}>
+      <option value={0}>— выберите —</option>{list.map(opt)}</select>
+    {!!d.gip_id && <><label className="muted">Второй куратор ГИП <span className="muted">(если нужен)</span></label>
+      <select className="gip2" value={d.gip2_id || 0} onChange={e => save(2, +e.target.value)}>
+        <option value={0}>— нет —</option>{list.filter(c => c.id !== d.gip_id).map(opt)}</select></>}
+    {msg && <p className="small muted">{msg}</p>}</div>
+}
+
 // «Работы сданы» (окончание работ, факт): ГИП объекта, МОП и HEAD. В Битрикс дата уходит при закрытии сделки.
 export function DoneBox({ id, onSaved, compact }) {
   const [d, setD] = useState(null)
@@ -91,6 +115,7 @@ export function ClosePanel({ d, onDone, onDocs }) {
     <Checks list={s.checks} onDocs={onDocs} />
     {!closed && s.object && (!s.checks.find(x => x.key === 'end')?.ok || (rq?.status === 'returned' && rq.points?.some(x => x.key === 'end'))) &&
       <DoneBox id={d.id} compact onSaved={load} />}
+    {!closed && !sent && s.checks.some(x => x.key === 'gip' && !x.ok) && <DealGipPick dealId={d.id} onSaved={load} />}
     {!closed && !sent && !s.head && s.ready && !s.test && (miss.length ? <div className="lockbox"><b>🔒 «На закрытие» откроется, когда будет готово:</b>
       <div>{miss.map(x => <span key={x.key} className="miss">{x.short || x.title}</span>)}</div></div>
       : <button disabled={busy} onClick={send}>{busy ? 'Отправляю…' : 'На закрытие'}</button>)}

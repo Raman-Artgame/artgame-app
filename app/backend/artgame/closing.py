@@ -103,7 +103,7 @@ def checks(conn, d: dict, money: dict, o: dict | None = None) -> list[dict]:
     # Заявку, которая уже у HEAD, не ломаем.
     sent = bool(conn.execute("SELECT 1 FROM deal_close WHERE deal_id=%s AND status='sent'", (did,)).fetchone())
     add("gip", "Куратор ГИП назначен", bool(o and o.get("gip_person_id")), o.get("gip") if o and o.get("gip") else
-        "куратора ГИП нет — назначьте: он отвечает за продакшн", "карточка сделки → «Куратор ГИП» (или «В производство»)", "МОП", skip=not o or sent or d.get("STAGE_ID") == WON)   # закрытую мимо паспорта не держим
+        "куратора ГИП нет — назначьте: он отвечает за продакшн", "выберите здесь, ниже, или в карточке сделки → блок «Проект» → «Куратор ГИП»", "МОП", skip=not o or sent or d.get("STAGE_ID") == WON)   # закрытую мимо паспорта не держим
     end = _day(d.get(F_END_FACT)) or o.get("done_on")
     add("end", "Окончание работ (факт)", end, "не нужно: при закрытии поставим дату закрытия" if no_docs and not end else
         (f"{_dmy(end)}" + (f" · отметил {o['done_by']}" if o.get("done_on") and o.get("done_by") else "")) if end else "дата не отмечена",
