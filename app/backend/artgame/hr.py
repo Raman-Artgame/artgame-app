@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import db, drive, files, hr_forms, hr_sheets
-from .deps import require_head
+from .deps import current_person, require_head
 
 router = APIRouter(prefix="/api/hr")
 
@@ -601,13 +601,11 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             (str(cid),)).fetchone())
         if was_guest:   # «Принять» после гостевой недели — шаг назад: снова гость, неделя заново от сегодня
             done = []
-            if c["trial_acc"]:
-                conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE id=%s", (c["trial_acc"],))
-                done.append("начисление за пробную отменено")
+            # HEAD 01.12 «если она на гостевой неделе — значит выплачиваем»: начисление за пробную остаётся
             if c["person_id"]:
                 conn.execute("UPDATE people SET guest_until=%s, updated_at=now() WHERE id=%s AND role_code<>'head'",
                              (date.today() + timedelta(days=GUEST_DAYS), c["person_id"]))
-            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, trial_acc=NULL, staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
+            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
             db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": "hired", "to": "guest"})
             staff_g = bool(c["staff_at"])
             c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
@@ -653,16 +651,41 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             "note": "Кандидату в бот уже ушло сообщение о решении — если нужно, напиши ему сам."}
 
 
+class GuestInfoIn(BaseModel):
+    first_on: date | None = None
+    note: str | None = Field(default=None, max_length=200)
+
+
 @router.post("/candidates/{cid}/guest-info")
-def guest_info(cid: int, p: dict = Depends(require_head)):
-    """Указания гостю: отправить в бот ещё раз; без Telegram — текст для WhatsApp (HEAD 01.12)."""
+def guest_info(cid: int, b: GuestInfoIn | None = None, p: dict = Depends(require_head)):
+    """Указания гостю: отправить в бот ещё раз; без Telegram — текст для WhatsApp (HEAD 01.12).
+    first_on/note — HEAD задаёт первый выход прямо в карточке гостя (куратор мог не указать)."""
     from . import hrbot
     with db.pool.connection() as conn, conn.transaction():
         c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
         if not c or c["stage"] != "guest":
             raise HTTPException(409, "Кандидат не на гостевой неделе")
+        if b and (b.first_on or b.note is not None):
+            c = conn.execute("""UPDATE candidates SET guest_first_on=coalesce(%s, guest_first_on), guest_first_note=coalesce(%s, guest_first_note)
+                                WHERE id=%s RETURNING *""", (b.first_on, (b.note or "").strip() or None if b.note is not None else None, cid)).fetchone()
         sent = hrbot.guest_start(conn, c)
         return {"sent": sent, "text": hrbot.guest_text(conn, c)}
+
+
+@router.get("/guest/me")
+def guest_me(p: dict = Depends(current_person)):
+    """Кабинет гостя (HEAD 01.12 «пусть там так же будут условия»): первый выход, куратор, оплата — то же, что ушло в бот."""
+    from . import hrbot
+    with db.pool.connection() as conn:
+        c = conn.execute("SELECT * FROM candidates WHERE person_id=%s AND stage='guest' ORDER BY id DESC LIMIT 1", (p["id"],)).fetchone()
+        if not c:
+            return {"guest": False}
+        by = c["trial_by"] and conn.execute("SELECT full_name, phone FROM people WHERE id=%s", (c["trial_by"],)).fetchone()
+        o = c["trial_object"] and conn.execute("SELECT title FROM objects WHERE id=%s", (c["trial_object"],)).fetchone()
+        return {"guest": True, "first_on": c["guest_first_on"], "note": c["guest_first_note"], "object": o["title"] if o else None,
+                "curator": by["full_name"] if by else None, "curator_phone": by["phone"] if by else None,
+                "bring": c["trial_bring"] or "удобная одежда, которую не жалко испачкать, и закрытая обувь",
+                "terms": hrbot.condition_lines(conn, c)}
 
 
 @router.get("/candidates/{cid}/guest-text")
@@ -697,18 +720,23 @@ def _give_role(conn, person: dict, c: dict) -> None:
     from .onboard import require
     require(conn, person["id"])   # HEAD 26.11: до первой смены — правила роли, ТБ, соглашение о неразглашении и ИС
     db.audit(conn, None, "hr_hired_login", "people", person["id"], {"candidate": c["id"], "role": c["hired_role"]})
-    if c["stage"] == "guest":   # гостевая неделя: только смены, правила, ТБ; пробная оплатится при приёме
+    if c["stage"] == "guest":   # гостевая неделя: только смены, правила, ТБ
         conn.execute("UPDATE people SET guest_until=%s WHERE id=%s", (date.today() + timedelta(days=GUEST_DAYS), person["id"]))
-    else:
-        pay_trial(conn, c["id"])
+    pay_trial(conn, c["id"])   # HEAD 01.12: на гостевой неделе пробная тоже оплачивается
 
 
 def pay_trial(conn, cid: int) -> int | None:
-    """Пробная смена оплачивается, только если человека приняли (HEAD 26.11). Принят и вошёл в приложение — одно ручное
-    начисление в ФОТ текущего месяца по ставке смены его стартовой роли из «Значений». Не приняли — ничего не начисляется."""
+    """Пробная смена оплачивается, если человека приняли или позвали на гостевую неделю (HEAD 26.11, 01.12 «если она на гостевой
+    неделе — значит выплачиваем»). Вошёл в приложение — одно ручное начисление в ФОТ текущего месяца по ставке смены его стартовой роли
+    из «Значений». Отказ после пробной — ничего не начисляется. Отменённое по ошибке (откат 01.12) — возвращаем то же начисление."""
     c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
-    if c["stage"] != "hired" or not c["trial_on"] or not c["person_id"] or c["trial_acc"]:
+    if c["stage"] not in ("hired", "guest") or not c["trial_on"] or not c["person_id"]:
         return None
+    if c["trial_acc"]:
+        back = conn.execute("UPDATE fin_accruals SET status='active' WHERE id=%s AND status='cancelled' RETURNING id", (c["trial_acc"],)).fetchone()
+        if back:
+            db.audit(conn, None, "hr_trial_paid", "fin_accruals", back["id"], {"candidate": cid, "restored": True})
+        return c["trial_acc"]
     from . import constants as consts
     from .finance import RATE, sync_payees
     amount = consts.latest(conn).get(RATE.get(c["hired_role"], (None,))[0])
@@ -720,7 +748,7 @@ def pay_trial(conn, cid: int) -> int | None:
         return None
     ym = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5))).strftime("%Y-%m")
     acc = conn.execute("""INSERT INTO fin_accruals (period, payee_id, kind, amount, detail, ref) VALUES (%s,%s,'manual',%s,%s,%s) RETURNING id""",
-                       (ym, payee["id"], amount, f"Пробная смена {c['trial_on']:%d.%m} — оплачивается при приёме", f"candidate:{cid}")).fetchone()["id"]
+                       (ym, payee["id"], amount, f"Пробная смена {c['trial_on']:%d.%m}", f"candidate:{cid}")).fetchone()["id"]
     conn.execute("UPDATE candidates SET trial_acc=%s WHERE id=%s", (acc, cid))
     db.audit(conn, None, "hr_trial_paid", "fin_accruals", acc, {"candidate": cid, "amount": amount})
     return acc

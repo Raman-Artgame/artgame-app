@@ -117,7 +117,11 @@ def mine(p: dict = Depends(active)):
                             (p["id"], date.today() + timedelta(days=1))).fetchall()
         gst = conn.execute("""SELECT * FROM candidates WHERE trial_by=%s AND stage='guest' AND guest_asked_at IS NOT NULL
                               AND guest_reviewed_at IS NULL ORDER BY guest_asked_at""", (p["id"],)).fetchall()
-        return {"items": [_out(conn, c) for c in rows] + [{**_out(conn, c), "state": "guest",
+        # гость без дня первого выхода — куратор договаривается и вписывает сам (HEAD 01.12)
+        gday = conn.execute("""SELECT * FROM candidates WHERE trial_by=%s AND stage='guest' AND guest_first_on IS NULL AND guest_asked_at IS NULL
+                               ORDER BY stage_at""", (p["id"],)).fetchall()
+        return {"items": [{**_out(conn, c), "state": "guestday", "first_note": c["guest_first_note"]} for c in gday]
+                + [_out(conn, c) for c in rows] + [{**_out(conn, c), "state": "guest",
                 "shifts": guest_shifts(conn, c["person_id"], c["hired_at"]) if c["person_id"] else 0} for c in gst]}
 
 
@@ -189,6 +193,40 @@ def confirm(cid: int, b: ConfirmIn, p: dict = Depends(active)):
     _tell_head(p, f"Пробный день {c['full_name']}: {p['full_name']} подтвердил {c['trial_on']:%d.%m} в {b.time}"
                   + ("" if c["trial_sent_at"] else ". У кандидата нет Telegram — отправь приглашение в WhatsApp из карточки") + ".")
     return {"ok": True, "sent": bool(c["trial_sent_at"])}
+
+
+class GuestDayIn(BaseModel):
+    day: date
+    note: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/{cid}/guest-day")
+def guest_day(cid: int, b: GuestDayIn, p: dict = Depends(active)):
+    """Куратор договорился с гостем о первом выходе: день и место — бот сразу шлёт человеку указания с условиями,
+    человек попадает в команду объекта пробной (саппорт выходит только туда, куда поставили). HEAD — только решения."""
+    if p.get("_view_as"):
+        raise HTTPException(403, "view only")
+    if b.day < date.today():
+        raise HTTPException(400, "День уже прошёл")
+    from . import hrbot
+    with db.pool.connection() as conn, conn.transaction():
+        c = _mine(conn, cid, p)
+        if c["stage"] != "guest":
+            raise HTTPException(409, "Человек уже не на гостевой неделе")
+        c = conn.execute("""UPDATE candidates SET guest_first_on=%s, guest_first_note=%s, updated_at=now() WHERE id=%s RETURNING *""",
+                         (b.day, " ".join(b.note.split()), cid)).fetchone()
+        added = c["person_id"] and c["trial_object"] and conn.execute(
+            "INSERT INTO object_crew (object_id, person_id, added_by) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING RETURNING person_id",
+            (c["trial_object"], c["person_id"], p["id"])).fetchone()
+        sent = hrbot.send(c, hrbot.guest_text(conn, c), app=True)
+        if sent:
+            conn.execute("UPDATE candidates SET guest_info_at=now() WHERE id=%s", (cid,))
+        db.audit(conn, p["id"], "hr_guest_day", "candidates", cid, {"day": str(b.day), "sent": sent})
+        out = {"ok": True, "sent": sent, "text": hrbot.guest_text(conn, c)}
+    if added:
+        from . import bxsync   # HEAD 30.11: люди на объекте — и в «Художники» сделки
+        bxsync.push(c["trial_object"], p, clear=("artists",))
+    return out
 
 
 class GuestIn(BaseModel):

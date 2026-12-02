@@ -101,7 +101,7 @@ def invite_text(conn, c: dict) -> str:
             v["place"] and f"Куда: {v['place']}",
             v["who"] and f"Встретит: {v['who']}" + (f", {v['who_phone']}" if v["who_phone"] else ""),
             v["bring"] and f"Взять с собой: {v['bring']}",
-            "Пробный день оплачивается, если вас возьмут в команду. Не получается прийти — нажмите «Не смогу, перенести» ниже."]
+            "Пробный день оплачивается, если вас возьмут в команду или позовут на гостевую неделю. Не получается прийти — нажмите «Не смогу, перенести» ниже."]
     return "\n".join(x for x in rows if x)
 
 
@@ -131,10 +131,38 @@ def on_step(conn, c: dict, old: dict) -> None:
         conn.execute("UPDATE candidates SET trial_sent_at=now() WHERE id=%s", (c["id"],))
 
 
+def _money(x: float) -> str:
+    return f"{x:,.0f}".replace(",", " ") + " ₸"
+
+
+def conditions(conn, c: dict) -> str:
+    return "\n".join(["Условия:"] + ["• " + x for x in condition_lines(conn, c)])
+
+
+def condition_lines(conn, c: dict) -> list[str]:
+    """Условия гостевой недели (HEAD 01.12 «пусть там так же будут условия: оплата и так далее») — ставки только из «Значений»."""
+    from .finance import RATE, vals
+    v = vals(conn)
+    role = c.get("hired_role") or "support"
+    keys = RATE.get(role) or (None, None)
+    pay = []
+    if keys[0] and v.get(keys[0]):
+        pay.append(f"смена {v.get('shift.hours', 10):g} ч — {_money(v[keys[0]])}")
+    if keys[1] and v.get(keys[1]):
+        pay.append(f"если смена короче — {_money(v[keys[1]])} в час")
+    if v.get("pay.night.pct"):
+        pay.append(f"ночью 22–06 +{v['pay.night.pct']:g}%")
+    lines = ["Оплата: " + ", ".join(pay) + "."] if pay else []
+    return lines + ["Выплаты — по понедельникам, за отмеченные и проверенные смены.",
+                    "Пробный день тоже оплачиваем — с ближайшей выплатой.",
+                    "Неделя — 7 дней или 3 смены. Потом куратор даёт отзыв, и мы решаем: в команду, ещё неделя или расстаёмся.",
+                    "В команде откроются герой, ранги, учёба и рост ставки."]
+
+
 def guest_text(conn, c: dict) -> str:
     """Указания на гостевую неделю (HEAD 01.12 «непонятно, что ей делать»): когда, куда, к кому, что взять, как начать."""
     by = c["trial_by"] and conn.execute("SELECT full_name, phone FROM people WHERE id=%s", (c["trial_by"],)).fetchone()
-    when = day_text(c["guest_first_on"]) if c.get("guest_first_on") else "куратор напишет день и место"
+    when = day_text(c["guest_first_on"]) if c.get("guest_first_on") else "куратор свяжется с вами и договорится о дне и месте"
     where = f", {c['guest_first_note']}" if c.get("guest_first_note") else ""
     who = f"\nКуратор — {by['full_name']}" + (f", тел. {by['phone']}" if by and by["phone"] else "") + "." if by else ""
     bring = c.get("trial_bring") or "удобная одежда, которую не жалко испачкать, и закрытая обувь"
@@ -149,8 +177,7 @@ def guest_text(conn, c: dict) -> str:
             f"1. Нажмите «Открыть ARTGAME» ниже и введите имя и этот номер — {c['phone']}.\n"
             "2. Прочитайте правила и ТБ — без них смена не откроется.\n"
             "3. На объекте нажмите «Начать смену», в конце дня — «Закончить».\n\n"
-            "Гостевая неделя — 7 дней или 3 смены. Смены оплачиваются по понедельникам. "
-            "После недели куратор даст отзыв, и мы решим, продолжаем ли вместе.")
+            + conditions(conn, c))
 
 
 def guest_start(conn, c: dict) -> bool:
@@ -158,10 +185,19 @@ def guest_start(conn, c: dict) -> bool:
     sent = send(c, guest_text(conn, c), app=True)
     if sent:
         conn.execute("UPDATE candidates SET guest_info_at=now() WHERE id=%s", (c["id"],))
-    to_staff(gip_tg(conn, c["trial_by"]), f"Гостевая неделя: {c['full_name']} (тел. {c['phone']}) выходит к тебе"
-             + (f" {day_text(c['guest_first_on'])}" if c.get("guest_first_on") else "") + (f", {c['guest_first_note']}" if c.get("guest_first_note") else "")
-             + ". Неделя — 7 дней или 3 смены, потом твоя рекомендация HEAD.")
+    ask_guest_day(conn, c)
     return sent
+
+
+def ask_guest_day(conn, c: dict) -> None:
+    """Куратору: кто выходит; дня нет — договорись сам и впиши (HEAD 01.12 «мне нужны итоговые решения, а не предварительные»)."""
+    if c.get("guest_first_on"):
+        to_staff(gip_tg(conn, c["trial_by"]), f"Гостевая неделя: {c['full_name']} (тел. {c['phone']}) выходит к тебе {day_text(c['guest_first_on'])}"
+                 + (f", {c['guest_first_note']}" if c.get("guest_first_note") else "") + ". Неделя — 7 дней или 3 смены, потом твоя рекомендация HEAD.")
+    else:
+        to_staff(gip_tg(conn, c["trial_by"]), f"Гостевая неделя: {c['full_name']} (тел. {c['phone']}). Договорись с ним о первом выходе и впиши день и место "
+                 "в приложении — карточка вверху. Бот сразу отправит ему указания, он попадёт в команду объекта.")
+    conn.execute("UPDATE candidates SET guest_day_asked_at=now() WHERE id=%s", (c["id"],))
 
 
 def gip_tg(conn, pid: int | None) -> int | None:
@@ -316,6 +352,18 @@ def tick(conn, now: datetime | None = None) -> dict:
     from . import staffing   # «Нужны люди»: за сутки не набрали — HEAD
     if staffing.tick(conn, now):
         n["staff_late"] = 1
+    # гость в приложении, пробная не начислена (HEAD 01.12 «на гостевой — выплачиваем»; так и для отката 01.12)
+    from .hr import pay_trial
+    for c in conn.execute("""SELECT c.id FROM candidates c LEFT JOIN fin_accruals a ON a.id=c.trial_acc
+                             WHERE c.stage IN ('guest','hired') AND c.person_id IS NOT NULL AND c.trial_on IS NOT NULL
+                               AND (c.trial_acc IS NULL OR a.status='cancelled')""").fetchall():
+        if pay_trial(conn, c["id"]):
+            n["trial_paid"] = n.get("trial_paid", 0) + 1
+    # гость без дня первого выхода (так было до 01.12) — куратору один раз: договорись и впиши
+    for c in conn.execute("""SELECT * FROM candidates WHERE stage='guest' AND guest_first_on IS NULL AND guest_day_asked_at IS NULL
+                             AND trial_by IS NOT NULL""").fetchall():
+        ask_guest_day(conn, c)
+        n["guest_day"] = n.get("guest_day", 0) + 1
     # гостевая неделя: 7 дней или 3 смены — куратору «рекомендация», HEAD «решение»; нет решения 2 дня — продление
     from .hrtrial import extend_guest, guest_shifts
     for c in conn.execute("""SELECT c.*, pe.guest_until, g.tg_id AS gip_tg FROM candidates c JOIN people pe ON pe.id=c.person_id

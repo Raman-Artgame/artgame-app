@@ -5,6 +5,7 @@
 не ответили дольше mop.today.chat_minutes (по умолчанию 30 мин) — «Сегодня» → «Горит», «клиент ждёт ответа».
 Чтение диалога — imopenlines.session.history.get (вебхуку нужно право «Открытые линии»; без него — предупреждение).
 """
+import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -121,3 +122,56 @@ def waiting(fresh: bool = False, owners: set | None = None) -> tuple[list, str]:
 def ago(t: datetime) -> str:
     m = int((datetime.now(timezone.utc) - t).total_seconds() // 60)
     return f"{m} мин" if m < 60 else f"{m // 60} ч" if m < 24 * 60 else f"{m // 1440} дн."   # до суток — часы, дальше дни (HEAD 14.11)
+
+
+# ---------- последнее слово в диалогах (HEAD 01.12 «всё, что новое пишется, должно отображаться!!!») ----------
+
+RECENT_H = 48         # диалоги открытых линий, где что-то было за двое суток — и закрытые сессии тоже
+MAX_RECENT = 60
+CHANNEL = re.compile(r"\((?:WAZZUP:\s*)?([^)]+)\)\s*$")
+
+
+def recent(fresh: bool = False) -> tuple[list, str]:
+    """По одному диалогу на лид/сделку, свежие сверху: [{entity, id, resp, channel, name, text, at, who, client_at, client_text,
+    wait}]. text/at/who — последнее сообщение (клиента или наше), client_* — последнее сообщение клиента, wait — с какого
+    времени клиент ждёт ответа (None — ответили). В «Лидах» это строка «что написал» на карточке и полоса «Новые сообщения»
+    для переписок, которых в списке нет (клиент написал в отказной лид или в сделку)."""
+    from . import salesbot   # salesbot сам импортирует chats
+    since = (datetime.now(timezone.utc) - timedelta(hours=RECENT_H)).isoformat(timespec="seconds")
+    try:
+        acts = bx.read_all("crm.activity.list", {"filter": {"PROVIDER_ID": "IMOPENLINES_SESSION", ">=LAST_UPDATED": since},
+                                                 "order": {"LAST_UPDATED": "DESC"},
+                                                 "select": ["ID", "OWNER_TYPE_ID", "OWNER_ID", "ASSOCIATED_ENTITY_ID", "LAST_UPDATED",
+                                                            "RESPONSIBLE_ID", "SUBJECT"]}, fresh=fresh)
+    except HTTPException as e:
+        return [], str(e.detail)[:120]
+    want, seen = {}, set()
+    for a in acts:
+        tid, oid, sid = str(a.get("OWNER_TYPE_ID")), str(a.get("OWNER_ID")), str(a.get("ASSOCIATED_ENTITY_ID") or "")
+        if tid not in ENTITY or not sid.isdigit() or not oid.isdigit() or (tid, oid) in seen:
+            continue
+        seen.add((tid, oid))
+        ch = CHANNEL.search(str(a.get("SUBJECT") or ""))
+        want[f"s{sid}"] = {"entity": ENTITY[tid], "id": int(oid), "resp": int(a.get("RESPONSIBLE_ID") or 0),
+                           "channel": ch.group(1).strip() if ch else ""}
+        if len(want) >= MAX_RECENT:
+            break
+    res, err = bx.read_many("imopenlines.session.history.get", {k: {"SESSION_ID": int(k[1:])} for k in want}, fresh=fresh)
+    out = []
+    for k, d in want.items():
+        j = res.get(k)
+        hist = (j or {}).get("result") if isinstance(j, dict) else None
+        if not isinstance(hist, dict):
+            continue
+        p = salesbot.parse(hist)
+        talk = [m for m in p["msgs"] if m["who"] != "system"]
+        if not talk:
+            continue
+        last = talk[-1]
+        cl = next((m for m in reversed(talk) if m["who"] == "client"), None)
+        text = lambda m: m["text"] or ("📎 " + ", ".join(m["files"]) if m["files"] else "…")  # noqa: E731
+        out.append({**d, "name": p["name"], "text": text(last)[:200], "at": last["at"], "who": last["who"],
+                    "client_at": cl["at"] if cl else None, "client_text": text(cl)[:200] if cl else "",
+                    "wait": last_client_wait(hist)})
+    out.sort(key=lambda x: x["at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+    return out, err

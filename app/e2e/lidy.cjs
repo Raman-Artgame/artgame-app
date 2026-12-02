@@ -47,6 +47,12 @@ async function tab(p, name) {
   const col = n => kb.locator('.kcol', { has: p.locator('.khead span', { hasText: n }) })
   await col('Новый лид').locator('.kc', { hasText: 'Дана' }).waitFor()
   assert.strictEqual(await p.locator('.kc', { hasText: 'Чужой лид' }).count(), 0, 'чужие лиды МОП не видит')
+  // HEAD 01.12 «всё, что новое пишется, должно отображаться»: что клиент написал — на карточке; написал в сделку — полосой сверху
+  await col('Новый лид').locator('.kc', { hasText: 'Дана' }).locator('.kmsg', { hasText: 'Сколько стоит роспись?' }).waitFor()
+  assert.ok((await col('Новый лид').locator('.kc', { hasText: 'Дана' }).locator('.kr').textContent()).includes('клиент ждёт ответа 2 ч'))
+  const ping = p.locator('.lping', { hasText: 'Ерлан' })
+  await ping.locator('.kmsg', { hasText: 'давайте всё-таки гараж' }).waitFor()
+  assert.ok((await ping.textContent()).includes('сделка № 1663'), 'видно, куда написал клиент')
   await noScroll(p)
   await p.screenshot({ path: `${shots}/lidy-1-kanban.png` })
   await col('Новый лид').locator('.kc', { hasText: 'Дана' }).dragTo(col('В работе'))
