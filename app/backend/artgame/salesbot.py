@@ -11,7 +11,7 @@ HEAD 30.11: «пусть пишет вне рабочего времени МО�
     «передал менеджеру, он ответит утром», дальше молчит. Утром МОП получает расклад;
   • В рабочие часы бот клиенту не пишет, а подсказывает МОП в Telegram: новый диалог → расклад и черновик ответа;
     клиент ждёт bot.mop_nudge_min (10) мин → напоминание с черновиком; mop.reply_min (30) → «горит»;
-    bot.head_min (120) → МОП и HEAD;
+    bot.head_min (120) → второе напоминание МОП (HEAD 02.12: HEAD бот не пишет);
   • ВАКАНСИИ — в любое время: бот шлёт анкету HR (ссылка по направлению), лид → колонка «Вакансии…»,
     название «Вакансия — Имя — Город — Специализация», в продажи не идёт.
 Клиенту пишет через API Ваззапа (ARTGAME_WAZZUP_KEY); без ключа ответы клиенту не уходят — бот шлёт их МОП как черновик.
@@ -519,7 +519,7 @@ def timeline(ent: str, eid: int, text: str) -> None:
 
 
 def urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night: bool) -> bool:
-    """Срочно МОП (и HEAD: ночью — всегда, днём — по крупным): кто, почему, последнее от клиента, кнопка в диалог."""
+    """Срочно МОП (HEAD 02.12: только МОП): кто, почему, последнее от клиента, кнопка в диалог."""
     if not mop:
         return False
     last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
@@ -534,11 +534,7 @@ def urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night: bool) -> 
     sent = False
     if _once(conn, mop["id"], f"sb:urgent:{d['sid']}"):
         sent = tg(mop["tg_id"], body, rows) or sent
-    if night or kind == "hot":
-        for h in heads:
-            if h["id"] != mop["id"] and _once(conn, h["id"], f"sb:urgent:{d['sid']}"):
-                sent = tg(h["tg_id"], body, rows) or sent
-    return sent
+    return sent   # HEAD 02.12: «только МОП, мне не надо» — HEAD бот не пишет
 
 
 # ---------- один проход ----------
@@ -598,8 +594,10 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     f = facts(p["msgs"])
     wait = waiting_since(p["msgs"])
     last_client = next((m["at"] for m in reversed(p["msgs"]) if m["who"] == "client"), None)
-    mop = by_bx.get(d["bx_user"]) or (heads[0] if heads else None)
-    head_ids = [h for h in heads if not mop or h["id"] != mop["id"]]
+    # Уведомления — только МОП (HEAD 02.12): ответственный не МОП (HEAD, никто) → дежурный МОП из «Людей»
+    resp = by_bx.get(d["bx_user"])
+    mops = [x for x in by_bx.values() if x["role_code"] in ("mop", "mop_vip") and x.get("tg_id")]
+    mop = resp if resp and resp["role_code"] in ("mop", "mop_vip") else (sorted(mops, key=lambda x: x["id"])[0] if mops else None)
 
     def save(**kw):
         cur = dict(st) if st else {}
@@ -734,11 +732,6 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     rows = [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None
     tg(mop["tg_id"], body, rows)
     done.append(f"hint:{stage}")
-    if stage == "h":
-        for h in head_ids:
-            if _once(conn, h["id"], f"sb:h:{d['sid']}:{key_w}"):
-                tg(h["tg_id"], body, rows)
-                done.append("head")
     return done
 
 

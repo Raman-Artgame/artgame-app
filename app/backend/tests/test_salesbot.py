@@ -111,8 +111,8 @@ def test_day_hints_to_mop(env):
     assert go(h, t(30, 12, 5)) == []
     assert go(h, t(30, 12, 31))[0] == "hint:r"               # 30 мин — «горит»
     assert "Горит" in tgs[-1][1]
-    assert go(h, t(30, 14, 1)) == ["hint:h", "head"]         # 2 часа — МОП и HEAD
-    assert tgs[-1][0] == 1000 and not sent                   # клиенту днём бот не пишет
+    assert go(h, t(30, 14, 1)) == ["hint:h"]                 # 2 часа — снова МОП; HEAD бот не пишет (HEAD 02.12)
+    assert {x[0] for x in tgs} == {6000} and not sent        # клиенту днём бот не пишет
 
 
 def test_vacancy_any_time_to_column(env, monkeypatch):
@@ -159,7 +159,7 @@ def test_hot_night_hands_over_and_alerts(env, monkeypatch):
     h = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8))])
     assert go(h, t(30, 22, 10)) == ["hot:sent"]
     assert "передаю руководителю" in sent[-1][1] and "завтра в 10:00" in sent[-1][1]
-    assert {x[0] for x in tgs} == {6000, 1000} and "Крупный клиент" in tgs[-1][1]
+    assert {x[0] for x in tgs} == {6000} and "Крупный клиент" in tgs[-1][1]   # только МОП (HEAD 02.12)
     h2 = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8)),
                ("client", "Ау?", t(30, 22, 20))])
     assert go(h2, t(30, 22, 22)) == [] and len(sent) == 1      # после передачи бот молчит
@@ -169,4 +169,16 @@ def test_hot_day_alert_immediately(env):
     tgs, sent = env
     h = hist([("system", WZ, t(30, 12)), ("client", "Добрый день, роспись в ТЦ, 300 м2", t(30, 12))])
     assert go(h, t(30, 12, 2)) == ["hot"]
-    assert {x[0] for x in tgs} == {6000, 1000} and not sent
+    assert {x[0] for x in tgs} == {6000} and not sent
+
+
+def test_head_responsible_goes_to_mop(env):
+    """Ответственный в Битриксе — HEAD (17): подсказка уходит дежурному МОП, не HEAD (HEAD 02.12 «только мопам»)."""
+    from artgame import db
+    tgs, sent = env
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET bitrix_user_id=17 WHERE tg_id=1000")
+        by_bx, heads = sb._people(c)
+        h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, роспись в детской, Астана", t(30, 12))])
+        assert sb.handle({"sid": 77, "entity": "lead", "eid": 1, "bx_user": 17}, h, V, t(30, 12, 2), c, by_bx, heads) == ["hint:n"]
+    assert {x[0] for x in tgs} == {6000}
