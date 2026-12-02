@@ -17,11 +17,21 @@ from pydantic import BaseModel, Field
 
 from . import db, drive
 from .work import (DIRECT_SQL, need_receipt_note, HAS_CUR_SQL, SHOP, TZ, WORKSHOP_TITLE, check_workshop, Decision, RateIn, active, cats_for,
-                   STAR_ROLES, check_rate, check_zone, head_rate, _pre, is_trip, overlap, review_filter, shift_role, stage_of, _photo)
+                   STAR_ROLES, PRINT_ROLES, SHIFT_ROLES, check_rate, check_zone, head_rate, _pre, is_trip, overlap, review_filter, shift_role, stage_of, _photo)
 
 router = APIRouter(prefix="/api")
 MAX_DAYS = 60
 KINDS = {"shift_late": "Не внёс смену", "expense_late": "Не внёс расход", "shift_fix": "Ошибка в смене", "expense_fix": "Ошибка в расходе"}
+
+
+def role_zone(role: str) -> str:
+    """Зона смены по роли: печать — print, остальные производственные — роспись."""
+    return "print" if role in PRINT_ROLES else "mural"
+
+
+def role_titles(conn, codes) -> dict:
+    codes = [c for c in codes if c]
+    return {r["code"]: r["title"] for r in conn.execute("SELECT code, title FROM roles WHERE code = ANY(%s)", (codes,)).fetchall()} if codes else {}
 
 
 class AppealIn(BaseModel):
@@ -132,13 +142,20 @@ def add_appeal(b: AppealIn, p: dict = Depends(active)):
                        "work_done": target["work_done"], "status": target["status"]}
                 data = {k: v for k, v in {"start_time": b.start_time, "hours": b.hours, "area_m2": b.area_m2,
                                           "work_done": (b.work_done or "").strip() or None}.items() if v is not None}
+                # Неверный тип работы (HEAD 02.12, Арслан: печать записал как роспись) — у кого несколько ролей, выбирает свою правильную
+                roles = p.get("roles") or [p["role_code"]]
+                was = target["role_code"] or shift_role(p, target["zone_code"])
+                if b.role and b.role != was:
+                    if b.role not in roles or b.role not in SHIFT_ROLES:
+                        raise HTTPException(400, "Это не твоя роль — выбери из своих")
+                    old["role"], data["role"] = was, b.role
                 if b.start_time:
                     _hm(b.start_time)
             else:
                 old = {"amount": float(target["amount"]), "note": target["note"], "status": target["status"]}
                 data = {k: v for k, v in {"amount": b.amount, "note": (b.note or "").strip() or None}.items() if v is not None}
             if not any(old.get(k) != v for k, v in data.items()) and target["status"] != "rejected":
-                raise HTTPException(400, "Напиши, что исправить: новые часы, м², сумму или описание")
+                raise HTTPException(400, "Напиши, что исправить: тип работы, часы, м², сумму или описание")
         elif b.kind == "shift_late":
             day = _check_day(b.day)
             shop = bool(b.workshop)
@@ -204,6 +221,9 @@ def out(conn, a: dict) -> dict:
     a["photo_full"] = sign(d["photo_id"], "content") if d.get("photo_id") else None
     a["photos"] = [{"url": sign(i, "thumb"), "full": sign(i, "content")} for i in [d.get("photo_id"), *(d.get("photo_ids") or [])] if i]
     a["receipt_url"] = sign(d["receipt_file_id"], "content") if d.get("receipt_file_id") else None
+    if a["kind"] == "shift_fix" and d.get("role"):   # «тип работы»: было → стало — названиями ролей
+        t = role_titles(conn, [d["role"], (a["old"] or {}).get("role")])
+        a["role_titles"] = t
     if d.get("category"):
         c = conn.execute("SELECT title FROM expense_categories WHERE code=%s", (d["category"],)).fetchone()
         a["category_title"] = c["title"] if c else d["category"]
@@ -320,7 +340,10 @@ def decide(aid: int, d: Decision, p: dict = Depends(active)):
             start = st.replace(hour=h, minute=m, second=0, microsecond=0)
             end = start + timedelta(hours=float(x.get("hours") or _hours(s)))
             result = s["id"]
+            new_role = x.get("role") or s["role_code"]
             if s["status"] != "approved" or not closed:   # месяц открыт или смена не была принята — правим саму смену
+                if x.get("role"):   # тип работы: роль смены → её ставка в ФОТ; зона — по роли (печать / роспись)
+                    conn.execute("UPDATE shifts SET role_code=%s, zone_code=%s WHERE id=%s", (x["role"], role_zone(x["role"]), s["id"]))
                 conn.execute("""UPDATE shifts SET started_at=%s, ended_at=%s, area_m2=%s, work_done=%s, status='approved', checked_by=%s,
                                   checked_at=now(), reason=%s, appeal_id=%s, pay_ym=CASE WHEN %s THEN %s ELSE pay_ym END,
                                   cur_by=coalesce(cur_by, %s), cur_at=coalesce(cur_at, %s), cur_note=coalesce(cur_note, %s) WHERE id=%s""",
@@ -330,8 +353,9 @@ def decide(aid: int, d: Decision, p: dict = Depends(active)):
                 pe = conn.execute("SELECT role_code, print_exam_on, hour_rate FROM people WHERE id=%s", (s["person_id"],)).fetchone()
                 v = vals(conn)
                 role = rate_role(s["role_code"] or pe["role_code"], pe["print_exam_on"], s["started_at"])
+                role_new = rate_role(new_role or pe["role_code"], pe["print_exam_on"], s["started_at"])
                 own = pe["hour_rate"]
-                delta = round(one_shift_pay(v, role, s["kind"], start, end, own)[0] - one_shift_pay(v, role, s["kind"], s["started_at"], s["ended_at"], own)[0], 2)
+                delta = round(one_shift_pay(v, role_new, s["kind"], start, end, own)[0] - one_shift_pay(v, role, s["kind"], s["started_at"], s["ended_at"], own)[0], 2)
         else:   # expense_fix
             e = conn.execute("SELECT * FROM expenses WHERE id=%s FOR UPDATE", (a["target_id"],)).fetchone()
             amount = x.get("amount", float(e["amount"]))

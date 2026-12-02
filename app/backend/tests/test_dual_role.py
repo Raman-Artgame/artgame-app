@@ -113,3 +113,37 @@ def test_live_shift_many_photos(client, team):  # noqa: F811
         assert r.status_code == 200, r.text
     assert r.json()["count"] == 2
     assert client.post(f"/api/shifts/by-uid/{uid}/photos", json={"client_uid": str(uuid.uuid4()), "photo": JPEG}, headers=hdr(2000)).status_code == 404
+
+
+def test_appeal_wrong_role(client, team, monkeypatch):  # noqa: F811
+    """HEAD 02.12 (Арслан): печать записал как роспись — обращение «тип работы»; после одобрения роль, зона и ставка смены меняются."""
+    from artgame import finance
+    pid = client.post("/api/register", json={"full_name": "Арслан Тип"}, headers=hdr(6400)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "print_operator", "zones": ["print", "mural"], "extra_roles": ["support"]}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("""UPDATE constants_versions SET values = values || '{"pay.print.operator": {"value": "15000", "status": "Утверждено", "who": "head"}}'::jsonb""")
+    s_open = _shift(client, 6400, "mural", 23)   # ошибся: записал роспись (саппорт)
+    s_closed = _shift(client, 6400, "mural", 24)
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET status='approved' WHERE person_id=%s", (pid,))
+    my = client.get("/api/my", headers=hdr(6400)).json()
+    assert [r[0] for r in my["roles"]] == ["print_operator", "support"]
+    ask = lambda sid, **kw: client.post("/api/appeals", json={"client_uid": str(uuid.uuid4()), "kind": "shift_fix", "target_id": sid,  # noqa: E731
+                                                              "why": "это была печать, а не роспись", **kw}, headers=hdr(6400))
+    assert ask(s_open["id"]).status_code == 400                     # без изменений — как раньше
+    assert ask(s_open["id"], role="mop").status_code == 400         # чужая роль
+    # месяц открыт — правим саму смену
+    monkeypatch.setattr(finance, "now_ym", lambda: "2026-11")
+    a = ask(s_open["id"], role="print_operator").json()
+    assert a["old"]["role"] == "support" and a["data"]["role"] == "print_operator" and a["role_titles"]["print_operator"]
+    assert client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
+    with db.pool.connection() as c:
+        s = c.execute("SELECT role_code, zone_code FROM shifts WHERE id=%s", (s_open["id"],)).fetchone()
+    assert (s["role_code"], s["zone_code"]) == ("print_operator", "print")
+    # месяц закрыт — смену не трогаем, разница ставок строкой ФОТ текущего месяца
+    monkeypatch.setattr(finance, "now_ym", lambda: "2026-12")
+    a = ask(s_closed["id"], role="print_operator").json()
+    r = client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()
+    with db.pool.connection() as c:
+        support = finance.vals(c)["pay.support.shift"]
+    assert r["pay_delta"] == 15000 - support

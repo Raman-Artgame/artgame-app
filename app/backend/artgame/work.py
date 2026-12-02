@@ -313,6 +313,7 @@ class StartIn(BaseModel):
 
 
 PRINT_ROLES = ("print_master", "print_operator")
+SHIFT_ROLES = {"support", "artist", "artist_pro", "lead_artist", *PRINT_ROLES}   # роли, у которых смены
 MURAL_ROLES = ("support", "artist", "artist_pro", "lead_artist")
 # «Мастерская» без проекта (HEAD 09.11) у печати; «Без объекта» у всех художников (HEAD 11.11)
 WORKSHOP_ROLES = PRINT_ROLES + MURAL_ROLES
@@ -917,6 +918,10 @@ def my(p: dict = Depends(active)):
         prodnudge.shift_money(conn, p["id"], out["shifts"])
         pr = conn.execute("SELECT pay_rule FROM fin_payees WHERE person_id=%s AND status='active'", (p["id"],)).fetchone()
         out["weekly"] = pr["pay_rule"] == "weekly" if pr else p["role_code"] == "support"   # получателя ещё нет в ФОТ — как его заведут: саппорт по понедельникам
+        # несколько ролей (HEAD 02.12): в «Ошибка? Обращение» у смены — выбрать верный тип работы
+        roles = [r for r in (p.get("roles") or [p["role_code"]]) if r in SHIFT_ROLES]
+        t = {r["code"]: r["title"] for r in conn.execute("SELECT code, title FROM roles WHERE code = ANY(%s)", (roles,)).fetchall()}
+        out["roles"] = [[r, t.get(r, r)] for r in roles] if len(roles) > 1 else []
         return out
 
 
