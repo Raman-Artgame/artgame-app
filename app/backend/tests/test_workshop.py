@@ -37,9 +37,13 @@ def test_workshop_shift(client, team):  # noqa: F811
         c.execute("UPDATE shifts SET status='approved' WHERE person_id=%s", (pid,))
         c.execute("""UPDATE constants_versions SET values = values || jsonb_build_object('pay.print.operator.workshop_hour',
                      jsonb_build_object('value', '1000', 'status', 'Утверждено', 'who', 'head'))""")
-    rows = client.post("/api/fin/payroll/2026-11/compute", headers=hdr(1000)).json()["rows"]
-    row = next(r for r in rows if r["name"] == "Оператор")
-    assert float(next(l for l in row["lines"] if l["kind"] == "piece")["amount"]) == 10500   # (6 + 4,5 задним числом) ч × 1000
+    # смена 05.11 и «задним числом» вчера — вчера может быть уже другой месяц (02.12 тест падал): сумма по обоим месяцам
+    total = 0.0
+    for m in sorted({"2026-11", y.strftime("%Y-%m")}):
+        rows = client.post(f"/api/fin/payroll/{m}/compute", headers=hdr(1000)).json()["rows"]
+        row = next((r for r in rows if r["name"] == "Оператор"), None)
+        total += sum(float(l["amount"]) for l in (row or {}).get("lines", []) if l["kind"] == "piece")
+    assert total == 10500   # (6 + 4,5 задним числом) ч × 1000
     assert {"label": "Мастерская без проекта, в час", "amount": 1000} in client.get("/api/fin/my", headers=hdr(6300)).json()["rate"]
 
 
