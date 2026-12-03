@@ -15,6 +15,7 @@ import { DealPath, ProductionSheet } from './relay.jsx'
 import { CatalogSend } from './catalogs.jsx'
 import { ReplyBox, takeReply } from './reply.jsx'
 import { STEP_SCR } from './steplines.jsx'
+import { FromTalks } from './fromtalks.jsx'
 
 // Карточка сделки = единственное рабочее поле МОП (HEAD 06.11, вариант А). Тёмная шапка с шагами, нажатие на шаг открывает
 // его панель: Клиент → Расчёт → КП → Договор → Оплата → В работе. Расчёт считает сервер по «Значениям» и пишет в Битрикс;
@@ -664,6 +665,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
     {msg && <div className="toast">{msg}</div>}
     {tools && <Tools place={place} dealId={d.id} title={`№ ${d.id} · ${cleanTitle(d.title, d.id)}`} view={tools} calc={calcState(d, calc)} kp={kpItem} ds={ds}
       onDoc={onDoc} onCalc={onCalc} close={() => { setTools(null); load(true); loadCalc() }} bar={<TeamBar tm={tm} setTeam={setTeam} />} />}
+    <FromTalks entity="deal" id={d.id} onChange={() => load(true)} />
     <DealDesign dealId={d.id} />
 
     {cur === 'client' && <div className="card">

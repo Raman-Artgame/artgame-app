@@ -6,6 +6,7 @@ import { JobReply } from './jobreply.jsx'
 import { ReplyBox, takeReply, wantReply } from './reply.jsx'
 import { STEP_SCR } from './steplines.jsx'
 import './hrbase.css'
+import { FromTalks } from './fromtalks.jsx'
 
 // Общие куски блока МОП (HEAD 05.11): полоска месяца, связь с клиентом, итог звонка, лента, лиды, «Сегодня» очередью.
 export const money = n => n ? Math.round(n).toLocaleString('ru-RU') + ' ₸' : '—'
@@ -412,6 +413,7 @@ export function LeadCard({ id, back, openDeal }) {
     {/* «Что ответить» у лида всегда (HEAD 30.11): готовый ответ + реплики первого контакта RU/KZ */}
     <ReplyBox entity="lead" id={id} focus={answer ? 1 : 0} scripts={{ codes: leadScr(), algoStep: '01', ctx: leadCtx(l) }} />
     <Origin id={id} origin={l.origin} done={() => load(false)} />
+    <FromTalks entity="lead" id={id} onChange={() => load(true)} />
     <div className="card"><h3>В сделку</h3>
       {miss.length ? <p className="small">Не хватает: {miss.map(m => <span key={m} className="miss">{m}</span>)}</p> : <p className="small ok">Всё есть — можно в сделку.</p>}
       <div className="fillgrid">
