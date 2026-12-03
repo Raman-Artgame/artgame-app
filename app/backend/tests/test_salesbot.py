@@ -270,3 +270,25 @@ def test_ai_model_from_values(client):
             "ai.model.fill": {"value": "claude-sonnet-5-5", "status": "Утверждено"},
             "ai.model.reply": {"value": "мусор", "status": "Утверждено"}}),))
     assert ai.model("fill") == "claude-sonnet-5-5" and ai.model("reply") == "claude-sonnet-5-5"
+
+
+def test_night_dialog_nobody_took(env):
+    """03.12, лид 6783: ночью вёл бот, последним писал бот, днём диалог никто не взял → «горит» МОП, через 2 ч — всем МОП."""
+    from artgame import db
+    tgs, sent = env
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status, bitrix_user_id) VALUES (6001, 'Анна', 'mop', 'active', 15)")
+    base = [("system", WZ, t(30, 6, 35)), ("client", "Помогите подобрать идеи для росписи", t(30, 6, 35))]
+    assert go(hist(base), t(30, 6, 37)) == ["sent"]
+    h = hist(base + [("mop", sent[-1][1], t(30, 6, 37))])     # ответ бота вернулся в Битрикс исходящим от Ваззапа
+    assert go(h, t(30, 10, 5)) == ["morning"]
+    assert go(h, t(30, 10, 20)) == []
+    assert go(h, t(30, 10, 31)) == ["night:r"] and "никто не взял" in tgs[-1][1] and tgs[-1][0] == 6000
+    assert go(h, t(30, 11, 0)) == []
+    n = len(tgs)
+    assert go(h, t(30, 12, 1)) == ["night:all"]
+    assert {x[0] for x in tgs[n:]} == {6000, 6001}           # оба МОП
+    assert go(h, t(30, 12, 30)) == []
+    took = hist(base + [("mop", sent[-1][1], t(30, 6, 37)), ("mop", "Добрый день! Я Ануар, менеджер.", t(30, 10, 10))])
+    assert go(took, t(30, 12, 1), sid=9) == []               # человек написал после бота — не горит
+    assert sb.HOT.search("образовательный центр")
