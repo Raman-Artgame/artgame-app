@@ -1996,3 +1996,25 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .client .autofill textarea { width: 100%; }
 .client .okc { color: var(--ok); font-style: normal; }
 .client label em.why { font-style: normal; }
+
+/* ИИ-эскизы в задании дизайнера (HEAD 03.12) */
+.aibar:empty { display: none; }
+.aid .aigrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 10px 0; }
+.aigrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; }
+.aicard { border: 1px solid var(--line); border-radius: var(--r2); overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
+.aicard.pick { border-color: var(--ok, #2e9d5b); box-shadow: 0 0 0 1px var(--ok, #2e9d5b); }
+.aicard.no { opacity: .55; }
+.aicard.final { border-style: dashed; }
+.aiimg, .sheetbox .aicard .aiimg { display: block; width: 100%; aspect-ratio: 3 / 2; padding: 0; border: 0; border-radius: 0; background: var(--alt); overflow: hidden; }
+.aiimg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.aiimg.wait { display: grid; place-items: center; color: var(--muted); font-size: 13px; animation: aipulse 1.6s ease-in-out infinite; }
+@keyframes aipulse { 50% { opacity: .5; } }
+.aitxt { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
+.aitxt b { font-size: 14px; }
+.aitxt .tag { align-self: flex-start; }
+.aibtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.aibtns .on { background: var(--accent); color: var(--on-accent, #fff); }
+.aifix { margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.aibusy { color: var(--accent); }
+.aitab { width: 100%; border-collapse: collapse; font-size: 13px; }
+.aitab th, .aitab td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line2); }

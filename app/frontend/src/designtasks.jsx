@@ -5,6 +5,7 @@ import { cleanTitle, loadToday } from './crm.jsx'
 import { Gallery, Viewer, uploadBig } from './objects.jsx'
 import { CamLabel } from './camera.jsx'
 import { ProjectDesigners } from './projects.jsx'
+import { AiDrafts, AiBar } from './aisketch.jsx'
 
 // Задачи на дизайн при сделке (HEAD 25.11 «в целом норм, давай попробуем»): МОП жмёт «Нужен дизайн» в карточке сделки —
 // сделка остаётся на своей стадии, у дизайнера карточка во вкладке «Дизайн» с его привычными стадиями.
@@ -342,6 +343,7 @@ export function TaskBoard({ team, me, onUnits }) {
       </div>
       {u && <p className="small muted dtunits">Мои единицы за месяц: <b>{num(u.mine || 0)}</b>{u.norm ? ` из ${num(u.norm)}` : ''} · в работе ещё <b>{num(mine.filter(t => !t.unit_got).reduce((a, t) => a + (t.unit || 0), 0))}</b>
         {onUnits && <button className="ghost mini dtmore" onClick={onUnits}>Подробнее</button>}</p>}
+      <div className="dtbtns aibar"><AiBar head={d.all} /></div>
       {d.all && !!loadBy.length && <p className="small muted dtload">Загрузка: {loadBy.map(([n, c, l], i) => <span key={n}>{i ? ' · ' : ''}{n} <b>{c}</b>{l ? <i> просрочено {l}</i> : null}</span>)}</p>}
     </div>
     {!only && <Nudges rows={live.filter(t => t.designer_id === d.me || (!d.all && !t.designer_id))} onBrief={setBriefFor} />}
@@ -439,6 +441,7 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
     <ClientBrief t={t} />
     <p className="dtcap dtfiles">Материалы{t.materials ? ` · ${t.materials}` : ''}</p>
     <Materials dealId={t.deal_id} canAdd={mine} />
+    <AiDrafts t={t} mine={mine} />
     <Msgs t={t} />
     {ask != null ? <div className="dtbox"><label>Вопрос МОП</label>
       <textarea rows={2} autoFocus maxLength={1000} placeholder="Например: логотип есть в векторе?" value={ask} onChange={e => setAsk(e.target.value)} />
