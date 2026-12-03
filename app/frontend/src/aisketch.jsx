@@ -75,7 +75,7 @@ export function AiDrafts({ t, mine }) {
   const rows = [...d.items].reverse()
   const can = mine && !busy && !d.full
   const q = d.quota || {}
-  const left = d.images ? q.pics_max - q.pics : 3, finLeft = q.finals_max - q.finals
+  const left = d.images ? q.pics_max - q.pics : 3, finLeft = q.finals_max - q.finals, fixLeft = (q.fixes_max || 0) - (q.fixes || 0)
   const ask = body => { setErr(''); setMore(null); return api(`/design/tasks/${t.id}/ai-more`, { method: 'POST', body }).then(setD, e => setErr(e.message)) }
   return <div className="dtbox aid">
     <p className="dtcap">✨ ИИ-эскизы <span className="tag">бета</span>{d.items.length ? ` · ${d.items.length}` : ''}{d.spent != null ? ` · за месяц $${d.spent} из $${d.cap}` : ''}</p>
@@ -83,7 +83,7 @@ export function AiDrafts({ t, mine }) {
     {!d.wall && d.images && !d.items.length && <p className="small muted">Фото стены нет — добавьте его в «Материалы», чтобы ИИ рисовал прямо на ней.</p>}
     {!d.images && <p className="small muted">Картинки включатся, когда на сервере будет ключ модели картинок. Пока — идеи словами.</p>}
     {d.full && <p className="small why">Лимит ИИ-картинок на этот месяц исчерпан — скажите HEAD.</p>}
-    {d.images && <p className="small muted aiquota">На это задание: картинок {q.pics} из {q.pics_max}, чистовик {q.finals} из {q.finals_max}.{left <= 0 && !q.asked ? ' Квота кончилась — можно попросить ещё у HEAD.' : ''}</p>}
+    {d.images && <p className="small muted aiquota">На это задание: картинок {q.pics} из {q.pics_max}, правок словами {q.fixes || 0} из {q.fixes_max || 0}, чистовик {q.finals} из {q.finals_max}.{left <= 0 && !q.asked ? ' Квота кончилась — можно попросить ещё у HEAD.' : ''}</p>}
     {q.asked && <p className="small aibusy">Попросили ещё картинок{q.ask_note ? `: «${q.ask_note}»` : ''} — ждём HEAD.</p>}
     {d.grant && q.asked && <div className="dtbtns"><button className="mini" onClick={() => ask({ grant: true })}>Разрешить ещё</button>
       <button className="ghost mini" onClick={() => ask({ grant: false })}>Не сейчас</button></div>}
@@ -118,7 +118,7 @@ export function AiDrafts({ t, mine }) {
           <button className={'ghost mini' + (x.mark === 'no' ? ' on' : '')} onClick={() => mark(x, 'no')}>👎</button>
           {x.prompt && x.mode !== 'final' && <Copy text={x.prompt} label="📋 Промпт" />}
           {can && left > 0 && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ from_id: x.id })}>Ещё {Math.min(3, left)} похож{Math.min(3, left) === 1 ? 'ий' : 'их'}</button>}
-          {can && left > 0 && d.images && x.thumb && <button className="ghost mini" onClick={() => setFix({ id: x.id, text: '' })}>Поправить словами</button>}
+          {can && (left > 0 || fixLeft > 0) && d.images && x.thumb && <button className="ghost mini" onClick={() => setFix({ id: x.id, text: '' })}>Поправить словами</button>}
           {can && finLeft > 0 && d.images && x.thumb && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ mode: 'final', from_id: x.id })}>Чистовик</button>}
         </div>}
         {fix?.id === x.id && <div className="aifix"><textarea rows={2} autoFocus maxLength={1000} placeholder="Например: больше синего, убрать людей, горы крупнее" value={fix.text} onChange={e => setFix({ ...fix, text: e.target.value })} />
