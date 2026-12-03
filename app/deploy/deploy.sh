@@ -41,6 +41,12 @@ fi
 rsync -a --delete "$SRC/deploy/" "$DST/deploy/"
 [ -x "$DST/venv/bin/python" ] || python3 -m venv "$DST/venv"
 "$DST/venv/bin/pip" install -q -r "$DST/backend/requirements.txt"
+# голосовые → текст (~300 МБ пакетов + ~500 МБ модель при первой расшифровке); нет места или сети — без голосовых
+if [ "$(df -Pm "$DST" | awk 'NR==2{print $4}')" -gt 2048 ]; then
+  "$DST/venv/bin/pip" install -q -r "$DST/backend/requirements-voice.txt" || echo "faster-whisper не встал — голосовые не расшифровываются" >&2
+else
+  echo "мало места (<2 ГБ) — faster-whisper не ставим, голосовые не расшифровываются" >&2
+fi
 chown -R artgame-app:artgame-app "$DST"
 chmod 755 /srv/artgame-app "$DST"; chmod -R a+rX "$DST/web"   # Caddy читает web/ при любом umask
 

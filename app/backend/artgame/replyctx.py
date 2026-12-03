@@ -299,7 +299,8 @@ def reply(u: dict, ctx: dict, p: dict, f: dict, v: dict, channel: str, now: date
 def from_dialog(res: dict) -> list:
     """im.dialog.messages.get → сообщения в формате salesbot.parse (who: client | out | system)."""
     users = {str(u.get("id")): u for u in (res.get("users") or []) if isinstance(u, dict)}
-    files = {str(fl.get("id")): fl.get("type") or "file" for fl in (res.get("files") or []) if isinstance(fl, dict)}
+    files = {str(fl.get("id")): "audio" if fl.get("isVoiceNote") or fl.get("isvoicenote") else (fl.get("type") or "file")
+             for fl in (res.get("files") or []) if isinstance(fl, dict)}
     out = []
     for m in res.get("messages") or []:
         if not isinstance(m, dict):
@@ -315,17 +316,20 @@ def from_dialog(res: dict) -> list:
             if "SYSTEM WZ" in text[:20]:   # служебное Ваззапа: пропущенный звонок — от клиента, остальное — служебное
                 who = "client" if MISSED.search(text) else "system"
         params = m.get("params") if isinstance(m.get("params"), dict) else {}
-        kinds = [files.get(str(i), "file") for i in (params.get("FILE_ID") or params.get("fileId") or [])]
+        fids = params.get("FILE_ID") or params.get("fileId") or []
+        kinds = [files.get(str(i), "file") for i in fids]
         t = salesbot.clean(text)
         t = re.sub(r"^SYSTEM WZ\s*=+\s*", "", t)
-        out.append({"id": int(m.get("id") or 0), "at": chats._dt(m.get("date")), "who": who, "text": t, "files": kinds})
+        out.append({"id": int(m.get("id") or 0), "at": chats._dt(m.get("date")), "who": who, "text": t, "files": kinds,
+                    "audio": [int(i) for i in fids if str(i).isdigit() and files.get(str(i)) == "audio"]})
     out.sort(key=lambda x: (x["at"].timestamp() if x["at"] else 0, x["id"]))
     return out
 
 
 def merge(a: list, b: list) -> list:
+    """a — вся история чата, b — текущий диалог; одно и то же сообщение берём из b (там уже метки бота и голосовые)."""
     seen, out = set(), []
-    for m in sorted(a + b, key=lambda x: (x["at"].timestamp() if x["at"] else 0, x["id"])):
+    for m in sorted(b + a, key=lambda x: (x["at"].timestamp() if x["at"] else 0, x["id"])):
         if m["id"] and m["id"] in seen:
             continue
         seen.add(m["id"])
