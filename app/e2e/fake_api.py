@@ -383,6 +383,25 @@ if os.environ.get("E2E_AI"):
     _sk.RUN = lambda fn, *a: fn(*a)   # синхронно: экран сразу видит готовое
 
 
+@app.post("/api/_e2e/hot")
+def _hot(row: dict = Body(...)):
+    """«Клиент ждёт» (goryachee.cjs, HEAD 03.12): горящий диалог без таймера бота."""
+    from datetime import timedelta
+    from artgame import db as _db
+    since = datetime.now(timezone.utc) - timedelta(minutes=int(row.get("mins", 25)))
+    with _db.pool.connection() as c:
+        if row.get("clear"):   # в конце теста: остальные e2e «Сегодня» видят без полосы
+            c.execute("DELETE FROM hot_cards")
+            c.execute("DELETE FROM hot_waits")
+            return {"ok": True}
+        c.execute("""INSERT INTO hot_waits (session_id, entity, entity_id, name, channel, last_text, url, reason, bx_user, since)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (session_id) DO NOTHING""",
+                  (row["sid"], row.get("entity", "lead"), row["id"], row.get("name", ""), row.get("channel", "whatsapp"),
+                   row.get("text", ""), row.get("url", ""), row.get("reason", "client"), row.get("bx_user"), since))
+    return {"ok": True}
+
+
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8100)
+
 

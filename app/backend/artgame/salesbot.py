@@ -739,35 +739,7 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                                                                 {"summary": st["summary"], "next": st["next_step"]}),
                [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None)
             done.append("morning")
-        # 03.12, лид 6783: ночью вёл бот, последним писал бот — «клиент не ждёт», и диалог двое суток никто не взял.
-        # Утром ночной диалог без ответа человека: через mop.reply_min от начала дня — «горит» МОП (ответственный
-        # или дежурный), через bot.head_min — всем МОП. Один раз в день на диалог.
-        if work_time(v, now) and st and mop:
-            talk = [m for m in p["msgs"] if m["who"] in ("client", "out", "bot")]
-            bots = [m for m in talk if m["who"] == "bot"]
-            if bots and not any(m["who"] == "out" for m in talk if m["at"] and bots[-1]["at"] and m["at"] > bots[-1]["at"]):
-                day0 = now.astimezone(TZ).replace(hour=int(_hour(v["mop.work_from"])), minute=0, second=0, microsecond=0)
-                start = max(day0, bots[-1]["at"] or day0)
-                mins = (now - start).total_seconds() / 60
-                day = now.astimezone(TZ).date()
-                url = dialog_url(hist)
-                rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
-                body = ("{t}\n" + card(p, st["facts"] or f, d["entity"], d["eid"], channel,
-                                        {"summary": st["summary"], "next": st["next_step"]}) +
-                        "\nПоследним писал бот, человек в диалог не заходил. Примите диалог в Битриксе и напишите клиенту.")
-                if mins >= float(v["bot.head_min"]):
-                    everyone = [x for x in by_bx.values() if x["role_code"] in ("mop", "mop_vip") and x.get("tg_id")] or [mop]
-                    hit = False
-                    for x in everyone:
-                        if _once(conn, x["id"], f"sb:nightall:{d['sid']}:{day}"):
-                            tg(x["tg_id"], body.format(t=f"🚨 Ночной диалог никто не взял уже {int(mins) // 60} ч"), rows)
-                            hit = True
-                    _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}")
-                    if hit:
-                        done.append("night:all")
-                elif mins >= float(v["mop.reply_min"]) and _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}"):
-                    tg(mop["tg_id"], body.format(t=f"🔥 Горит: ночной диалог никто не взял {int(mins)} мин"), rows)
-                    done.append("night:r")
+        # 03.12, лид 6783: ночной диалог, который утром никто не взял, — «горит» с кнопками в hot.py
         return done
 
     fresh = (now - last_client).total_seconds()
@@ -876,7 +848,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                 _once(conn, mop["id"], f"sb:{s_}:{d['sid']}:{key_w}")
             done.append("day:sent" if ok else "day:draft")
             return done
-    steps = [(0 if new else float(v["bot.mop_nudge_min"]), "n"), (float(v["mop.reply_min"]), "r"), (float(v["bot.head_min"]), "h")]
+    # «Горит» (30 мин) и «2 часа» — карточкой с кнопками «Беру / Открыть / Через 15 мин» из hot.py (HEAD 03.12)
+    steps = [(0 if new else float(v["bot.mop_nudge_min"]), "n")]
     due = [s for t, s in steps if mins >= t]
     if not due or fresh < TYPING_SEC:
         return done
@@ -905,30 +878,40 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
 
 
 def run(now: datetime | None = None) -> dict:
-    if not settings.salesbot_on:
-        # HEAD 03.12: «отключаем пока что, пишет даже тем, с кем идёт диалог, и не по делу» — на новом аккаунте будет агент
-        return {"off": True}
     now = now or datetime.now(timezone.utc)
     v = vals()
     ds = _dialogs()
     res, err = bx.read_many("imopenlines.session.history.get", {f"s{d['sid']}": {"SESSION_ID": d["sid"]} for d in ds}, fresh=True)
     if err:
         print("salesbot history:", err[:200])
+    hists = {}
+    for d in ds:
+        j = res.get(f"s{d['sid']}")
+        hist = (j or {}).get("result") if isinstance(j, dict) else None
+        if isinstance(hist, dict):
+            hists[d["sid"]] = hist
     out = {"dialogs": len(ds), "done": {}}
     with db.pool.connection() as conn:
-        by_bx, heads = _people(conn)
-        for d in ds:
-            j = res.get(f"s{d['sid']}")
-            hist = (j or {}).get("result") if isinstance(j, dict) else None
-            if not isinstance(hist, dict):
-                continue
-            try:
-                r = handle(d, hist, v, now, conn, by_bx, heads)
-            except Exception as ex:  # noqa: BLE001 — один сломанный диалог не мешает остальным
-                print(f"salesbot {d['sid']}: {ex}")
-                continue
-            if r:
-                out["done"][d["sid"]] = r
+        if settings.salesbot_on:
+            by_bx, heads = _people(conn)
+            for d in ds:
+                if d["sid"] not in hists:
+                    continue
+                try:
+                    r = handle(d, hists[d["sid"]], v, now, conn, by_bx, heads)
+                except Exception as ex:  # noqa: BLE001 — один сломанный диалог не мешает остальным
+                    print(f"salesbot {d['sid']}: {ex}")
+                    continue
+                if r:
+                    out["done"][d["sid"]] = r
+        else:
+            # HEAD 03.12: «отключаем пока что, пишет даже тем, с кем идёт диалог» — бот молчит, но «горит» МОП работает всегда
+            out["off"] = True
+        from . import hot
+        try:
+            out["hot"] = hot.run(conn, ds, hists, v, now)
+        except Exception as ex:  # noqa: BLE001
+            print("hot:", ex)
     return out
 
 

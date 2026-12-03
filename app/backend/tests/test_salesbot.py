@@ -111,9 +111,8 @@ def test_day_hints_to_mop(env):
     assert tgs[-1][0] == 6000 and "Новый диалог" in tgs[-1][1] and "Ответ по скрипту" in tgs[-1][1]
     assert go(h, t(30, 12, 5)) == []
     off = {**V, "bot.day_reply_min": 0}                      # лестница подсказок без дневного ответа бота
-    assert go(h, t(30, 12, 31), v=off)[0] == "hint:r"        # 30 мин — «горит»
-    assert "Горит" in tgs[-1][1]
-    assert go(h, t(30, 14, 1), v=off) == ["hint:h"]                 # 2 часа — снова МОП; HEAD бот не пишет (HEAD 02.12)
+    assert go(h, t(30, 12, 31), v=off) == []                 # 30 мин и 2 ч — «горит» с кнопками из hot.py (HEAD 03.12)
+    assert go(h, t(30, 14, 1), v=off) == []
     assert {x[0] for x in tgs} == {6000} and not sent        # клиенту днём бот не пишет
 
 
@@ -207,12 +206,21 @@ def test_day_bot_replies_when_mop_silent(env):
         assert sb.handle({**d, "sid": 3}, h, {**V, "bot.day_reply_min": 0}, t(30, 17, 59), c, by_bx, heads) != ["day:sent"]  # 0 = выкл.
 
 
-def test_off_by_default(monkeypatch):
-    """HEAD 03.12: бот выключен — таймер ничего не читает и никому не пишет."""
+def test_off_by_default(client, monkeypatch):
+    """HEAD 03.12: бот выключен — клиентам и МОП бот не пишет; «горит» (hot.py) работает и при выключенном боте."""
+    from artgame import bx, hot
     from artgame.config import settings
-    monkeypatch.setattr(sb, "_dialogs", lambda: (_ for _ in ()).throw(AssertionError("не должен читать диалоги")))
     assert settings.salesbot_on is False
-    assert sb.run() == {"off": True}
+    monkeypatch.setattr(sb, "_dialogs", lambda: [])
+    monkeypatch.setattr(bx, "read_many", lambda *a, **k: ({}, ""))
+    monkeypatch.setattr(sb, "handle", lambda *a, **k: (_ for _ in ()).throw(AssertionError("бот выключен")))
+    monkeypatch.setattr(hot, "run", lambda conn, ds, hists, v, now: {"hot": "ok"})
+    from artgame import db
+    if db.pool is None:
+        import pytest
+        pytest.skip("нужна база")
+    r = sb.run()
+    assert r["off"] is True and r["hot"] == {"hot": "ok"}
 
 
 def test_hints_reuse_one_ai_answer(env, monkeypatch):
@@ -230,11 +238,11 @@ def test_hints_reuse_one_ai_answer(env, monkeypatch):
     off = {**V, "bot.day_reply_min": 0}
     h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
     assert go(h, t(30, 12, 2), v=off) == ["hint:n"]
-    assert go(h, t(30, 12, 31), v=off)[0] == "hint:r"
-    assert len(calls) == 1 and "Ответ 1" in tgs[-1][1]       # «горит» — тот же ответ, Claude не спрашивали заново
+    assert len(calls) == 1 and "Ответ 1" in tgs[-1][1]
+    assert go(h, t(30, 12, 31), v=off) == [] and len(calls) == 1   # «горит» — в hot.py, Claude заново не спрашиваем
     h2 = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12)),
-               ("client", "Ау?", t(30, 13))])
-    go(h2, t(30, 14, 1), v=off)
+               ("mop", "Сейчас посчитаю", t(30, 12, 40)), ("client", "Ау?", t(30, 13))])
+    go(h2, t(30, 13, 11), v=off)
     assert len(calls) == 2                                   # клиент написал новое — новый ответ
 
 
@@ -325,15 +333,7 @@ def test_night_dialog_nobody_took(env):
     assert go(hist(base), t(30, 6, 37)) == ["sent"]
     h = hist(base + [("mop", sent[-1][1], t(30, 6, 37))])     # ответ бота вернулся в Битрикс исходящим от Ваззапа
     assert go(h, t(30, 10, 5)) == ["morning"]
-    assert go(h, t(30, 10, 20)) == []
-    assert go(h, t(30, 10, 31)) == ["night:r"] and "никто не взял" in tgs[-1][1] and tgs[-1][0] == 6000
-    assert go(h, t(30, 11, 0)) == []
-    n = len(tgs)
-    assert go(h, t(30, 12, 1)) == ["night:all"]
-    assert {x[0] for x in tgs[n:]} == {6000, 6001}           # оба МОП
-    assert go(h, t(30, 12, 30)) == []
-    took = hist(base + [("mop", sent[-1][1], t(30, 6, 37)), ("mop", "Добрый день! Я Ануар, менеджер.", t(30, 10, 10))])
-    assert go(took, t(30, 12, 1), sid=9) == []               # человек написал после бота — не горит
+    assert go(h, t(30, 10, 31)) == [] and go(h, t(30, 12, 1)) == []   # «горит» по ночному диалогу — в hot.py (test_hot)
     assert sb.HOT.search("образовательный центр")
 
 
