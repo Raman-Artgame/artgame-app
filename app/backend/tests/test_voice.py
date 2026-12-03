@@ -90,3 +90,30 @@ def test_problem_reported(client, monkeypatch):
     assert "403" in voice.problem()
     monkeypatch.setattr(voice, "READY", lambda: False)
     assert "faster-whisper" in voice.problem()
+
+
+def test_decode_own_and_retry_after_fix(client, monkeypatch):
+    """03.12 на test: faster-whisper падал на av.open(metadata_errors=…) — декодируем сами, старую ошибку пробуем сразу."""
+    import math
+    import tempfile
+
+    import pytest
+    av = pytest.importorskip("av")      # пакет голосовых (requirements-voice.txt) — без него тест пропускаем
+    import numpy as np
+    from artgame import db
+    path = tempfile.mktemp(suffix=".mp3")
+    out = av.open(path, "w")
+    st = out.add_stream("mp3", rate=44100)
+    st.layout = "mono"
+    fr = av.AudioFrame.from_ndarray((np.sin(2 * math.pi * 440 * np.arange(44100) / 44100) * 0.3).astype(np.float32).reshape(1, -1),
+                                    format="flt", layout="mono")
+    fr.sample_rate = 44100
+    for pk in list(st.encode(fr)) + list(st.encode(None)):
+        out.mux(pk)
+    out.close()
+    a = voice.decode(path)
+    assert a.dtype == np.float32 and 15000 < len(a) < 17000 and 0.2 < abs(a).max() < 0.4
+    setup(monkeypatch)
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO voice_texts (key, error) VALUES ('bx-file:52161', 'open() got an unexpected keyword argument ''metadata_errors''')")
+        assert voice.cached(c, "bx-file:52161", lambda: b"x").startswith("Здравствуйте")
