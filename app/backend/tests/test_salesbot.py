@@ -204,3 +204,11 @@ def test_day_bot_replies_when_mop_silent(env):
                    ("client", "Астана", t(30, 12, 6))])
         assert "day:sent" not in sb.handle({**d, "sid": 2}, h2, v, t(30, 12, 12), c, by_bx, heads)   # МОП писал 7 мин назад
         assert sb.handle({**d, "sid": 3}, h, {**V, "bot.day_reply_min": 0}, t(30, 17, 59), c, by_bx, heads) != ["day:sent"]  # 0 = выкл.
+
+
+def test_off_by_default(monkeypatch):
+    """HEAD 03.12: бот выключен — таймер ничего не читает и никому не пишет."""
+    from artgame.config import settings
+    monkeypatch.setattr(sb, "_dialogs", lambda: (_ for _ in ()).throw(AssertionError("не должен читать диалоги")))
+    assert settings.salesbot_on is False
+    assert sb.run() == {"off": True}

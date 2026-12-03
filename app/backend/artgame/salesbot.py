@@ -765,6 +765,9 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
 
 
 def run(now: datetime | None = None) -> dict:
+    if not settings.salesbot_on:
+        # HEAD 03.12: «отключаем пока что, пишет даже тем, с кем идёт диалог, и не по делу» — на новом аккаунте будет агент
+        return {"off": True}
     now = now or datetime.now(timezone.utc)
     v = vals()
     ds = _dialogs()
