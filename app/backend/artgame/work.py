@@ -594,6 +594,8 @@ def _add_photo(p: dict, b: PhotoIn, col: str, key) -> dict:
             return {"ok": True, "repeat": True}
         fid = _photo(conn, p, s["object_id"], b.client_uid, "extra", b.photo, "фото смены", pre)
         conn.execute("INSERT INTO shift_photos (shift_id, file_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (s["id"], fid))
+        from . import photocheck   # фото догрузили — проверка фото заново
+        photocheck.redo(conn, s["id"])
         n = conn.execute("SELECT count(*) AS n FROM shift_photos WHERE shift_id=%s", (s["id"],)).fetchone()["n"]
         return {"ok": True, "count": n}
 
@@ -992,6 +994,8 @@ def review_list(p: dict = Depends(active)):
                 e["object_title"] = "Отдел продаж · " + e["category_title"] + (f" · сделка № {e['deal_id']}" if e.get("deal_id") else "") + (" · сверх лимита" if e.get("over_limit") else "")
         out["expenses"] = [with_receipt(e) for e in out["expenses"]]
         out["shifts"] = more_photos(conn, [shop_title(photos(x)) for x in out["shifts"]])
+        from . import photocheck   # HEAD 03.12: ⚠ у смены, если с фото что-то не так
+        photocheck.attach(conn, out["shifts"])
         from .appeals import review_appeals
         out["appeals"] = review_appeals(conn, p)
         out["curator"] = p["role_code"] != "head"   # куратор оценивает, HEAD утверждает (HEAD 11.11)
@@ -1144,8 +1148,11 @@ def review_bulk(b: BulkIn, p: dict = Depends(active)):
     if p["role_code"] != "head":
         raise HTTPException(403, "утверждает HEAD")
     with db.pool.connection() as conn, conn.transaction():
+        # HEAD 03.12: смены с ⚠ по фото — только по одной, глазами
         rows = conn.execute("""UPDATE shifts SET status='approved', checked_by=%s, checked_at=now()
-                               WHERE status='submitted' AND cur_stars >= %s RETURNING id""", (p["id"], b.min_stars)).fetchall()
+                               WHERE status='submitted' AND cur_stars >= %s
+                                 AND NOT EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id=shifts.id AND c.status='warn')
+                               RETURNING id""", (p["id"], b.min_stars)).fetchall()
         for r in rows:
             db.audit(conn, p["id"], "shift_approved", "shifts", r["id"], {"bulk": b.min_stars})
     return {"ok": True, "approved": len(rows)}

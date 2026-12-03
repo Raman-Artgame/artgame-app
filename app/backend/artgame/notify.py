@@ -495,6 +495,11 @@ def main():
         print(f"objects={mop_objects()['sent']}")
     except Exception as ex:  # noqa: BLE001
         print(f"objects: {ex}")
+    try:   # HEAD 03.12: проверка фото-отчётов смен (повторы + Claude) — ⚠ куратору и HEAD в «Ждут оценки»
+        from . import photocheck
+        print(f"photo_check={photocheck.run()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"photo_check: {ex}")
     try:
         print(f"crew_empty={crew_empty()}")
     except Exception as ex:  # noqa: BLE001

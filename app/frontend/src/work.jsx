@@ -798,6 +798,13 @@ export function Appeals({ reload }) {
 }
 
 const STAGE = { rated: 'Оценил куратор', direct: 'Смены кураторов и без куратора', late: 'Без оценки: куратор не успел за 24 ч', wait: 'Ждут оценки куратора' }
+// HEAD 03.12: проверка фото-отчёта (повторы + Claude). Ничего не блокирует — подсказка куратору и HEAD
+function PhotoCheck({ c }) {
+  if (!c) return null
+  if (c.status === 'ok') return <div className="small muted">✓ Фото проверены</div>
+  return <div className="small why photowarn">⚠ Фото: {c.flags.join(' · ')}</div>
+}
+
 export function Review({ focus }) {
   const [sec, setSec] = useState(focus || 'all')   // HEAD 28.11: с Пульта открывается сразу свой раздел
   const [r, setR] = useState(null)
@@ -831,8 +838,9 @@ export function Review({ focus }) {
         placeholder={st <= 2 ? 'Обязательно: что не так' : 'Комментарий (по желанию)'} />}
     </div>
   }
-  const good = r.shifts.filter(x => x.cur_stars >= 4).length
-  const bulk = () => confirm(`Утвердить ${good} смен с оценкой куратора 4–5★?`) &&
+  const flagged = x => x.photo_check?.status === 'warn'   // HEAD 03.12: смены с ⚠ по фото — только по одной
+  const good = r.shifts.filter(x => x.cur_stars >= 4 && !flagged(x)).length
+  const bulk = () => confirm(`Утвердить ${good} смен с оценкой куратора 4–5★? Смены с ⚠ по фото — отдельно.`) &&
     api('/review/bulk', { method: 'POST', body: { min_stars: 4 } }).then(load, e => alert(e.message))
   const Item = ({ k, x, children }) => <div className="row">
     <div><b>{x.person_name}</b>{x.person_guest && <span className="tag guesttag">Гость</span>} · {x.object_title}{x.backfill && <span className="tag draft">задним числом</span>}{x.time_edited && <span className="tag draft">время поправлено</span>}<br /><span className="muted small">{children}</span>
@@ -841,6 +849,7 @@ export function Review({ focus }) {
       {(x.photo_before_url || x.photo_after_url) && <div className="pair">{x.photo_before_url && <a href={x.photo_before_full} target="_blank" rel="noreferrer"><img src={x.photo_before_url} alt="до" /></a>}
         {x.photo_after_url && <a href={x.photo_after_full} target="_blank" rel="noreferrer"><img src={x.photo_after_url} alt="после" /></a>}</div>}
       <More x={x} />
+      {k === 'shift' && <PhotoCheck c={x.photo_check} />}
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}
       {k === 'shift' && <ProgressFix x={x} done={load} />}
