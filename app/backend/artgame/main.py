@@ -7,7 +7,7 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 from . import constants as consts
-from . import ads, adrules, adreports, meta, mktlib, mktgen, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
@@ -58,6 +58,7 @@ app.include_router(adreports.router)    # отчёт таргетолога: ф�
 app.include_router(mktlib.router)      # рубрики и поиск «Медиа», исходники в рубрику, сценарий → съёмка (HEAD 24.11)
 app.include_router(mktstats.router)    # «Итоги»: что залетело по рубрикам и форматам, недельный вывод агентства (HEAD 26.11)
 app.include_router(mktgen.router)       # постоянные рубрики «Идей» и генератор сценариев (HEAD 03.12)
+app.include_router(mkttrend.router)     # агент трендовых идей: Instagram → Sonnet → карточки 👍/👎 (HEAD 03.12)
 app.include_router(mediasync.router)   # «Медиа»: подтяжка папок «МЕДИА» сделок с Диска (HEAD 26.11)
 app.include_router(meta.router)        # загрузчик Meta: расход кабинета и статистика Instagram (HEAD 24.11)
 app.include_router(brand.router)       # «Бренд»: книга бренда и паки с Диска (HEAD 14.11)
