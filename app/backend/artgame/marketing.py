@@ -637,12 +637,12 @@ def shoot_hints(p: dict = Depends(active)):
     _mkt(p)
     from .sync_objects import WORK
     with db.pool.connection() as conn:
+        from .mktlib import cover_sql
         rows = conn.execute(
-            """SELECT o.id, o.title, o.city, o.address, o.publish_ok, o.done_on, concat_ws(', ', g.full_name, g2.full_name) AS gip,
+            f"""SELECT o.id, o.title, o.city, o.address, o.publish_ok, o.done_on, concat_ws(', ', g.full_name, g2.full_name) AS gip,
                       sh.first_at, sh.last_at, coalesce(sh.n, 0) AS shifts,
                       (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready') AS media,
-                      (SELECT f.id FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'image/%%'
-                       ORDER BY f.kind='design', f.created_at DESC LIMIT 1) AS cover_id
+                      {cover_sql()} AS cover_id
                FROM objects o LEFT JOIN people g ON g.id=o.gip_person_id LEFT JOIN people g2 ON g2.id=o.gip2_person_id
                LEFT JOIN LATERAL (SELECT min(started_at) AS first_at, max(started_at) AS last_at, count(*) AS n
                                   FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') sh ON true

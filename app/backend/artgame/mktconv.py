@@ -45,9 +45,9 @@ def _material(conn, oid: int) -> dict:
 def conveyor(p: dict = Depends(active)):
     _mkt(p)
     with db.pool.connection() as conn:
-        objs = conn.execute("""SELECT o.id, o.title, o.city, o.done_on, o.publish_ok,
-                                      (SELECT f.id FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'image/%%'
-                                       AND f.kind='media' ORDER BY (f.ai_tags->>'stage') IN ('после','готово') DESC, f.created_at DESC LIMIT 1) AS cover_id
+        from .mktlib import cover_sql
+        objs = conn.execute(f"""SELECT o.id, o.title, o.city, o.done_on, o.publish_ok,
+                                      {cover_sql()} AS cover_id
                                FROM objects o WHERE o.id<>0 AND o.done_on IS NOT NULL AND o.done_on >= current_date - %s
                                  AND o.publish_ok IS DISTINCT FROM false ORDER BY o.done_on DESC""", (DAYS,)).fetchall()
         out = []
