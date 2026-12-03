@@ -28,6 +28,8 @@ RAW = {"city": "Астана", "service": "Роспись стен", "address": 
 
 
 def setup(monkeypatch, deal=None, lead=None):
+    for k in [k for k in LEAD_FIELDS if k.startswith("UF_CRM_ARTGAME_") and k != af.L_SERVICE and k != af.L_AREA]:
+        del LEAD_FIELDS[k]
     deal = deal if deal is not None else {"ID": "1751", "ASSIGNED_BY_ID": "4565", "STAGE_ID": "NEW", bx.AREA: "60", bx.CITY: ""}
     seen = {"calls": 0, "ai": []}
 
@@ -66,6 +68,8 @@ def setup(monkeypatch, deal=None, lead=None):
     calls = []
     def call(m, p):
         calls.append((m, p))
+        if m == "crm.lead.userfield.add":
+            LEAD_FIELDS["UF_CRM_" + p["fields"]["FIELD_NAME"]] = {}
         if m == "crm.deal.update":
             deal.update(p["fields"])   # Битрикс записал — сверка после записи видит новое
         return {"result": True}
@@ -94,6 +98,10 @@ def test_run_writes_empty_fields_once(client, monkeypatch):
     monkeypatch.setattr(settings, "autofill_on", True)
     r = af.run()
     assert r["entities"] == 1
+    # новые поля есть в сделке, но не в лиде — создаются только в лиде, один раз
+    assert r["fields_made"] == ["lead:ARTGAME_BUDGET", "lead:ARTGAME_WISH_DATE", "lead:ARTGAME_CLIENT_WISHES"]
+    assert [p["fields"]["FIELD_NAME"] for m, p in calls if m == "crm.lead.userfield.add"] == ["ARTGAME_BUDGET", "ARTGAME_WISH_DATE", "ARTGAME_CLIENT_WISHES"]
+    assert not any(m == "crm.deal.userfield.add" for m, p in calls)
     assert seen["calls"] == 1                                    # короткий звонок не расшифровываем
     text = seen["ai"][0]
     assert "[Звонок" in text and "[Переписка" in text and "Абая 5" in text
@@ -141,4 +149,5 @@ def test_dry_run_and_dismiss(client, monkeypatch):
 def test_closed_deal_skipped(client, monkeypatch):
     seen, calls = setup(monkeypatch, deal={"ID": "1751", "ASSIGNED_BY_ID": "4565", "STAGE_ID": "WON"})
     monkeypatch.setattr(settings, "autofill_on", True)
-    assert af.run()["done"]["deal:1751"] == {"skip": "закрыт"} and not seen["ai"] and not calls
+    assert af.run()["done"]["deal:1751"] == {"skip": "закрыт"} and not seen["ai"]
+    assert not [m for m, p in calls if m != "crm.lead.userfield.add"]   # закрытую сделку не пишем

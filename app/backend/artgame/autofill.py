@@ -418,8 +418,42 @@ def process(conn, entity: str, eid: int, write: bool) -> dict:
     return {"status": status, "written": written, "conflicts": list(conflicts), "sources": sources}
 
 
+NEW_FIELDS = [   # «да» HEAD 03.12 «Создаём 3 новых поля»; только эти три, только если их нет; ничего не удаляем
+    ("ARTGAME_BUDGET", "double", "Ориентировочный бюджет, ₸", {"PRECISION": 0}),
+    ("ARTGAME_WISH_DATE", "string", "Желаемый срок", {}),
+    ("ARTGAME_CLIENT_WISHES", "string", "Что хочет клиент", {"ROWS": 4}),
+]
+
+
+def ensure_fields() -> list[str]:
+    """Один раз создать 3 новых поля в лидах и сделках ключом приложения. Возвращает, что создали."""
+    from . import bxw
+    if not bxw.enabled():
+        return []
+    made = []
+    for entity, have in (("deal", set(bx.deal_fields())), ("lead", set(dicts("lead")["have"]))):
+        for name, kind, label, extra in NEW_FIELDS:
+            if "UF_CRM_" + name in have:
+                continue
+            bxw.CALL(f"crm.{entity}.userfield.add", {"fields": {
+                "FIELD_NAME": name, "USER_TYPE_ID": kind, "XML_ID": name, "MANDATORY": "N", "SHOW_IN_LIST": "Y",
+                "EDIT_IN_LIST": "Y", "MULTIPLE": "N", "SETTINGS": extra,
+                "EDIT_FORM_LABEL": label, "LIST_COLUMN_LABEL": label, "LIST_FILTER_LABEL": label}})
+            made.append(f"{entity}:{name}")
+    if made:
+        bx._cache.clear()
+        with db.pool.connection() as conn:
+            db.audit(conn, None, "bx_write", "settings", None, {"what": "autofill_fields", "made": made})
+    return made
+
+
 def run() -> dict:
     out = {"entities": 0, "done": {}}
+    if settings.autofill_on:
+        try:
+            out["fields_made"] = ensure_fields()
+        except Exception as ex:  # noqa: BLE001 — поля не создались: разбор идёт, новые поля пропускаются
+            print("autofill fields:", ex)
     srcs = fresh_sources()
     with db.pool.connection() as conn:
         seen = {r["key"] for r in conn.execute("SELECT key FROM autofill_seen WHERE key = ANY(%s)", ([s["key"] for s in srcs],)).fetchall()}
