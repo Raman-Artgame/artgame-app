@@ -36,12 +36,19 @@ def _items(data: dict) -> list:
 
 def apply(data: dict, conn) -> dict:
     """Принятые правки HEAD — поверх свода: ru реплики заменяется, отметка «обновлено»."""
-    ov = {r["code"]: r for r in conn.execute("SELECT code, ru, updated_at FROM script_overrides").fetchall()}
+    ov = {r["code"]: r for r in conn.execute("SELECT code, ru, title, updated_at FROM script_overrides ORDER BY code").fetchall()}
+    seen = set()
     for it in _items(data):
         o = ov.get(it.get("c"))
+        seen.add(it.get("c"))
         if o:
             it["ru"] = o["ru"]
             it["upd"] = o["updated_at"].date().isoformat()
+    # Новые ситуации, которых нет в своде (Claude по итогам недели, HEAD 03.12) — отдельным разделом в конце
+    new = [{"c": c, "s": o["title"] or "", "ru": o["ru"], "upd": o["updated_at"].date().isoformat()}
+           for c, o in ov.items() if c not in seen]
+    if new and isinstance(data.get("scr"), dict):
+        data["scr"].setdefault("p2", []).append(["Новые ситуации (по итогам недель)", new])
     return data
 
 
