@@ -91,6 +91,7 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
                 j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
                 if isinstance(j, dict) and isinstance(j.get("result"), dict):
                     p["msgs"] = replyctx.merge(replyctx.from_dialog(j["result"]), p["msgs"])
+                    p["_full"] = True   # salesbot.with_history второй раз не тянет
             except Exception as ex:  # noqa: BLE001 — нет истории чата: работаем по последнему диалогу
                 print("reply dialog:", str(ex)[:120])
         with db.pool.connection() as conn:
