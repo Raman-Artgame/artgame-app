@@ -26,7 +26,7 @@ from .work import TZ, active
 
 router = APIRouter(prefix="/api")
 
-READY, WON = "UC_BMKDS4", "WON"   # «Оплата+закрывающие документы» → «Оплата получена»
+WORKING, READY, WON = "UC_AV00QK", "UC_BMKDS4", "WON"   # «Выполнение проекта», «Оплата+закрывающие документы» → «Оплата получена»
 NO_DOCS = "2071"                  # «Без документов (наличные/перевод)»: без договора, счёта и АВР (решение 2)
 MYCO = {"1103": "ИП Яковлев", "2069": "ИП Артамонов", "2071": "Без документов (наличные/перевод)"}
 # HEAD 26.11: «выбор, через что это будет проходить, нужно сделать удобным» — три кнопки в шаге «Закрытие» и в паспорте.
@@ -339,7 +339,7 @@ def _state(conn, p: dict, d: dict) -> dict:
         from .promo import maybe_sync   # эскизы с Диска свежие — пункт «Утверждённый дизайн»
         maybe_sync(conn, o)
     cks = checks(conn, d, money, o)
-    return {"id": did, "stage": d["STAGE_ID"], "ready": d["STAGE_ID"] == READY, "won": d["STAGE_ID"] == WON, "test": bx.is_test(d),
+    return {"id": did, "stage": d["STAGE_ID"], "ready": d["STAGE_ID"] == READY, "working": d["STAGE_ID"] == WORKING, "won": d["STAGE_ID"] == WON, "test": bx.is_test(d),
             "myco": _myco(d), "via": str(d.get("MYCOMPANY_ID") or ""), "via_list": VIA, "can_via": p["role_code"] in ("head", "mop", "mop_vip"), "no_docs": str(d.get("MYCOMPANY_ID") or "") == NO_DOCS, "checks": cks, "ok": all(x["ok"] for x in cks),
             "object": bool(o), "done_on": o.get("done_on").isoformat() if o.get("done_on") else "", "closed_at": o.get("closed_at"),
             "request": _last(conn, did), "head": p["role_code"] == "head", "money": money, "o": o}
@@ -375,8 +375,17 @@ def close_send(deal_id: int, bg: BackgroundTasks, p: dict = Depends(active)):
     d = bx._deal(p, deal_id, fresh=True)
     if bx.is_test(d):
         raise HTTPException(400, TEST_DEAL)
+    if d["STAGE_ID"] == WORKING:   # МОП 03.12 (сделка 1709): «все пункты выполнены, куда тыкать?» — стадию двигаем сами
+        with db.pool.connection() as conn:
+            miss = [x["title"] for x in _state(conn, p, d)["checks"] if not x["ok"]]
+        if miss:
+            raise HTTPException(409, "сначала: " + "; ".join(miss))
+        r = bxw.write(p, deal_id, "на закрытие", {"STAGE_ID": READY}, "перевёл в «Оплата+закрывающие документы»: все пункты закрытия выполнены")
+        if r["bx"] == "error":
+            raise HTTPException(502, f"Битрикс не принял: {r.get('error')}")
+        d = {**d, "STAGE_ID": READY} if r["bx"] == "off" else bx._deal(p, deal_id, fresh=True)
     if d["STAGE_ID"] != READY:
-        raise HTTPException(409, "«На закрытие» — со стадии «Оплата+закрывающие документы», когда работы сданы")
+        raise HTTPException(409, "«На закрытие» — со стадии «Выполнение проекта» или «Оплата+закрывающие документы», когда работы сданы")
     names = {u["id"]: u["name"] for u in bx.users()}
     with db.pool.connection() as conn, conn.transaction():
         s = _state(conn, p, d)

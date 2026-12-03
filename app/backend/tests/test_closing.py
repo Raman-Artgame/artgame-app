@@ -157,9 +157,15 @@ def test_close_flow(client, monkeypatch):
     with db.pool.connection() as conn:
         conn.execute("UPDATE objects SET gip_person_id=%s WHERE id=1700", (ids[3000],))
 
-    # «На закрытие»: заявка — HEAD в бот и на Пульт; повтор не задваивает
+    # «На закрытие»: заявка — HEAD в бот и на Пульт; повтор не задваивает.
+    # МОП 03.12 (1709): сделка ещё в «Выполнение проекта», все пункты выполнены — «На закрытие» сам переводит в «Оплата+закрывающие»
+    DEALS["1700"]["STAGE_ID"] = "UC_AV00QK"
+    assert client.get("/api/bx/deals/1700/close", headers=hdr(6000)).json()["working"]
+    n = len(calls)
     r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
     assert r.status_code == 200, r.text
+    assert DEALS["1700"]["STAGE_ID"] == "UC_BMKDS4" and any(m == "crm.deal.update" and pr["fields"].get("STAGE_ID") == "UC_BMKDS4" for m, pr in calls[n:])
+    calls.clear()
     assert r.json()["request"]["status"] == "sent" and len(sent) == 1 and sent[0][0] == 1000 and "№ 1700" in sent[0][1]
     assert client.post("/api/bx/deals/1700/close", headers=hdr(6000)).json()["again"]
     assert client.get("/api/head/closing", headers=hdr(6000)).status_code == 403
