@@ -31,12 +31,16 @@ ITEMS = {
 
 
 def _material(conn, oid: int) -> dict:
-    r = conn.execute("""SELECT count(*) FILTER (WHERE ai_tags->>'stage'='до') AS before,
-                               count(*) FILTER (WHERE ai_tags->>'stage' IN ('после','готово')) AS after,
+    # HEAD 03.12 (№943 ФОК «0 фото»): фото отчётов смен лежат на Диске в «МЕДИА/Отчёты», но в базе это kind='photo' —
+    # считаем и их. Этап — по автометке, пока её нет — по имени файла («… после …», «… до …»).
+    r = conn.execute("""SELECT count(*) FILTER (WHERE coalesce(ai_tags->>'stage', CASE WHEN name ~* '(^|[^а-яё])до([^а-яё]|$)' THEN 'до' END)='до') AS before,
+                               count(*) FILTER (WHERE coalesce(ai_tags->>'stage', CASE WHEN name ~* 'после' THEN 'после' END) IN ('после','готово')) AS after,
                                count(*) FILTER (WHERE ai_tags->>'stage'='процесс') AS process,
-                               count(*) FILTER (WHERE coalesce(media_type,'photo') IN ('video','reels')) AS video,
+                               count(*) FILTER (WHERE mime LIKE 'video/%%' OR media_type IN ('video','reels')) AS video,
+                               count(*) FILTER (WHERE mime LIKE 'image/%%') AS photos,
                                count(*) AS total
-                        FROM files WHERE object_id=%s AND kind='media' AND status='ready'
+                        FROM files WHERE object_id=%s AND kind IN ('media','photo') AND status='ready'
+                          AND (mime LIKE 'image/%%' OR mime LIKE 'video/%%')
                           AND review IS DISTINCT FROM 'rejected'""", (oid,)).fetchone()
     return dict(r)
 

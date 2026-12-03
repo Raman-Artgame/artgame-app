@@ -595,7 +595,7 @@ function Conveyor({ onAdded }) {
       <span className="convtop"><span className="convleft">{o.todo} {o.todo === 1 ? 'публикация' : o.todo < 5 ? 'публикации' : 'публикаций'}</span>
         {o.review?.status === 'got' && <span className="convstar">⭐ отзыв</span>}</span>
       <span className="convcap"><b>{o.title}</b><span className="small">№{o.id} · {o.city} · сдан {day(o.done_on)}</span>
-        <span className="convmat">{[['до', o.material.before], ['после', o.material.after], ['процесс', o.material.process], ['видео', o.material.video]]
+        <span className="convmat">{[['фото', o.material.photos], ['до', o.material.before], ['после', o.material.after], ['процесс', o.material.process], ['видео', o.material.video]]
           .map(([t, n]) => <i key={t} className={n ? '' : 'none'}>{t} {n}</i>)}</span></span>
     </button>)}</div>
     {d.items.filter(o => o.id === open).map(o => <div key={o.id} className="convpanel">
