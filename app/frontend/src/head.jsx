@@ -10,6 +10,7 @@ import { Spark, mln } from './charts.jsx'
 import { closeAsks, useClosing } from './closing.jsx'
 import { useWide } from './ui.jsx'
 import { SalesDesk } from './salesdesk.jsx'
+import { HotStrip } from './hot.jsx'
 
 // Кабинет HEAD — «Пульт» (HEAD 08.11): сверху то, что ждёт решения, дальше деньги месяца, кто сегодня на объектах,
 // команда и последние действия. Отсюда же — «Смотреть как сотрудник».
@@ -240,10 +241,11 @@ export function Pulse({ me, pulse, go }) {
     </div>
   // «Отдел продаж» (HEAD 28.11): свёрнутая рубрика сразу после «Ждёт вашего решения»
   const deskC = <SalesDesk go={go} />
-  if (wide) return <>{heroC}
+  const hotC = <HotStrip canTake={false} />   // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»)
+  if (wide) return <>{heroC}{hotC}
     <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
   // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — ниже; рубрика продаж — сразу после решений (HEAD 28.11)
-  return <>{heroC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
+  return <>{heroC}{hotC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
   </>
 }
 

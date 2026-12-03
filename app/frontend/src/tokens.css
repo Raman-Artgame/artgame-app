@@ -2022,3 +2022,15 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .aigpt { margin: 8px 0; }
 .aiprompt { border: 1px dashed var(--line); border-radius: var(--r2); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .aiptext { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--alt); border-radius: 8px; padding: 8px; margin: 4px 0; }
+/* «Клиент ждёт» (HEAD 03.12): красная полоса вверху «Сегодня» и Пульта, не сворачивается, пока клиенту не ответили */
+.hotstrip { border: 2px solid var(--hot); background: var(--hotbg); }
+.hotstrip h3 { color: var(--hot); margin: 0 0 6px; }
+.hotrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--hot) 30%, transparent); flex-wrap: wrap; }
+.hotrow:first-of-type { border-top: 0; }
+.hotmain { flex: 1 1 220px; min-width: 0; cursor: pointer; }
+.hotmins { color: var(--hot); font-weight: 600; }
+.hotbtn { background: var(--hot); color: #fff; border-color: var(--hot); }
+.hotrow .qbtns { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+a.btnlink { display: inline-flex; align-items: center; text-decoration: none; padding: 9px 14px; font: 700 13px/1.2 Onest, Inter, system-ui;
+  border-radius: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+@media (min-width: 900px) { .hotrow .qbtns { width: auto; flex: none; } .hotrow .qbtns button { width: auto; } }   /* на компьютере кнопки в строку справа */

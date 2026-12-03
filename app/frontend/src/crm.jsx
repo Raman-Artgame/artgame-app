@@ -7,6 +7,7 @@ import { ReplyBox, takeReply, wantReply } from './reply.jsx'
 import { STEP_SCR } from './steplines.jsx'
 import './hrbase.css'
 import { FromTalks } from './fromtalks.jsx'
+import { HotStrip } from './hot.jsx'
 
 // Общие куски блока МОП (HEAD 05.11): полоска месяца, связь с клиентом, итог звонка, лента, лиды, «Сегодня» очередью.
 export const money = n => n ? Math.round(n).toLocaleString('ru-RU') + ' ₸' : '—'
@@ -158,6 +159,7 @@ export function Today({ openDeal, openLead, openMonth }) {
     </div>
   </div>
   return <>
+    <HotStrip onOpen={x => x.entity === 'lead' ? openLead(x.id) : openDeal(x.id)} />
     <div className="card">
       <div className="head"><div><h2>Сегодня</h2><div className="small muted">{dayName()}</div></div>
         <button className="ghost mini" disabled={busy} onClick={reload}>{busy ? '…' : 'Обновить'}</button></div>

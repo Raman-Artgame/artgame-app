@@ -65,6 +65,9 @@ async def tg_hook(request: Request, x_telegram_bot_api_secret_token: str = Heade
             from . import staffing
             who, data = int((cq.get("from") or {}).get("id") or 0), cq.get("data") or ""
             r = hrbot.on_button(who, data) or staffing.on_button(who, data)   # «Нужны люди»: «Да / Нет» (HEAD 28.11)
+            if r is None:   # «Горит»: «Беру» / «Через 15 мин» (HEAD 03.12)
+                from . import hot
+                r = hot.on_button(who, data)
             CALL("answerCallbackQuery", callback_query_id=cq["id"], text=(r or ("",))[0][:190])
         except Exception as e:   # noqa: BLE001
             print("tg_hook button:", e, file=sys.stderr)

@@ -88,6 +88,8 @@ app.include_router(head.router)
 app.include_router(items.router)
 app.include_router(feedback.router)
 app.include_router(dm.router)   # «Диалог с HEAD» (09.11)
+from . import hot  # noqa: E402
+app.include_router(hot.router)   # «Горит»: клиент ждёт, кнопки «Беру» (HEAD 03.12)
 app.include_router(tgbot.router)   # бот: ответ на «Старт» (HEAD 08.11)
 app.include_router(gip.router)
 app.include_router(designobj.router)   # дизайн в карточке проекта на любой стадии (HEAD 14.11)
