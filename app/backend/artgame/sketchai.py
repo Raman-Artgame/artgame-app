@@ -10,7 +10,7 @@
 ai.model.sketch, ai.sketch.provider (openai|google), ai.image.model.openai / .google, ai.sketch.quality (черновик, low) / ai.sketch.quality_final (high), ai.sketch.month_usd (потолок $ в месяц).
 
 Квота (HEAD 03.12 «чтобы ребята думали сами и не стоило огромных денег»): на задание ai.sketch.task_pics картинок (3) и
-ai.sketch.task_finals чистовиков (1). Больше — дизайнер просит, Главный дизайнер или HEAD разрешает (+more_pics / more_finals).
+ai.sketch.task_finals чистовиков (1). Больше — дизайнер просит, разрешает только HEAD лично (HEAD 03.12; +more_pics / more_finals).
 Обучение (HEAD 03.12 «учиться — основной плюс»): в «3 идеи по брифу» и «Ещё похожих» Claude видит эскизы наших прошлых
 сделок той же отрасли, которые клиент утвердил, и идеи, которые дизайнеры отметили «Беру».
 
@@ -195,7 +195,7 @@ IMAGE_PRICE = {("openai", "low"): 0.006, ("openai", "medium"): 0.053, ("openai",
 CLAUDE_PRICE = {"claude-haiku": (0.10, 0.50), "claude-sonnet": (2.0, 10.0), "claude-opus": (4.0, 20.0)}   # $ за 1 млн токенов вход/выход
 MONTH_USD = 40      # потолок в месяц на все картинки (ai.sketch.month_usd) — как лимит в кабинете OpenAI
 TASK_PICS, TASK_FINALS = 3, 1   # квота на задание (ai.sketch.task_pics / ai.sketch.task_finals)
-MORE_PICS, MORE_FINALS = 3, 1   # «Разрешить ещё» Главного дизайнера (ai.sketch.more_pics / ai.sketch.more_finals)
+MORE_PICS, MORE_FINALS = 3, 1   # «Разрешить ещё» HEAD (ai.sketch.more_pics / ai.sketch.more_finals)
 LEARN_IMAGES, LEARN_IDEAS = 2, 5   # сколько утверждённых эскизов и идей «Беру» показывать Claude в пример
 
 
@@ -479,7 +479,7 @@ def task_list(tid: int, p: dict = Depends(active)):
     cap = month_cap()
     return {"on": bool(settings.anthropic_key), "images": provider() is not None, "wall": has_wall,
             "brief": bool(t["client_brief"] or t["note"] or t["brief"]), "full": spent >= cap, "items": items, "quota": q,
-            "grant": p["role_code"] in ALL,
+            "grant": p["role_code"] == "head",
             **({"spent": round(spent, 2), "cap": cap} if p["role_code"] == "head" else {})}
 
 
@@ -526,11 +526,11 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
             raise HTTPException(400, "Лимит ИИ-картинок на этот месяц исчерпан — скажите HEAD")
         q = quota(conn, t)
         if provider() and mode == "final" and q["finals"] >= q["finals_max"]:
-            raise HTTPException(400, f"Чистовиков на это задание {q['finals']} из {q['finals_max']} — попросите ещё у Главного дизайнера")
+            raise HTTPException(400, f"Чистовиков на это задание {q['finals']} из {q['finals_max']} — попросите ещё у HEAD")
         if provider() and mode != "final":
             n = min(n, (q["pics_max"] - q["pics"]) // k)
             if n <= 0:
-                raise HTTPException(400, f"Картинок на это задание {q['pics']} из {q['pics_max']} — попросите ещё у Главного дизайнера")
+                raise HTTPException(400, f"Картинок на это задание {q['pics']} из {q['pics_max']} — попросите ещё у HEAD")
         if b.from_id and not conn.execute("SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s AND status='done'" if mode in ("final", "fix")
                                           else "SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s", (b.from_id, tid)).fetchone():
             raise HTTPException(404, "Нет такого черновика")
@@ -552,20 +552,20 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
 
 class MoreIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
-    grant: bool | None = None          # Главный дизайнер / HEAD: True — разрешить ещё, False — отказать
+    grant: bool | None = None          # HEAD: True — разрешить ещё, False — отказать
 
 
 @router.post("/design/tasks/{tid}/ai-more")
 def ask_more(tid: int, b: MoreIn, p: dict = Depends(active)):
-    """Дизайнер: «Попросить ещё» (квота кончилась). Главный дизайнер или HEAD: «Разрешить ещё» / «Не сейчас»."""
+    """Дизайнер: «Попросить ещё» (квота кончилась). HEAD лично (03.12 «не главный дизайнер, а лично я»): «Разрешить ещё» / «Не сейчас»."""
     with db.pool.connection() as conn, conn.transaction():
         t = _can(conn, p, tid)
         if b.grant is None:
             conn.execute("UPDATE design_tasks SET ai_ask_at=now(), ai_ask_by=%s, ai_ask_note=%s WHERE id=%s",
                          (p["id"], (b.note or "").strip() or None, tid))
         else:
-            if p["role_code"] not in ALL:
-                raise HTTPException(403, "Разрешает Главный дизайнер или HEAD")
+            if p["role_code"] != "head":
+                raise HTTPException(403, "Разрешает только HEAD")
             if b.grant:
                 conn.execute("""UPDATE design_tasks SET ai_extra_pics=ai_extra_pics+%s, ai_extra_finals=ai_extra_finals+%s,
                                        ai_ask_at=NULL, ai_ask_by=NULL, ai_ask_note=NULL WHERE id=%s""",
@@ -578,9 +578,9 @@ def ask_more(tid: int, b: MoreIn, p: dict = Depends(active)):
 
 @router.get("/design/ai-asks")
 def asks(p: dict = Depends(active)):
-    """Главному дизайнеру и HEAD на доске: кто просит ещё ИИ-картинок."""
-    if p["role_code"] not in ALL:
-        raise HTTPException(403, "Для Главного дизайнера и HEAD")
+    """HEAD на доске: кто просит ещё ИИ-картинок."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "Только для HEAD")
     with db.pool.connection() as conn:
         rows = conn.execute("""SELECT t.*, pe.full_name AS who FROM design_tasks t LEFT JOIN people pe ON pe.id=t.ai_ask_by
                                 WHERE t.ai_ask_at IS NOT NULL AND t.status='active' ORDER BY t.ai_ask_at""").fetchall()

@@ -36,8 +36,8 @@ export function AiDrafts({ t, mine }) {
     {!d.wall && d.images && !d.items.length && <p className="small muted">Фото стены нет — добавьте его в «Материалы», чтобы ИИ рисовал прямо на ней.</p>}
     {!d.images && <p className="small muted">Картинки включатся, когда на сервере будет ключ модели картинок. Пока — идеи словами.</p>}
     {d.full && <p className="small why">Лимит ИИ-картинок на этот месяц исчерпан — скажите HEAD.</p>}
-    {d.images && <p className="small muted aiquota">На это задание: картинок {q.pics} из {q.pics_max}, чистовик {q.finals} из {q.finals_max}.{left <= 0 && !q.asked ? ' Квота кончилась — можно попросить ещё у Главного дизайнера.' : ''}</p>}
-    {q.asked && <p className="small aibusy">Попросили ещё картинок{q.ask_note ? `: «${q.ask_note}»` : ''} — ждём Главного дизайнера.</p>}
+    {d.images && <p className="small muted aiquota">На это задание: картинок {q.pics} из {q.pics_max}, чистовик {q.finals} из {q.finals_max}.{left <= 0 && !q.asked ? ' Квота кончилась — можно попросить ещё у HEAD.' : ''}</p>}
+    {q.asked && <p className="small aibusy">Попросили ещё картинок{q.ask_note ? `: «${q.ask_note}»` : ''} — ждём HEAD.</p>}
     {d.grant && q.asked && <div className="dtbtns"><button className="mini" onClick={() => ask({ grant: true })}>Разрешить ещё</button>
       <button className="ghost mini" onClick={() => ask({ grant: false })}>Не сейчас</button></div>}
     {mine && d.images && (left <= 0 || finLeft <= 0) && !q.asked && more == null && <div className="dtbtns"><button className="ghost mini" onClick={() => setMore('')}>🙋 Попросить ещё</button></div>}
