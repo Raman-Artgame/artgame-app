@@ -23,6 +23,10 @@ def test_series_and_generator(client, monkeypatch):
                 "on_screen": "Сурет салу", "sound": "трендовый бит", "cta": "Подпишись", "tips": "Свет сбоку",
                 "pillar": "Работы", "why": "руки художника"}
     monkeypatch.setattr(mktgen, "GENERATE", fake)
+    from artgame import mktbudget
+    class U:
+        input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens = 10000, 2000, 5000, 0
+    assert abs(mktbudget.cost("claude-opus-5-5", U) - (10000 * 4 + 2000 * 20 + 5000 * 0.4) / 1e6) < 1e-9
     d = client.get("/api/mkt/series", headers=hdr(2000)).json()
     titles = [s["title"] for s in d["items"]]
     assert titles[:3] == ["Основатель говорит", "Лицо ARTGAME", "Қазақша"] and len(titles) == 8
@@ -48,9 +52,18 @@ def test_series_and_generator(client, monkeypatch):
     # бренд в системном промпте: нейрослоп и пять столпов из Книги бренда
     assert "Погрузитесь в" in mktgen.SYSTEM and "Пять столпов" in mktgen.SYSTEM and len(mktgen.SYSTEM) > 4000
     assert "так не надо): Таймлапс на казахском" in seen["ctx"] and "Первый вариант" in seen["ctx"] and "не на объекте" in seen["ctx"]
+    # общий бюджет ИИ маркетинга 15 $ в месяц (ai.budget.marketing): кончился — 429 у всех, включая HEAD
+    from artgame import mktbudget
+    assert client.get("/api/mkt/series", headers=hdr(2000)).json()["budget"]["budget"] == 15
+    with db.pool.connection() as c:
+        mktbudget.record(c, "trend", 14.95)
+    r = client.post("/api/mkt/scenario", json={"series_id": kz["id"]}, headers=hdr(1000))
+    assert r.status_code == 429 and "15 $" in r.json()["detail"]
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM mkt_ai_use")
     # нет ключа — понятная ошибка, не 500
     monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: (_ for _ in ()).throw(RuntimeError("no key")))
-    assert client.post("/api/mkt/scenario", json={"series_id": kz["id"]}, headers=hdr(2000)).status_code == 502
+    assert client.post("/api/mkt/scenario", json={"series_id": kz["id"]}, headers=hdr(1000)).status_code == 502
 
 
 def test_shoot_cast_and_bot(client, monkeypatch):

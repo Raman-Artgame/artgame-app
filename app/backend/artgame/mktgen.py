@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, mktbudget
 from .marketing import IDEA_JOBS, _job, _mkt
 from .work import active
 
@@ -67,7 +67,9 @@ def generate(ctx: str) -> dict:
     )
     if r.stop_reason == "refusal":
         raise RuntimeError("ИИ отказался писать сценарий")
-    return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
+    out = json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
+    out["_usd"], out["_model"] = mktbudget.cost(r.model, r.usage), r.model
+    return out
 
 
 GENERATE = generate
@@ -90,7 +92,8 @@ def series(p: dict = Depends(active)):
                                FROM mkt_series s LEFT JOIN people pe ON pe.id=s.person_id WHERE s.active ORDER BY s.sort, s.id""").fetchall()
         people = conn.execute("""SELECT id, full_name, on_camera FROM people WHERE status='active'
                                  ORDER BY on_camera IS NULL, full_name""").fetchall()
-    return {"items": rows, "people": people, "head": p["role_code"] == "head"}
+        bud = mktbudget.state(conn)
+    return {"items": rows, "people": people, "head": p["role_code"] == "head", "budget": bud}
 
 
 class SeriesIn(BaseModel):
@@ -128,6 +131,7 @@ class GenIn(BaseModel):
 def gen(b: GenIn, p: dict = Depends(active)):
     _job(p, IDEA_JOBS, "идеи")
     with db.pool.connection() as conn:
+        mktbudget.need(conn, "scenario")
         s = conn.execute("SELECT * FROM mkt_series WHERE id=%s AND active", (b.series_id,)).fetchone()
         if not s:
             raise HTTPException(404, "нет такой рубрики")
@@ -164,4 +168,6 @@ def gen(b: GenIn, p: dict = Depends(active)):
         raise HTTPException(502, f"генератор недоступен: {type(e).__name__}")
     with db.pool.connection() as conn:
         db.audit(conn, p["id"], "mkt_idea_generate", "mkt_series", s["id"], {"object_id": b.object_id, "person_id": pid, "title": out.get("title")})
-    return {**out, "text": as_text(out), "series_id": s["id"], "person_id": pid, "object_id": b.object_id}
+        mktbudget.record(conn, "scenario", out.pop("_usd", 0), p["id"], out.pop("_model", None))
+        bud = mktbudget.state(conn)
+    return {**out, "text": as_text(out), "series_id": s["id"], "person_id": pid, "object_id": b.object_id, "budget": bud}

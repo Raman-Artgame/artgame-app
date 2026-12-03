@@ -34,6 +34,7 @@ function MTile({ x, onOpen }) {
     {src && !bad ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)} /> : <span className="mtname">{x.name}</span>}
     {isVid(x) && <span className="mtplay">▶</span>}
     {x.review === 'approved' && <span className="mtstar">★</span>}
+    {x.ai?.ok === false && <span className="mtbad" title={x.ai.issue}>⚠</span>}
     <span className="mtbd">{x.media_type === 'reels' ? 'рилс' : isVid(x) ? 'видео' : 'фото'}{x.state === 'out' ? ' · вышло' : x.state === 'work' ? ' · в работе' : ''}</span>
   </button>
 }
@@ -640,7 +641,7 @@ function Media({ picked, onPick, canUp, head }) {
   const [src, setSrc] = useState('')
   const [by, setBy] = useState('proj')
   const [d, setD] = useState(null)
-  const [f, setF] = useState({ q: '', year: '', city: '', tag: '', cat: '', sub: '', vid: '', state: '' })    // поиск и фильтры (HEAD 24.11; вид и статус — 26.11)
+  const [f, setF] = useState({ q: '', year: '', city: '', tag: '', cat: '', sub: '', vid: '', state: '', stage: '' })    // поиск и фильтры (HEAD 24.11; вид и статус — 26.11)
   const [tagsOf, setTagsOf] = useState(null)
   const [outOf, setOutOf] = useState(null)   // «Уже выходило» (HEAD 01.12): готовый ролик → вышедшая публикация
   const [open, setOpen] = useState(null)
@@ -718,7 +719,9 @@ function Media({ picked, onPick, canUp, head }) {
       <select aria-label="Вид" value={f.vid} onChange={e => setF({ ...f, vid: e.target.value })}><option value="">Сырое и готовое</option>
         <option value="raw">Сырое</option><option value="ready">Готовое</option></select>
       <select aria-label="Статус" value={f.state} onChange={e => setF({ ...f, state: e.target.value })}><option value="">Любой статус</option>
-        {Object.entries(MSTATE).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></div>
+        {Object.entries(MSTATE).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select>
+      <select aria-label="Этап" value={f.stage} onChange={e => setF({ ...f, stage: e.target.value })}><option value="">Любой этап</option>
+        {['до', 'процесс', 'после', 'готово'].map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}<option value="брак">⚠ Брак по Книге бренда</option></select></div>
     <div className="chips"><button className={best ? '' : 'on'} onClick={() => setBest(false)}>Всё</button><button className={best ? 'on' : ''} onClick={() => setBest(true)}>★ Лучшее</button>
       {!onPick && <><span className="small muted mgl">Группировать:</span>{MGROUP.map(([k, t]) => <button key={k} className={by === k ? 'on' : ''} onClick={() => setBy(k)}>{t}</button>)}</>}</div>
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="muted small">Пока пусто.</p> :
@@ -878,6 +881,7 @@ function Trends({ can, onTaken }) {
       <div className="small muted">{r?.running ? 'Собираю подборку… это пара минут' : r ? `Подборка ${new Date(r.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · идей ${r.ideas}` : 'Агент смотрит Instagram раз в неделю, по понедельникам'}</div></div>
       <div className="trbtns">{d.can_run && <button className="mini" disabled={r?.running} onClick={runNow}>{r?.running ? 'Собираю…' : 'Собрать сейчас'}</button>}
         {d.head && <button className="ghost mini" onClick={() => setCfg({ hashtags: d.cfg.hashtags.join(', '), accounts: d.cfg.accounts.join(', '), per_week: d.cfg.per_week })}>⚙ Настройки</button>}</div></div>
+    {d.budget && <p className="small muted">Бюджет ИИ маркетинга на месяц (сценарии, тренды, автометки): потрачено {d.budget.spent} $ из {d.budget.budget} $</p>}
     {r?.errors?.length > 0 && !r.running && <p className="small why">{r.errors.slice(0, 3).join(' · ')}{r.errors.length > 3 ? ` · и ещё ${r.errors.length - 3}` : ''}</p>}
     {msg && <p className="small">{msg}</p>}
     <div className="chips">{[['new', 'Свежие'], ['like', '👍 Понравились'], ['all', 'Все']].map(([k, t]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{t}</button>)}</div>
@@ -917,6 +921,8 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [nope, setNope] = useState(null)
+  const [bud, setBud] = useState(sr?.budget || null)     // общий бюджет ИИ маркетинга на месяц (HEAD 03.12: 15 $)
+  const left = bud ? (bud.left >= 0.1 ? 1 : 0) : 1
   useEffect(() => { api('/objects').then(setObjs, () => {}) }, [])
   const s = (sr?.items || []).find(x => x.id === +b.series_id)
   const go = async (more, why) => {
@@ -924,7 +930,7 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
     try {
       const r = await api('/mkt/scenario', { method: 'POST', body: { series_id: +b.series_id, person_id: b.person_id ? +b.person_id : null,
         object_id: b.object_id ? +b.object_id : null, hint: b.hint || null, seen: more ? seen : [], nope: why || null } })
-      setOut(r); setNope(null); setSeen(x => [...(more ? x : []), r.title].slice(-10))
+      setOut(r); setNope(null); setBud(r.budget); setSeen(x => [...(more ? x : []), r.title].slice(-10))
     } catch (e) { setMsg(e.message) }
     setBusy(false)
   }
@@ -942,7 +948,8 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
       <option value="">Не на объекте: студия, мастерская, улица</option>
       {objs.map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}</option>)}</select>
     <input placeholder="Пожелание (необязательно): про зиму, ответ на вопрос клиента…" maxLength={500} value={b.hint} onChange={e => setB({ ...b, hint: e.target.value })} />
-    {!out && <button disabled={busy || !b.series_id} onClick={() => go(false)}>{busy ? 'Пишу сценарий… до минуты' : 'Сгенерировать'}</button>}
+    {bud && <p className="small muted">Бюджет ИИ маркетинга на месяц: осталось {bud.left} $ из {bud.budget} ${left === 0 ? ' — исчерпан, с 1-го числа снова можно' : ''}</p>}
+    {!out && <button disabled={busy || !b.series_id || left === 0} onClick={() => go(false)}>{busy ? 'Пишу сценарий… до минуты' : 'Сгенерировать'}</button>}
     {msg && <p className="small why">{msg}</p>}
     {out && <div className="scen">
       <h3>{out.title}</h3>
@@ -954,8 +961,8 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
       <p><b>Призыв:</b> {out.cta}</p>
       <p className="small muted"><b>Советы:</b> {out.tips}</p>
       <div className="seg"><button onClick={() => onTake({ title: out.title, text: out.text, kind: 'reels', series_id: out.series_id, person_id: out.person_id, object_id: out.object_id })}>Сохранить идеей</button>
-        <button className="ghost" disabled={busy} onClick={() => go(true)}>{busy ? 'Пишу…' : 'Ещё вариант'}</button>
-        <button className="ghost" disabled={busy} onClick={() => setNope(nope === null ? '' : null)}>👎 Не то</button></div>
+        <button className="ghost" disabled={busy || left === 0} onClick={() => go(true)}>{busy ? 'Пишу…' : 'Ещё вариант'}</button>
+        <button className="ghost" disabled={busy || left === 0} onClick={() => setNope(nope === null ? '' : null)}>👎 Не то</button></div>
       {nope !== null && <div className="scnope"><input autoFocus placeholder="Что не так: скучно, не про нас, сложно снять…" maxLength={300} value={nope} onChange={e => setNope(e.target.value)} />
         <button disabled={busy || !nope.trim()} onClick={() => go(true, nope.trim())}>{busy ? 'Пишу…' : 'Переписать с учётом'}</button></div>}</div>}
   </Sheet>

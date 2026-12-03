@@ -101,7 +101,8 @@ VID = "CASE WHEN f.kind='pub' OR f.media_type='reels' THEN 'ready' ELSE 'raw' EN
 @router.get("/mkt/library")
 def library(type: str | None = None, best: bool = False, q: str | None = None, year: int | None = None, city: str | None = None,
             tag: int | None = None, object_id: int | None = None, cat: str | None = None, sub: str | None = None,
-            state: str | None = None, vid: str | None = None, src: str | None = None, offset: int = 0, p: dict = Depends(active)):
+            state: str | None = None, vid: str | None = None, src: str | None = None, stage: str | None = None, offset: int = 0,
+            p: dict = Depends(active)):
     """Весь материал: с объектов (кроме возвращённого HEAD), исходники рубрик и готовое из публикаций.
     Поиск — по названию файла, проекту, городу, папке. state: free | work | out; vid: raw | ready."""
     if p["role_code"] not in ("marketer", "head", "lead_designer"):
@@ -128,8 +129,13 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
         cond.append("f.kind='media' AND f.object_id = ANY(%s)"); args.append(ids)
     if tag:
         cond.append("EXISTS (SELECT 1 FROM file_tags t WHERE t.file_id=f.id AND t.rubric_id=%s)"); args.append(tag)
+    if stage in ("до", "процесс", "после", "готово", "брак"):     # автометки Haiku (HEAD 03.12)
+        if stage == "брак":
+            cond.append("(f.ai_tags->>'ok')='false'")
+        else:
+            cond.append("f.ai_tags->>'stage'=%s"); args.append(stage)
     for w in _n(q or "").split()[:5]:
-        cond.append("lower(f.name || ' ' || coalesce(o.title,'') || ' ' || coalesce(o.city,'') || ' ' || coalesce(f.src_folder,'') || ' ' || f.object_id::text) LIKE %s")
+        cond.append("lower(f.name || ' ' || coalesce(o.title,'') || ' ' || coalesce(o.city,'') || ' ' || coalesce(f.src_folder,'') || ' ' || coalesce(f.ai_tags->>'desc','') || ' ' || f.object_id::text) LIKE %s")
         args.append(f"%{w}%")
     with db.pool.connection() as conn:
         rows = conn.execute(f"""SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city, {STATE} AS state, {VID} AS vid,
@@ -148,6 +154,7 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
         last = conn.execute("SELECT value FROM mkt_settings WHERE key='media_sync'").fetchone()
     return {"items": [{**links(f), "object_title": f["object_title"] if f["kind"] == "media" else None, "object_city": f["object_city"],
                        "tags": f["tags"], "src_folder": f["src_folder"], "state": f["state"], "vid": f["vid"],
+                       "ai": f["ai_tags"] if f.get("ai_tags") and not f["ai_tags"].get("none") else None,
                        "drive_url": f"https://drive.google.com/file/d/{f['drive_id']}/view" if f.get("drive_id") else None} for f in rows],
             "counts": dict(cnt), "last_sync": json.loads(last["value"]) if last else None,
             "years": sorted(fac["years"] or [], reverse=True), "cities": sorted(fac["cities"] or []), "rubrics": rub,
