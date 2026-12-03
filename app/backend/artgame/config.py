@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     fin_sheet_id: str = "1-beqAb-w27ZJnLepsdCZBbxIRQYWSUFDsJMdoBneS-s"
     fin_sheet_year: int = 2026   # год витрины; новый год — новый файл и новый ARTGAME_FIN_SHEET_ID/_YEAR
     anthropic_key: str = ""             # ARTGAME_ANTHROPIC_KEY: ИИ-помощник карточки сделки; пусто — разбор правилами
+    openai_key: str = ""                # ARTGAME_OPENAI_KEY: картинки ИИ-черновиков эскизов (sketchai.py); пусто — только идеи словами
+    google_ai_key: str = ""             # ARTGAME_GOOGLE_AI_KEY: вторая модель картинок (Gemini) — для пилота и запасная
     wazzup_key: str = ""                # ARTGAME_WAZZUP_KEY: API-ключ Ваззапа — бот продаж пишет клиентам (salesbot.py), только в env сервера
     salesbot_on: bool = False           # ARTGAME_SALESBOT_ON=1 — бот продаж работает. HEAD 03.12: выключен до агента на новом аккаунте
     salesbot_send: bool = True          # ARTGAME_SALESBOT_SEND=0 — бот только подсказывает МОП, клиентам не пишет

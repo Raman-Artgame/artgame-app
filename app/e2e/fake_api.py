@@ -335,6 +335,39 @@ def _hr_rows():
     return HR_ROWS
 
 
+# ИИ-эскизы (HEAD 03.12): с E2E_AI=1 ключи «есть», Claude и модель картинок подменены — картинка рисуется здесь (eskizy_ii.cjs)
+if os.environ.get("E2E_AI"):
+    from artgame import sketchai as _sk  # noqa: E402
+    settings.anthropic_key, settings.openai_key = "e2e", "e2e"
+    _IDEAS = [("Горы и барс", "Барс на скале, горы уходят вдаль, тёплый закат. Справа чистое место под надпись."),
+              ("Кофейные волны", "Крупные мягкие волны цвета карамели и терракоты на всю стену, чашки как лодки."),
+              ("Меловая история", "Белый мел на тёмном фоне: путь зерна от поля до чашки, одна яркая ветка.")]
+
+    def _concepts(ctx, wall, refs, n, base=None, ask=None, own=None):
+        if own or ask:
+            return [{"title": "По запросу" if own else (base or {}).get("title", "Правка"), "idea": f"Сделано: {own or ask}.", "prompt": "e2e"}], 0.02
+        return [{"title": t, "idea": i, "prompt": "e2e"} for t, i in _IDEAS[:n]], 0.04
+
+    def _render(prov, prompt, images, q="low"):
+        from io import BytesIO
+        from PIL import Image, ImageDraw
+        import random as _r
+        im = Image.new("RGB", (1536, 1024), (226, 214, 196))
+        d = ImageDraw.Draw(im)
+        d.rectangle((0, 820, 1536, 1024), fill=(120, 96, 80))            # пол
+        rnd = _r.Random(len(STORE))
+        base = [(196, 100, 63), (42, 157, 143), (217, 164, 65), (46, 64, 120)]
+        for k in range(9):                                                 # «роспись» на стене
+            c = base[(k + len(STORE)) % 4]
+            x, y, r = rnd.randint(150, 1350), rnd.randint(120, 700), rnd.randint(80, 260)
+            d.ellipse((x - r, y - r, x + r, y + r), fill=c)
+        d.rectangle((1180, 380, 1300, 820), fill=(90, 70, 55))           # дверь — не закрашена
+        out = BytesIO(); im.save(out, "JPEG", quality=85)
+        return out.getvalue()
+    _sk.concepts, _sk.render = _concepts, _render
+    _sk.RUN = lambda fn, *a: fn(*a)   # синхронно: экран сразу видит готовое
+
+
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8100)
 
