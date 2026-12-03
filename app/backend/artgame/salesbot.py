@@ -12,6 +12,8 @@ HEAD 30.11: «пусть пишет вне рабочего времени МО�
   • В рабочие часы бот клиенту не пишет, а подсказывает МОП в Telegram: новый диалог → расклад и черновик ответа;
     клиент ждёт bot.mop_nudge_min (10) мин → напоминание с черновиком; mop.reply_min (30) → «горит»;
     bot.head_min (120) → второе напоминание МОП (HEAD 02.12: HEAD бот не пишет);
+    bot.day_reply_min (0 = выкл.): МОП молчит столько минут → бот сам отвечает клиенту по скрипту и пишет МОП
+    «подхватите» (после случая 02.12: днём заявку из Instagram никто не взял);
   • ВАКАНСИИ — в любое время: бот шлёт анкету HR (ссылка по направлению), лид → колонка «Вакансии…»,
     название «Вакансия — Имя — Город — Специализация», в продажи не идёт.
 Клиенту пишет через API Ваззапа (ARTGAME_WAZZUP_KEY); без ключа ответы клиенту не уходят — бот шлёт их МОП как черновик.
@@ -37,7 +39,7 @@ TYPING_SEC = 60           # клиент часто пишет двумя-тре
 MAX_BOT_MSGS = 10         # сколько раз бот пишет в один диалог за ночь
 WZ_LINK = re.compile(r"app\.wazzup24\.com/[\w-]+/chat/(\w+)/([^/\s\]\[\"<]+)/([0-9a-f-]{36})")
 DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.work_from": 10, "mop.work_to": 19,
-       "mop.work_days": "1-6"}
+       "mop.work_days": "1-6", "bot.day_reply_min": 0}
 JOB_URL = {"art": "art", "print": "print", "design": "design", "video": "video", "mop": "mop"}
 HANDOVER = re.compile(r"скидк|дешевл\w* можно|договор|счёт|счет на|оплат|рассрочк|наличн|без ндс|жалоб|гаранти|"
                       r"позвон|перезвон|созвон|встрет|встреч|верните|претензи|обман|ужас", re.I)
@@ -708,6 +710,31 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     mins = (now - start).total_seconds() / 60
     new = not any(m["who"] in ("out", "bot") for m in p["msgs"])
     key_w = int(wait.timestamp())
+
+    # МОП молчит bot.day_reply_min минут — бот отвечает сам, МОП подхватывает
+    day_min = float(v.get("bot.day_reply_min") or 0)
+    if day_min and not (st and st["stopped"]) and mins >= day_min and TYPING_SEC <= fresh <= (day_min + FRESH_MIN) * 60 \
+            and not (last_mop and (now - last_mop).total_seconds() < day_min * 60) \
+            and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine) \
+            and sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) < MAX_BOT_MSGS:
+        url = dialog_url(hist)
+        rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
+        if kind:
+            ok = client_send("Спасибо! Передал ваш вопрос менеджеру, он скоро с вами свяжется.")
+            save(facts=f, summary=why, stopped=True)
+            urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=True)
+            done.append(f"day:{kind}:{'sent' if ok else 'draft'}")
+            return done
+        c = compose(p, f, v, channel, now)
+        if c.get("reply") and not c.get("job"):
+            ok = client_send(c["reply"])
+            save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(c.get("handover")))
+            if _once(conn, mop["id"], f"sb:day:{d['sid']}:{key_w}"):
+                tg(mop["tg_id"], (f"🤖 Клиент ждал {int(mins)} мин — бот ответил сам. Подхватите диалог:\n" if ok else
+                                  f"⏳ Клиент ждёт {int(mins)} мин, бот не смог ответить сам — ответьте:\n") +
+                   card(p, c["facts"], d["entity"], d["eid"], channel, c) + f"\n\n«{c['reply']}»", rows)
+            done.append("day:sent" if ok else "day:draft")
+            return done
     steps = [(0 if new else float(v["bot.mop_nudge_min"]), "n"), (float(v["mop.reply_min"]), "r"), (float(v["bot.head_min"]), "h")]
     due = [s for t, s in steps if mins >= t]
     if not due or fresh < TYPING_SEC:
