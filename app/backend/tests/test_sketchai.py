@@ -27,6 +27,9 @@ class FakeClaude:
 
     def create(self, **kw):
         self.calls.append(kw)
+        if "Базовая часть" in kw["messages"][0]["content"][-1]["text"]:   # промпт для ChatGPT
+            out = {"title": "Кофейня линией", "prompt": "Прикладываю фото стены. Нарисуй тонкой линией чашки, акцент #c4643f."}
+            return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(out))])
         n = int(re.search(r"Дай (\d+)", kw["messages"][0]["content"][-1]["text"])[1])
         out = {"concepts": [{"title": f"Идея {i}", "idea": f"Суть {i}", "prompt": f"Edit the first image: mural {i}"} for i in range(n)]}
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(out))])
@@ -206,3 +209,29 @@ def test_both_models(client, dz, monkeypatch):  # noqa: F811
     m = {x["provider"]: x for x in client.get("/api/design/ai-usage", headers=hdr(1000)).json()["models"]}
     assert m["google"]["picked"] == 1 and m["openai"]["picked"] == 0 and m["openai"]["pics"] == 3
     assert "models" not in client.get("/api/design/ai-usage", headers=hdr(7000)).json()
+
+
+def test_gpt_prompts(client, dz, monkeypatch):  # noqa: F811
+    """HEAD 03.12: промпты для ChatGPT — библиотека стилей и промпт по брифу от Claude, квоту картинок не тратит."""
+    claude = FakeClaude()
+    setup(monkeypatch, claude)
+    lib = client.get("/api/design/gpt-prompts", headers=hdr(7100)).json()
+    assert len(lib["styles"]) >= 15 and len(lib["tasks"]) >= 8 and lib["base"]
+    # каждая карточка брифа — ровно в одном стиле, ни одной лишней
+    cards = [c for st in lib["styles"] for c in st["cards"]]
+    assert sorted(cards) == sorted(sketchai.REFS["likes"]) and len(cards) == len(set(cards))
+    assert client.get("/api/design/gpt-prompts", headers=hdr(2000)).status_code == 403
+    t = client.post("/api/bx/deals/1601/design-tasks", json={"title": "Кофейня", "deadline": "2026-12-20"}, headers=hdr(1000)).json()
+    with db.pool.connection() as c:
+        c.execute("UPDATE design_tasks SET client_brief=%s WHERE id=%s",
+                  (json.dumps({"cat": ["Кафе и рестораны"], "likes": ["Линия с одним акцентом", "Птицы линией", "Меловая доска"], "pal": ["Терракота"]}), t["id"]))
+    g = client.get(f"/api/design/tasks/{t['id']}/ai-sketches", headers=hdr(7100)).json()
+    assert g["fit"][:2] == ["line", "chalk"] and g["gpt"] is None
+    assert client.post(f"/api/design/tasks/{t['id']}/gpt-prompt", json={"style": "nope"}, headers=hdr(7100)).status_code == 400
+    r = client.post(f"/api/design/tasks/{t['id']}/gpt-prompt", json={"style": "line", "task": "text", "ask": "место под логотип справа"}, headers=hdr(7100)).json()
+    assert r["gpt"]["prompt"].startswith("Прикладываю фото стены") and r["items"] == [] and r["quota"]["pics"] == 0
+    msg = claude.calls[-1]["messages"][0]["content"][-1]["text"]
+    assert "Тонкая линия" in msg and "Оставить место под текст" in msg and "место под логотип справа" in msg and "Терракота #c4643f" in msg
+    # картинки ИИ отдают свой промпт — дизайнер копирует и продолжает в ChatGPT
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).json()
+    assert r["items"][0]["prompt"].startswith("Edit the first image") and r["gpt"]
