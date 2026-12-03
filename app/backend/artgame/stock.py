@@ -212,7 +212,7 @@ def catalog(p: dict = Depends(active)):
         for k in ("updated_by", "updated_at"):
             it.pop(k, None)
     return {"depts": depts, "items": items, "tolerance": tol, "home": HOME.get(p["role_code"], "household"),
-            "head": p["role_code"] == "head"}
+            "head": p["role_code"] == "head", "ai": bool(settings.anthropic_key)}
 
 
 class Line(BaseModel):
@@ -310,6 +310,92 @@ def purchase(e: PurchaseIn, p: dict = Depends(active)):
         except Exception as ex:  # noqa: BLE001
             print("stock notify:", ex)
     return {**with_receipt(row), "auto": row["status"] == "approved", "lines": lines}
+
+
+# ---------- разбор накладной по фото (HEAD 03.12: «автоматически список составлять, что именно пришло») ----------
+# Фото → строки (что, сколько, сумма) + сопоставление с каталогом отдела. Ничего не пишет: человек проверяет и жмёт
+# «Записать покупку» как обычно. Нужен ключ ARTGAME_ANTHROPIC_KEY (тот же, что у бота продаж); без ключа кнопки нет.
+
+PARSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "supplier": {"type": "string", "description": "поставщик / магазин, как в документе; пусто, если не видно"},
+        "doc_no": {"type": "string", "description": "номер накладной или чека; пусто, если не видно"},
+        "total": {"type": "number", "description": "итог к оплате по документу, ₸; 0, если не видно"},
+        "lines": {"type": "array", "items": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "наименование товара, как в документе"},
+            "qty": {"type": "number", "description": "количество"},
+            "unit": {"type": "string", "description": "единица измерения, как в документе"},
+            "amount": {"type": "number", "description": "сумма по строке, ₸ (с НДС, если он в итоге)"},
+            "item_code": {"type": "string", "description": "код позиции каталога, если это точно она; иначе пусто"},
+        }, "required": ["name", "qty", "unit", "amount", "item_code"], "additionalProperties": False}},
+    },
+    "required": ["supplier", "doc_no", "total", "lines"],
+    "additionalProperties": False,
+}
+
+
+def _ai_parse(data: bytes, mime: str, items: list[dict]) -> dict:
+    import base64
+    import json
+
+    import anthropic
+    client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=90, max_retries=1)
+    cat = "\n".join(f"{i['code']} | {i['name']} | {i['unit'] or ''}" for i in items)
+    r = client.messages.create(
+        model="claude-opus-5-5", max_tokens=8000,
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": PARSE_SCHEMA}},
+        system=("Ты помогаешь студии росписи ARTGAME внести закупку. На фото — накладная или чек поставщика. "
+                "Перепиши каждую товарную строку: наименование, количество, единицу, сумму по строке в тенге. "
+                "Доставку и услуги тоже строками. Ничего не выдумывай: что не читается — не добавляй. "
+                "Если строка точно совпадает по смыслу с позицией каталога (тот же товар, а не похожий), поставь её код, "
+                "иначе item_code пустой.\nКаталог (код | позиция | единица):\n" + cat),
+        messages=[{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(data).decode()}},
+            {"type": "text", "text": "Разбери документ."}]}],
+    )
+    if r.stop_reason == "refusal":
+        raise RuntimeError("ИИ отказался разбирать фото")
+    return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
+
+
+class ParseIn(BaseModel):
+    dept: str
+    receipt: str = Field(min_length=30, max_length=8_000_000)
+
+
+@router.post("/stock/parse")
+def parse(e: ParseIn, p: dict = Depends(active)):
+    """Разобрать фото накладной: строки + коды каталога отдела. Ничего не пишет."""
+    if not settings.anthropic_key:
+        raise HTTPException(503, "Разбор накладных включится, когда на сервере будет ключ Claude")
+    if not e.receipt.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
+        raise HTTPException(400, "Нужно фото накладной")
+    with db.pool.connection() as conn:
+        items = conn.execute("SELECT code, name, unit FROM stock_items WHERE active AND dept=%s ORDER BY sort, code", (e.dept,)).fetchall()
+    data, mime = drive.decode_data_url(e.receipt)
+    try:
+        raw = _ai_parse(data, mime, items)
+    except Exception as ex:  # noqa: BLE001 — честно говорим, человек впишет руками
+        print("stock parse:", ex)
+        raise HTTPException(502, "Не получилось разобрать фото. Впишите суммой или выберите позиции из списка.")
+    codes = {i["code"] for i in items}
+    lines = []
+    for ln in (raw.get("lines") or [])[:60]:
+        name = str(ln.get("name") or "").strip()[:200]
+        qty, amount = float(ln.get("qty") or 0), round(float(ln.get("amount") or 0))
+        if not name or amount <= 0:
+            continue
+        code = str(ln.get("item_code") or "").strip()
+        lines.append({"item_code": code if code in codes else None, "name": name, "unit": str(ln.get("unit") or "").strip()[:30],
+                      "qty": qty if qty > 0 else 1, "amount": amount})
+    total = round(float(raw.get("total") or 0))
+    s = sum(x["amount"] for x in lines)
+    note = "" if not total or abs(total - s) < 1 else f"Сумма строк {_money(s)} ₸, а итог в накладной {_money(total)} ₸ — проверьте строки."
+    with db.pool.connection() as conn:
+        db.audit(conn, p["id"], "stock_parse", "stock_items", None, {"dept": e.dept, "lines": len(lines), "total": total})
+    return {"supplier": str(raw.get("supplier") or "")[:100], "doc_no": str(raw.get("doc_no") or "")[:50], "total": total,
+            "lines": lines, "note": note}
 
 
 class ItemIn(BaseModel):

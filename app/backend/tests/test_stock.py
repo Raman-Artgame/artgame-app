@@ -111,3 +111,34 @@ def test_purchase_with_deal_goes_to_project(client, monkeypatch):
     assert [x["id"] for x in client.get("/api/stock/expenses", headers=hdr(1000)).json()["items"]] == [s["id"]]
     rv = {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["expenses"]}
     assert rv[k["id"]]["object_title"] == "Объект 525"
+
+
+def test_parse_invoice(client, monkeypatch):
+    """Разбор накладной по фото (HEAD 03.12): без ключа — 503 и кнопки нет; с ключом — строки и только настоящие коды каталога."""
+    from artgame import stock
+    from artgame.config import settings
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    monkeypatch.setattr(settings, "anthropic_key", "")
+    assert client.get("/api/stock/catalog", headers=hdr(1000)).json()["ai"] is False
+    assert client.post("/api/stock/parse", json={"dept": "art", "receipt": JPG}, headers=hdr(1000)).status_code == 503
+
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    seen = {}
+
+    def fake(data, mime, items):
+        seen.update(mime=mime, codes={i["code"] for i in items})
+        return {"supplier": "YANS", "doc_no": "51", "total": 4000, "lines": [
+            {"name": "Валик 18 см", "qty": 10, "unit": "шт", "amount": 3500, "item_code": "ХУД-001"},
+            {"name": "Скотч малярный", "qty": 2, "unit": "шт", "amount": 400, "item_code": "ЛЕВЫЙ-999"},
+            {"name": "", "qty": 1, "unit": "", "amount": 50, "item_code": ""},
+            {"name": "Доставка", "qty": 0, "unit": "", "amount": 0, "item_code": ""}]}
+    monkeypatch.setattr(stock, "_ai_parse", fake)
+    assert client.get("/api/stock/catalog", headers=hdr(1000)).json()["ai"] is True
+    r = client.post("/api/stock/parse", json={"dept": "art", "receipt": JPG}, headers=hdr(1000)).json()
+    assert seen["mime"] == "image/jpeg" and "ХУД-001" in seen["codes"] and all(c.startswith("ХУД") for c in seen["codes"])
+    assert [(x["item_code"], x["name"], x["amount"]) for x in r["lines"]] == [("ХУД-001", "Валик 18 см", 3500), (None, "Скотч малярный", 400)]
+    assert r["supplier"] == "YANS" and "3 900" in r["note"] and "4 000" in r["note"]
+    assert client.post("/api/stock/parse", json={"dept": "art", "receipt": "x" * 40}, headers=hdr(1000)).status_code == 400
+
+    monkeypatch.setattr(stock, "_ai_parse", lambda *a: (_ for _ in ()).throw(RuntimeError("timeout")))
+    assert client.post("/api/stock/parse", json={"dept": "art", "receipt": JPG}, headers=hdr(1000)).status_code == 502

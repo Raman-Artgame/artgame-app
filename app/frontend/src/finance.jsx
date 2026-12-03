@@ -676,6 +676,16 @@ function PurchaseForm({ cat, done, cancel }) {
   const [lines, setLines] = useState([])          // { key, item_code?, name, qty, amount }
   const [v, set] = useState({ paid_by: 'own', note: '', deal_id: '', receipt: '' })
   const [busy, setBusy] = useState(false)
+  // HEAD 03.12: «автоматически список составлять, что пришло» — фото накладной → строки; человек проверяет и записывает
+  const [ai, setAi] = useState({ busy: false, note: '', err: '' })
+  const parse = () => { setAi({ busy: true, note: '', err: '' })
+    api('/stock/parse', { method: 'POST', body: { dept, receipt: v.receipt } }).then(r => {
+      const ref = Object.fromEntries(cat.items.map(i => [i.code, i]))
+      setLines(r.lines.map((x, i) => ({ key: 'ai' + i, item_code: x.item_code || undefined, name: x.item_code ? ref[x.item_code].name : x.name + (x.unit ? `, ${x.unit}` : ''),
+        qty: String(x.qty), amount: String(x.amount) })))
+      if (!v.note && (r.supplier || r.doc_no)) set(o => ({ ...o, note: [r.supplier, r.doc_no && `накладная ${r.doc_no}`].filter(Boolean).join(', ') }))
+      setAi({ busy: false, note: r.lines.length ? `Разобрано строк: ${r.lines.length}. Проверьте количество и суммы. ${r.note}` : 'В фото не нашлось строк — впишите суммой.', err: '' })
+    }, x => setAi({ busy: false, note: '', err: x.message || String(x) })) }
   const items = cat.items.filter(i => i.active && i.dept === dept && (!q || i.name.toLowerCase().includes(q.toLowerCase())))
   const byCode = Object.fromEntries(cat.items.map(i => [i.code, i]))
   const add = it => setLines(l => l.some(x => x.item_code === it.code) ? l : [...l, { key: it.code, item_code: it.code, name: it.name, qty: '1', amount: it.ref_price ? String(it.ref_price) : '' }])
@@ -733,6 +743,9 @@ function PurchaseForm({ cat, done, cancel }) {
     <input value={v.note} onChange={e => set({ ...v, note: e.target.value })} placeholder="Комментарий (магазин, зачем срочно)" />
     <input inputMode="numeric" value={v.deal_id} onChange={e => set({ ...v, deal_id: e.target.value.replace(/\D/g, '') })} placeholder="№ сделки, если под проект (не обязательно)" />
     <Receipt value={v.receipt} need pick={async f => set({ ...v, receipt: await shrink(f) })} />
+    {cat.ai && v.receipt && <button className="ghost" disabled={ai.busy} onClick={parse}>{ai.busy ? 'Читаю накладную…' : '✨ Разобрать накладную по фото'}</button>}
+    {ai.note && <p className="small muted">{ai.note}</p>}
+    {ai.err && <p className="small why">{ai.err}</p>}
     {(lines.length > 0 || oneOk) && <p className={'small ' + (toHead ? 'why' : 'muted')}>{toHead ? (oneOk ? 'Одной суммой — покупка уйдёт на одобрение HEAD.' : 'Есть цена выше потолка или позиция без ориентира — покупка уйдёт на одобрение HEAD.') : oneOk ? 'Покупка примется сразу.' : 'Все цены в пределах потолка — покупка примется сразу.'}</p>}
     {why && <p className="small why">{why}</p>}
     <div className="dealbtns"><button disabled={busy || !ready} onClick={send}>Записать покупку</button>
