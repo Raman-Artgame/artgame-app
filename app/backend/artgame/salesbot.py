@@ -695,6 +695,12 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             done.append("source")
     except Exception as ex:  # noqa: BLE001 — атрибуция не должна мешать ответу клиенту
         print("salesbot source:", str(ex)[:120])
+    try:   # ответ клиента на просьбу об отзыве (HEAD 03.12, mktreview) — маркетингу
+        from . import mktreview
+        if mktreview.on_dialog(conn, d, p["msgs"]):
+            done.append("review")
+    except Exception as ex:  # noqa: BLE001
+        print("salesbot review:", str(ex)[:120])
     wait = waiting_since(p["msgs"])
     last_client = next((m["at"] for m in reversed(p["msgs"]) if m["who"] == "client"), None)
     # Уведомления — только МОП (HEAD 02.12): ответственный не МОП (HEAD, никто) → дежурный МОП из «Людей»

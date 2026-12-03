@@ -9,6 +9,7 @@
 Утром (notify, 9:00 Астаны), один раз в день:
   • автору — что сегодня выходит из утверждённого;
   • SMM и руководителю — сданные объекты для конвейера «объект → контент»;
+  • МОП — «Попросим отзыв?» по сделкам, закрытым 2 дня назад (mktreview);
   • HEAD — когда бюджет ИИ маркетинга потрачен на 80 % (раз в месяц).
 """
 from datetime import datetime, timezone
@@ -128,6 +129,9 @@ def daily(now: datetime | None = None) -> int:
                 if new:
                     sent += _send(x["tg_id"], "🏁 Сдали объект — из одной съёмки 5–8 публикаций: " + "; ".join(f"№{o['id']} {o['title']}, {o['city'] or ''}" for o in new)
                                   + ". «Контент-план» → «С объектов: что выложить».")
+        # 3. отзывы: МОП — «Попросим отзыв?» по сделкам, закрытым 2 дня назад
+        from . import mktreview
+        sent += mktreview.daily(today)
         # 3. HEAD — бюджет ИИ на 80 %
         b = mktbudget.state(conn)
         if b["budget"] and b["spent"] >= b["budget"] * 0.8:

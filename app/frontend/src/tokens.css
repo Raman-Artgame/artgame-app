@@ -2148,3 +2148,5 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .convbtns { display: flex; gap: 6px; flex: none; }
 .convbtns button { width: auto; }
 @media (max-width: 600px) { .convgrid { grid-template-columns: 1fr; } }
+
+.convrev { margin-top: 4px; padding: 6px 8px; border-left: 3px solid #E60041; background: var(--surface); border-radius: 6px; white-space: pre-wrap; }

@@ -510,7 +510,9 @@ function Conveyor({ onAdded }) {
         {o.cover ? <img src={o.cover} alt="" loading="lazy" /> : <span className="convph">▦</span>}
         <div><b>№{o.id} {o.title}</b><div className="small muted">{o.city} · сдан {day(o.done_on)} · осталось {o.todo}</div>
           <div className="small">📷 до {o.material.before} · после {o.material.after} · процесс {o.material.process} · видео {o.material.video}</div>
-          {o.publish_ok !== true && <div className="small why">Клиент ещё не разрешил показ: спросите через МОП, отметка — в карточке проекта</div>}</div></div>
+          {o.publish_ok !== true && <div className="small why">Клиент ещё не разрешил показ: спросите через МОП, отметка — в карточке проекта</div>}
+          {o.review?.status === 'got' ? <div className="small convrev">⭐ Отзыв клиента: «{o.review.answer || 'без текста'}»{o.review.files ? ` · файлов ${o.review.files}` : ''}</div>
+            : o.review?.status === 'sent' ? <div className="small muted">⭐ Просьба об отзыве отправлена, ждём ответ</div> : null}</div></div>
       {open === o.id && <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
         <div><span>{x.title}</span><div className="small muted">нужно: {x.need}</div></div>
         {x.post ? <span className="badge">в плане</span> : x.skip ? <span className="small muted">не будем</span> : d.can && <div className="convbtns">

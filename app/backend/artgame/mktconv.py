@@ -51,6 +51,8 @@ def conveyor(p: dict = Depends(active)):
                                FROM objects o WHERE o.id<>0 AND o.done_on IS NOT NULL AND o.done_on >= current_date - %s
                                  AND o.publish_ok IS DISTINCT FROM false ORDER BY o.done_on DESC""", (DAYS,)).fetchall()
         out = []
+        from . import mktreview
+        rev = mktreview.for_objects(conn, [o["id"] for o in objs])
         for o in objs:
             posts = {r["conv_key"]: r for r in conn.execute(
                 "SELECT id, conv_key, status, plan_date FROM mkt_posts WHERE object_id=%s AND conv_key IS NOT NULL AND status<>'cancelled'", (o["id"],))}
@@ -62,7 +64,7 @@ def conveyor(p: dict = Depends(active)):
                 continue
             out.append({"id": o["id"], "title": o["title"], "city": o["city"], "done_on": o["done_on"], "publish_ok": o["publish_ok"],
                         "cover": sign(o["cover_id"], "thumb") if o["cover_id"] else None, "material": _material(conn, o["id"]),
-                        "items": items, "todo": len(todo)})
+                        "items": items, "todo": len(todo), "review": rev.get(o["id"])})
     return {"items": out, "can": p["role_code"] == "head" or p.get("mkt_job") in POST_JOBS}
 
 

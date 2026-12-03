@@ -600,6 +600,12 @@ def closing_close(deal_id: int, bg: BackgroundTasks, p: dict = Depends(require_h
         conn.execute("UPDATE objects SET closed_at=now() WHERE id=%s AND closed_at IS NULL", (deal_id,))
         from . import prodladder   # закрыли без продакшна — проект ждёт его дальше (HEAD 30.11)
         prodladder.start(conn, deal_id)
+        try:   # через 2 дня МОП — «Попросим отзыв?» кнопкой (HEAD 03.12, mktreview)
+            from . import mktreview
+            mop = _people_of(conn, d, o)
+            mktreview.on_close(conn, deal_id, _name(d), mop[0] if mop else None)
+        except Exception as ex:  # noqa: BLE001
+            print("mktreview:", str(ex)[:120], file=sys.stderr)
         db.audit(conn, p["id"], "deal_close", "deal", deal_id, {"request": row["id"], "via": via, "bx": r["bx"], "fields": list(fields)})
         text = (f"✅ Сделка № {deal_id} «{_name(d)}» закрыта. Паспорт сохранён; смены и расходы на объект больше не вносятся.")
         jobs = _bot_jobs(conn, _people_of(conn, d, o), text)   # HEAD 01.12: уведомления — только в бот, в «Чат» не пишем
