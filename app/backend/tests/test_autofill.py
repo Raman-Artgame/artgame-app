@@ -88,6 +88,8 @@ def test_normalize_and_plan():
     assert fields[bx.CITY] == "11" and fields[af.F_BUDGET] == 1500000 and bx.AREA not in fields   # площадь МОП не трогаем
     assert bx.ADDR not in fields and "address" not in conflicts                                   # тот же адрес — не расхождение
     assert conflicts["area"] == {"new": "40 м²", "value": 40.0, "now": "60"}
+    _, _, conflicts = af.plan("deal", {bx.ADDR: "Абая, 5", bx.OBJECT: "ЖК Highvill"}, found, d["have"])
+    assert "address" not in conflicts and "object" not in conflicts   # то же своими словами и объект — МОП не дёргаем
     # поля, которого нет в Битриксе (новые ещё не созданы), не пишем
     fields, _, _ = af.plan("deal", {}, found, d["have"] - {af.F_BUDGET})
     assert af.F_BUDGET not in fields
