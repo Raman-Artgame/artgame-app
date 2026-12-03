@@ -306,7 +306,7 @@ def big(f: dict) -> bool:
 # площадь дальше): крупный проект и сомнение бота — сразу МОП (и HEAD), клиенту одно сообщение, дальше бот молчит.
 HOT = re.compile(r"школ|корпус|\bтц\b|торгов\w* (?:центр|дом)|отел|гостиниц|бизнес.?центр|\bбц\b|миллион|\bмлн|тендер|госзакуп|"
                  r"акимат|несколько объект|сеть (?:кафе|магазин|ресторан|клиник)|завод|больниц|поликлиник|детск\w* сад|"
-                 r"университет|колледж|жк\b|жил\w* комплекс|застройщик|аэропорт|вокзал|стадион|фасад", re.I)
+                 r"университет|колледж|образовательн\w* центр|учебн\w* центр|центр развития|жк\b|жил\w* комплекс|застройщик|аэропорт|вокзал|стадион|фасад", re.I)
 OFFSCRIPT = re.compile(r"когда (?:сможете|начн|приступ)|сколько (?:дней|времени)|материал|краск\w* как|гаранти|пример\w* (?:работ|похож)|"
                        r"портфолио|отзыв|адрес (?:офис|студи)|где вы находитесь|вы (?:ип|тоо)|работаете ли", re.I)
 ASK_KEYS = [("в каком городе", "city"), ("что хотите сделать", "service"), ("примерно площадь", "area")]
@@ -707,6 +707,35 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                                                                 {"summary": st["summary"], "next": st["next_step"]}),
                [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None)
             done.append("morning")
+        # 03.12, лид 6783: ночью вёл бот, последним писал бот — «клиент не ждёт», и диалог двое суток никто не взял.
+        # Утром ночной диалог без ответа человека: через mop.reply_min от начала дня — «горит» МОП (ответственный
+        # или дежурный), через bot.head_min — всем МОП. Один раз в день на диалог.
+        if work_time(v, now) and st and mop:
+            talk = [m for m in p["msgs"] if m["who"] in ("client", "out", "bot")]
+            bots = [m for m in talk if m["who"] == "bot"]
+            if bots and not any(m["who"] == "out" for m in talk if m["at"] and bots[-1]["at"] and m["at"] > bots[-1]["at"]):
+                day0 = now.astimezone(TZ).replace(hour=int(_hour(v["mop.work_from"])), minute=0, second=0, microsecond=0)
+                start = max(day0, bots[-1]["at"] or day0)
+                mins = (now - start).total_seconds() / 60
+                day = now.astimezone(TZ).date()
+                url = dialog_url(hist)
+                rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
+                body = ("{t}\n" + card(p, st["facts"] or f, d["entity"], d["eid"], channel,
+                                        {"summary": st["summary"], "next": st["next_step"]}) +
+                        "\nПоследним писал бот, человек в диалог не заходил. Примите диалог в Битриксе и напишите клиенту.")
+                if mins >= float(v["bot.head_min"]):
+                    everyone = [x for x in by_bx.values() if x["role_code"] in ("mop", "mop_vip") and x.get("tg_id")] or [mop]
+                    hit = False
+                    for x in everyone:
+                        if _once(conn, x["id"], f"sb:nightall:{d['sid']}:{day}"):
+                            tg(x["tg_id"], body.format(t=f"🚨 Ночной диалог никто не взял уже {int(mins) // 60} ч"), rows)
+                            hit = True
+                    _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}")
+                    if hit:
+                        done.append("night:all")
+                elif mins >= float(v["mop.reply_min"]) and _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}"):
+                    tg(mop["tg_id"], body.format(t=f"🔥 Горит: ночной диалог никто не взял {int(mins)} мин"), rows)
+                    done.append("night:r")
         return done
 
     fresh = (now - last_client).total_seconds()
