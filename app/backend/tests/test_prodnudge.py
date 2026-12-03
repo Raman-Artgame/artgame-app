@@ -37,8 +37,13 @@ def test_open_shift_rate_wait_handover_and_pay(client, team, monkeypatch):  # no
     assert sent[-1][0] == 5000 and "идёт уже 15 ч" in sent[-1][1]
     # 3. закрыл этап «Сдача» — куратору «объект сдан?», один раз
     r = client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": now.isoformat(), "area_m2": 5, "work_done": "Сдали стену",
-                                                 "photo_after": JPEG, "stage": "handover"}, headers=hdr(5000))
+                                                 "photo_after": JPEG, "stages": ["handover", "paint"]}, headers=hdr(5000))
     assert r.status_code == 200, r.text
+    with db.pool.connection() as c:   # несколько этапов за смену (Грузков 03.12): по порядку работ, через запятую
+        assert c.execute("SELECT stage FROM shifts WHERE client_uid=%s", (uid,)).fetchone()["stage"] == "paint,handover"
+        from artgame import promo
+        st = {x["key"]: x["done"] for x in promo.progress(c, 731, None)["stages"]}
+        assert st["paint"] and st["handover"] and st["prep"]   # прогресс объекта видит оба, ранние — тоже закрыты
     assert sent[-1][0] == 3000 and "закрыл этап «Сдача»" in sent[-1][1] and "Работы сданы" in sent[-1][1]
     # 2. вечером куратору — «ждут оценки», раз в день; днём — нет
     day = datetime(2026, 12, 1, 12, 0, tzinfo=notify.TZ)

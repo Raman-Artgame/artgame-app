@@ -101,9 +101,16 @@ async function tab(p, name) {
   await a.locator('label.btnlike', { hasText: 'Камера' }).first().waitFor()
   await a.locator('.snapbtns input[type=file]').last().setInputFiles([__dirname + '/chek.png', __dirname + '/chek.png', __dirname + '/chek.png'])
   await a.locator('.pics img').nth(2).waitFor()
+  // Грузков 03.12: за смену можно закрыть несколько этапов
+  const sp = a.locator('.stagepick')
+  await sp.getByRole('button', { name: 'Грунт' }).click(); await sp.getByRole('button', { name: 'Перенос эскиза' }).click()
+  await sp.getByRole('button', { name: 'Лак' }).click(); await sp.getByRole('button', { name: /Лак/ }).click()   // повторно — снимает
+  if (await sp.locator('button.on').count() !== 2) throw new Error('этапы: должно быть выбрано 2')
   await a.screenshot({ path: `${shots}/1-smena-idet.png`, fullPage: true })
   await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).click()
   await a.getByText('Смена закончена').waitFor()
+  const stg = execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT stage FROM shifts WHERE status='submitted' ORDER BY id DESC LIMIT 1"`).toString().trim()
+  if (stg !== 'prep,transfer') throw new Error('этапы смены в базе: ' + stg)
   for (let i = 0; i < 40; i++) {   // доп. фото ушли очередью после «Закончить»
     const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos"`).toString().trim()
     if (n >= 2) break

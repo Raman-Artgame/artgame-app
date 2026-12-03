@@ -317,7 +317,7 @@ def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
                                          "fill_pct", "detail_pct", "ready_pct", "progress_by", "progress_at")},
                     "works": [WORKS_BY.get(s["zone_code"], {}).get(w) or WORKS.get(w, w) for w in (s["works"] or [])],
                     "parts": parts_out(s["zone_code"], s["parts"]),
-                    "stage_title": STAGE.get(s["stage"] or "", s["stage"]),
+                    "stage_title": ", ".join(STAGE.get(k, k) for k in str(s["stage"] or "").split(",") if k) or None,
                     "hours": round(h, 1) if h is not None else None, "night": night_hours(v, s["started_at"], s["ended_at"]),
                     "m2": float(s["area_m2"]) if s["area_m2"] is not None else None, "plan": float(s["plan_m2"]) if s["plan_m2"] is not None else None,
                     "kpd": float(s["kpd"]) if s["kpd"] is not None else (round(float(s["area_m2"]) / float(s["plan_m2"]), 3) if s["area_m2"] and s["plan_m2"] else None),

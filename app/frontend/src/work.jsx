@@ -407,7 +407,7 @@ function StartObject({ d, onStarted, onRoad }) {
 
 function Running({ o, d, done }) {
   const [now, setNow] = useState(Date.now())
-  const [v, set] = useState({ area_m2: '', work_done: '', note: '', printer: d.printer || '', stage: '', own: null, parts: {}, ready_pct: null, works: [] })
+  const [v, set] = useState({ area_m2: '', work_done: '', note: '', printer: d.printer || '', stages: [], own: null, parts: {}, ready_pct: null, works: [] })
   const [lastReady, setLastReady] = useState(null)
   const [pics, setPics] = useState([])   // HEAD 16.11: несколько фото в конце смены — первое «после», остальные к смене
   const photo = pics[0] || ''
@@ -428,7 +428,7 @@ function Running({ o, d, done }) {
     try {
       const pressed = new Date().toISOString()
       let left = await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: area,
-        work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stage: v.stage || null,
+        work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
         ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
       for (const x of pics.slice(1)) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x })   // очередь шлёт по порядку: сначала «Закончить»
@@ -456,9 +456,9 @@ function Running({ o, d, done }) {
       {sliders && <ShiftSliders zone={o.zone_code} v={v} set={set} last={lastReady} />}
       {print && <><label className="muted">Принтер</label><input value={v.printer} onChange={e => set({ ...v, printer: e.target.value })} placeholder="Название принтера" /></>}
       <input placeholder="Комментарий (по желанию)" value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
-      {!print && !shop && stages.length > 0 && <><label className="muted">Какой этап закрыл сегодня</label>
-        <div className="chips stagepick">{stages.map(s => <button key={s.key} className={v.stage === s.key ? 'on' : 'ghost'} onClick={() => set({ ...v, stage: v.stage === s.key ? '' : s.key })}>{s.title}</button>)}</div></>}
-      {!shop && <><Hints step="finish" role={o.role || d.role} cond={{ ...cond, handover: v.stage === 'handover' }} v={d.safety || {}} uid={o.client_uid} />
+      {!print && !shop && stages.length > 0 && <><label className="muted">Какие этапы закрыл сегодня · можно несколько</label>
+        <div className="chips stagepick">{stages.map(s => { const on = v.stages.includes(s.key); return <button key={s.key} aria-pressed={on} className={on ? 'on' : 'ghost'} onClick={() => set({ ...v, stages: on ? v.stages.filter(x => x !== s.key) : [...v.stages, s.key] })}>{on ? '✓ ' : ''}{s.title}</button> })}</div></>}
+      {!shop && <><Hints step="finish" role={o.role || d.role} cond={{ ...cond, handover: v.stages.includes('handover') }} v={d.safety || {}} uid={o.client_uid} />
       <h3>Фото в конце смены</h3>
       <MultiPick pics={pics} setPics={setPics} /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />

@@ -357,7 +357,8 @@ class FinishIn(BaseModel):
     photo_after: str | None = Field(default=None, max_length=8_000_000)   # обязательно на объекте; в мастерской — нет
     printer: str | None = Field(default=None, max_length=100)
     note: str | None = Field(default=None, max_length=1000)
-    stage: str | None = None            # этап, который закрыла смена (promo.STAGES)
+    stage: str | None = None            # этап, который закрыла смена (promo.STAGES); старые клиенты
+    stages: list[str] | None = None     # несколько этапов за смену (Грузков 03.12) — в shifts.stage через запятую
     parts: dict[str, dict] | None = None   # этапы смены (HEAD 01.12): {"fill": {"pct": 60, "m2": 12}} — tabel.STAGES
     fill_pct: int | None = Field(default=None, ge=0, le=100)     # старый формат ползунков (офлайн-очередь телефонов до 131)
     detail_pct: int | None = Field(default=None, ge=0, le=100)
@@ -660,9 +661,11 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
         if busy:
             raise HTTPException(409, busy)
         tnote = "; ".join(x for x in (row.get("time_note"), fnote) if x) or None
-        from .promo import STAGE_KEYS
-        if b.stage and b.stage not in STAGE_KEYS:
+        from .promo import STAGE_KEYS, join_stages
+        picked = [x for x in (b.stages or []) + ([b.stage] if b.stage else []) if x]
+        if any(x not in STAGE_KEYS for x in picked):
             raise HTTPException(400, "bad stage")
+        stage = join_stages(picked)
         from psycopg.types.json import Jsonb
         from .tabel import clean_parts, clean_works, parts_m2
         shop = row["kind"] == "workshop"
@@ -684,12 +687,12 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
                    time_edited=%s, time_note=%s, parts=%s, fill_pct=%s, detail_pct=%s, ready_pct=%s, works=%s
                WHERE id=%s RETURNING *""",
             (b.ended_at, area, b.work_done.strip(), b.note, ph, s.printer, s.complexity, s.at_height, s.outdoor, s.hard_surface,
-             n["plan_m2"], n["kpd"], n["bonus"], b.stage, bool(tnote), tnote,
+             n["plan_m2"], n["kpd"], n["bonus"], stage, bool(tnote), tnote,
              Jsonb(parts) if parts else None, (parts or {}).get("fill", {}).get("pct"), (parts or {}).get("detail", {}).get("pct"),
              None if shop else b.ready_pct, works, row["id"])).fetchone()
         db.audit(conn, p["id"], "shift_finish", "shifts", row["id"])
         jobs = []
-        if b.stage == "handover" and not shop:   # HEAD 01.12: закрыли «Сдачу» — куратору «объект сдан?» с кнопкой
+        if "handover" in picked and not shop:   # HEAD 01.12: закрыли «Сдачу» — куратору «объект сдан?» с кнопкой
             from . import prodnudge
             jobs = prodnudge.handover(conn, row["object_id"], p)
         out = _shift_out(conn, row)

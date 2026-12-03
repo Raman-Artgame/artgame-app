@@ -16,6 +16,17 @@ from . import drive
 LEVELS = ("easy", "medium", "hard", "author")
 LEVEL_DEF = {"easy": (17000, 12000, 100), "medium": (22000, 17000, 100), "hard": (27000, 22000, 100), "author": (50000, 27000, 400)}
 STAGES = [("prep", "Грунт"), ("transfer", "Перенос эскиза"), ("paint", "Роспись"), ("detail", "Детали"), ("lacquer", "Лак"), ("handover", "Сдача")]
+
+
+def join_stages(keys) -> str | None:
+    """Этапы смены в shifts.stage: через запятую, по порядку работ (несколько за смену — Грузков 03.12)."""
+    order = [k for k, _ in STAGES]
+    got = sorted({k for k in keys if k in order}, key=order.index)
+    return ",".join(got) or None
+
+
+def split_stages(v) -> list[str]:
+    return [x for x in str(v or "").split(",") if x]
 STAGE_KEYS = {k for k, _ in STAGES}
 IMG = ("image/", "application/pdf")
 DESIGN_ROOT = "дизайн"
@@ -146,8 +157,8 @@ def progress(conn, object_id: int, area, viewer: dict | None = None) -> dict:
     full = viewer is None or can_see(conn, viewer, object_id)
     r = conn.execute("""SELECT count(*) AS n, coalesce(sum(area_m2), 0) AS m2 FROM shifts
                         WHERE object_id=%s AND status IN ('submitted', 'approved')""", (object_id,)).fetchone()
-    done_st = {x["stage"] for x in conn.execute("SELECT DISTINCT stage FROM shifts WHERE object_id=%s AND stage IS NOT NULL "
-                                                 "AND status IN ('submitted', 'approved')", (object_id,))}
+    done_st = {k for x in conn.execute("SELECT DISTINCT stage FROM shifts WHERE object_id=%s AND stage IS NOT NULL "
+                                                 "AND status IN ('submitted', 'approved')", (object_id,)) for k in split_stages(x["stage"])}
     feed = []
     for s in conn.execute("""SELECT s.id, s.person_id, s.started_at, s.area_m2, s.work_done, s.stage, s.photo_before, s.photo_after, pe.full_name
                              FROM shifts s JOIN people pe ON pe.id=s.person_id
