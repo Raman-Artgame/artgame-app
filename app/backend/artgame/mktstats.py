@@ -110,7 +110,7 @@ def stats(days: int = 30, p: dict = Depends(active)):
     t1 = date.today() + timedelta(days=1)
     t0 = t1 - timedelta(days=days)
     with db.pool.connection() as conn:
-        posts = conn.execute("""SELECT m.id, m.title, m.kind, m.url, m.views AS views_hand, m.leads, m.result, m.published_at, rb.title AS rubric
+        posts = conn.execute("""SELECT m.id, m.title, m.kind, m.url, m.views AS views_hand, coalesce(m.leads, 0) + (SELECT count(*) FROM mkt_lead_src s WHERE s.post_id=m.id) AS leads, m.result, m.published_at, rb.title AS rubric
                                 FROM mkt_posts m LEFT JOIN mkt_rubrics rb ON rb.id=m.rubric_id
                                 WHERE m.status='published' AND coalesce(m.published_at::date, m.plan_date) >= %s
                                   AND coalesce(m.published_at::date, m.plan_date) < %s""", (t0, t1)).fetchall()

@@ -62,11 +62,12 @@ def _out(conn, r: dict) -> dict:
                                  "submitted_at", "reviewed_at", "review_note", "url", "published_at", "created_at",
                                  "result", "result_note", "views", "leads", "checked_at")},
             "rubric_id": r.get("rubric_id"), "rubric": r.get("rubric"),
-            "pillar": r.get("pillar"), "pillar_auto": r.get("rb_pillar"), "author": r.get("author"), "checked": r.get("checked"), "reviewer": r.get("reviewer"), "object_title": r.get("object_title"), "files": _files(conn, list(r["file_ids"] or [])),
+            "pillar": r.get("pillar"), "pillar_auto": r.get("rb_pillar"), "code": r.get("code"), "code_leads": r.get("code_leads") or 0, "author": r.get("author"), "checked": r.get("checked"), "reviewer": r.get("reviewer"), "object_title": r.get("object_title"), "files": _files(conn, list(r["file_ids"] or [])),
             "srcs": _files(conn, list(r.get("src_ids") or [])), "drafts": _files(conn, list(r.get("draft_ids") or [])), "out_saved": r.get("out_saved")}
 
 
 SQL = """SELECT m.*, pe.full_name AS author, o.title AS object_title, ck.full_name AS checked, rb.title AS rubric, rb.pillar AS rb_pillar,
+                (SELECT count(*) FROM mkt_lead_src s WHERE s.post_id=m.id) AS code_leads,
                 CASE WHEN rv.role_code='head' THEN 'HEAD' ELSE rv.full_name END AS reviewer
          FROM mkt_posts m JOIN people pe ON pe.id=m.author_id LEFT JOIN objects o ON o.id=m.object_id
          LEFT JOIN people ck ON ck.id=m.checked_by LEFT JOIN people rv ON rv.id=m.reviewed_by LEFT JOIN mkt_rubrics rb ON rb.id=m.rubric_id"""
@@ -178,15 +179,27 @@ class PostIn(BaseModel):
     object_id: int | None = None
     rubric_id: int | None = None                                          # рубрика (HEAD 26.11) — для статистики «что залетело»
     pillar: str | None = None                                             # столп контента (Книга бренда); пусто — по рубрике
+    code: str | None = Field(default=None, max_length=30)                 # кодовое слово для заявок («Напишите «ЛОФТ»», mktsrc)
 
 
-def _check(conn, b: PostIn, p: dict | None = None):
+def _check(conn, b: PostIn, p: dict | None = None, own: int | None = None):
     if b.channel not in CHANNELS or b.kind not in KINDS:
         raise HTTPException(400, "bad channel/kind")
     if b.rubric_id and not conn.execute("SELECT 1 FROM mkt_rubrics WHERE id=%s", (b.rubric_id,)).fetchone():
         raise HTTPException(400, "нет такой рубрики")
     if b.pillar and not conn.execute("SELECT 1 FROM mkt_pillars WHERE title=%s", (b.pillar,)).fetchone():
         raise HTTPException(400, "нет такого столпа")
+    if b.code and b.code.strip():
+        from .mktsrc import norm
+        c = norm(b.code)
+        if not c:
+            raise HTTPException(400, "кодовое слово — одно слово из 3–20 букв или цифр")
+        if conn.execute("SELECT 1 FROM mkt_posts WHERE lower(code)=lower(%s) AND status<>'cancelled' AND id IS DISTINCT FROM %s",
+                        (c, own)).fetchone():
+            raise HTTPException(409, f"слово «{c}» уже у другой публикации — придумай другое")
+        b.code = c
+    else:
+        b.code = None
     if p and p["role_code"] != "head" and p.get("mkt_job") == "target" and b.kind != "ad":
         raise HTTPException(403, "таргетолог ставит только рекламу")
     for ids in (b.file_ids, b.src_ids, b.draft_ids):
@@ -201,10 +214,10 @@ def post_add(b: PostIn, p: dict = Depends(active)):
     _job(p, POST_JOBS, "публикации")
     with db.pool.connection() as conn, conn.transaction():
         _check(conn, b, p)
-        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar, author_id)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar, code, author_id)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
-                          b.pillar or None, p["id"])).fetchone()
+                          b.pillar or None, b.code, p["id"])).fetchone()
         db.audit(conn, p["id"], "mkt_post_add", "mkt_posts", r["id"], {"title": b.title})
         return _out(conn, _get(conn, r["id"]))
 
@@ -218,11 +231,11 @@ def post_edit(post_id: int, b: PostIn, p: dict = Depends(active)):
         _own(p, r)
         if r["status"] not in EDITABLE:
             raise HTTPException(409, "править можно черновик или возвращённое")
-        _check(conn, b, p)
+        _check(conn, b, p, own=post_id)
         conn.execute("""UPDATE mkt_posts SET title=%s, channel=%s, kind=%s, plan_date=%s, caption=%s, file_ids=%s, src_ids=%s, draft_ids=%s,
-                        object_id=%s, rubric_id=%s, pillar=%s, status='draft', updated_at=now() WHERE id=%s""",
+                        object_id=%s, rubric_id=%s, pillar=%s, code=%s, status='draft', updated_at=now() WHERE id=%s""",
                      (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
-                      b.pillar or None, post_id))
+                      b.pillar or None, b.code, post_id))
         return _out(conn, _get(conn, post_id))
 
 

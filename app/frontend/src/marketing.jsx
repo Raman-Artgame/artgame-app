@@ -540,7 +540,7 @@ function PostRow({ x, d, onOpen }) {
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
     <div className="mbody"><b>{x.title}</b>
-      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}</div>
+      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
       <span className={'badge ' + ST[x.status][1]} style={{ marginLeft: 0 }}>{ST[x.status][0]}</span>
       {x.result && <span className={'badge ' + (x.result === 'good' ? 'ok' : 'hot')}>{x.result === 'good' ? 'дала результат' : 'без результата'}</span>}
       {x.status === 'rejected' && x.review_note && <div className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</div>}
@@ -590,7 +590,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
   const [msg, setMsg] = useState('')
@@ -610,7 +610,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null,
-      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
+      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
   if (pick) return <Sheet title={pick === 'srcs' ? 'Исходники из «Медиа»' : 'Финал из «Медиа»'} onClose={() => setPick(null)}>
@@ -632,6 +632,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
       <label className="muted small">Столп контента</label>
       <div className="chips">{['', 'Работы', 'Экспертность', 'Закулисье', 'Продажа', 'Вовлечение'].map(t => <button key={t} className={b.pillar === t ? 'on' : ''} onClick={() => set('pillar', t)}>
         {t || 'по рубрике' + ((x => x ? ` (${x})` : '')(rubs.find(r => r.id === +b.rubric_id)?.pillar))}</button>)}</div></>}
+    <label className="muted small">Кодовое слово для заявок</label>
+    <input placeholder="Например: ЛОФТ — в призыв «Напишите «ЛОФТ»»" maxLength={20} value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
+    <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p>
     <label className="muted small">Дата выхода</label>
     <input type="date" value={b.plan_date} onChange={e => set('plan_date', e.target.value)} />
     <label className="muted small">Текст публикации</label>

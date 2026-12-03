@@ -117,6 +117,13 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await mktTab(h, 'Съёмки'); await h.locator('.pltile').first().waitFor(); await shot(h, 'mk0312-pk-2-syomki')
   await h.locator('.shview').getByRole('button', { name: '📅 Неделя' }).click(); await h.locator('.weekgrid').waitFor(); await shot(h, 'mk0312-pk-3-nedelya')
   await mktTab(h, 'Медиа'); await h.locator('.mcounts').waitFor(); await shot(h, 'mk0312-pk-4-media')
+  // 5. «Откуда заявки»: кодовое слово у публикации → бот засчитал заявку → «Итоги»
+  const lp = await call(2700, '/mkt/posts', { title: 'Лофт-кафе до/после', plan_date: new Date().toLocaleDateString('sv-SE'), code: 'лофт' })
+  assert.strictEqual(lp.code, 'ЛОФТ')
+  sql(`INSERT INTO mkt_lead_src (entity, entity_id, post_id, code, channel) VALUES ('lead', 9001, ${lp.id}, 'ЛОФТ', 'instagram'), ('deal', 9002, ${lp.id}, 'ЛОФТ', 'whatsapp')`)
+  await mktTab(h, 'Итоги'); await h.locator('.leadsrc .metatop', { hasText: 'ЛОФТ' }).waitFor()
+  await h.locator('.leadsrc').screenshot({ path: `${shots}/mk0312-pk-6-otkuda-zayavki.png` })
+  await mktTab(m, 'Контент-план'); await m.locator('.mktrow', { hasText: '«ЛОФТ» → заявок 2' }).waitFor()
   console.log('marketing_0312: ok')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })

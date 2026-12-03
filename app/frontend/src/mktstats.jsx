@@ -60,6 +60,21 @@ export function Stats() {
         {s.weak.map(x => <a key={x.id} className="metatop" href={x.url || undefined} target="_blank" rel="noreferrer"><span>{x.kind} · {x.title}</span><b>{num(x.views)}</b></a>)}</>}
       <p className="small muted">Цифры приходят из Instagram ночью. Публикация попадает сюда, когда в «Вышло» вставлена ссылка на пост.</p>
     </div>
+    <LeadSrc days={days} />
     <Week s={s} onSaved={() => setTick(x => x + 1)} />
   </>
+}
+
+// «Откуда заявки» (HEAD 03.12): кодовые слова публикаций. Бот продаж видит слово в первых сообщениях клиента и засчитывает заявку.
+function LeadSrc({ days }) {
+  const [d, setD] = useState(null)
+  useEffect(() => { api(`/mkt/leadsrc?days=${days}`).then(setD, e => setD({ err: e.message })) }, [days])
+  if (!d) return null
+  return <div className="card leadsrc">
+    <div className="head"><h3>Откуда заявки</h3><span className="small muted">по кодовым словам · {d.total || 0}</span></div>
+    {d.err ? <p className="small why">{d.err}</p> : !d.items.length
+      ? <p className="small muted">{d.codes ? `Кодовых слов в работе: ${d.codes}. Заявок по ним за ${d.days} дн. пока нет.` : 'Пока нет публикаций с кодовым словом. Добавь слово в публикацию и призыв «Напишите «СЛОВО» в директ или WhatsApp».'}</p>
+      : d.items.map(x => <div key={x.id} className="metatop"><span><b>«{x.code}»</b> · {x.title}<br /><span className="small muted">{[x.rubric, x.pillar, x.ig && `Instagram ${x.ig}`, x.wa && `WhatsApp ${x.wa}`, x.deals && `сделок ${x.deals}`].filter(Boolean).join(' · ')}</span></span><b>{x.leads}</b></div>)}
+    <p className="small muted">В карточку лида в Битриксе бот пишет комментарий «Откуда: публикация …». Поля Битрикса не меняются.</p>
+  </div>
 }
