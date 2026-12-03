@@ -38,6 +38,7 @@ MAX_DIALOGS = 40
 FRESH_MIN = 45            # на старые неотвеченные сообщения (до запуска бота) не отвечаем — только подсказка МОП
 TYPING_SEC = 60           # клиент часто пишет двумя-тремя сообщениями подряд: ждём минуту тишины
 MAX_BOT_MSGS = 10         # сколько раз бот пишет в один диалог за ночь
+ENGAGED_DAYS = 7          # человек писал клиенту за эти дни — бот клиенту не пишет (HEAD 03.12, эскиз у дизайнера)
 WZ_LINK = re.compile(r"app\.wazzup24\.com/[\w-]+/chat/(\w+)/([^/\s\]\[\"<]+)/([0-9a-f-]{36})")
 DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.work_from": 10, "mop.work_to": 19,
        "mop.work_days": "1-6", "bot.day_reply_min": 10}
@@ -700,6 +701,22 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     def remember(c: dict) -> None:
         conn.execute("UPDATE salesbot_dialogs SET hint=%s WHERE session_id=%s", (Jsonb({"w": hint_key, "c": c}), d["sid"]))
 
+    def engaged() -> bool:
+        """С клиентом уже говорит человек (МОП, дизайнер, ГИП) — в этом диалоге или в чате за ENGAGED_DAYS.
+        Тогда бот клиенту не пишет совсем, только подсказки МОП (HEAD 03.12: бот влез в утверждение эскиза у дизайнера)."""
+        if any(m["who"] == "out" for m in p["msgs"]):
+            return True
+        if not p.get("chat_id"):
+            return False
+        try:
+            old = HISTORY(p["chat_id"])
+        except Exception as ex:  # noqa: BLE001 — истории нет: не рискуем, молчим
+            print("salesbot engaged:", str(ex)[:120])
+            return True
+        tag_bot(old, [r["text"] for r in mine if r["sent"]])
+        since = now - timedelta(days=ENGAGED_DAYS)
+        return any(m["who"] == "out" and m["at"] and m["at"] >= since for m in old)
+
     def client_send(text: str) -> bool:
         ok, err = False, None
         if settings.wazzup_key and settings.salesbot_send and p["wz"]:
@@ -791,6 +808,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             return done   # на это сообщение уже ответили (или черновик уже у МОП)
         if sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) >= MAX_BOT_MSGS:
             return done
+        if engaged():
+            return done   # клиент в работе у человека — утром ответит он
         kind, why = triage(p, f)
         if kind:
             text = (f"Спасибо! Ваш проект передаю руководителю, он свяжется с вами {next_open(v, now)}." if kind == "hot" else
@@ -834,7 +853,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     if day_min and not (st and st["stopped"]) and mins >= day_min and TYPING_SEC <= fresh <= (day_min + FRESH_MIN) * 60 \
             and not (last_mop and (now - last_mop).total_seconds() < day_min * 60) \
             and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine) \
-            and sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) < MAX_BOT_MSGS:
+            and sum(1 for r in mine if r["sent_at"] and (now - r["sent_at"]).total_seconds() < 14 * 3600) < MAX_BOT_MSGS \
+            and not engaged():
         url = dialog_url(hist)
         rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
         if kind:
