@@ -101,7 +101,7 @@ def test_night_waits_while_mop_still_talking(env):
     h = hist([("system", WZ, t(30, 18)), ("client", "Роспись в кафе", t(30, 18, 50)), ("mop", "Здравствуйте! Какой город?", t(30, 19, 5)),
               ("client", "Астана", t(30, 19, 10))])
     assert go(h, t(30, 19, 12)) == []                        # МОП писал 7 минут назад — не перебиваем
-    assert go(h, t(30, 19, 40)) == ["sent"]                  # МОП замолчал после конца дня — бот продолжает
+    assert go(h, t(30, 19, 40)) == []                        # с клиентом говорил человек — бот не пишет совсем (HEAD 03.12)
 
 
 def test_day_hints_to_mop(env):
@@ -335,3 +335,15 @@ def test_night_dialog_nobody_took(env):
     took = hist(base + [("mop", sent[-1][1], t(30, 6, 37)), ("mop", "Добрый день! Я Ануар, менеджер.", t(30, 10, 10))])
     assert go(took, t(30, 12, 1), sid=9) == []               # человек написал после бота — не горит
     assert sb.HOT.search("образовательный центр")
+
+
+def test_day_bot_silent_when_staff_talks(env, monkeypatch):
+    """HEAD 03.12: дизайнер прислал эскиз, клиент ответил голосовым, через 11 минут бот влез «не могу прослушать»."""
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 13)), ("mop", "Вот эскиз", t(30, 14, 7)), ("client", "", t(30, 14, 13), [9])])
+    go(h, t(30, 14, 30))
+    assert sent == []
+    h = hist([("system", WZ, t(30, 13)), ("client", "Роспись в кафе", t(30, 14, 13))])
+    monkeypatch.setattr(sb, "HISTORY", lambda chat_id: [{"id": 1, "at": t(28, 12), "who": "out", "text": "Добрый день", "files": []}])
+    go(h, t(30, 14, 30))
+    assert sent == []                                        # человек писал в чате 2 дня назад — тоже молчим
