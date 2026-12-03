@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, bxw, db, leads, replyctx, salesbot
+from . import bx, bxw, db, leads, replyctx, salesbot, voice
 from .config import settings
 from .work import active
 
@@ -96,6 +96,7 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
                 print("reply dialog:", str(ex)[:120])
         with db.pool.connection() as conn:
             mine = conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s AND sent", (sid,)).fetchall()
+            voice.fill(conn, p["msgs"], p.get("audio") or {})   # только готовое: расшифровывает бот, не API (память)
         salesbot.tag_bot(p["msgs"], [r["text"] for r in mine])
     else:
         p, channel, chat_id = {"msgs": [], "wz": None, "name": ""}, "", None

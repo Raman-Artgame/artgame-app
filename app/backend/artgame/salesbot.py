@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import bx, chats, constants, db
+from . import bx, chats, constants, db, voice
 from .config import settings
 from .price import FIX_DEF, LEVEL_DEF, PRINT_DEF
 
@@ -112,10 +112,13 @@ def _users(hist: dict) -> dict:
 def parse(hist: dict) -> dict:
     """Сообщения по порядку: who = client | out (МОП или бот) | system; канал Ваззапа из системной ссылки."""
     users = _users(hist)
-    msgs, wz, files = [], None, {}
+    msgs, wz, files, audio = [], None, {}, {}
     for f in chats._vals(hist.get("files")):
         if isinstance(f, dict):
-            files[str(f.get("id"))] = f.get("type") or "file"
+            files[str(f.get("id"))] = kind = "audio" if f.get("isvoicenote") else (f.get("type") or "file")
+            if kind == "audio" and str(f.get("id") or "").isdigit():
+                audio[int(f["id"])] = {"url": f.get("urldownload") or f.get("urlDownload") or "",
+                                       "ext": str(f.get("extension") or "ogg").lower()[:5]}
     for m in chats._vals(hist.get("message")):
         if not isinstance(m, dict):
             continue
@@ -131,12 +134,14 @@ def parse(hist: dict) -> dict:
             client = (u.get("connector") or u.get("type") == "extranet") and not text.startswith(chats.OUT_MARK)
             who = "client" if client else "out"
         params = m.get("params") if isinstance(m.get("params"), dict) else {}
-        kinds = [files.get(str(i), "file") for i in (params.get("fileId") or [])]
+        fids = params.get("fileId") or []
+        kinds = [files.get(str(i), "file") for i in fids]
         msgs.append({"id": int(m["id"]) if str(m.get("id") or "").isdigit() else 0, "at": chats._dt(m.get("date")),
-                     "who": who, "text": clean(text), "files": kinds})
+                     "who": who, "text": clean(text), "files": kinds,
+                     "audio": [int(i) for i in fids if str(i).isdigit() and int(i) in audio]})
     msgs.sort(key=lambda x: (x["at"] or datetime.min.replace(tzinfo=timezone.utc), x["id"]))
     name = next((u.get("name") for u in users.values() if u.get("connector")), "") or ""
-    return {"msgs": msgs, "wz": wz, "name": name.strip(), "chat_id": int(hist.get("chatId") or 0) or None}
+    return {"msgs": msgs, "wz": wz, "name": name.strip(), "chat_id": int(hist.get("chatId") or 0) or None, "audio": audio}
 
 
 def _history(chat_id: int) -> list:
@@ -160,7 +165,13 @@ def with_history(p: dict) -> dict:
     except Exception as ex:  # noqa: BLE001 — нет истории: отвечаем по текущему диалогу
         print("salesbot history:", str(ex)[:120])
         return p
-    return {**p, "msgs": replyctx.merge(old, p["msgs"]), "_full": True}
+    msgs = replyctx.merge(old, p["msgs"])
+    try:   # прошлые голосовые — только готовые расшифровки
+        with db.pool.connection() as conn:
+            voice.fill(conn, msgs, p.get("audio") or {})
+    except Exception as ex:  # noqa: BLE001
+        print("salesbot voice history:", str(ex)[:120])
+    return {**p, "msgs": msgs, "_full": True}
 
 
 def clean(text: str) -> str:
@@ -400,7 +411,7 @@ SYSTEM = """Ты — ассистент студии росписи ARTGAME (К�
 - Если пишут про работу или вакансию — handover=false, job=true, ответ не пиши (его отправит система).
 - Вопрос необычный или сложный, в скриптах и правилах ответа нет, или ты не уверен — не выдумывай: handover=true, клиенту «передал менеджеру, он ответит КОГДА», в reason — почему, в next — что менеджеру ответить.
 - Если клиент не знает, что рисовать — предложи 2–3 идеи под его помещение.
-- Если клиент прислал голосовое ([audio]) без текста — поблагодари и попроси коротко написать главное текстом (город, что хотите сделать), голосовые послушает менеджер. Не делай вид, что прослушал.
+- Голосовые клиента расшифрованы автоматически: текст с пометкой «(голосовое)». Расшифровка может быть с ошибками — отвечай по сути; если смысл неясен, переспроси одну деталь. Если пришло [audio] без расшифровки — поблагодари и попроси коротко написать главное текстом (город, что хотите сделать), голосовые послушает менеджер. Не делай вид, что прослушал.
 - Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
 - Если клиент уже получил финал и пишет «спасибо/ок» — reply пустой.
 Ответ — JSON по схеме. В facts — только то, что клиент прямо сказал."""
@@ -650,6 +661,10 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         return done
     channel = LINES.get(line, "")
     p = parse(hist)
+    try:   # голосовые клиента → текст (бот — oneshot-служба, расшифровка здесь, API только читает готовое)
+        voice.fill(conn, p["msgs"], p["audio"], live=True)
+    except Exception as ex:  # noqa: BLE001 — без расшифровки бот просит написать текстом
+        print("salesbot voice:", str(ex)[:120])
     if not channel and p["wz"]:
         channel = "instagram" if p["wz"]["chatType"] == "instagram" else "whatsapp"
     mine = conn.execute("SELECT text, sent, sent_at FROM salesbot_msgs WHERE session_id=%s ORDER BY sent_at", (d["sid"],)).fetchall()
