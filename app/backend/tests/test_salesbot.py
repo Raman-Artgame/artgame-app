@@ -212,3 +212,61 @@ def test_off_by_default(monkeypatch):
     monkeypatch.setattr(sb, "_dialogs", lambda: (_ for _ in ()).throw(AssertionError("не должен читать диалоги")))
     assert settings.salesbot_on is False
     assert sb.run() == {"off": True}
+
+
+def test_hints_reuse_one_ai_answer(env, monkeypatch):
+    """HEAD 03.12 «не сильно затратно»: подсказки 10/30/120 мин берут готовый ответ, пока клиент не написал новое."""
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    calls = []
+
+    def fake_ai(p, f, v, channel, now, mop=""):
+        calls.append(now)
+        return {"reply": f"Ответ {len(calls)}", "handover": False, "reason": "", "job": False, "summary": "", "next": "",
+                "facts": {"city": "", "service": "", "room": "", "area": 0, "deadline": "", "budget": "", "height": False, "design": ""}}
+    monkeypatch.setattr(sb, "ai_reply", fake_ai)
+    tgs, sent = env
+    off = {**V, "bot.day_reply_min": 0}
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
+    assert go(h, t(30, 12, 2), v=off) == ["hint:n"]
+    assert go(h, t(30, 12, 31), v=off)[0] == "hint:r"
+    assert len(calls) == 1 and "Ответ 1" in tgs[-1][1]       # «горит» — тот же ответ, Claude не спрашивали заново
+    h2 = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12)),
+               ("client", "Ау?", t(30, 13))])
+    go(h2, t(30, 14, 1), v=off)
+    assert len(calls) == 2                                   # клиент написал новое — новый ответ
+
+
+def test_ai_reply_models_and_cache(monkeypatch):
+    """Клиенту отвечает модель из ai.model.reply (по умолчанию Sonnet); правила и опыт — первым блоком, в кеше."""
+    from artgame import ai
+    seen = {}
+
+    class Msgs:
+        def create(self, **kw):
+            seen.update(kw)
+
+            class R:
+                stop_reason = "end_turn"
+                content = [type("B", (), {"type": "text", "text": '{"reply": "ok"}'})()]
+            return R()
+    monkeypatch.setattr(ai, "client", lambda timeout=60: type("C", (), {"messages": Msgs()})())
+    monkeypatch.setattr(ai, "model", lambda kind: ai.MODELS[kind])
+    p = sb.parse(hist([("client", "Роспись в кафе, Астана", t(30, 21, 50))]))
+    assert sb.ai_reply(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 22))["reply"] == "ok"
+    assert seen["model"] == "claude-sonnet-5-5"
+    stable, now_part = seen["system"]
+    assert stable["cache_control"] == {"type": "ephemeral"} and "ОПЫТ ОТДЕЛА ПРОДАЖ" in stable["text"]
+    assert "завтра в 10:00" in now_part["text"] and "завтра" not in stable["text"]   # меняющееся — после кеша
+    assert "{when}" not in stable["text"] and "{price}" not in stable["text"]
+
+
+def test_ai_model_from_values(client):
+    from artgame import ai, db
+    from psycopg.types.json import Jsonb
+    assert ai.model("reply") == "claude-sonnet-5-5" and ai.model("fill") == "claude-haiku-5-5"
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)", ("t", Jsonb({
+            "ai.model.fill": {"value": "claude-sonnet-5-5", "status": "Утверждено"},
+            "ai.model.reply": {"value": "мусор", "status": "Утверждено"}}),))
+    assert ai.model("fill") == "claude-sonnet-5-5" and ai.model("reply") == "claude-sonnet-5-5"
