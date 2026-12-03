@@ -5,7 +5,7 @@
 Неутверждённую публикацию отметить вышедшей нельзя. Ничего не удаляем: «Отменить» = status cancelled.
 """
 import re
-from datetime import date
+from datetime import date, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -162,9 +162,14 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
             norms = _norms(conn, t0, t1)
             pillars = _pillars(conn, t0, t1, sum(n["per_month"] for n in norms if n["kind"] not in ("video", "ig_report", "ad", "stories")))
         items = [_out(conn, r) for r in rows]
+        recs, gap_days = [], []
+        if not status:
+            from . import mktcal
+            recs = mktcal.recs(items, norms, pillars, t0, t1)
+            gap_days = [(a + timedelta(days=i)).isoformat() for a, b in mktcal.gaps(items, t0, t1, date.today()) for i in range((b - a).days + 1)]
         to_check = conn.execute("SELECT count(*) AS n FROM mkt_posts WHERE status='check'").fetchone()["n"]
     n = {s: sum(1 for x in items if x["status"] == s) for s in ("draft", "check", "pending", "approved", "rejected", "published")}
-    return {"items": items, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "to_check": to_check}
+    return {"items": items, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "recs": recs, "gaps": gap_days, "to_check": to_check}
 
 
 class PostIn(BaseModel):

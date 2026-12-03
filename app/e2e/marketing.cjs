@@ -70,6 +70,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await noScroll(m); await shot(m, 'mkt-2-media')
   // 3. Новая публикация: название, Instagram/Рилс, дата, текст, проект, материал
   await m.locator('.segf').getByRole('button', { name: 'Контент-план' }).click()
+  await m.locator('.planview').getByRole('button', { name: 'Список' }).click()   // календарь — по умолчанию; строки — в «Списке»
   await m.getByRole('button', { name: '+ Публикация' }).click()
   const s = m.locator('.sheetbox')
   await s.getByPlaceholder('Например: рилс').fill('Рилс «Кафе Алма — до и после»')
@@ -323,7 +324,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await t.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   // «Объём месяца» на телефоне свёрнут в строку (HEAD 01.12) — раскрываем
   await t.locator('.mktnorms:not(.pillars) .mktnormsum').click()
-  await t.getByText('Рекламные кампании').waitFor()
+  await t.locator('.mktnorm', { hasText: 'Рекламные кампании' }).waitFor()
   await t.getByRole('button', { name: '+ Публикация' }).click()
   assert.deepStrictEqual((await t.locator('.sheetbox .chips').nth(1).locator('button').first().waitFor(), await t.locator('.sheetbox .chips').nth(1).locator('button').allTextContents()), ['Реклама'])
   await t.locator('.sheetbox').getByPlaceholder('Например').fill('Кампания: роспись фасадов, Астана')

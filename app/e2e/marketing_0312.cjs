@@ -125,7 +125,7 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   sql(`INSERT INTO mkt_lead_src (entity, entity_id, post_id, code, channel) VALUES ('lead', 9001, ${lp.id}, 'ЛОФТ', 'instagram'), ('deal', 9002, ${lp.id}, 'ЛОФТ', 'whatsapp')`)
   await mktTab(h, 'Итоги'); await h.locator('.leadsrc .metatop', { hasText: 'ЛОФТ' }).waitFor()
   await h.locator('.leadsrc').screenshot({ path: `${shots}/mk0312-pk-6-otkuda-zayavki.png` })
-  await mktTab(m, 'Контент-план'); await m.locator('.mktrow', { hasText: '«ЛОФТ» → заявок 2' }).waitFor()
+  await mktTab(m, 'Контент-план'); await m.locator('.planview').getByRole('button', { name: 'Список' }).click(); await m.locator('.mktrow', { hasText: '«ЛОФТ» → заявок 2' }).waitFor()
   // 6. «Площадки»: HEAD видит всё, OLX гаснет завтра — «горит»; доступ Айгерим к OLX и Threads; час площадок
   const tm = new Date(); tm.setDate(tm.getDate() + 1)
   await call(1000, '/mkt/places/listings', { platform: 'olx', title: 'Роспись стен — Астана', city: 'Астана', url: 'https://www.olx.kz/d/obyavlenie/x', active_until: tm.toLocaleDateString('sv-SE'), code: 'OLX1' })

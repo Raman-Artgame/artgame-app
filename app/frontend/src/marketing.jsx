@@ -82,7 +82,7 @@ export function Marketing({ me, pending }) {
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
     {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
-      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={() => setEdit({})} />}
+      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={dt => setEdit(dt ? { plan_date: dt } : {})} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
       onChanged={x => { setOpen(x.status === 'cancelled' ? null : x); reload() }} />}
@@ -456,34 +456,116 @@ function Review({ onOpen, lead }) {
   </div>
 }
 
+// Контент-план (HEAD 03.12): главное — календарь месяца и недели: что, где, как и в каком статусе; советы по плану; «С объектов» — дополнение
+const PCOL = ['#E60041', '#8B5CF6', '#F59E0B', '#10B981', '#3B82F6']
+const KIC = { reels: '▶', video: '▶', post: '▦', carousel: '▤', stories: '◐', ad: '$' }
+const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const isoD = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+function monthDays(ym) {
+  const [y, m] = ym.split('-').map(Number)
+  const n = new Date(y, m, 0).getDate(), lead = (new Date(y, m - 1, 1).getDay() + 6) % 7
+  return [...Array(lead).fill(null), ...Array.from({ length: n }, (_, i) => isoD(new Date(y, m - 1, i + 1)))]
+}
+
 function Plan({ can, onOpen, onNew }) {
   // HEAD 01.12: на телефоне шесть полосок закрывали план — свёрнуто в строку «отстаём по N из M», на компьютере раскрыто
   const [normsOpen, setNormsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100)
-  const review = false
   const [ym, setYm] = useState(ymNow())
   const [d, setD] = useState(null)
-  useEffect(() => { setD(null); api(review ? '/mkt/posts?status=pending' : `/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym, review])
-  const groups = d ? [...d.items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map())] : []
+  const [view, setView] = useState(() => { try { return localStorage.getItem('mkt.planView') || 'month' } catch { return 'month' } })
+  const [sel, setSel] = useState(null)
+  const pick = v => { setView(v); try { localStorage.setItem('mkt.planView', v) } catch { /* без памяти */ } }
+  useEffect(() => { setD(null); setSel(null); api(`/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym])
   const [tick, setTick] = useState(0)
   useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(setD, () => {}) }, [tick])
-  return <><Conveyor onAdded={() => setTick(t => t + 1)} /><div className="card">
-    {!review && <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
-      <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>}
-    {d && !review && <div className="mstats mkt4">
+  const pils = (d?.pillars?.items || []).map(x => x.title)
+  const pcol = x => { const i = pils.indexOf(x.pillar || x.pillar_auto); return i >= 0 ? PCOL[i % PCOL.length] : '#6b6b78' }
+  const by = useMemo(() => (d?.items || []).reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d])
+  const groups = [...by]
+  const nodate = by.get('') || []
+  return <><div className="card mktplan">
+    <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
+      <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
+    <div className="segf planview">{[['month', 'Месяц'], ['weeks', 'Недели'], ['list', 'Список']].map(([k, t]) =>
+      <button key={k} className={view === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {d && <div className="mstats mkt4">
       <div><b>{d.counts.draft + d.counts.rejected}</b><span>черновики</span></div><div><b>{d.counts.pending + (d.counts.check || 0)}</b><span>на утверждении</span></div>
       <div><b>{d.counts.approved}</b><span>к выходу</span></div><div><b>{d.counts.published}</b><span>вышло</span></div></div>}
+    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : <>
+      {view === 'month' && <MonthCal ym={ym} by={by} sel={sel} setSel={setSel} pcol={pcol} gaps={d.gaps || []} />}
+      {view === 'month' && sel && <div className="calday-panel"><h3>{day(sel)}</h3>
+        {(by.get(sel) || []).length ? by.get(sel).map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />) : <p className="small muted">В этот день ничего не выходит.</p>}
+        {can && <button className="ghost mini" onClick={() => onNew(sel)}>+ Публикация на {day(sel)}</button>}</div>}
+      {view === 'weeks' && <Weeks ym={ym} by={by} d={d} pcol={pcol} onOpen={onOpen} onNew={can ? onNew : null} />}
+      {view === 'list' && (!d.items.length ? <p className="muted small">В этом месяце пока пусто.</p> :
+        groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>{list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>))}
+      {view !== 'list' && !d.items.length && <p className="muted small">В этом месяце пока пусто. Нажми на день или «+ Публикация».</p>}
+      {view !== 'list' && nodate.length > 0 && <p className="small muted">Без даты: {nodate.length}. Они в «Списке».</p>}
+      {view !== 'list' && <div className="callegend">{pils.map((t, i) => <span key={t}><i style={{ background: PCOL[i % PCOL.length] }} />{t}</span>)}
+        <span className="calst"><b className="st-draft">▶</b>черновик</span><span className="calst"><b className="st-pending">▶</b>у HEAD</span>
+        <span className="calst"><b className="st-approved">▶</b>утверждено</span><span className="calst"><b className="st-published">▶</b>вышло</span>
+        <span className="small muted">▶ рилс · ▦ пост · ▤ карусель · ◐ сторис</span></div>}
+    </>}
+    <div className="seg">{can && <button onClick={() => onNew()}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
+  </div>
+  {d?.recs?.length > 0 && <div className="card planrecs"><h3>Советы по плану</h3>
+    {d.recs.map((r, i) => <div key={i} className={'planrec ' + r.tone}><span>{r.icon}</span><p>{r.text}</p></div>)}
     {d?.norms?.length > 0 && <div className="mktnorms"><button className="mktnormsum" aria-expanded={normsOpen} onClick={() => setNormsOpen(o => !o)}>
         <span className="small muted">Объём месяца по договору</span>
         <span className="small">{(() => { const b = d.norms.filter(n => n.behind).length; return b ? `отстаём по ${b} из ${d.norms.length}` : 'всё по плану' })()} {normsOpen ? '▴' : '▾'}</span></button>
       {normsOpen && d.norms.map(n => <div key={n.kind} className="mktnorm"><div><b>{n.title}{n.behind && <span className="badge hot">отстаёт</span>}</b><span className="small muted">в плане {n.planned} из {n.per_month} · вышло {n.done}</span></div>
         <i><em className={n.planned >= n.per_month ? 'ok' : ''} style={{ width: Math.min(100, n.per_month ? n.planned / n.per_month * 100 : 0) + '%' }} /><u style={{ width: Math.min(100, n.per_month ? n.done / n.per_month * 100 : 0) + '%' }} /></i></div>)}</div>}
     {d?.pillars && <Pillars g={d.pillars} />}
-    <div className="seg">{can && <button onClick={onNew}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
-    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> :
-      !d.items.length ? <p className="muted small">{review ? 'Всё утверждено.' : 'В этом месяце пока пусто.'}</p> :
-      groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>
-        {list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>)}
-  </div></>
+  </div>}
+  <Conveyor onAdded={() => setTick(t => t + 1)} /></>
+}
+
+function MonthCal({ ym, by, sel, setSel, pcol, gaps }) {
+  const today = isoD(new Date())
+  const gap = new Set(gaps)
+  return <div className="cal">
+    <div className="calhd">{WD.map(w => <span key={w}>{w}</span>)}</div>
+    <div className="calgrid">{monthDays(ym).map((dt, i) => {
+      if (!dt) return <span key={'e' + i} className="calempty" />
+      const xs = by.get(dt) || [], more = xs.length - 4
+      return <button key={dt} className={'calday' + (dt === today ? ' today' : '') + (dt === sel ? ' on' : '') + (dt < today ? ' past' : '') + (gap.has(dt) ? ' gap' : '')}
+        aria-label={day(dt) + (xs.length ? `, публикаций ${xs.length}` : '')} onClick={() => setSel(dt === sel ? null : dt)}>
+        <span className="caln">{+dt.slice(8)}</span>
+        <span className="calits">{xs.slice(0, 4).map(x => <span key={x.id} className={'calit st-' + x.status} style={{ '--pc': pcol(x) }} title={x.title}>
+          <b>{x.status === 'published' ? '✓' : KIC[x.kind] || '•'}</b><em>{x.title}</em></span>)}
+          {more > 0 && <span className="calmore">+{more}</span>}</span>
+      </button>
+    })}</div>
+  </div>
+}
+
+function Weeks({ ym, by, d, pcol, onOpen, onNew }) {
+  const days = monthDays(ym).filter(Boolean)
+  const weeks = []
+  days.forEach(dt => { const wd = (new Date(dt + 'T00:00').getDay() + 6) % 7; if (!weeks.length || wd === 0) weeks.push([]); weeks[weeks.length - 1].push(dt) })
+  const per = Object.fromEntries((d.norms || []).map(n => [n.kind, n.per_month]))
+  const KW = [['reels', 'рилс'], ['post', 'посты'], ['stories', 'сторис']]
+  const today = isoD(new Date())
+  return <div className="weeks">{weeks.map((w, i) => {
+    const xs = w.flatMap(dt => by.get(dt) || [])
+    const cnt = k => xs.filter(x => (k === 'post' ? ['post', 'carousel'] : [k]).includes(x.kind)).length
+    const now = w.includes(today)
+    return <div key={w[0]} className={'week' + (now ? ' now' : '')}>
+      <div className="weekhd"><b>Неделя {i + 1}</b><span className="small muted">{+w[0].slice(8)}–{+w[w.length - 1].slice(8)} · {monthName(ym).split(' ')[0].toLowerCase()}</span>
+        {now && <span className="badge ok">сейчас</span>}</div>
+      <div className="weekbars">{KW.map(([k, t]) => { const need = per[k] ? Math.max(1, Math.round(per[k] * w.length / days.length)) : 0, n = cnt(k)
+        return <div key={k} className={'weekbar' + (need && n < need ? ' short' : '')}><span>{t}</span><b>{n}{need ? ` из ${need}` : ''}</b>
+          <i><em style={{ width: need ? Math.min(100, n / need * 100) + '%' : n ? '100%' : 0 }} /></i></div> })}</div>
+      <div className="weekdays">{w.map(dt => { const ys = by.get(dt) || []
+        return <div key={dt} className={'wday' + (ys.length ? '' : ' none') + (dt === today ? ' today' : '')}>
+          <span className="wdl">{WD[(new Date(dt + 'T00:00').getDay() + 6) % 7]}<b>{+dt.slice(8)}</b></span>
+          <div className="wdits">{ys.length ? ys.map(x => <button key={x.id} className={'wit st-' + x.status} style={{ '--pc': pcol(x) }} onClick={() => onOpen(x)}>
+            <span className="witk">{KIC[x.kind] || '•'}</span><span className="witt"><b>{x.title}</b>
+              <span className="small">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}</span></span>
+            <span className={'badge ' + ST[x.status][1]}>{ST[x.status][0]}</span></button>)
+            : onNew && dt >= today ? <button className="wadd" onClick={() => onNew(dt)}>+ добавить</button> : <span className="small muted">—</span>}</div></div> })}</div>
+    </div>
+  })}</div>
 }
 
 // Конвейер «объект → контент» (HEAD 03.12; Книга бренда, глава 6): сдали проект — набор публикаций из одной съёмки
