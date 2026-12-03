@@ -277,3 +277,48 @@ def test_library_more(client, team, monkeypatch):
     assert len(d["items"]) == 1 and d["more"]
     d2 = client.get("/api/mkt/library?offset=1", headers=hdr(2000)).json()
     assert not d2["more"] and {x["id"] for x in d2["items"]}.isdisjoint({x["id"] for x in d["items"]})
+
+
+def test_media_everything_nightly(client, team, monkeypatch):
+    """HEAD 03.12: «подтянуть все фотографии и видео, что есть на Диске, и в маркетинге, и в проектах» — сами, каждую ночь.
+    Кроме мест «Продакшн/Рилс/Отчёты» читаются остальные папки «МЕДИА», «ДИЗАЙН / Фото объекта» и «01 БРЕНД» (без пака)."""
+    from artgame import mediasync
+    from artgame.brand import BRAND_ID
+    F = drive.FOLDER
+    tree = {
+        "root731": [{"id": "m731", "name": "МЕДИА", "mimeType": F}, {"id": "dz", "name": "ДИЗАЙН", "mimeType": F}],
+        "m731": [{"id": "vd", "name": "Видео", "mimeType": F}, {"id": "pr", "name": "Продакшн", "mimeType": F}],
+        "vd": [{"id": "v1", "name": "943_IMG_1.MOV", "mimeType": "video/quicktime", "size": "9"}],
+        "pr": [{"id": "pf", "name": "Фото", "mimeType": F}, {"id": "px", "name": "Разное", "mimeType": F}],
+        "pf": [{"id": "p1", "name": "готово.jpg", "mimeType": "image/jpeg", "size": "9"}],
+        "px": [{"id": "p2", "name": "дрон.mp4", "mimeType": "video/mp4", "size": "9"}],
+        "dz": [{"id": "fo", "name": "Фото объекта", "mimeType": F}, {"id": "ok", "name": "Утвержденные дизайны", "mimeType": F}],
+        "fo": [{"id": "w1", "name": "стена.jpg", "mimeType": "image/jpeg", "size": "9"}],
+        "ok": [{"id": "sk", "name": "эскиз.jpg", "mimeType": "image/jpeg", "size": "9"}],              # эскизы — не «Медиа»
+        BRAND_ID: [{"id": "ft", "name": "Футажи", "mimeType": F}, {"id": "pk", "name": "Пак элементов — новые", "mimeType": F}],
+        "ft": [{"id": "b1", "name": "логотип.mp4", "mimeType": "video/mp4", "size": "9"}],
+        "pk": [{"id": "b2", "name": "плашка.png", "mimeType": "image/png", "size": "9"}],
+    }
+    monkeypatch.setattr(mediasync, "_ls", lambda d, parent: tree.get(parent, []))
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET drive_folder='root731' WHERE id=731")
+    r = mediasync.nightly()
+    assert r["added"] == 5 and r["errors"] == 0
+    with db.pool.connection() as c:
+        got = {x["drive_id"]: x for x in c.execute("SELECT * FROM files WHERE note LIKE 'Диск:%%'").fetchall()}
+        assert c.execute("SELECT value FROM mkt_settings WHERE key='media_sync'").fetchone()
+    assert set(got) == {"v1", "p1", "p2", "w1", "b1"}
+    assert (got["v1"]["review"], got["v1"]["note"]) == (None, "Диск: МЕДИА/Видео")
+    assert got["p1"]["review"] == "approved" and got["p2"]["review"] is None
+    assert (got["w1"]["note"], got["w1"]["media_type"]) == ("Диск: ДИЗАЙН/Фото объекта", "photo")
+    assert (got["b1"]["kind"], got["b1"]["src_folder"]) == ("src", "01 БРЕНД/Футажи")
+    lib = lambda s: client.get("/api/mkt/library?" + s, headers=hdr(2000)).json()  # noqa: E731
+    names = lambda s: {x["name"] for x in lib(s)["items"]}  # noqa: E731
+    assert names("src=brand&type=video") == {"логотип.mp4"}
+    assert "логотип.mp4" not in names("src=rub&type=video") and "943_IMG_1.MOV" in names("src=proj&type=video")
+    d = lib("type=video")
+    assert d["counts"]["brand"] == 1 and d["counts"]["proj"] >= 4 and d["last_sync"]["added"] == 5
+    assert next(x for x in d["items"] if x["name"] == "логотип.mp4")["drive_url"].endswith("/b1/view")
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET media_synced_at=NULL")
+    assert mediasync.nightly()["added"] == 0                                                     # повтор ничего не дублирует

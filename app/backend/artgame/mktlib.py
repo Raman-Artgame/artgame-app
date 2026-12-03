@@ -4,6 +4,7 @@
 Исходники агентство грузит из приложения: «02 КОНТЕНТ / <рубрика> / Исходники / ГГГГ-ММ-ДД Название» — доступ к Диску им не нужен.
 Сценарий живёт только в приложении; при «В съёмку» в папку съёмки кладётся его копия файлом.
 """
+import json
 import re
 from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
@@ -91,18 +92,23 @@ _USED = "f.id = ANY(m.src_ids) OR f.id = ANY(m.file_ids) OR f.id = ANY(m.draft_i
 STATE = f"""CASE WHEN EXISTS (SELECT 1 FROM mkt_posts m WHERE m.status='published' AND ({_USED})) THEN 'out'
                  WHEN EXISTS (SELECT 1 FROM mkt_posts m WHERE m.status NOT IN ('published','cancelled') AND ({_USED})) THEN 'work'
                  ELSE 'free' END"""
+# откуда материал (HEAD 03.12, «Медиа» галереей): проекты · рубрики 02 · вышло 03 · бренд 01
+SRC = {"proj": "f.kind='media'", "rub": "f.kind='src' AND coalesce(f.src_folder,'') NOT LIKE '01 БРЕНД%%'",
+       "out": "f.kind='pub'", "brand": "f.kind='src' AND f.src_folder LIKE '01 БРЕНД%%'"}
 VID = "CASE WHEN f.kind='pub' OR f.media_type='reels' THEN 'ready' ELSE 'raw' END"   # сырое / готовое
 
 
 @router.get("/mkt/library")
 def library(type: str | None = None, best: bool = False, q: str | None = None, year: int | None = None, city: str | None = None,
             tag: int | None = None, object_id: int | None = None, cat: str | None = None, sub: str | None = None,
-            state: str | None = None, vid: str | None = None, offset: int = 0, p: dict = Depends(active)):
+            state: str | None = None, vid: str | None = None, src: str | None = None, offset: int = 0, p: dict = Depends(active)):
     """Весь материал: с объектов (кроме возвращённого HEAD), исходники рубрик и готовое из публикаций.
     Поиск — по названию файла, проекту, городу, папке. state: free | work | out; vid: raw | ready."""
     if p["role_code"] not in ("marketer", "head", "lead_designer"):
         raise HTTPException(403, "медиатека — у Главного дизайнера, маркетинга и HEAD")
     cond, args = ["f.status='ready'", "(f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))"], []
+    if src in SRC:
+        cond.append(SRC[src])
     if state in ("free", "work", "out"):
         cond.append(f"({STATE})=%s"); args.append(state)
     if vid in ("raw", "ready"):
@@ -136,8 +142,14 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
                                      array_agg(DISTINCT o.city) FILTER (WHERE o.city IS NOT NULL AND o.city <> '' AND f.kind='media') AS cities
                               FROM files f JOIN objects o ON o.id=f.object_id WHERE f.status='ready' AND f.kind IN ('media','src','pub')""").fetchone()
         rub = rubrics(conn)
+        base = "f.status='ready' AND (f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))"
+        cnt = conn.execute(f"SELECT {', '.join(f'count(*) FILTER (WHERE {c}) AS {k}' for k, c in SRC.items())}, count(*) AS total "
+                           f"FROM files f WHERE {base}").fetchone()
+        last = conn.execute("SELECT value FROM mkt_settings WHERE key='media_sync'").fetchone()
     return {"items": [{**links(f), "object_title": f["object_title"] if f["kind"] == "media" else None, "object_city": f["object_city"],
-                       "tags": f["tags"], "src_folder": f["src_folder"], "state": f["state"], "vid": f["vid"]} for f in rows],
+                       "tags": f["tags"], "src_folder": f["src_folder"], "state": f["state"], "vid": f["vid"],
+                       "drive_url": f"https://drive.google.com/file/d/{f['drive_id']}/view" if f.get("drive_id") else None} for f in rows],
+            "counts": dict(cnt), "last_sync": json.loads(last["value"]) if last else None,
             "years": sorted(fac["years"] or [], reverse=True), "cities": sorted(fac["cities"] or []), "rubrics": rub,
             "cats": categories(), "can_tag": p["role_code"] in ("marketer", "head"), "more": more}
 

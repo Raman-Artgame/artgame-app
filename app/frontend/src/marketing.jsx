@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { api, uuid, webToken } from './api.js'
 import { Viewer, download, uploadBig, sendToGoogle } from './objects.jsx'
 import { Sheet } from './ui.jsx'
@@ -11,6 +11,32 @@ import { AdReports } from './adreports.jsx'
 // → после выхода «Опубликовано» со ссылкой. Неутверждённое отметить вышедшим нельзя (проверяет сервер).
 const ST = { draft: ['черновик', ''], check: ['на проверке', 'warn'], pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], rejected: ['вернул', 'hot'], published: ['вышло', 'ok'] }
 const MTYPES = [['reels', 'Рилс'], ['video', 'Видео'], ['photo', 'Фото']]
+// «Медиа» галереей (HEAD 03.12): откуда материал и как группировать сетку
+const MSRC = [['', 'Всё'], ['proj', 'Проекты'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']]
+const MGROUP = [['proj', 'по проекту'], ['month', 'по месяцу'], ['rub', 'по рубрике']]
+const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+function mgroup(x, by, rname) {
+  const d = new Date(x.created_at), month = `${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+  if (by === 'month') return [`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, month[0].toUpperCase() + month.slice(1)]
+  if (by === 'rub') {
+    const t = x.tags.length ? rname(x.tags[0]) : null
+    return t ? ['r' + x.tags[0], `Рубрика «${t}»`] : x.kind === 'media' ? ['zz', 'Без рубрики'] : ['f' + (x.src_folder || '').split('/').slice(0, 2).join('/'), (x.src_folder || 'Без папки').split('/').slice(0, 2).join(' / ')]
+  }
+  if (x.kind === 'media') return ['o' + x.object_id, `№${x.object_id} ${x.object_title || ''}${x.object_city ? ' · ' + x.object_city : ''}`]
+  return ['f' + (x.src_folder || '').split('/').slice(0, 2).join('/'), (x.src_folder || (x.kind === 'pub' ? 'Готовое из публикаций' : 'Исходники')).split('/').slice(0, 2).join(' / ')]
+}
+
+// Плитка сетки: превью с Диска (фото — само фото, видео — кадр), значок ▶, «★» у лучшего, вертикальный рилс — высокий
+function MTile({ x, onOpen }) {
+  const [bad, setBad] = useState(false)
+  const src = x.thumb || x.poster
+  return <button className={'mtile' + (x.media_type === 'reels' ? ' tall' : '')} onClick={onOpen} title={x.name}>
+    {src && !bad ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)} /> : <span className="mtname">{x.name}</span>}
+    {isVid(x) && <span className="mtplay">▶</span>}
+    {x.review === 'approved' && <span className="mtstar">★</span>}
+    <span className="mtbd">{x.media_type === 'reels' ? 'рилс' : isVid(x) ? 'видео' : 'фото'}{x.state === 'out' ? ' · вышло' : x.state === 'work' ? ' · в работе' : ''}</span>
+  </button>
+}
 const ymNow = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Almaty' }).slice(0, 7)
 const shift = (ym, d) => { const [y, m] = ym.split('-').map(Number); const t = new Date(y, m - 1 + d, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}` }
 const monthName = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('ru-RU', { month: 'long' }) + ' ' + y }
@@ -30,7 +56,7 @@ export function Marketing({ me, pending }) {
   const job = head ? 'head' : (me.mkt_job || null)
   const can = { post: head || [null, 'lead', 'smm', 'stories', 'target'].includes(job), onlyAd: job === 'target', all: head || [null, 'lead', 'smm'].includes(job),
     idea: job !== 'target', shoot: head || [null, 'lead', 'smm', 'video'].includes(job), result: head || [null, 'lead', 'smm', 'target'].includes(job) }
-  const tabs = [['plan', 'План'], ...(can.post && !can.onlyAd ? [['story', 'Сторис']] : []), ['shoots', 'Съёмки'], ['ideas', 'Идеи'], ['media', 'Медиа'], ['ads', 'Реклама'], ...(head || job === 'lead' || job === 'target' ? [['adrep', 'Отчёты таргета']] : []), ...(head || job === 'lead' ? [['stats', 'Итоги']] : []), ['brand', 'Бренд']].filter(([k]) => !TABS[job] || TABS[job].includes(k))
+  const tabs = [['plan', 'Контент-план'], ...(can.post && !can.onlyAd ? [['story', 'Сторис']] : []), ['shoots', 'Съёмки'], ['ideas', 'Идеи'], ['media', 'Медиа'], ['ads', 'Реклама'], ...(head || job === 'lead' || job === 'target' ? [['adrep', 'Отчёты таргета']] : []), ...(head || job === 'lead' ? [['stats', 'Итоги']] : []), ['brand', 'Бренд']].filter(([k]) => !TABS[job] || TABS[job].includes(k))
     .sort((a, b) => TABS[job] ? TABS[job].indexOf(a[0]) - TABS[job].indexOf(b[0]) : 0)
   const [toCheck, setToCheck] = useState(0)
   const [view, setView] = useState(() => { let v = null; try { v = sessionStorage.getItem('artgame.mkt.v'); sessionStorage.removeItem('artgame.mkt.v') } catch { /* */ }
@@ -609,8 +635,10 @@ function Media({ picked, onPick, canUp, head }) {
   }
   const [up, setUp] = useState(null)   // {mode: obj|rub, obj, rub, title, type, pct, msg}
   const [objsAll, setObjsAll] = useState(null)
-  const [type, setType] = useState('reels')
+  const [type, setType] = useState(onPick ? 'reels' : '')
   const [best, setBest] = useState(false)
+  const [src, setSrc] = useState('')
+  const [by, setBy] = useState('proj')
   const [d, setD] = useState(null)
   const [f, setF] = useState({ q: '', year: '', city: '', tag: '', cat: '', sub: '', vid: '', state: '' })    // поиск и фильтры (HEAD 24.11; вид и статус — 26.11)
   const [tagsOf, setTagsOf] = useState(null)
@@ -620,13 +648,19 @@ function Media({ picked, onPick, canUp, head }) {
   const [tick, setTick] = useState(0)
   useEffect(() => {
     const t = setTimeout(() => {
-      const qs = new URLSearchParams({ type, ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })
+      const qs = new URLSearchParams({ ...(type ? { type } : {}), ...(src ? { src } : {}), ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })
       api('/mkt/library?' + qs).then(setD, e => setD({ items: [], err: e.message, rubrics: [], years: [], cities: [] }))
     }, f.q ? 350 : 0)
     return () => clearTimeout(t)
-  }, [type, best, f, tick])
+  }, [type, src, best, f, tick])
   const items = d ? d.items : []
   const rname = id => (d?.rubrics || []).find(r => r.id === id)?.title
+  const groups = useMemo(() => {
+    const m = new Map()
+    for (const x of items) { const [k, t] = mgroup(x, by, rname); if (!m.has(k)) m.set(k, [k, t, []]); m.get(k)[2].push(x) }
+    const out = [...m.values()]
+    return by === 'month' ? out.sort((a, b) => b[0].localeCompare(a[0])) : out
+  }, [d, by])
   const on = x => sel.some(s => s.id === x.id)
   const flip = x => setSel(s => on(x) ? s.filter(y => y.id !== x.id) : [...s, x])
   const send = async e => {
@@ -665,7 +699,10 @@ function Media({ picked, onPick, canUp, head }) {
         : <p className="small muted">{up.mode === 'rub' ? 'Выбери рубрику и напиши, что снимали: так назовётся папка.' : 'Выбери проект.'}</p>}
       {up.msg && <p className="small muted">{up.msg}</p>}
       <button className="ghost mini" onClick={() => setUp(null)}>Закрыть</button></div>}
-    <div className="seg">{MTYPES.map(([k, t]) => <button key={k} className={type === k ? '' : 'ghost'} onClick={() => setType(k)}>{t}</button>)}</div>
+    {!onPick && d?.counts && <div className="mstats">{[['total', 'Всего'], ['proj', 'Проекты'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']].map(([k, t]) =>
+      <button key={k} className={'mstat' + ((src || 'total') === k ? ' on' : '')} onClick={() => setSrc(k === 'total' ? '' : k)}><span>{t}</span><b>{(d.counts[k] || 0).toLocaleString('ru-RU')}</b></button>)}
+      <span className="small muted mlast">Подтягивается с Диска сам каждую ночь{d.last_sync ? ` · последний раз ${new Date(d.last_sync.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, новых ${d.last_sync.added}` : ''}</span></div>}
+    <div className="seg">{(onPick ? MTYPES : [['', 'Всё'], ...MTYPES]).map(([k, t]) => <button key={k} className={type === k ? '' : 'ghost'} onClick={() => setType(k)}>{t}</button>)}</div>
     <input className="mktsearch" type="search" placeholder="Поиск: проект, город, название" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} />
     <div className="mktfilters">
       <select aria-label="Категория проекта" value={f.cat} onChange={e => setF({ ...f, cat: e.target.value, sub: '' })}><option value="">Категория проекта</option>
@@ -682,8 +719,12 @@ function Media({ picked, onPick, canUp, head }) {
         <option value="raw">Сырое</option><option value="ready">Готовое</option></select>
       <select aria-label="Статус" value={f.state} onChange={e => setF({ ...f, state: e.target.value })}><option value="">Любой статус</option>
         {Object.entries(MSTATE).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></div>
-    <div className="chips"><button className={best ? '' : 'on'} onClick={() => setBest(false)}>Всё</button><button className={best ? 'on' : ''} onClick={() => setBest(true)}>Лучшее</button></div>
+    <div className="chips"><button className={best ? '' : 'on'} onClick={() => setBest(false)}>Всё</button><button className={best ? 'on' : ''} onClick={() => setBest(true)}>★ Лучшее</button>
+      {!onPick && <><span className="small muted mgl">Группировать:</span>{MGROUP.map(([k, t]) => <button key={k} className={by === k ? 'on' : ''} onClick={() => setBy(k)}>{t}</button>)}</>}</div>
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="muted small">Пока пусто.</p> :
+      !onPick ? groups.map(([k, title, xs]) => <div key={k} className="mgrp">
+        <div className="mgrph"><b>{title}</b><span className="small muted">{xs.filter(x => !isVid(x)).length} фото · {xs.filter(isVid).length} видео</span></div>
+        <div className="mgrid">{xs.map(x => <MTile key={x.id} x={x} onOpen={() => setOpen(x)} />)}</div></div>) :
       items.map(x => <div key={x.id} className={'mitem' + (onPick && on(x) ? ' picked' : '')}>
         <button className="mthumb" onClick={() => onPick ? flip(x) : setOpen(x)}>{x.thumb ? <img src={x.thumb} alt="" loading="lazy" /> : <span>{onPick && on(x) ? '✓' : '▶'}</span>}</button>
         <div className="mbody"><a onClick={() => onPick ? flip(x) : setOpen(x)}><b>{x.name}</b></a>
@@ -695,7 +736,7 @@ function Media({ picked, onPick, canUp, head }) {
           : <button className="ghost mini" aria-label="Скачать" onClick={() => download(x)}>⬇</button>}
       </div>)}
     {d?.more && <button className="ghost" disabled={d.loadingMore} onClick={() => {
-      const qs = new URLSearchParams({ type, ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)), offset: d.items.length })
+      const qs = new URLSearchParams({ ...(type ? { type } : {}), ...(src ? { src } : {}), ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)), offset: d.items.length })
       setD(x => ({ ...x, loadingMore: true }))
       api('/mkt/library?' + qs).then(r => setD(x => ({ ...x, items: [...x.items, ...r.items], more: r.more, loadingMore: false })), () => setD(x => ({ ...x, loadingMore: false })))
     }}>{d.loadingMore ? 'Загружаю…' : 'Показать ещё'}</button>}
@@ -707,7 +748,14 @@ function Media({ picked, onPick, canUp, head }) {
       <button onClick={() => api(`/mkt/files/${tagsOf.id}/tags`, { method: 'POST', body: { rubric_ids: tagsOf.tags } }).then(() => { setTagsOf(null); setTick(t => t + 1) })}>Сохранить</button>
     </Sheet>}
     {outOf && <WasOut f={outOf} onClose={done => { setOutOf(null); if (done) setTick(t => t + 1) }} />}
-    <Viewer f={open} onClose={() => setOpen(null)} />
+    <Viewer f={open} onClose={() => setOpen(null)} list={onPick ? null : items} onNav={setOpen}
+      extra={open && !onPick && <div className="mvinfo">
+        <div className="small muted">{open.kind === 'media' ? `№${open.object_id} ${open.object_title || ''}` : open.src_folder || 'Готовое'} · {new Date(open.created_at).toLocaleDateString('ru-RU')} · {(open.note || '').startsWith('Диск:') ? 'с Диска' : open.by}</div>
+        <div className="mvbtns">
+          {d?.can_tag && <button className="ghost mini" onClick={() => { setTagsOf(open); setOpen(null) }}>🏷 {open.tags.length ? open.tags.map(rname).join(', ') : 'Метка / рубрика'}</button>}
+          {canUp && open.kind === 'pub' && open.state === 'free' && <button className="ghost mini" onClick={() => { setOutOf(open); setOpen(null) }}>✓ Уже выходило</button>}
+          {open.drive_url && <a className="ghost mini btnlink" href={open.drive_url} target="_blank" rel="noreferrer">📁 Открыть на Диске</a>}
+        </div></div>} />
   </div>
 }
 

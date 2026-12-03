@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: «Медиа» с Диска каждую ночь в 03:40 по Астане (%i)
+
+[Timer]
+OnCalendar=*-*-* 03:40:00 Asia/Almaty
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

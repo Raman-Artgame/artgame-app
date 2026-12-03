@@ -26,6 +26,9 @@ MAX_PER_OBJECT = 3000
 # (путь внутри «МЕДИА», тип по умолчанию, отметка HEAD)
 PLACES = (("Продакшн/Фото", "photo", "approved"), ("Продакшн/Видео", "video", "approved"),
           ("Рилс", "reels", "approved"), ("Отчёты", None, None))
+# HEAD 03.12: «подтянуть все фотографии и видео, что есть на Диске… в проектах» — кроме мест выше читаются остальные
+# папки «МЕДИА» (Видео, Фото, …) и «ДИЗАЙН / Фото объекта». Без решения HEAD, в очередь «Продакшн» не попадают.
+EXTRA = (("ДИЗАЙН", "Фото объекта"),)
 FIELDS = "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,imageMediaMetadata/time)"
 
 
@@ -71,9 +74,11 @@ def media_type(mime: str, default: str | None) -> str | None:
 
 def walk(d: drive.Drive, root: str) -> list[tuple[dict, str, str, str | None]]:
     """Файлы «МЕДИА» сделки: (файл Диска, путь, тип, отметка). Внутри места — до двух уровней подпапок."""
-    media = _sub(_ls(d, root), "МЕДИА")
+    items = _ls(d, root)
+    media = _sub(items, "МЕДИА")
+    extra = walk_extra(d, root, items)
     if not media:
-        return []
+        return extra
     top = _ls(d, media)
     out = []
     for path, default, review in PLACES:
@@ -98,6 +103,45 @@ def walk(d: drive.Drive, root: str) -> list[tuple[dict, str, str, str | None]]:
                     if t:
                         out.append((f, pth, t, review))
             queue, depth = nxt, depth + 1
+    # остальные папки «МЕДИА», которых нет в PLACES (например «Видео» с перенесёнными роликами)
+    known_top = {pl.split("/")[0].casefold() for pl, _, _ in PLACES}
+    rest = [(f["id"], f["name"]) for f in top if f.get("mimeType") == drive.FOLDER and f["name"].strip().casefold() not in known_top]
+    prod = _sub(top, "Продакшн")
+    if prod:
+        inner = {pl.split("/")[1].casefold() for pl, _, _ in PLACES if pl.startswith("Продакшн/")}
+        rest += [(f["id"], "Продакшн/" + f["name"]) for f in _ls(d, prod)
+                 if f.get("mimeType") == drive.FOLDER and f["name"].strip().casefold() not in inner]
+    out += _plain(d, rest, len(out))
+    return out + extra
+
+
+def _plain(d: drive.Drive, folders: list[tuple[str, str]], have: int, prefix: str = "") -> list:
+    """Фото и видео папок без отметки HEAD (до двух уровней подпапок): (файл, путь, тип, None)."""
+    out, queue, depth = [], [(fid, prefix + name) for fid, name in folders], 0
+    while queue and depth < 3 and have + len(out) < MAX_PER_OBJECT:
+        nxt = []
+        for fid, pth in queue:
+            for f in _ls(d, fid):
+                if f.get("mimeType") == drive.FOLDER:
+                    if depth < 2:
+                        nxt.append((f["id"], f"{pth}/{f['name']}"))
+                    continue
+                t = media_type(f.get("mimeType") or "", None)
+                if t:
+                    out.append((f, pth, t, None))
+        queue, depth = nxt, depth + 1
+    return out
+
+
+def walk_extra(d: drive.Drive, root: str, items: list[dict] | None = None) -> list:
+    """«ДИЗАЙН / Фото объекта» сделки: фото стены «до» и с объекта. Путь в карточке — от корня сделки (не «МЕДИА/»)."""
+    items = _ls(d, root) if items is None else items
+    out = []
+    for top, sub in EXTRA:
+        t = _sub(items, top)
+        s = t and _sub(_ls(d, t), sub)
+        if s:
+            out += [(f, path, typ, rv) for f, path, typ, rv in _plain(d, [(s, f"{top}/{sub}")], 0)]
     return out
 
 
@@ -120,17 +164,14 @@ def sync_object(conn, obj: dict, found: list) -> int:
                         VALUES (%s, %s, 'media', %s, %s, %s, %s, %s, 'ready', %s, %s, %s, coalesce(%s, now()))
                         ON CONFLICT (client_uid) DO NOTHING""",
                      (uuid.uuid5(uuid.NAMESPACE_URL, "drive:" + f["id"]), obj["id"], f["name"], f.get("mimeType"),
-                      int(f["size"]) if f.get("size") else None, f["id"], "Диск: МЕДИА/" + path, who, t, review, _when(f)))
+                      int(f["size"]) if f.get("size") else None, f["id"], "Диск: " + (path if path.startswith("ДИЗАЙН/") else "МЕДИА/" + path), who, t, review, _when(f)))
         added += 1
     conn.execute("UPDATE objects SET media_synced_at=now() WHERE id=%s", (obj["id"],))
     return added
 
 
-@router.post("/mkt/library/sync")
-def sync_batch(limit: int = 15, p: dict = Depends(active)):
-    """HEAD: подтянуть «МЕДИА» сделок с Диска частями — давно не сверенные сделки, по `limit` за вызов. Экран зовёт, пока left > 0."""
-    if p["role_code"] != "head":
-        raise HTTPException(403, "только HEAD")
+def run_objects(limit: int = 15) -> dict:
+    """Подтянуть «МЕДИА» и «Фото объекта» давно не сверенных сделок, по `limit` за вызов."""
     limit = max(1, min(limit, 40))
     with db.pool.connection() as conn:
         objs = conn.execute("""SELECT * FROM objects WHERE id <> 0 AND drive_folder IS NOT NULL
@@ -152,12 +193,21 @@ def sync_batch(limit: int = 15, p: dict = Depends(active)):
     return {"done": len(objs), "added": added, "left": left, "errors": errors}
 
 
+@router.post("/mkt/library/sync")
+def sync_batch(limit: int = 15, p: dict = Depends(active)):
+    """HEAD: подтянуть «МЕДИА» сделок с Диска частями — давно не сверенные сделки, по `limit` за вызов. Экран зовёт, пока left > 0."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    return run_objects(limit)
+
+
 # ---------- «02 КОНТЕНТ» и «03 ВЫШЛО»: материал маркетинга не по сделкам (HEAD 30.11: «чтобы они работали только с приложения») ----------
 # Рубрики Диска (≈900 исходников) и готовые ролики (≈110) лежали только на Диске — агентству нужен был доступ к папкам.
 # Теперь приложение заводит на них карточки: 02 КОНТЕНТ → исходник (`src`) с меткой рубрики по имени папки,
 # 03 ВЫШЛО → готовое (`pub`). На Диске ничего не создаётся и не двигается. «00 В работе» и «Реклама» ведёт само приложение —
 # их не читаем (там файлы публикаций и копии креативов). Повтор ничего не дублирует: файл узнаётся по drive_id.
 SKIP_TOP = ("00 в работе", "реклама")
+SKIP_PREFIX = ("пак элементов",)   # 01 БРЕНД: пак — это плашки для редактора сторис («Бренд → Пак»), не съёмка
 UNITS_PER_CALL = 3
 MAX_DEPTH = 4
 
@@ -165,10 +215,13 @@ MAX_DEPTH = 4
 def _units(d: drive.Drive) -> list[tuple[str, str, str, str]]:
     """Части для подтяжки по порядку: (id папки, путь, вид, корень). Файлы прямо в корне «03 ВЫШЛО» — отдельная часть."""
     out = []
-    for root, title, kind in ((drive.MKT_CONTENT_ID, "02 КОНТЕНТ", "src"), (drive.MKT_READY_ID, "03 ВЫШЛО", "pub")):
+    from .brand import BRAND_ID
+    for root, title, kind in ((drive.MKT_CONTENT_ID, "02 КОНТЕНТ", "src"), (drive.MKT_READY_ID, "03 ВЫШЛО", "pub"),
+                              (BRAND_ID, "01 БРЕНД", "src")):   # HEAD 03.12: и футажи бренда — «всё, что есть в маркетинге»
         items = _ls(d, root)
         for f in sorted(items, key=lambda x: x["name"]):
-            if f.get("mimeType") == drive.FOLDER and f["name"].strip().casefold() not in SKIP_TOP:
+            n = f["name"].strip().casefold()
+            if f.get("mimeType") == drive.FOLDER and n not in SKIP_TOP and not n.startswith(SKIP_PREFIX):
                 out.append((f["id"], f"{title}/{f['name']}", kind, root))
         if any(f.get("mimeType") != drive.FOLDER for f in items):
             out.append((root, title, kind, "files-only"))
@@ -221,12 +274,9 @@ def sync_drive_unit(conn, kind: str, found: list) -> int:
     return added
 
 
-@router.post("/mkt/library/sync_drive")
-def sync_drive(cursor: int = 0, p: dict = Depends(active)):
-    """HEAD: подтянуть «02 КОНТЕНТ» и «03 ВЫШЛО» частями по UNITS_PER_CALL папок. Экран зовёт, пока next не пуст."""
-    if p["role_code"] != "head":
-        raise HTTPException(403, "только HEAD")
-    d = drive.Drive()
+def run_units(cursor: int = 0, d: drive.Drive | None = None) -> dict:
+    """Подтянуть «02 КОНТЕНТ», «03 ВЫШЛО» и «01 БРЕНД» частями по UNITS_PER_CALL папок."""
+    d = d or drive.Drive()
     units = _units(d)
     cursor = max(0, cursor)
     added, errors = 0, []
@@ -239,3 +289,37 @@ def sync_drive(cursor: int = 0, p: dict = Depends(active)):
             errors.append({"folder": path, "error": ex.__class__.__name__})
     nxt = cursor + UNITS_PER_CALL
     return {"added": added, "next": nxt if nxt < len(units) else None, "total": len(units), "errors": errors}
+
+
+@router.post("/mkt/library/sync_drive")
+def sync_drive(cursor: int = 0, p: dict = Depends(active)):
+    """HEAD: подтянуть папки маркетинга частями. Экран зовёт, пока next не пуст."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    return run_units(cursor)
+
+
+def nightly() -> dict:
+    """Каждую ночь (HEAD 03.12: «подтянуть всё», кнопку жать не нужно): все сделки и все папки маркетинга.
+    Диск только читается. Итог пишется в mkt_settings media_sync — экран «Медиа» показывает, когда было и сколько нового."""
+    import json
+    added, errors = 0, []
+    for _ in range(500):
+        r = run_objects(40)
+        added += r["added"]; errors += r["errors"]
+        if not r["left"] or not r["done"]:
+            break
+    d, cur = drive.Drive(), 0
+    while cur is not None:
+        r = run_units(cur, d)
+        added += r["added"]; errors += r["errors"]; cur = r["next"]
+    res = {"at": datetime.now(timezone.utc).isoformat(), "added": added, "errors": len(errors)}
+    with db.pool.connection() as conn:
+        conn.execute("""INSERT INTO mkt_settings (key, value) VALUES ('media_sync', %s)
+                        ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (json.dumps(res),))
+    return res
+
+
+if __name__ == "__main__":
+    db.open_pool()
+    print(nightly())
