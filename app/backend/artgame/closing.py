@@ -240,8 +240,9 @@ def _docs(d: dict) -> list[dict]:
 
 
 def _photos(conn, did: int) -> tuple[list[dict], int]:
+    # HEAD 03.12: «нужно, чтобы все отображались» — все фото объекта (раньше последние 6), листаются галереей
     rows = conn.execute("""SELECT id, name, review, prod_drive_id FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')
-                           AND coalesce(mime,'') LIKE 'image/%%' ORDER BY created_at DESC LIMIT 6""", (did,)).fetchall()
+                           AND coalesce(mime,'') LIKE 'image/%%' ORDER BY created_at DESC LIMIT 300""", (did,)).fetchall()
     n = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')
                         AND coalesce(mime,'') LIKE 'image/%%'""", (did,)).fetchone()["n"]
     return [{"id": r["id"], "name": r["name"], "prod": r["review"] == "approved"} for r in rows], n
