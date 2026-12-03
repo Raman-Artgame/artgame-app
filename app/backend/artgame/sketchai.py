@@ -196,6 +196,7 @@ IMAGE_PRICE = {("openai", "low"): 0.006, ("openai", "medium"): 0.053, ("openai",
 CLAUDE_PRICE = {"claude-haiku": (0.10, 0.50), "claude-sonnet": (2.0, 10.0), "claude-opus": (4.0, 20.0)}   # $ за 1 млн токенов вход/выход
 MONTH_USD = 40      # потолок в месяц на все картинки (ai.sketch.month_usd) — как лимит в кабинете OpenAI
 TASK_PICS, TASK_FINALS = 3, 1   # квота на задание (ai.sketch.task_pics / ai.sketch.task_finals)
+TASK_FIXES = 2                  # «Поправить словами» сверх квоты картинок (ai.sketch.task_fixes; HEAD 03.12 «да»)
 MORE_PICS, MORE_FINALS = 3, 1   # «Разрешить ещё» HEAD (ai.sketch.more_pics / ai.sketch.more_finals)
 LEARN_IMAGES, LEARN_IDEAS = 2, 5   # сколько утверждённых эскизов и идей «Беру» показывать Claude в пример
 
@@ -460,10 +461,12 @@ def _int(key: str, default: int) -> int:
 
 def quota(conn, t: dict) -> dict:
     """Квота задания: сколько картинок и чистовиков нарисовано (ошибки и идеи словами не считаются) и сколько можно."""
-    r = conn.execute("""SELECT count(*) FILTER (WHERE mode<>'final') AS pics, count(*) FILTER (WHERE mode='final') AS finals
+    r = conn.execute("""SELECT count(*) FILTER (WHERE mode NOT IN ('final','fix','gpt')) AS pics, count(*) FILTER (WHERE mode='final') AS finals,
+                               count(*) FILTER (WHERE mode='fix') AS fixes
                         FROM design_ai_drafts WHERE task_id=%s AND status IN ('queued','drawing','done')""", (t["id"],)).fetchone()
     k = max(1, len(providers()))   # обе модели: каждая идея — две картинки, квота в идеях × число моделей
-    return {"pics": r["pics"], "pics_max": (_int("ai.sketch.task_pics", TASK_PICS) + (t.get("ai_extra_pics") or 0)) * k,
+    fx = _int("ai.sketch.task_fixes", TASK_FIXES)   # правки сначала из своих 2, дальше — из квоты картинок
+    return {"pics": r["pics"] + max(0, r["fixes"] - fx), "fixes": min(r["fixes"], fx), "fixes_max": fx, "pics_max": (_int("ai.sketch.task_pics", TASK_PICS) + (t.get("ai_extra_pics") or 0)) * k,
             "finals": r["finals"], "finals_max": _int("ai.sketch.task_finals", TASK_FINALS) + (t.get("ai_extra_finals") or 0),
             "asked": t["ai_ask_at"].isoformat() if t.get("ai_ask_at") else None, "ask_note": t.get("ai_ask_note") or ""}
 
@@ -532,7 +535,9 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
         q = quota(conn, t)
         if provider() and mode == "final" and q["finals"] >= q["finals_max"]:
             raise HTTPException(400, f"Чистовиков на это задание {q['finals']} из {q['finals_max']} — попросите ещё у HEAD")
-        if provider() and mode != "final":
+        if provider() and mode == "fix" and q["fixes"] < q["fixes_max"]:
+            pass   # правка из своих
+        elif provider() and mode != "final":
             n = min(n, (q["pics_max"] - q["pics"]) // k)
             if n <= 0:
                 raise HTTPException(400, f"Картинок на это задание {q['pics']} из {q['pics_max']} — попросите ещё у HEAD")
