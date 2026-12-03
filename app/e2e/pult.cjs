@@ -102,7 +102,7 @@ async function tab(p, name) {
   await h.screenshot({ path: `${shots}/pult-viewas.png` })
   // 3. запись закрыта: смена не уходит ни сейчас, ни потом из очереди
   await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
-  await h.getByText('Не могу снять видео').click(); await h.locator('.vwhy input').fill('тест'); await h.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()   // видео «до/после» (HEAD 03.12)
+  await h.locator('.planin').fill('Тест: грунт')   // план работ в начале смены (HEAD 03.12); видео «до» по желанию
   await h.getByRole('button', { name: 'Начать смену' }).click()
   await h.locator('.viewas-bar').getByText(/Режим просмотра/).waitFor()
   const q = await h.evaluate(() => localStorage.getItem('artgame.queue.v1'))
@@ -142,15 +142,15 @@ async function tab(p, name) {
   await h.locator('.viewas-bar').getByText('всё сохраняется по-настоящему').waitFor()
   await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await h.locator('.snap img').waitFor()
-  await h.getByText('Не могу снять видео').click(); await h.locator('.vwhy input').fill('тест'); await h.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()   // видео «до/после» (HEAD 03.12)
+  await h.locator('.planin').fill('Тест: грунт')   // план работ в начале смены (HEAD 03.12); видео «до» по желанию
   await h.getByRole('button', { name: 'Начать смену' }).click()
   await h.getByText('Смена идёт').waitFor()
   // роспись (HEAD 01.12): м² — у этапа «Заливка», «Сделано» = сумма по этапам
   await h.locator('.tzsliders input[type=range]').nth(1).fill('50')
   await h.locator('.tzsliders .tzm2 input').first().fill('3')
   await h.locator('textarea').fill('Тест HEAD: грунт')
-  await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
-  await h.locator('.pics img').first().waitFor()
+  await h.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')   // «после» — фото стены (HEAD 03.12)
+  await h.locator('.wallshot .snap img').first().waitFor()
   await h.screenshot({ path: `${shots}/test-kak-saport.png`, fullPage: true })
   await h.getByText('Не могу снять видео').click(); await h.locator('.vwhy input').fill('тест'); await h.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()   // видео «до/после» (HEAD 03.12)
   await h.getByRole('button', { name: 'Закончить и отправить на проверку' }).click()

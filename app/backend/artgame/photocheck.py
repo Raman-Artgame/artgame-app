@@ -123,7 +123,7 @@ def _hash(conn, file_id: int, cache: dict, need_img: bool = False) -> dict | Non
 PHOTOS_SQL = """SELECT x.shift_id, x.file_id, x.role FROM (
                   SELECT id AS shift_id, photo_before AS file_id, 'before' AS role, 0 AS n FROM shifts WHERE photo_before IS NOT NULL
                   UNION ALL SELECT id, photo_after, 'after', 1 FROM shifts WHERE photo_after IS NOT NULL
-                  UNION ALL SELECT shift_id, file_id, 'extra', 2 + id FROM shift_photos) x"""
+                  UNION ALL SELECT shift_id, file_id, coalesce(tag, 'extra'), 2 + id FROM shift_photos) x"""   # ещё стены (HEAD 03.12): свои «до»/«после»
 
 
 def shift_photos(conn, shift_id: int) -> list[dict]:
@@ -188,6 +188,7 @@ def _ask(s: dict, obj_title: str, imgs: list[tuple[str, object]]) -> dict:
         parts.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _small_jpeg(img)}})
     stages = ", ".join(f"{k} {v.get('pct')}%" for k, v in (s.get("parts") or {}).items() if isinstance(v, dict) and v.get("pct"))
     about = [f"Объект: {obj_title}", f"Вид работы: {ZONE_RU.get(s['zone_code'], s['zone_code'])}",
+             f"План на смену (писал утром): {s['plan'].strip()}" if s.get("plan") else "",
              f"Что сделал (пишет человек): {(s.get('work_done') or '').strip() or '—'}",
              f"Сделано, м² (пишет человек): {float(s['area_m2']):g}" if s.get("area_m2") else "Сделано, м²: не указано",
              f"Этапы смены: {stages}" if stages else "", "Смена внесена задним числом." if s.get("backfill") else ""]

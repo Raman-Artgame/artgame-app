@@ -1,9 +1,7 @@
-"""Видео «до/после» смены (HEAD 03.12): загрузка, «Не могу снять», ⚠ без видео, напоминание, «В Продакшн»."""
+"""Видео «до/после» смены (HEAD 03.12): план работ, загрузка, «Не могу снять», ⚠ без видео «после», стены, «В Продакшн»."""
 import base64
 import uuid
-from datetime import datetime, timezone
-
-from artgame import db, photocheck, shiftvideo
+from artgame import db, photocheck
 from conftest import hdr
 from test_files import FakeDrive
 from test_photocheck import OK, _jpeg, _ripe, _setup
@@ -15,7 +13,8 @@ VID = "data:video/mp4;base64," + base64.b64encode(b"\x00\x00\x00\x18ftypmp42" + 
 def _start(client, tg, day):
     uid = str(uuid.uuid4())
     r = client.post("/api/shifts/start", json={"client_uid": uid, "object_id": 731, "zone_code": "mural",
-                                               "started_at": f"2026-11-{day:02d}T09:00:00+05:00", "photo_before": _jpeg(day)}, headers=hdr(tg))
+                                               "started_at": f"2026-11-{day:02d}T09:00:00+05:00", "photo_before": _jpeg(day),
+                                               "plan": "  Фон левой стены и контур зебры "}, headers=hdr(tg))
     assert r.status_code == 200, r.text
     return uid, r.json()["id"]
 
@@ -35,7 +34,8 @@ def test_video_before_after_and_flags(client, team, monkeypatch):  # noqa: F811
     _setup(monkeypatch, OK)
     uid, sid = _start(client, 5000, 3)
     with db.pool.connection() as c:
-        assert c.execute("SELECT video_req FROM shifts WHERE id=%s", (sid,)).fetchone()["video_req"]
+        s = c.execute("SELECT video_req, plan FROM shifts WHERE id=%s", (sid,)).fetchone()
+    assert s["video_req"] and s["plan"] == "Фон левой стены и контур зебры"
     r = client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "before", "video": VID}, headers=hdr(5000))
     assert r.status_code == 200 and r.json()["file_id"], r.text
     fid = r.json()["file_id"]
@@ -71,15 +71,9 @@ def test_video_before_after_and_flags(client, team, monkeypatch):  # noqa: F811
     assert client.get("/api/review", headers=hdr(1000)).json()["shifts"][0]["videos"][0]["prod"]
 
 
-def test_old_shift_no_video_flag_and_remind(client, team, monkeypatch):  # noqa: F811
+def test_old_shift_no_video_flag(client, team, monkeypatch):  # noqa: F811
     _setup(monkeypatch, OK)
     uid, sid = _start(client, 5000, 4)
-    with db.pool.connection() as c:
-        c.execute("UPDATE shifts SET created_at = now() - interval '2 hours' WHERE id=%s", (sid,))
-    sent = []
-    assert shiftvideo.remind(lambda tg, text: sent.append((tg, text)), datetime.now(timezone.utc)) == 1
-    assert sent[0][0] == 5000 and "видео «до»" in sent[0][1]
-    assert shiftvideo.remind(lambda *a: sent.append(a), datetime.now(timezone.utc)) == 0   # один раз
     # смена до запуска видео (video_req=false) — ⚠ «нет видео» не ставим
     with db.pool.connection() as c:
         c.execute("UPDATE shifts SET video_req=false WHERE id=%s", (sid,))
@@ -87,3 +81,55 @@ def test_old_shift_no_video_flag_and_remind(client, team, monkeypatch):  # noqa:
     _ripe(video=True)
     photocheck.run()
     assert _check(sid)["status"] == "ok"
+
+
+def test_more_walls_and_close_up(client, team, monkeypatch):  # noqa: F811
+    """HEAD 03.12: «не только для одной стенки» — стена 2 со своими «до/после»; крупный план оставили — ⚠."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 6)
+    post = lambda path, body: client.post(f"/api/shifts/by-uid/{uid}/{path}", json={"client_uid": str(uuid.uuid4()), **body}, headers=hdr(5000))
+    assert post("video", {"tag": "before", "video": VID, "close_kept": True}).status_code == 200
+    assert post("wall-photo", {"wall": 2, "tag": "before", "photo": _jpeg(61)}).status_code == 200
+    assert post("video", {"wall": 2, "tag": "before", "video": VID}).status_code == 200
+    assert post("wall-photo", {"wall": 1, "tag": "before", "photo": _jpeg(62)}).status_code == 422   # стена 1 — фото самой смены
+    _finish(client, 5000, uid, 6)
+    assert post("video", {"tag": "after", "video": VID}).status_code == 200
+    assert post("wall-photo", {"wall": 2, "tag": "after", "photo": _jpeg(63)}).status_code == 200
+    _ripe(video=True)
+    photocheck.run()
+    texts = [f["text"] for f in _check(sid)["flags"]]
+    assert texts == ["Фото «до» (стена 1) снято вблизи — просили переснять общим планом", "Нет видео «после» (стена 2)"], texts
+    assert post("video", {"wall": 2, "tag": "after", "video": VID}).status_code == 200
+    photocheck.run()
+    assert [f["code"] for f in _check(sid)["flags"]] == ["close"]
+    x = next(s for s in client.get("/api/review", headers=hdr(1000)).json()["shifts"] if s["id"] == sid)
+    assert [(w["wall"], w["tag"]) for w in x["wall_photos"]] == [(2, "before"), (2, "after")]
+    assert [(v["wall"], v["tag"]) for v in x["videos"]] == [(1, "before"), (1, "after"), (2, "before"), (2, "after")]
+
+
+def test_frame_check(client, team, monkeypatch):  # noqa: F811
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "anthropic_key", "")
+    assert client.post("/api/shifts/frame-check", json={"photo": _jpeg(1)}, headers=hdr(5000)).json() == {"wide": True, "checked": False}
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+
+    class R:
+        stop_reason = "end_turn"
+        content = [type("B", (), {"type": "text", "text": '{"wide": false, "hint": "Отойди на 3 шага"}'})()]
+
+    class C:
+        messages = type("M", (), {"create": staticmethod(lambda **kw: R())})()
+    from artgame import ai
+    monkeypatch.setattr(ai, "client", lambda timeout=60: C())
+    assert client.post("/api/shifts/frame-check", json={"photo": _jpeg(1)}, headers=hdr(5000)).json() == {"wide": False, "checked": True, "hint": "Отойди на 3 шага"}
+
+
+def test_before_video_optional(client, team, monkeypatch):  # noqa: F811
+    """HEAD 03.12: видео «до» — по желанию; без него ⚠ нет, если есть «после»."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 8)
+    _finish(client, 5000, uid, 8)
+    client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", "video": VID}, headers=hdr(5000))
+    _ripe(video=True)
+    photocheck.run()
+    assert _check(sid)["status"] == "ok", _check(sid)["flags"]

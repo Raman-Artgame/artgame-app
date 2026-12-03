@@ -127,3 +127,18 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .svid.none { align-self: center; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
 .svid .fixlink { margin: 0; }
 .svid .okc { color: var(--ok); }
+/* HEAD 03.12: несколько стен и «общий план» */
+.wallshot { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line2); }
+.wallshot:first-of-type { border-top: 0; }
+.wallhd { display: flex; justify-content: space-between; align-items: baseline; }
+.wallhd b { font-size: 15px; }
+.wallhd a { color: var(--muted) !important; }
+.closebox { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--hotbg); border: 1px solid var(--hot); font-size: 13.5px; }
+.closebox b { color: var(--hot); }
+.closebox .seg { display: flex; align-items: center; gap: 12px; margin: 0; }
+.closebox .seg a { color: var(--muted) !important; }
+.okline { color: var(--ok); margin: 0; }
+.addwall { width: 100%; margin: 6px 0 10px; border-style: dashed !important; }
+.vrec-bar i.ok { background: var(--ok); }
+.vrec .shutter.on:disabled { opacity: .45; }
+.swall { margin: 6px 0; }

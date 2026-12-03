@@ -310,6 +310,7 @@ class StartIn(BaseModel):
     role: str | None = None             # две роли (HEAD 08.11): в какой роли смена; по умолчанию — по зоне объекта
     workshop: str | None = Field(default=None, max_length=60)   # «Мастерская» без проекта (HEAD 09.11): ТО принтера и т. п.
     pressed_at: datetime | None = None   # когда нажал «Начать» (время телефона); started_at — своё время, если «Начал раньше?» (HEAD 11.11)
+    plan: str | None = Field(default=None, max_length=1000)   # HEAD 03.12: план работ на смену — обязателен на экране объекта
 
 
 PRINT_ROLES = ("print_master", "print_operator")
@@ -447,8 +448,9 @@ def start_shift(b: StartIn, p: dict = Depends(active)):
             row = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (b.client_uid,)).fetchone()
         else:
             db.audit(conn, p["id"], "shift_start", "shifts", row["id"])
-            if not shop and row["object_id"]:   # HEAD 03.12: видео «до/после» каждый день — с этой смены нет видео = ⚠
-                row = conn.execute("UPDATE shifts SET video_req=true WHERE id=%s RETURNING *", (row["id"],)).fetchone()
+            if not shop and row["object_id"]:   # HEAD 03.12: видео «после» каждый день — с этой смены нет видео = ⚠; план работ
+                row = conn.execute("UPDATE shifts SET video_req=true, plan=%s WHERE id=%s RETURNING *",
+                                   ((b.plan or "").strip() or None, row["id"])).fetchone()
         return _shift_out(conn, row)
 
 
@@ -883,7 +885,8 @@ def more_photos(conn, rows: list[dict]) -> list[dict]:
     ids = [r["id"] for r in rows]
     by = {}
     if ids:
-        for r in conn.execute("SELECT shift_id, file_id FROM shift_photos WHERE shift_id = ANY(%s) ORDER BY id", (ids,)).fetchall():
+        for r in conn.execute("SELECT shift_id, file_id FROM shift_photos WHERE shift_id = ANY(%s) AND wall IS NULL ORDER BY id",   # ещё стены — в shiftvideo.attach
+                              (ids,)).fetchall():
             by.setdefault(r["shift_id"], []).append({"url": sign(r["file_id"], "thumb"), "full": sign(r["file_id"], "content")})
     for r in rows:
         r["photos"] = by.get(r["id"], [])
