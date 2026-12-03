@@ -574,8 +574,21 @@ def api_apply(entity: str, eid: int, body: ApplyIn, p: dict = Depends(active)):
     return {"ok": True, "bx": res.get("bx")}
 
 
+def one(entity: str, eid: int) -> dict:
+    """Разобрать один лид/сделку сейчас (проверка HEAD 03.12 «разобрать какой-нибудь звонок»): текст + что записали."""
+    with db.pool.connection() as conn:
+        text, sources = gather(conn, entity, eid)
+        r = process(conn, entity, eid, settings.autofill_on)
+        conn.commit()
+    return {"sources": sources, "text_start": text[:1500], "result": r}
+
+
 def main():
+    import sys
     db.open_pool()
+    if len(sys.argv) == 4 and sys.argv[1] == "--one":   # python -m artgame.autofill --one deal 1751
+        print(json.dumps(one(sys.argv[2], int(sys.argv[3])), ensure_ascii=False, default=str, indent=1))
+        return
     print(json.dumps(run(), ensure_ascii=False, default=str))
 
 
