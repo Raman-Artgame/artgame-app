@@ -832,7 +832,7 @@ function Ideas({ can }) {
   }
   useEffect(() => { load() }, [])
   const items = (d?.items || []).filter(x => !only || x.series_id === only)
-  return <div className="card">
+  return <><Trends can={can} onTaken={load} /><div className="card">
     <p className="small muted">Постоянные рубрики — у каждой свой человек в кадре. «⚡ Сценарий» пишет сценарий под рубрику и человека. Путь: черновик → «На утверждение» → HEAD → «В съёмку».</p>
     {sr?.items?.length > 0 && <div className="sergrid">{sr.items.map(x => <div key={x.id} className={'sercard' + (only === x.id ? ' on' : '')} onClick={() => setOnly(only === x.id ? null : x.id)}>
       <div className="serh"><b>{x.title}</b>{x.lang === 'kz' && <span className="badge">KZ</span>}</div>
@@ -852,6 +852,59 @@ function Ideas({ can }) {
     {gen && <ScenarioGen start={gen} sr={sr} onClose={() => setGen(null)} onTake={x => { setGen(null); setEdit(x) }} />}
     {ser && <SeriesSheet x={ser} people={sr.people} onClose={() => setSer(null)} onSaved={() => { setSer(null); load() }} />}
     {edit && <IdeaEditor x={edit} d={d} sr={sr} can={can} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load() }} />}
+  </div></>
+}
+
+// Агент трендов (HEAD 03.12): раз в неделю Instagram → Opus отбирает и пишет идеи под Книгу бренда → 👍 / 👎 / «В идеи»
+const TPILL = { 'Работы': 'p-work', 'Экспертность': 'p-exp', 'Закулисье': 'p-back', 'Продажа': 'p-sale', 'Вовлечение': 'p-eng' }
+function Trends({ can, onTaken }) {
+  const [d, setD] = useState(null)
+  const [open, setOpen] = useState(null)
+  const [nope, setNope] = useState(null)     // {id, reason}
+  const [cfg, setCfg] = useState(null)
+  const [show, setShow] = useState('new')
+  const [msg, setMsg] = useState('')
+  const load = () => api('/mkt/trends').then(setD, e => setD({ items: [], err: e.message }))
+  useEffect(() => { load() }, [])
+  useEffect(() => { if (d?.run?.running) { const t = setTimeout(load, 8000); return () => clearTimeout(t) } }, [d])
+  const vote = async (x, v, reason) => { await api(`/mkt/trends/${x.id}/vote`, { method: 'POST', body: { v, reason } }); setNope(null); load() }
+  const take = async x => { await api(`/mkt/trends/${x.id}/take`, { method: 'POST' }); setMsg(`«${x.title}» — в идеях, черновиком`); load(); onTaken && onTaken() }
+  const runNow = async () => { setMsg(''); try { await api('/mkt/trends/run', { method: 'POST' }); setTimeout(load, 1500) } catch (e) { setMsg(e.message) } }
+  if (!d) return null
+  const items = (d.items || []).filter(x => show === 'all' ? true : show === 'like' ? ['like', 'taken'].includes(x.status) : ['new', 'like'].includes(x.status))
+  const r = d.run
+  return <div className="card trends">
+    <div className="trh"><div><b>🔥 Тренды недели</b>
+      <div className="small muted">{r?.running ? 'Собираю подборку… это пара минут' : r ? `Подборка ${new Date(r.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · идей ${r.ideas}` : 'Агент смотрит Instagram раз в неделю, по понедельникам'}</div></div>
+      <div className="trbtns">{d.can_run && <button className="mini" disabled={r?.running} onClick={runNow}>{r?.running ? 'Собираю…' : 'Собрать сейчас'}</button>}
+        {d.head && <button className="ghost mini" onClick={() => setCfg({ hashtags: d.cfg.hashtags.join(', '), accounts: d.cfg.accounts.join(', '), per_week: d.cfg.per_week })}>⚙ Настройки</button>}</div></div>
+    {r?.errors?.length > 0 && !r.running && <p className="small why">{r.errors.slice(0, 3).join(' · ')}{r.errors.length > 3 ? ` · и ещё ${r.errors.length - 3}` : ''}</p>}
+    {msg && <p className="small">{msg}</p>}
+    <div className="chips">{[['new', 'Свежие'], ['like', '👍 Понравились'], ['all', 'Все']].map(([k, t]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{t}</button>)}</div>
+    {!items.length ? <p className="muted small">{show === 'new' ? 'Новых карточек нет. Следующая подборка — в понедельник.' : 'Пока пусто.'}</p> :
+      <div className="trgrid">{items.map(x => <div key={x.id} className={'trcard st-' + x.status}>
+        <div className="trtop">{x.pillar && <span className={'pill ' + (TPILL[x.pillar] || '')}>{x.pillar}</span>}{x.series && <span className="small muted">{x.series}</span>}</div>
+        <b className="trt">{x.title}</b>
+        {x.trend && <p className="small"><span className="muted">Тренд:</span> {x.trend}</p>}
+        {x.adapt && <p className="small"><span className="muted">По-нашему:</span> {x.adapt}</p>}
+        {x.ref_url && <a className="small trref" href={x.ref_url} target="_blank" rel="noreferrer">Референс {x.ref_source || ''} ↗</a>}
+        {open === x.id ? <pre className="small trtext">{x.text}</pre> : <a className="small" onClick={() => setOpen(x.id)}>Сценарий ▾</a>}
+        {x.status === 'nope' && x.reason && <p className="small why">👎 {x.reason}</p>}
+        {x.status === 'taken' ? <p className="small muted">✓ В идеях</p> : can && <div className="trvote">
+          <button className={'mini' + (x.status === 'like' ? '' : ' ghost')} aria-label="Нравится" onClick={() => vote(x, x.status === 'like' ? 'new' : 'like')}>👍</button>
+          <button className={'mini' + (x.status === 'nope' ? '' : ' ghost')} aria-label="Не то" onClick={() => x.status === 'nope' ? vote(x, 'new') : setNope({ id: x.id, reason: '' })}>👎</button>
+          <button className="mini" onClick={() => take(x)}>В идеи</button></div>}
+        {nope?.id === x.id && <div className="scnope"><input autoFocus placeholder="Почему не то: банально, не про нас, сложно снять…" maxLength={300} value={nope.reason} onChange={e => setNope({ ...nope, reason: e.target.value })} />
+          <button className="mini" onClick={() => vote(x, 'nope', nope.reason.trim() || null)}>Убрать</button></div>}
+      </div>)}</div>}
+    {cfg && <Sheet title="⚙ Настройки агента трендов" onClose={() => setCfg(null)}>
+      <p className="small muted">Где искать: хэштеги (без #, до 30 — лимит Meta на неделю) и аккаунты брендов с сильной подачей (без @, только бизнес-аккаунты). Решения 👍 и 👎 агент учитывает сам.</p>
+      <label className="muted small">Хэштеги</label><textarea rows={3} value={cfg.hashtags} onChange={e => setCfg({ ...cfg, hashtags: e.target.value })} />
+      <label className="muted small">Аккаунты</label><textarea rows={4} value={cfg.accounts} onChange={e => setCfg({ ...cfg, accounts: e.target.value })} />
+      <label className="muted small">Идей в неделю (3–15)</label><input type="number" min={3} max={15} value={cfg.per_week} onChange={e => setCfg({ ...cfg, per_week: e.target.value })} />
+      <button onClick={async () => { const sp = v => v.split(/[,\s]+/).filter(Boolean)
+        await api('/mkt/trends/cfg', { method: 'POST', body: { hashtags: sp(cfg.hashtags), accounts: sp(cfg.accounts), per_week: +cfg.per_week } }); setCfg(null); load() }}>Сохранить</button>
+    </Sheet>}
   </div>
 }
 
@@ -863,14 +916,15 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
   const [seen, setSeen] = useState([])
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [nope, setNope] = useState(null)
   useEffect(() => { api('/objects').then(setObjs, () => {}) }, [])
   const s = (sr?.items || []).find(x => x.id === +b.series_id)
-  const go = async more => {
+  const go = async (more, why) => {
     setBusy(true); setMsg('')
     try {
       const r = await api('/mkt/scenario', { method: 'POST', body: { series_id: +b.series_id, person_id: b.person_id ? +b.person_id : null,
-        object_id: b.object_id ? +b.object_id : null, hint: b.hint || null, seen: more ? seen : [] } })
-      setOut(r); setSeen(x => [...(more ? x : []), r.title].slice(-10))
+        object_id: b.object_id ? +b.object_id : null, hint: b.hint || null, seen: more ? seen : [], nope: why || null } })
+      setOut(r); setNope(null); setSeen(x => [...(more ? x : []), r.title].slice(-10))
     } catch (e) { setMsg(e.message) }
     setBusy(false)
   }
@@ -888,10 +942,11 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
       <option value="">Не на объекте: студия, мастерская, улица</option>
       {objs.map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}</option>)}</select>
     <input placeholder="Пожелание (необязательно): про зиму, ответ на вопрос клиента…" maxLength={500} value={b.hint} onChange={e => setB({ ...b, hint: e.target.value })} />
-    {!out && <button disabled={busy || !b.series_id} onClick={() => go(false)}>{busy ? 'Пишу сценарий…' : 'Сгенерировать'}</button>}
+    {!out && <button disabled={busy || !b.series_id} onClick={() => go(false)}>{busy ? 'Пишу сценарий… до минуты' : 'Сгенерировать'}</button>}
     {msg && <p className="small why">{msg}</p>}
     {out && <div className="scen">
       <h3>{out.title}</h3>
+      {out.pillar && <p className="small"><span className="pill">{out.pillar}</span> {out.why}</p>}
       <p><b>Зацепка, первые 3 с:</b> {out.hook}</p>
       <ol>{(out.shots || []).map((x, i) => <li key={i}>{x}</li>)}</ol>
       <p><b>Текст в кадре:</b> {out.on_screen}</p>
@@ -899,7 +954,10 @@ function ScenarioGen({ start, sr, onClose, onTake }) {
       <p><b>Призыв:</b> {out.cta}</p>
       <p className="small muted"><b>Советы:</b> {out.tips}</p>
       <div className="seg"><button onClick={() => onTake({ title: out.title, text: out.text, kind: 'reels', series_id: out.series_id, person_id: out.person_id, object_id: out.object_id })}>Сохранить идеей</button>
-        <button className="ghost" disabled={busy} onClick={() => go(true)}>{busy ? 'Пишу…' : 'Ещё вариант'}</button></div></div>}
+        <button className="ghost" disabled={busy} onClick={() => go(true)}>{busy ? 'Пишу…' : 'Ещё вариант'}</button>
+        <button className="ghost" disabled={busy} onClick={() => setNope(nope === null ? '' : null)}>👎 Не то</button></div>
+      {nope !== null && <div className="scnope"><input autoFocus placeholder="Что не так: скучно, не про нас, сложно снять…" maxLength={300} value={nope} onChange={e => setNope(e.target.value)} />
+        <button disabled={busy || !nope.trim()} onClick={() => go(true, nope.trim())}>{busy ? 'Пишу…' : 'Переписать с учётом'}</button></div>}</div>}
   </Sheet>
 }
 

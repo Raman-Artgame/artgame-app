@@ -20,7 +20,8 @@ def test_series_and_generator(client, monkeypatch):
     def fake(ctx):
         seen["ctx"] = ctx
         return {"title": "Таймлапс на казахском", "hook": "Рука с кистью", "shots": ["0–3 с: стена", "3–8 с: руки"],
-                "on_screen": "Сурет салу", "sound": "трендовый бит", "cta": "Подпишись", "tips": "Свет сбоку"}
+                "on_screen": "Сурет салу", "sound": "трендовый бит", "cta": "Подпишись", "tips": "Свет сбоку",
+                "pillar": "Работы", "why": "руки художника"}
     monkeypatch.setattr(mktgen, "GENERATE", fake)
     d = client.get("/api/mkt/series", headers=hdr(2000)).json()
     titles = [s["title"] for s in d["items"]]
@@ -42,7 +43,10 @@ def test_series_and_generator(client, monkeypatch):
     assert (it["series"], it["person"]) == ("Қазақша", "Куаныш Ахметов")
     with db.pool.connection() as c:
         c.execute("UPDATE mkt_ideas SET status='rejected' WHERE id=%s", (i,))
-    client.post("/api/mkt/scenario", json={"series_id": kz["id"], "seen": ["Первый вариант"]}, headers=hdr(2000))
+    client.post("/api/mkt/scenario", json={"series_id": kz["id"], "seen": ["Первый вариант"], "nope": "скучно"}, headers=hdr(2000))
+    assert "не понравился: скучно" in seen["ctx"] and "Столп: Работы" in r["text"]
+    # бренд в системном промпте: нейрослоп и пять столпов из Книги бренда
+    assert "Погрузитесь в" in mktgen.SYSTEM and "Пять столпов" in mktgen.SYSTEM and len(mktgen.SYSTEM) > 4000
     assert "так не надо): Таймлапс на казахском" in seen["ctx"] and "Первый вариант" in seen["ctx"] and "не на объекте" in seen["ctx"]
     # нет ключа — понятная ошибка, не 500
     monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: (_ for _ in ()).throw(RuntimeError("no key")))

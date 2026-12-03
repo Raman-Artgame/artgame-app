@@ -4,9 +4,11 @@ HEAD: «в идеях ещё продумать полноценно рубри�
 привязана к человеку в кадре: Раман — основатель и экспертность, Ангелина — лицо ARTGAME, Куаныш — казахский и т. д.
 Генератор: выбрали рубрику, человека и (по желанию) объект → Claude пишет сценарий рилс: зацепка на 3 секунды, кадры,
 текст в кадре, звук, призыв. Сохраняется обычной идеей (черновик → «На утверждение» → HEAD → «В съёмку»).
-Модель — ai.model.scenario в «Значениях» (по умолчанию Haiku: копейки за сценарий). Цен и обещаний клиенту сценарий не пишет.
+Модель — ai.model.scenario в «Значениях» (по умолчанию Opus 5.5, HEAD 03.12: «тренды и сценарии на опусе», «чтобы шлак не снимали»). Перед сценарием модель
+читает выжимку Книги бренда (brand_brief.md): голос, нейрослоп, шот-лист, пять столпов. Цен и обещаний клиенту не пишет.
 """
 import json
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -27,17 +29,26 @@ SCHEMA = {
         "sound": {"type": "string"},
         "cta": {"type": "string"},
         "tips": {"type": "string"},
+        "pillar": {"type": "string", "enum": ["Работы", "Экспертность", "Закулисье", "Продажа", "Вовлечение"]},
+        "why": {"type": "string"},
     },
-    "required": ["title", "hook", "shots", "on_screen", "sound", "cta", "tips"],
+    "required": ["title", "hook", "shots", "on_screen", "sound", "cta", "tips", "pillar", "why"],
     "additionalProperties": False,
 }
-SYSTEM = """Ты креативный продюсер ARTGAME — студии художественной росписи и печати на стенах в Казахстане (Астана, Шымкент).
-Пишешь сценарии коротких вертикальных видео (рилс 15–45 с) для Instagram. Стиль: стильно, живо, «кайфово», без канцелярита,
-не реклама в лоб. Сценарий должен сниматься на телефон за один выезд силами нашей команды.
-Правила: никаких цен, скидок и обещаний сроков; не выдумывай факты про объект; людей называй по имени; текст в кадре — короткий.
+BRAND = (Path(__file__).with_name("brand_brief.md")).read_text(encoding="utf-8")
+SYSTEM = """Ты креативный продюсер ARTGAME. Пишешь сценарии коротких вертикальных видео (рилс 15–45 с) для Instagram.
+Планка: стильно, живо, «кайфово» — уровень брендов с сильной подачей, а не шаблон агентства. Сценарий снимается на телефон
+за один выезд нашей командой и проходит тест публикации из Книги бренда ниже. Если идея слабая или похожа на любой другой
+бренд — выбрось её и придумай сильнее: лучше одна точная находка, чем пять общих слов.
+Правила: никаких цен, скидок и обещаний сроков; не выдумывай факты про объект (если факта нет — оставь место «[м², дни]»);
+людей называй по имени; текст в кадре — короткий; фразы из списка нейрослопа запрещены.
 Если язык рубрики казахский — реплики и текст в кадре на казахском, рядом русский перевод в скобках.
-Ответ — JSON: title (название идеи до 60 знаков), hook (что происходит в первые 3 секунды), shots (4–7 кадров: «0–3 с: …»),
-on_screen (текст в кадре), sound (звук/музыка: тип трека или «голос»), cta (призыв в конце), tips (2–3 совета снимающему)."""
+Ответ — JSON: title (название до 60 знаков), hook (что происходит и звучит в первые 2–3 секунды), shots (4–7 кадров: «0–3 с: …»),
+on_screen (текст в кадре), sound (звук: голос, звук процесса или тип трека), cta (призыв в конце, без «пишите в директ»),
+tips (2–3 совета снимающему по шот-листу), pillar (столп контента), why (одна фраза: почему это узнаётся как ARTGAME).
+
+КНИГА БРЕНДА (выжимка):
+""" + BRAND
 
 
 def _client():
@@ -48,8 +59,8 @@ def _client():
 def generate(ctx: str) -> dict:
     """Один вызов Claude. Тесты подменяют GENERATE."""
     ai = _client()
-    r = ai.client(timeout=90).messages.create(
-        model=ai.model("scenario"), max_tokens=2000,
+    r = ai.client(timeout=150).messages.create(
+        model=ai.model("scenario"), max_tokens=8000,
         output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
         system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": ctx}],
@@ -66,7 +77,8 @@ def as_text(s: dict) -> str:
     """Сценарий одним текстом — так он ляжет в идею, в папку съёмки и человеку в бот."""
     shots = "\n".join(f"{i}. {x}" for i, x in enumerate(s.get("shots") or [], 1))
     return (f"Зацепка: {s.get('hook', '')}\n\nКадры:\n{shots}\n\nТекст в кадре: {s.get('on_screen', '')}\n"
-            f"Звук: {s.get('sound', '')}\nПризыв: {s.get('cta', '')}\n\nСоветы: {s.get('tips', '')}").strip()
+            f"Звук: {s.get('sound', '')}\nПризыв: {s.get('cta', '')}\n\nСоветы: {s.get('tips', '')}"
+            + (f"\n\nСтолп: {s['pillar']}. {s.get('why', '')}" if s.get("pillar") else "")).strip()
 
 
 @router.get("/mkt/series")
@@ -109,6 +121,7 @@ class GenIn(BaseModel):
     object_id: int | None = None
     hint: str | None = Field(default=None, max_length=500)   # «про зимнюю роспись», «ответ на вопрос клиента»
     seen: list[str] = Field(default_factory=list, max_length=10)   # «Ещё вариант»: уже предложенные названия — не повторять
+    nope: str | None = Field(default=None, max_length=300)   # «👎 Не то»: что не понравилось в прошлом варианте
 
 
 @router.post("/mkt/scenario")
@@ -143,6 +156,8 @@ def gen(b: GenIn, p: dict = Depends(active)):
         ctx.append("HEAD отклонял (так не надо): " + "; ".join(nope))
     if b.seen:
         ctx.append("Уже предложено, нужен другой вариант: " + "; ".join(b.seen))
+    if b.nope:
+        ctx.append(f"Прошлый вариант не понравился: {b.nope}. Учти и сделай заметно лучше.")
     try:
         out = GENERATE("\n".join(ctx))
     except Exception as e:  # noqa: BLE001 — нет ключа или сеть: экран покажет понятную причину
