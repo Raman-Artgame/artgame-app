@@ -447,6 +447,8 @@ def start_shift(b: StartIn, p: dict = Depends(active)):
             row = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (b.client_uid,)).fetchone()
         else:
             db.audit(conn, p["id"], "shift_start", "shifts", row["id"])
+            if not shop and row["object_id"]:   # HEAD 03.12: видео «до/после» каждый день — с этой смены нет видео = ⚠
+                row = conn.execute("UPDATE shifts SET video_req=true WHERE id=%s RETURNING *", (row["id"],)).fetchone()
         return _shift_out(conn, row)
 
 
@@ -999,6 +1001,8 @@ def review_list(p: dict = Depends(active)):
         out["shifts"] = more_photos(conn, [shop_title(photos(x)) for x in out["shifts"]])
         from . import photocheck   # HEAD 03.12: ⚠ у смены, если с фото что-то не так
         photocheck.attach(conn, out["shifts"])
+        from . import shiftvideo
+        shiftvideo.attach(conn, out["shifts"])
         from .appeals import review_appeals
         out["appeals"] = review_appeals(conn, p)
         out["curator"] = p["role_code"] != "head"   # куратор оценивает, HEAD утверждает (HEAD 11.11)

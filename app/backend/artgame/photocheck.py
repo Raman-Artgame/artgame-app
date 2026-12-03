@@ -240,6 +240,8 @@ def check(conn, s: dict) -> dict:
             print(f"photocheck {s['id']}: file {p['file_id']}: {ex}", file=sys.stderr)
             flags.append({"code": "photo", "text": f"Фото {ROLE_RU[p['role']]} не открывается"})
     flags += _dups(conn, s, own, hashes)
+    from . import shiftvideo   # HEAD 03.12: видео «до/после» обязательно с этой смены
+    flags += shiftvideo.flags(conn, s)
     model = None
     if settings.anthropic_key:
         from . import ai

@@ -84,15 +84,32 @@ async function tab(p, name) {
     await sh.getByRole('button', { name: 'Снять' }).click()
     await an.locator('.snap img').waitFor()
     assert.equal(await an.locator('.shooter').count(), 0)
-    assert.ok(!(await an.getByRole('button', { name: 'Начать смену' }).isDisabled()), 'после снимка камерой смену можно начать')
+    assert.ok(await an.locator('.snap img').count() === 1, 'снимок камерой встал в «до»')   // начать — ещё и с видео (HEAD 03.12)
     await an.screenshot({ path: `${shots}/1-android-snyato.png` })
     await actx.close()
   }
   await a.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await a.locator('.snap img').waitFor()
+  // HEAD 03.12 «строго, как с фото»: без видео «до» не начать; видео 10 с пишется в приложении и само останавливается
+  assert.ok(await a.getByRole('button', { name: 'Начать смену' }).isDisabled(), 'без видео «до» смену не начать')
+  await a.locator('.vtips').first().waitFor()
+  await a.getByRole('button', { name: /Снять видео «до»/ }).click()
+  await a.waitForFunction(() => document.querySelector('.vrec video')?.videoWidth > 0)
+  await a.screenshot({ path: `${shots}/1-video-kamera.png` })
+  await a.locator('.vrec').getByRole('button', { name: 'Записать' }).click()
+  await a.locator('.vrec-dot').waitFor()
+  await a.waitForTimeout(3000)
+  await a.screenshot({ path: `${shots}/1-video-zapis.png` })
+  await a.locator('.vsnap.done video').waitFor({ timeout: 20000 })
   await a.screenshot({ path: `${shots}/1-smena.png`, fullPage: true })
   await a.getByRole('button', { name: 'Начать смену' }).click()
   await a.getByText('Смена идёт').waitFor()
+  for (let i = 0; ; i++) {   // видео «до» ушло очередью следом за «Начать»
+    const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_videos v JOIN files f ON f.id=v.file_id WHERE v.tag='before' AND f.mime LIKE 'video/%'"`).toString().trim()
+    if (n === 1) break
+    if (i > 40) throw new Error('видео «до» не дошло')
+    await a.waitForTimeout(250)
+  }
   // роспись (HEAD 01.12): м² — у этапа «Заливка», «Сделано» = сумма по этапам
   await a.locator('.tzsliders input[type=range]').nth(1).fill('50')
   await a.locator('.tzsliders .tzm2 input').first().fill('12,5')
@@ -106,6 +123,12 @@ async function tab(p, name) {
   await sp.getByRole('button', { name: 'Грунт' }).click(); await sp.getByRole('button', { name: 'Перенос эскиза' }).click()
   await sp.getByRole('button', { name: 'Лак' }).click(); await sp.getByRole('button', { name: /Лак/ }).click()   // повторно — снимает
   if (await sp.locator('button.on').count() !== 2) throw new Error('этапы: должно быть выбрано 2')
+  // видео «после»: камера не работает — «Не могу снять видео» с причиной (смена уйдёт, в «Проверке» ⚠)
+  assert.ok(await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).isDisabled(), 'без видео «после» не закончить')
+  await a.getByText('Не могу снять видео').click()
+  await a.locator('.vwhy input').fill('сел телефон')
+  await a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
+  await a.locator('.vsnap.skip').waitFor()
   await a.screenshot({ path: `${shots}/1-smena-idet.png`, fullPage: true })
   await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).click()
   await a.getByText('Смена закончена').waitFor()

@@ -35,10 +35,11 @@ def _shift(client, tg, day, before, after, area=5):
     return r.json()["id"]
 
 
-def _ripe():
-    """Смены «закончили» 20 минут назад — таймер их берёт; свежими (30 дней) считаем по submitted_at."""
+def _ripe(video=False):
+    """Смены «закончили» 20 минут назад — таймер их берёт; свежими (30 дней) считаем по submitted_at.
+    video=False — здесь проверяем только фото: видео «до/после» (test_shiftvideo) не требуем."""
     with db.pool.connection() as c:
-        c.execute("UPDATE shifts SET submitted_at = now() - interval '20 minutes'")
+        c.execute("UPDATE shifts SET submitted_at = now() - interval '20 minutes'" + ("" if video else ", video_req = false"))
 
 
 def _check(sid):

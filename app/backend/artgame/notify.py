@@ -495,6 +495,12 @@ def main():
         print(f"objects={mop_objects()['sent']}")
     except Exception as ex:  # noqa: BLE001
         print(f"objects: {ex}")
+    try:   # HEAD 03.12: видео «до» не дошло за час — напомнить человеку (днём)
+        from . import shiftvideo
+        now = datetime.now(timezone.utc).astimezone(TZ)
+        print(f"shift_video={shiftvideo.remind(SEND, now) if HOURS[0] <= now.hour < HOURS[1] else 0}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"shift_video: {ex}")
     try:   # HEAD 03.12: проверка фото-отчётов смен (повторы + Claude) — ⚠ куратору и HEAD в «Ждут оценки»
         from . import photocheck
         print(f"photo_check={photocheck.run()}")

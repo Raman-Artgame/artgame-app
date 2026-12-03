@@ -7,6 +7,7 @@ import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
+import { VideoSnap, VideoTips } from './shotvideo.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
@@ -343,6 +344,7 @@ function StartObject({ d, onStarted, onRoad }) {
   const objs = d.objects.filter(o => o.id)
   const [v, set] = useState({ object_id: objs[0]?.id, zone_code: d.zones[0], own: null })
   const [photo, setPhoto] = useState('')
+  const [vid, setVid] = useState(null)   // HEAD 03.12: видео «до» {data,url} или «Не могу снять» {reason}
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const [err, setErr] = useState('')
@@ -372,6 +374,8 @@ function StartObject({ d, onStarted, onRoad }) {
         geo_lat: geo?.latitude ?? null, geo_lon: geo?.longitude ?? null, ...(roles.length > 1 ? { role } : {}) })
       const f = failed()
       if (f.length > was && f[0].path === '/shifts/start') { setErr(`Сервер не принял: ${f[0].error}`); return }   // 4xx — не делаем вид, что смена идёт
+      // HEAD 03.12: видео «до» — следом в очередь (уйдёт после «Начать», без сети — когда появится); смену не держит
+      enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), tag: 'before', ...(vid.data ? { video: vid.data } : { reason: vid.reason }) }).catch(() => {})
       onStarted(o)
     } catch (e) {
       setErr(e.status === 403 && looking ? 'Это режим просмотра — смену отсюда не начать.' : `Не получилось начать: ${e.message || e}`)
@@ -393,14 +397,16 @@ function StartObject({ d, onStarted, onRoad }) {
     {cond.trip && <Road obj={obj} zone={v.zone_code} done={onRoad} />}
     <Hints step="start" role={role} cond={cond} v={d.safety || {}} uid={'start-' + obj.id} />
     <div className="card">
-      <h3>Фото стены до начала</h3>
+      <h3>Сними «до»: фото и видео</h3>
+      <VideoTips tag="before" />
       <Snap value={photo} set={setPhoto} label="Сфотографировать стену" />
+      <VideoSnap value={vid} set={setVid} tag="before" />
       {looking && <div className="warnbox">Вы смотрите как сотрудник — это только просмотр, смена не начнётся.
         {d.role && <button className="mini" style={{ marginTop: 8 }} onClick={() => startViewAs('test:' + d.role)}>Пройти как сотрудник · тест</button>}</div>}
       <TimePick label="Начал раньше?" value={v.own} set={x => set({ ...v, own: x })} />
-      <button disabled={!photo || busy} onClick={start}>{busy ? 'Начинаю…' : 'Начать смену'}</button>
+      <button disabled={!photo || !vid || busy} onClick={start}>{busy ? 'Начинаю…' : 'Начать смену'}</button>
       {err && <p className="small why">{err}</p>}
-      {!photo && <p className="small muted">Без фото «до» смену не начать: по нему Главный художник видит, что сделано за день.</p>}
+      {(!photo || !vid) && <p className="small muted">Без фото и видео «до» смену не начать: по ним куратор видит, что сделано за день, а лучшие кадры идут в Instagram.</p>}
     </div>
   </>
 }
@@ -411,6 +417,7 @@ function Running({ o, d, done }) {
   const [lastReady, setLastReady] = useState(null)
   const [pics, setPics] = useState([])   // HEAD 16.11: несколько фото в конце смены — первое «после», остальные к смене
   const photo = pics[0] || ''
+  const [vid, setVid] = useState(null)   // HEAD 03.12: видео «после» обязательно (как фото)
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const stages = d.stages || []
@@ -422,7 +429,7 @@ function Running({ o, d, done }) {
   useEffect(() => { if (sliders) api(`/shift-progress/last?object_id=${o.object_id}&zone=${o.zone_code}`).then(r => setLastReady(r.ready_pct), () => {}) }, [o.object_id])
   const area = mural ? partsM2(v.parts) : v.area_m2 === '' ? null : +v.area_m2   // роспись: м² = сумма ≈ м² по этапам
   const endAt = v.own ? pickAt(v.own, o.started_at) : null
-  const ok = (photo || shop) && v.work_done.trim().length >= 3 && (!v.own || endAt)
+  const ok = (shop || (photo && vid)) && v.work_done.trim().length >= 3 && (!v.own || endAt)
   const finish = async () => {
     setBusy(true)
     try {
@@ -432,6 +439,7 @@ function Running({ o, d, done }) {
         ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
       for (const x of pics.slice(1)) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x })   // очередь шлёт по порядку: сначала «Закончить»
+      if (!shop && vid) rest = Math.max(rest, await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), tag: 'after', ...(vid.data ? { video: vid.data } : { reason: vid.reason }) }))
       if (rest > left) left = rest
       done(left ? 'Сохранено на телефоне, отправится, когда будет сеть.' : 'Смена закончена и ушла на проверку.')
     } catch { setBusy(false) }
@@ -459,11 +467,14 @@ function Running({ o, d, done }) {
       {!print && !shop && stages.length > 0 && <><label className="muted">Какие этапы закрыл сегодня · можно несколько</label>
         <div className="chips stagepick">{stages.map(s => { const on = v.stages.includes(s.key); return <button key={s.key} aria-pressed={on} className={on ? 'on' : 'ghost'} onClick={() => set({ ...v, stages: on ? v.stages.filter(x => x !== s.key) : [...v.stages, s.key] })}>{on ? '✓ ' : ''}{s.title}</button> })}</div></>}
       {!shop && <><Hints step="finish" role={o.role || d.role} cond={{ ...cond, handover: v.stages.includes('handover') }} v={d.safety || {}} uid={o.client_uid} />
-      <h3>Фото в конце смены</h3>
-      <MultiPick pics={pics} setPics={setPics} /></>}
+      <h3>Сними «после»: фото и видео</h3>
+      <VideoTips tag="after" />
+      {o.before && <p className="small muted vsame"><img src={o.before} alt="до" /> Утром снимал отсюда — встань туда же.</p>}
+      <MultiPick pics={pics} setPics={setPics} />
+      <VideoSnap value={vid} set={setVid} tag="after" ghost={o.before} /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />
       <button disabled={!ok || busy} onClick={finish}>{busy ? 'Отправляю…' : 'Закончить и отправить на проверку'}</button>
-      {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото в конце смены и пара слов, что сделано.'}</p>}
+      {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото и видео «после» и пара слов, что сделано.'}</p>}
       <p className="small"><a onClick={cancel}>Отменить смену</a></p>
     </div>
   </>
@@ -806,6 +817,23 @@ function PhotoCheck({ c }) {
   return <div className="small why photowarn">⚠ Фото: {c.flags.join(' · ')}</div>
 }
 
+// HEAD 03.12: видео «до/после» смены рядом с фото; HEAD лучшее — «В Продакшн» (копия для маркетинга)
+function ShiftVideos({ x, head, reload }) {
+  const [busy, setBusy] = useState(0)
+  const vs = x.videos || []
+  if (!vs.length && !x.video_req) return null
+  const prod = v => { setBusy(v.file_id); api(`/shift-media/${v.file_id}/prod`, { method: 'POST' }).then(reload, e => alert(e.message)).finally(() => setBusy(0)) }
+  return <div className="svids">{['before', 'after'].map(tag => {
+    const v = vs.find(y => y.tag === tag)
+    const t = tag === 'after' ? 'после' : 'до'
+    if (!v) return <div key={tag} className="svid none small muted">🎬 видео «{t}» ещё не пришло</div>
+    if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
+    return <div key={tag} className="svid"><video src={v.url} controls playsInline preload="metadata" />
+      <div className="small"><span className="muted">видео «{t}»</span>{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
+        : <> · <a className="fixlink" onClick={() => prod(v)}>{busy === v.file_id ? 'Копирую…' : 'В Продакшн'}</a></>)}</div></div>
+  })}</div>
+}
+
 export function Review({ focus }) {
   const [sec, setSec] = useState(focus || 'all')   // HEAD 28.11: с Пульта открывается сразу свой раздел
   const [r, setR] = useState(null)
@@ -850,6 +878,7 @@ export function Review({ focus }) {
       {(x.photo_before_url || x.photo_after_url) && <div className="pair">{x.photo_before_url && <a href={x.photo_before_full} target="_blank" rel="noreferrer"><img src={x.photo_before_url} alt="до" /></a>}
         {x.photo_after_url && <a href={x.photo_after_full} target="_blank" rel="noreferrer"><img src={x.photo_after_url} alt="после" /></a>}</div>}
       <More x={x} />
+      {k === 'shift' && <ShiftVideos x={x} head={!cur} reload={load} />}
       {k === 'shift' && <PhotoCheck c={x.photo_check} />}
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}
