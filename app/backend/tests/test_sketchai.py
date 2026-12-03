@@ -183,3 +183,24 @@ def test_pilot_blind(client, dz, monkeypatch):  # noqa: F811
     assert sum(s["up"] for s in h["score"]) == 2 and {x["provider"] for x in h["deals"][0]["items"]} == {"openai", "google"}
     with db.pool.connection() as c:
         assert sketchai.pick_deals(c, 10) == []
+
+
+def test_both_models(client, dz, monkeypatch):  # noqa: F811
+    """HEAD 03.12 «и гпт и гугл»: каждая идея — в двух исполнениях, чистовик — OpenAI high; HEAD видит, чьи берут."""
+    claude = FakeClaude()
+    sent = setup(monkeypatch, claude, images=("openai", "google"))
+    t = client.post("/api/bx/deals/1601/design-tasks", json={"title": "Кофейня", "deadline": "2026-12-20"}, headers=hdr(1000)).json()
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).json()
+    assert len(claude.calls) == 1 and "Дай 3 " in claude.calls[0]["messages"][0]["content"][-1]["text"]
+    assert len(r["items"]) == 6 and [x["title"] for x in r["items"]] == ["Идея 0", "Идея 0", "Идея 1", "Идея 1", "Идея 2", "Идея 2"]
+    assert {u.split("/")[2] for u, _ in sent} == {"api.openai.com", "generativelanguage.googleapis.com"} and "provider" not in r["items"][0]
+    assert r["quota"]["pics"] == 6 and r["quota"]["pics_max"] == 6
+    g = r["items"][1]["id"]   # черновик Google
+    with db.pool.connection() as c:
+        assert c.execute("SELECT provider FROM design_ai_drafts WHERE id=%s", (g,)).fetchone()["provider"] == "google"
+    client.post(f"/api/design/ai-sketches/{g}/mark", json={"mark": "pick"}, headers=hdr(7100))
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"mode": "final", "from_id": g}, headers=hdr(1000)).json()
+    assert r["items"][-1]["provider"] == "openai" and r["items"][-1]["quality"] == "high" and "openai" in sent[-1][0]
+    m = {x["provider"]: x for x in client.get("/api/design/ai-usage", headers=hdr(1000)).json()["models"]}
+    assert m["google"]["picked"] == 1 and m["openai"]["picked"] == 0 and m["openai"]["pics"] == 3
+    assert "models" not in client.get("/api/design/ai-usage", headers=hdr(7000)).json()

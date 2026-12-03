@@ -63,11 +63,28 @@ def _val(key: str, default):
     return default if v in (None, "") else v
 
 
+def _has(prov: str | None) -> bool:
+    return bool(prov in KEY and getattr(settings, KEY[prov]))
+
+
+def providers() -> list[str]:
+    """Какими моделями рисуем черновики. «Значения» ai.sketch.provider: both (по умолчанию, HEAD 03.12 «и гпт и гугл») —
+    каждая идея в двух исполнениях, у кого есть ключ; openai или google — одна модель (нет ключа — другая)."""
+    want = str(_val("ai.sketch.provider", "both")).strip().lower()
+    if want not in KEY:
+        return [p for p in KEY if _has(p)]
+    return [next(p for p in [want] + [x for x in KEY if x != want] if _has(p))] if any(_has(p) for p in KEY) else []
+
+
 def provider() -> str | None:
-    """Какой моделью рисуем: «Значения» ai.sketch.provider, если для неё есть ключ; иначе та, для которой ключ есть."""
-    want = str(_val("ai.sketch.provider", "openai")).strip().lower()
-    order = [want] + [p for p in KEY if p != want] if want in KEY else list(KEY)
-    return next((p for p in order if getattr(settings, KEY[p])), None)
+    """Основная модель: правки, свой запрос."""
+    return next(iter(providers()), None)
+
+
+def final_provider() -> str | None:
+    """«Чистовик» — хорошая модель в высоком качестве: OpenAI, если есть ключ (ai.sketch.provider_final)."""
+    want = str(_val("ai.sketch.provider_final", "openai")).strip().lower()
+    return want if _has(want) else provider()
 
 
 def image_model(prov: str) -> str:
@@ -346,7 +363,8 @@ def work(ids: list[int], own_img: bytes | None = None):
         pfile = conn.execute("SELECT drive_id FROM files WHERE id=%s", (parent["file_id"],)).fetchone() if parent and parent["file_id"] else None
         wall = wall_photo(conn, first["deal_id"])
         learn = experience(conn, t) if first["mode"] in ("brief", "more") else {}
-    mode, prov = first["mode"], provider()
+    mode = first["mode"]
+    prov = first["provider"] if _has(first["provider"]) else (final_provider() if mode == "final" else provider())
     pimg = None
     if mode in ("fix", "final") and pfile:
         try:
@@ -362,28 +380,33 @@ def work(ids: list[int], own_img: bytes | None = None):
         return draw(first["id"], prov, [pimg])
     refs = [] if mode == "own" else ref_images(t.get("client_brief") or {})
     base_img = own_img if mode == "own" else pimg if mode == "fix" else None
+    # обе модели: строки идут «идея 1 — openai, идея 1 — google, идея 2 — …»; одна идея от Claude на k строк
+    k = max(1, len({r["provider"] for r in rows if r["provider"]}))
     try:
-        ideas, cost = concepts(brief_text(t), base_img or (None if own_img or mode == "fix" else wall), refs, len(rows),
+        ideas, cost = concepts(brief_text(t), base_img or (None if own_img or mode == "fix" else wall), refs, len(rows) // k,
                                base=parent, ask=first["ask"] if mode == "fix" else None, own=first["ask"] if mode == "own" else None,
                                learn=learn)
     except Exception as ex:  # noqa: BLE001
         print("sketchai concepts:", ex)
         return _fail(ids, "ИИ не ответил — попробуйте ещё раз")
+    done = rows[:len(ideas) * k]
     with db.pool.connection() as conn:
-        for row, c in zip(rows, ideas):
+        for i, row in enumerate(done):
+            c = ideas[i // k]
+            rp = row["provider"] if _has(row["provider"]) else prov
             conn.execute("""UPDATE design_ai_drafts SET title=%s, idea=%s, prompt=%s, status=%s, provider=%s, model=%s, quality=%s,
                                    cost_usd=%s, learned=%s, updated_at=now() WHERE id=%s""",
-                         (c["title"], c["idea"], c["prompt"], "drawing" if prov else "idea", prov, image_model(prov) if prov else None,
-                          quality() if prov else None, round(cost / max(1, len(ideas)), 4),
+                         (c["title"], c["idea"], c["prompt"], "drawing" if rp else "idea", rp, image_model(rp) if rp else None,
+                          quality() if rp else None, round(cost / max(1, len(done)), 4),
                           len(learn.get("images") or []) + len(learn.get("ideas") or []), row["id"]))
-    if len(ideas) < len(rows):
-        _fail([r["id"] for r in rows[len(ideas):]], "ИИ дал меньше идей")
+    if len(done) < len(rows):
+        _fail([r["id"] for r in rows[len(done):]], "ИИ дал меньше идей")
     if not prov:
         return
     # правка — поверх прежнего черновика; свой запрос — поверх картинки дизайнера (если приложил) или стены; иначе — фото стены
     images = [x for x in [base_img or (wall if mode != "own" or not own_img else None)] if x] + refs
-    for row in rows[:len(ideas)]:
-        draw(row["id"], prov, images)
+    for row in done:
+        draw(row["id"], row["provider"] if _has(row["provider"]) else prov, images)
 
 
 # ---------- API: задание дизайнера ----------
@@ -438,7 +461,8 @@ def quota(conn, t: dict) -> dict:
     """Квота задания: сколько картинок и чистовиков нарисовано (ошибки и идеи словами не считаются) и сколько можно."""
     r = conn.execute("""SELECT count(*) FILTER (WHERE mode<>'final') AS pics, count(*) FILTER (WHERE mode='final') AS finals
                         FROM design_ai_drafts WHERE task_id=%s AND status IN ('queued','drawing','done')""", (t["id"],)).fetchone()
-    return {"pics": r["pics"], "pics_max": _int("ai.sketch.task_pics", TASK_PICS) + (t.get("ai_extra_pics") or 0),
+    k = max(1, len(providers()))   # обе модели: каждая идея — две картинки, квота в идеях × число моделей
+    return {"pics": r["pics"], "pics_max": (_int("ai.sketch.task_pics", TASK_PICS) + (t.get("ai_extra_pics") or 0)) * k,
             "finals": r["finals"], "finals_max": _int("ai.sketch.task_finals", TASK_FINALS) + (t.get("ai_extra_finals") or 0),
             "asked": t["ai_ask_at"].isoformat() if t.get("ai_ask_at") else None, "ask_note": t.get("ai_ask_note") or ""}
 
@@ -490,6 +514,8 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
             own_img = shrink(drive.decode_data_url(b.image)[0])
         except Exception:  # noqa: BLE001
             raise HTTPException(400, "Не получилось открыть картинку")
+    provs = providers()
+    k = max(1, len(provs)) if mode in ("brief", "more") else 1
     n = 3 if mode in ("brief", "more") else 1
     with db.pool.connection() as conn, conn.transaction():
         t = _can(conn, p, tid)
@@ -502,17 +528,24 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
         if provider() and mode == "final" and q["finals"] >= q["finals_max"]:
             raise HTTPException(400, f"Чистовиков на это задание {q['finals']} из {q['finals_max']} — попросите ещё у Главного дизайнера")
         if provider() and mode != "final":
-            n = min(n, q["pics_max"] - q["pics"])
+            n = min(n, (q["pics_max"] - q["pics"]) // k)
             if n <= 0:
                 raise HTTPException(400, f"Картинок на это задание {q['pics']} из {q['pics_max']} — попросите ещё у Главного дизайнера")
         if b.from_id and not conn.execute("SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s AND status='done'" if mode in ("final", "fix")
                                           else "SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s", (b.from_id, tid)).fetchone():
             raise HTTPException(404, "Нет такого черновика")
         batch = uuid4()
-        ids = [conn.execute("""INSERT INTO design_ai_drafts (task_id, deal_id, batch, parent_id, ask, mode, created_by)
-                               VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                            (tid, t["deal_id"], batch, b.from_id, ask, mode, p["id"])).fetchone()["id"] for _ in range(n)]
-        db.audit(conn, p["id"], "design_ai_sketch", "design_tasks", tid, {"deal": t["deal_id"], "n": n, "mode": mode, "from": b.from_id})
+        if mode in ("brief", "more"):
+            plan = [pr for _ in range(n) for pr in (provs or [None])]
+        elif mode == "fix":   # правка — той же моделью, что рисовала черновик
+            pp = conn.execute("SELECT provider FROM design_ai_drafts WHERE id=%s", (b.from_id,)).fetchone()["provider"]
+            plan = [pp if _has(pp) else provider()]
+        else:
+            plan = [final_provider() if mode == "final" else provider()]
+        ids = [conn.execute("""INSERT INTO design_ai_drafts (task_id, deal_id, batch, parent_id, ask, mode, provider, created_by)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                            (tid, t["deal_id"], batch, b.from_id, ask, mode, pr, p["id"])).fetchone()["id"] for pr in plan]
+        db.audit(conn, p["id"], "design_ai_sketch", "design_tasks", tid, {"deal": t["deal_id"], "n": len(ids), "mode": mode, "from": b.from_id})
     RUN(work, ids, own_img)
     return task_list(tid, p)
 
@@ -606,8 +639,18 @@ def usage(p: dict = Depends(active)):
             FROM design_ai_drafts d JOIN people pe ON pe.id=d.created_by
             WHERE d.created_at >= date_trunc('month', now()) - interval '1 month'
             GROUP BY 1, 2 ORDER BY 1 DESC, usd DESC""").fetchall()
+        models = conn.execute("""
+            SELECT d.provider, count(*) FILTER (WHERE d.file_id IS NOT NULL AND d.mode<>'final') AS pics,
+                   count(*) FILTER (WHERE d.mark='pick') AS picked, count(*) FILTER (WHERE d.mark='no') AS rejected,
+                   round(sum(d.cost_usd), 2) AS usd
+            FROM design_ai_drafts d
+            WHERE d.provider IS NOT NULL AND d.pilot IS NULL AND d.created_at >= date_trunc('month', now()) - interval '1 month'
+            GROUP BY 1 ORDER BY 1""").fetchall()
         spent = month_spent(conn)
-    return {"spent": round(spent, 2), "cap": month_cap(), "rows": [{**r, "usd": float(r["usd"] or 0)} for r in rows]}
+    out = {"spent": round(spent, 2), "cap": month_cap(), "rows": [{**r, "usd": float(r["usd"] or 0)} for r in rows]}
+    if p["role_code"] == "head":   # какая модель чаще идёт в работу — только HEAD (дизайнеры выбирают вслепую)
+        out["models"] = [{**m, "usd": float(m["usd"] or 0)} for m in models]
+    return out
 
 
 class MarkIn(BaseModel):
