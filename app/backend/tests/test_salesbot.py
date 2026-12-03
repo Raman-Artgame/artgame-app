@@ -109,8 +109,8 @@ def test_day_hints_to_mop(env):
     h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
     assert go(h, t(30, 12, 2)) == ["hint:n"]                 # новый диалог — сразу расклад и черновик
     assert tgs[-1][0] == 6000 and "Новый диалог" in tgs[-1][1] and "Ответ по скрипту" in tgs[-1][1]
-    assert go(h, t(30, 12, 5)) == []
-    off = {**V, "bot.day_reply_min": 0}                      # лестница подсказок без дневного ответа бота
+    assert go(h, t(30, 12, 4)) == []
+    off = {**V, "bot.day_reply_min": 0, "bot.lead_head_min": 0}   # лестница подсказок без дневного ответа и сигнала HEAD
     assert go(h, t(30, 12, 31), v=off)[0] == "hint:r"        # 30 мин — «горит»
     assert "Горит" in tgs[-1][1]
     assert go(h, t(30, 14, 1), v=off) == ["hint:h"]                 # 2 часа — снова МОП; HEAD бот не пишет (HEAD 02.12)
@@ -188,7 +188,7 @@ def test_head_responsible_goes_to_mop(env):
 
 
 def test_day_bot_replies_when_mop_silent(env):
-    """02.12, Instagram 17:28: днём никто не ответил. HEAD 03.12: МОП молчит 10 мин → бот отвечает сам."""
+    """02.12, Instagram 17:28: днём никто не ответил. HEAD 03.12: новый клиент ждёт 5 мин → бот отвечает сам."""
     from artgame import db
     tgs, sent = env
     v = V
@@ -197,8 +197,8 @@ def test_day_bot_replies_when_mop_silent(env):
     with db.pool.connection() as c:
         by_bx, heads = sb._people(c)
         assert sb.handle(d, h, v, t(30, 17, 30), c, by_bx, heads) == ["hint:n"]   # сначала — МОП
-        assert sb.handle(d, h, v, t(30, 17, 37), c, by_bx, heads) == [] and not sent
-        assert sb.handle(d, h, v, t(30, 17, 38), c, by_bx, heads) == ["day:sent"]  # 10 мин тишины — бот сам
+        assert sb.handle(d, h, v, t(30, 17, 32), c, by_bx, heads) == [] and not sent
+        assert sb.handle(d, h, v, t(30, 17, 33), c, by_bx, heads) == ["day:sent"]  # 5 мин тишины — бот сам
         assert len(sent) == 1 and "бот ответил сам" in tgs[-1][1]
         assert sb.handle(d, h, v, t(30, 18, 0), c, by_bx, heads) == [] and len(sent) == 1   # и без «горит» вдогонку
         h2 = hist([("system", WZ, t(30, 12)), ("client", "Роспись в кафе", t(30, 12)), ("mop", "Какой город?", t(30, 12, 5)),
@@ -347,3 +347,23 @@ def test_day_bot_silent_when_staff_talks(env, monkeypatch):
     monkeypatch.setattr(sb, "HISTORY", lambda chat_id: [{"id": 1, "at": t(28, 12), "who": "out", "text": "Добрый день", "files": []}])
     go(h, t(30, 14, 30))
     assert sent == []                                        # человек писал в чате 2 дня назад — тоже молчим
+
+
+def test_hold_and_lead_to_head(env):
+    """Вариант 3 (HEAD 03.12): клиент сотрудника ждёт час — один раз «ответим до …»; лид без человека 2 ч — сигнал HEAD."""
+    tgs, sent = env
+    on = {**V, "bot.hold_min": 60, "bot.lead_head_min": 120, "bot.day_reply_min": 0}
+    h = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", "Орла сделайте темнее", t(30, 12, 5))])
+    assert go(h, t(30, 12, 40), v=on) == [] or sent == []
+    assert sent == []                                                        # 35 мин — ещё ждём человека
+    assert "hold:sent" in go(h, t(30, 13, 10), v=on)
+    assert sent[-1][1] == "Спасибо, сообщение получили. Менеджер ответит сегодня до 19:00."
+    go(h, t(30, 13, 30), v=on)
+    assert len(sent) == 1                                                    # один раз на сообщение клиента
+    off = {**on, "bot.hold_min": 0, "bot.lead_head_min": 0}
+    h2 = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", "Ещё вопрос", t(30, 12, 5))])
+    go(h2, t(30, 13, 10), sid=9002, v=off)
+    assert len(sent) == 1                                                    # 0 в «Значениях» — выключено
+    h = hist([("system", WZ, t(30, 11)), ("client", "Роспись в офис, Астана", t(30, 11, 5))])
+    r = go(h, t(30, 13, 10), sid=9001, v=on)
+    assert "lead:head" in r and any(tg == 1000 and "без ответа человека" in text for tg, text in tgs)
