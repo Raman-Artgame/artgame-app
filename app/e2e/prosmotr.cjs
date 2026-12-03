@@ -50,6 +50,21 @@ async function check(b, vp, tag) {
   await p.locator('.viewer').getByRole('button', { name: /Скачать/ }).click()
   assert.ok(await dl, 'Скачать — файлом')
   await p.keyboard.press('Escape')
+  // все фото объекта галереей (HEAD 03.12: «чтобы все отображались… списком открывалось»): «3 из 8», стрелки, кнопки
+  await p.evaluate(() => {
+    const c = document.createElement('div'); c.className = 'card'; c.id = 'gal'
+    c.innerHTML = '<div class="grid passph">' + [...Array(8)].map((_, i) => `<div class="ph"><a href="/api/files/77/content?exp=1&sig=g${i}" target="_blank" rel="noreferrer"><img src="/api/files/77/thumb?exp=1&sig=g${i}" width="60"></a></div>`).join('') + '</div>'
+    document.getElementById('ov').appendChild(c)
+  })
+  await p.locator('#gal a').nth(2).click()
+  const cnt = p.locator('.viewer .vcount')
+  assert.strictEqual(await cnt.textContent(), '3 из 8')
+  await p.keyboard.press('ArrowRight'); assert.strictEqual(await cnt.textContent(), '4 из 8')
+  await p.locator('.viewer .vnav.prev').click(); await p.locator('.viewer .vnav.prev').click()
+  assert.strictEqual(await cnt.textContent(), '2 из 8')
+  if (tag === 'pk') await p.screenshot({ path: `${shots}/prosmotr-galereya.png` })
+  await p.keyboard.press('Escape'); await p.locator('.lightbox.viewer').waitFor({ state: 'detached' })
+  assert.strictEqual(tabs, 0)
   // чужая ссылка (WhatsApp) — как раньше, новой вкладкой
   const np = ctx.waitForEvent('page', { timeout: 5000 })
   await p.click('#wa'); await np
