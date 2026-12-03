@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     fin_sheet_year: int = 2026   # год витрины; новый год — новый файл и новый ARTGAME_FIN_SHEET_ID/_YEAR
     anthropic_key: str = ""             # ARTGAME_ANTHROPIC_KEY: ИИ-помощник карточки сделки; пусто — разбор правилами
     wazzup_key: str = ""                # ARTGAME_WAZZUP_KEY: API-ключ Ваззапа — бот продаж пишет клиентам (salesbot.py), только в env сервера
+    salesbot_on: bool = False           # ARTGAME_SALESBOT_ON=1 — бот продаж работает. HEAD 03.12: выключен до агента на новом аккаунте
     salesbot_send: bool = True          # ARTGAME_SALESBOT_SEND=0 — бот только подсказывает МОП, клиентам не пишет
     reply_send: bool = True             # ARTGAME_REPLY_SEND=0 — «Ответ клиенту» без кнопки «Отправить» (только «Скопировать»), «да» HEAD 30.11
     content_key: str = ""               # hex 32 байта: расшифровка рабочих мест (places/*.enc)
