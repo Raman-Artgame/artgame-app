@@ -128,6 +128,17 @@ def test_parse_and_save_address(bxc, monkeypatch):
         assert "юр. адрес" in r["done"] and r["warnings"] and "контрольная цифра" in r["warnings"][0]
         a = next(p for m, p in crm.calls if m == "crm.address.add")["fields"]
         assert a == {"TYPE_ID": 6, "ENTITY_TYPE_ID": 8, "ENTITY_ID": 702, "ADDRESS_1": "г.Астана, ул. Достык, 5"}
+        # HEAD 03.12 «Само, если БИН верный»: чужой БИН у клиента сделки не перетираем; с опечаткой — не пишем
+        assert requisites.auto_save(1651, {"bin": "000740001307"})["why"].startswith("у клиента сделки уже другой")
+        assert requisites.auto_save(1651, {"bin": "000740001309"})["why"] == "БИН/ИИН с опечаткой"
+        # свободная сделка: реестр подтвердил — компания, реквизиты, директор и адрес из реестра, без МОП
+        DEALS["1651"].update(COMPANY_ID="0")
+        crm.calls.clear()
+        r = requisites.auto_save(1651, {"bin": "000740001307", "iik": "KZ123456789012345678", "bik": "CASPKZKA"})
+        assert r["saved"] and "новая компания" in r["done"], r
+        req = [x for x in crm.req.values() if x.get("RQ_BIN") == "000740001307"][-1]
+        assert req["RQ_CEO_NAME"] == "СИДОРОВ С.С." and req["RQ_COMPANY_NAME"] == 'ТОО "Ромашка"'
+        assert any(m == "crm.timeline.comment.add" and "реестра" in p["fields"]["COMMENT"] for m, p in crm.calls)
     finally:
         DEALS["1651"].clear()
         DEALS["1651"].update(keep)

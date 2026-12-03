@@ -110,7 +110,7 @@ const REG = { ok: 'есть в реестре', notfound: 'нет в реест�
 
 // HEAD 03.12 «реквизиты автоматически в карточки компаний, максимально автоматизированно»: карточку предприятия,
 // фото, PDF или текст из переписки Claude разбирает в поля; по БИН подтягивается реестр (название, директор, адрес).
-// Записывает в Битрикс МОП кнопкой «Сохранить» — как и раньше.
+// БИН подтвердил реестр — пишется в Битрикс сразу (HEAD 03.12 «Само, если БИН верный»), иначе — МОП «Сохранить».
 function AutoFill({ dealId, onFill }) {
   const inp = useRef(null)
   const [text, setText] = useState('')
@@ -121,14 +121,17 @@ function AutoFill({ dealId, onFill }) {
     try {
       const data = await Promise.all([...(files || [])].slice(0, 5).map(fileUrl))
       const r = await api(`/bx/deals/${dealId}/client/parse`, { method: 'POST', body: { text, files: data } })
-      onFill(r.client)
+      onFill(r.client, r.auto)
       const n = FIELDS.filter(k => k !== 'type' && r.client[k]).length
-      setMsg(n ? `Заполнено полей: ${n}. Проверьте и нажмите «Сохранить».` + (r.note ? ' ' + r.note : '') : 'Реквизитов не нашёл.' + (r.note ? ' ' + r.note : ''))
+      // HEAD 03.12 «Само, если БИН верный»: реестр подтвердил БИН — уже в Битриксе; иначе — причина и «Сохранить»
+      setMsg(r.auto?.saved ? `✓ БИН подтверждён реестром — записано в Битрикс само: ${r.auto.done.join(', ') || 'всё уже было'}.`
+        : n ? `Заполнено полей: ${n}. ${r.auto?.why ? 'Само не записал: ' + r.auto.why + '. ' : ''}Проверьте и нажмите «Сохранить».` + (r.note ? ' ' + r.note : '')
+        : 'Реквизитов не нашёл.' + (r.note ? ' ' + r.note : ''))
     } catch (e) { setMsg(e.message) } finally { setBusy(false); if (inp.current) inp.current.value = '' }
   }
   return <div className="autofill">
     <b>Заполнить само</b>
-    <span className="small muted">Карточка предприятия, фото, PDF, Word/Excel или текст из переписки — достану реквизиты и проверю БИН по реестру.</span>
+    <span className="small muted">Карточка предприятия, фото, PDF, Word/Excel или текст из переписки — достану реквизиты, проверю БИН по реестру и, если он верный, сам запишу в Битрикс.</span>
     <textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="Вставьте текст с реквизитами (необязательно)" />
     <input ref={inp} type="file" multiple hidden accept="image/*,application/pdf,.pdf,.docx,.xlsx" onChange={e => go(e.target.files)} />
     <div className="row2">
@@ -160,8 +163,9 @@ export function ClientSheet({ dealId, onClose, onDone }) {
     }, () => {})
     return () => { live = false }
   }, [f?.bin])
-  const fill = c => {
+  const fill = (c, auto) => {
     setWarn(c.warnings || [])
+    if (auto?.saved) return api(`/bx/deals/${dealId}/client`).then(x => setF({ ...x, company: x.company || '', address: x.address || '' }), () => {})
     setF(x => { const y = { ...x }; FIELDS.forEach(k => { if (c[k]) y[k] = c[k] }); return y })
   }
   const save = () => {

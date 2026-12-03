@@ -266,6 +266,48 @@ def parse(files: list[tuple[bytes, str]], text: str = "") -> dict:
     return {"client": c, "source": source, "note": note}
 
 
+# ---------- сами в компанию (HEAD 03.12, выбор на карточке: «Само, если БИН верный») ----------
+
+ROBOT = {"id": None, "role_code": "head", "full_name": "Claude (реквизиты по БИН из реестра)"}
+
+
+def auto_save(deal_id: int, found: dict, p: dict | None = None) -> dict:
+    """Записать найденные реквизиты в клиента сделки без МОП — только если БИН подтвердил реестр.
+
+    Пишет, когда: контрольная цифра сходится, реестр ответил «есть», название в документе не спорит с реестром, и у
+    компании сделки нет ДРУГОГО БИН (чужие реквизиты не перетираем — тогда МОП решает сам). Уже введённое в Битриксе
+    не затирается: пустое дополняется найденным и реестром. Пишет тот же mopcrm-путь (сверка чтением, лента сделки,
+    audit_log). Возвращает {saved, done|why}. Зовут: «Заполнить само» в приложении и робот звонков/переписки."""
+    from fastapi import HTTPException as _H
+    from . import bx, bxw, mopcrm
+    c = enrich(found) if "bin_check" not in found else dict(found)
+    if not bxw.enabled():
+        return {"saved": False, "why": "запись в Битрикс выключена"}
+    if c.get("bin_check") != "ok":
+        return {"saved": False, "why": {"bad": "БИН/ИИН с опечаткой", "notfound": "БИН/ИИН нет в реестре",
+                                        "offline": "реестр не ответил", "none": "БИН/ИИН не найден"}.get(c.get("bin_check"), "БИН не проверен")}
+    if c.get("warnings"):
+        return {"saved": False, "why": c["warnings"][0]}
+    who = {**p, "full_name": f"{p['full_name']} — сам по БИН из реестра"} if p else ROBOT
+    try:
+        cur = mopcrm.client_of(who, deal_id)
+    except _H as ex:
+        return {"saved": False, "why": str(ex.detail)}
+    if digits(cur.get("bin")) and digits(cur["bin"]) != c["bin"]:
+        return {"saved": False, "why": f"у клиента сделки уже другой БИН/ИИН {cur['bin']} — проверьте вручную"}
+    kind = c.get("type") if c.get("type") in ("ТОО", "ИП") else kind_of_bin(c["bin"])
+    body = {k: (cur.get(k) or c.get(k) or "") for k in ("company", "signer", "signer_pos", "bank", "bik", "iik", "address", "email")}
+    body.update(type=kind, bin=c["bin"], name="", phone="")   # контакт (имя, телефон) робот не трогает
+    if cur.get("type") == kind and cur.get("company"):
+        body["company"] = cur["company"]
+    try:
+        r = mopcrm.api_client_save(deal_id, mopcrm.ClientIn(**body), who)
+    except _H as ex:
+        return {"saved": False, "why": str(ex.detail)}
+    bx._cache.clear()
+    return {"saved": True, "done": r["done"]}
+
+
 # ---------- API ----------
 
 class ParseIn(BaseModel):
@@ -292,6 +334,7 @@ def api_parse(deal_id: int, body: ParseIn, p: dict = Depends(active)):
     if not files and len(body.text.strip()) < 8:
         raise HTTPException(400, "прикрепите карточку предприятия, фото или вставьте текст")
     out = parse(files, body.text)
+    out["auto"] = auto_save(deal_id, out["client"], p)   # HEAD 03.12: БИН подтвердился в реестре — пишем сразу
     with db.pool.connection() as conn:
         db.audit(conn, p["id"], "requisites_parse", "deal", deal_id,
                  {"source": out["source"], "files": len(files), "bin_check": out["client"].get("bin_check"),
