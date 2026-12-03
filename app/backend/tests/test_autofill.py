@@ -153,3 +153,24 @@ def test_closed_deal_skipped(client, monkeypatch):
     monkeypatch.setattr(settings, "autofill_on", True)
     assert af.run()["done"]["deal:1751"] == {"skip": "закрыт"} and not seen["ai"]
     assert not [m for m, p in calls if m != "crm.lead.userfield.add"]   # закрытую сделку не пишем
+
+
+def test_record_url_telephony_then_disk(monkeypatch):
+    seen = []
+
+    def call(m, p):
+        seen.append(m)
+        if m == "voximplant.statistic.get":
+            if p["FILTER"]["CALL_ID"] == "NOREC":
+                return {"result": [{"CALL_RECORD_URL": ""}]}
+            assert p["FILTER"]["CALL_ID"] == "A848.1"
+            return {"result": [{"CALL_RECORD_URL": "https://rec/1.mp3"}]}
+        if m == "disk.file.get":
+            raise RuntimeError("Access denied!")
+    monkeypatch.setattr(bxw, "CALL", call)
+    assert af._record_url({"ORIGIN_ID": "VI_A848.1", "FILES": [{"id": 1}]}) == "https://rec/1.mp3"
+    try:
+        af._record_url({"ORIGIN_ID": "VI_NOREC", "FILES": [{"id": 1}]})
+        raise AssertionError("должна быть ошибка")
+    except RuntimeError as ex:
+        assert "телефония: нет записи" in str(ex) and "диск: Access denied!" in str(ex)

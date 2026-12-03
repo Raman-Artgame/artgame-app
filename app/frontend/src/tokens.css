@@ -2018,3 +2018,6 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .aibusy { color: var(--accent); }
 .aitab { width: 100%; border-collapse: collapse; font-size: 13px; }
 .aitab th, .aitab td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line2); }
+.aigpt { margin: 8px 0; }
+.aiprompt { border: 1px dashed var(--line); border-radius: var(--r2); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.aiptext { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--alt); border-radius: 8px; padding: 8px; margin: 4px 0; }

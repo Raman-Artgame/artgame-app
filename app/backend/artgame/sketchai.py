@@ -38,6 +38,7 @@ router = APIRouter(prefix="/api")
 
 _HERE = Path(__file__).resolve()
 REFS = json.loads(_HERE.with_name("brief_refs.json").read_text(encoding="utf-8"))
+GPT = json.loads(_HERE.with_name("gpt_prompts.json").read_text(encoding="utf-8"))   # библиотека промптов для ChatGPT по стилям
 # картинки колоды: на сервере — web/brief рядом с backend/, в репозитории — frontend/public/brief
 IMG_DIRS = (_HERE.parents[2] / "web" / "brief", _HERE.parents[2] / "frontend" / "public" / "brief")
 IMAGE_MODEL = {"openai": "gpt-image-2", "google": "gemini-3.1-flash-image"}
@@ -422,7 +423,7 @@ def _can(conn, p: dict, tid: int) -> dict:
 
 
 def _out(r: dict, f: dict | None, head: bool) -> dict:
-    out = {k: r[k] for k in ("id", "parent_id", "ask", "mode", "quality", "title", "idea", "status", "mark", "error", "learned")}
+    out = {k: r[k] for k in ("id", "parent_id", "ask", "mode", "quality", "title", "idea", "status", "mark", "error", "learned", "prompt")}
     out["batch"] = str(r["batch"])
     out["at"] = r["created_at"].isoformat()
     if f:
@@ -472,6 +473,8 @@ def task_list(tid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:
         t = _can(conn, p, tid)
         items = _list(conn, "d.task_id=%s", tid, p["role_code"] == "head")
+        gpt = [x for x in items if x["mode"] == "gpt"]
+        items = [x for x in items if x["mode"] != "gpt"]
         has_wall = conn.execute("""SELECT 1 FROM files WHERE object_id=%s AND status='ready' AND kind IN ('brief','photo')
                                      AND mime LIKE 'image/%%' LIMIT 1""", (t["deal_id"],)).fetchone() is not None
         spent = month_spent(conn)
@@ -479,6 +482,8 @@ def task_list(tid: int, p: dict = Depends(active)):
     cap = month_cap()
     return {"on": bool(settings.anthropic_key), "images": provider() is not None, "wall": has_wall,
             "brief": bool(t["client_brief"] or t["note"] or t["brief"]), "full": spent >= cap, "items": items, "quota": q,
+            "gpt": ({"prompt": gpt[-1]["prompt"], "title": gpt[-1]["title"], "at": gpt[-1]["at"]} if gpt else None),
+            "fit": fit_styles(t.get("client_brief") or {}),
             "grant": p["role_code"] == "head",
             **({"spent": round(spent, 2), "cap": cap} if p["role_code"] == "head" else {})}
 
@@ -624,6 +629,99 @@ def library(cat: str | None = None, p: dict = Depends(active)):
         items.append({"src": r["src"], "deal_id": r["deal_id"], "title": r["title"], "idea": r["idea"], "mark": r["mark"],
                       "id": r["file_id"], "url": lk.get("url"), "thumb": lk.get("thumb"), "at": r["at"].isoformat()})
     return {"cats": sorted(cats.values(), key=lambda c: (c["cat"] == NO_CAT, -(c["approved"] + c["ai"]))), "items": items}
+
+
+# ---------- промпты для ChatGPT (HEAD 03.12) ----------
+
+def fit_styles(cb: dict) -> list[str]:
+    """Стили библиотеки по лайкам клиента в брифе: чем больше лайков в семействе, тем выше; без брифа — пусто."""
+    likes, nos = set(cb.get("likes") or []), set(cb.get("nos") or [])
+    score = {s["id"]: len(likes & set(s["cards"])) - len(nos & set(s["cards"])) for s in GPT["styles"]}
+    return [k for k, v in sorted(score.items(), key=lambda kv: -kv[1]) if v > 0]
+
+
+GPT_SCHEMA = {"type": "object", "properties": {
+    "title": {"type": "string", "description": "о чём промпт, 2–6 слов по-русски"},
+    "prompt": {"type": "string", "description": "готовый промпт для ChatGPT по-русски"}},
+    "required": ["title", "prompt"], "additionalProperties": False}
+
+GPT_SYSTEM = """Ты арт-директор студии ARTGAME (Казахстан, роспись и печать на стенах). Дизайнер работает в ChatGPT (подписка Plus,
+рисует картинки). Напиши ему ОДИН готовый промпт для ChatGPT по-русски, который он скопирует целиком и приложит фото стены.
+
+Правила:
+- Начни с базовой части (дана ниже) — про фото стены, ракурс и «без букв».
+- Возьми заготовку стиля и задачи и ЗАПОЛНИ все [скобки] по брифу клиента: отрасль, для кого, сюжеты, палитра (дай HEX), чего не надо, размеры стен. Если в брифе чего-то нет — выбери разумно сам; в ответе не должно остаться ни одной [скобки].
+- Конкретно и зримо: что в центре, что по краям, масштаб, сколько свободного фона. 80–180 слов.
+- Учитывай фото стены (если есть): двери, окна, мебель — роспись их не перекрывает.
+- Цены и сроки не упоминай. Текст на стене — только если клиент просил, и точной фразой."""
+
+
+def gpt_prompt(ctx: str, wall: bytes | None, style: dict | None, task: dict, ask: str | None) -> tuple[dict, float]:
+    content: list = []
+    if wall:
+        content += [{"type": "text", "text": "Фото стены:"}, _img(wall)]
+    txt = f"Бриф:\n{ctx}\n\nБазовая часть:\n{GPT['base']}\n\nЗадача «{task['name']}»:\n{task['prompt']}\n"
+    if style:
+        txt += f"\nСтиль «{style['name']}» — {style['look']} Палитра стиля: {style['pal']}.\nЗаготовка стиля:\n{style['prompt']}\n"
+    else:
+        txt += "\nСтиль выбери сам по брифу (из понравившихся клиенту примеров).\n"
+    if ask:
+        txt += f"\nДизайнер добавляет: {ask}\n"
+    content.append({"type": "text", "text": txt})
+    model = ai.model("sketch")
+    r = ai.client(timeout=90).messages.create(model=model, max_tokens=2000, system=GPT_SYSTEM,
+                                              output_config={"effort": "low", "format": {"type": "json_schema", "schema": GPT_SCHEMA}},
+                                              messages=[{"role": "user", "content": content}])
+    if r.stop_reason == "refusal":
+        raise RuntimeError("ИИ отказался")
+    pin, pout = next((v for k, v in CLAUDE_PRICE.items() if model.startswith(k)), (2.0, 10.0))
+    u = getattr(r, "usage", None)
+    cost = ((getattr(u, "input_tokens", 0) or 0) * pin + (getattr(u, "output_tokens", 0) or 0) * pout) / 1e6 if u else 0.0
+    out = json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
+    return {"title": str(out.get("title") or "").strip()[:200], "prompt": str(out.get("prompt") or "").strip()[:4000]}, cost
+
+
+@router.get("/design/gpt-prompts")
+def gpt_library(p: dict = Depends(active)):
+    """Библиотека промптов для ChatGPT: стили (реально разные семейства), заготовки задач, советы."""
+    need(p)
+    return GPT
+
+
+class GptIn(BaseModel):
+    style: str | None = None
+    task: str | None = None
+    ask: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/design/tasks/{tid}/gpt-prompt")
+def task_gpt(tid: int, b: GptIn, p: dict = Depends(active)):
+    """«📋 Промпт для ChatGPT»: Claude собирает промпт по брифу, стилю и задаче. Квоту картинок не тратит (≈$0,01)."""
+    if not settings.anthropic_key:
+        raise HTTPException(503, "Промпты включатся, когда на сервере будет ключ Claude")
+    style = next((s for s in GPT["styles"] if s["id"] == b.style), None) if b.style else None
+    task = next((x for x in GPT["tasks"] if x["id"] == (b.task or "wall")), None)
+    if (b.style and not style) or not task:
+        raise HTTPException(400, "Нет такого стиля или задачи")
+    with db.pool.connection() as conn:
+        t = _can(conn, p, tid)
+        if month_spent(conn) >= month_cap():
+            raise HTTPException(400, "Лимит ИИ на этот месяц исчерпан — скажите HEAD")
+        wall = wall_photo(conn, t["deal_id"])
+    try:
+        out, cost = gpt_prompt(brief_text(t), wall, style, task, (b.ask or "").strip() or None)
+    except Exception as ex:  # noqa: BLE001
+        print("sketchai gpt:", ex)
+        raise HTTPException(502, "ИИ не ответил — попробуйте ещё раз")
+    if not out["prompt"]:
+        raise HTTPException(502, "ИИ не ответил — попробуйте ещё раз")
+    with db.pool.connection() as conn, conn.transaction():
+        conn.execute("""INSERT INTO design_ai_drafts (task_id, deal_id, batch, ask, mode, title, idea, prompt, status, cost_usd, created_by)
+                        VALUES (%s,%s,%s,%s,'gpt',%s,%s,%s,'idea',%s,%s)""",
+                     (tid, t["deal_id"], uuid4(), (b.ask or "").strip() or None, out["title"], f"{(style or {}).get('name', 'стиль по брифу')} · {task['name']}",
+                      out["prompt"], round(cost, 4), p["id"]))
+        db.audit(conn, p["id"], "design_gpt_prompt", "design_tasks", tid, {"style": b.style, "task": task["id"]})
+    return task_list(tid, p)
 
 
 @router.get("/design/ai-usage")

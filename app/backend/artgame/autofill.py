@@ -139,22 +139,41 @@ def history(entity: str, eid: int) -> tuple[list, list]:
     acts = bx.read_all("crm.activity.list", {"filter": {"OWNER_TYPE_ID": TYPE_ID[entity], "OWNER_ID": eid,
                                                         "PROVIDER_ID": ["VOXIMPLANT_CALL", "IMOPENLINES_SESSION"],
                                                         ">=CREATED": _since(HISTORY_DAYS)}, "order": {"ID": "ASC"},
-                                             "select": ["ID", "PROVIDER_ID", "DIRECTION", "START_TIME", "END_TIME", "FILES",
+                                             "select": ["ID", "PROVIDER_ID", "DIRECTION", "START_TIME", "END_TIME", "FILES", "ORIGIN_ID",
                                                         "ASSOCIATED_ENTITY_ID", "CREATED"]}, fresh=True)
     calls = [a for a in acts if a.get("PROVIDER_ID") == "VOXIMPLANT_CALL" and recorded(a)]
     sessions = [a for a in acts if a.get("PROVIDER_ID") == "IMOPENLINES_SESSION" and str(a.get("ASSOCIATED_ENTITY_ID") or "").isdigit()]
     return calls, sessions[-5:]
 
 
-def _download(a: dict) -> bytes:
-    """mp3 записи звонка. Вебхук не принимается ссылкой crm_show_file.php (auth пустой) — берём DOWNLOAD_URL диска."""
+def _record_url(a: dict) -> str:
+    """Ссылка на запись: сначала Телефония (voximplant.statistic.get → CALL_RECORD_URL, право вебхука telephony),
+    иначе Диск (disk.file.get → DOWNLOAD_URL). Ссылка crm_show_file.php с вебхуком не работает (auth пустой)."""
     from . import bxw
+    errs = []
+    call_id = str(a.get("ORIGIN_ID") or "")
+    if call_id.startswith("VI_"):
+        try:
+            j = bxw.CALL("voximplant.statistic.get", {"FILTER": {"CALL_ID": call_id[3:]}})
+            row = next(iter(j.get("result") or []), {})
+            if row.get("CALL_RECORD_URL"):
+                return row["CALL_RECORD_URL"]
+            errs.append("телефония: нет записи")
+        except Exception as ex:  # noqa: BLE001
+            errs.append(f"телефония: {ex}")
     f = (a.get("FILES") or [{}])[0]
-    j = bxw.CALL("disk.file.get", {"id": int(f["id"])})
-    url = (j.get("result") or {}).get("DOWNLOAD_URL")
-    if not url:
-        raise RuntimeError("нет DOWNLOAD_URL")
-    r = httpx.get(url, timeout=120, follow_redirects=True)
+    try:
+        url = (bxw.CALL("disk.file.get", {"id": int(f["id"])}).get("result") or {}).get("DOWNLOAD_URL")
+        if url:
+            return url
+        errs.append("диск: нет DOWNLOAD_URL")
+    except Exception as ex:  # noqa: BLE001
+        errs.append(f"диск: {ex}")
+    raise RuntimeError("; ".join(errs))
+
+
+def _download(a: dict) -> bytes:
+    r = httpx.get(_record_url(a), timeout=120, follow_redirects=True)
     r.raise_for_status()
     return r.content
 
