@@ -410,6 +410,13 @@ def _hot(row: dict = Body(...)):
                    row.get("text", ""), row.get("url", ""), row.get("reason", "client"), row.get("bx_user"), since))
     return {"ok": True}
 
+# «Идеи»: генератор сценария без Claude (HEAD 03.12)
+from artgame import mktgen as _mg  # noqa: E402
+_mg.GENERATE = lambda ctx: {"title": "Руки художника под трендовый бит", "hook": "Крупно: кисть касается белой стены",
+                            "shots": ["0–3 с: белая стена, рука с кистью", "3–8 с: таймлапс первых линий", "8–15 с: художник поворачивается к камере"],
+                            "on_screen": "Из белой стены — в историю", "sound": "трендовый бит без слов", "cta": "Хочешь так же? Пиши «ЭСКИЗ»",
+                            "tips": "Свет сбоку, телефон на штативе"}
+
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8100)
