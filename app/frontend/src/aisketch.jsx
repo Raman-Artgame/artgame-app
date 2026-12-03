@@ -9,6 +9,53 @@ import { shrink } from './work.jsx'
 // Это черновики дизайнеру, не эскиз клиенту: клиенту показывает только МОП и только по решению HEAD.
 const BUSY = ['queued', 'drawing']
 
+// Библиотека промптов для ChatGPT (HEAD 03.12): грузим один раз на всё приложение
+let LIB = null
+const gptLib = () => LIB || (LIB = api('/design/gpt-prompts').catch(e => { LIB = null; throw e }))
+const fill = (lib, txt) => txt.replace('{BASE}', lib.base)
+function Copy({ text, label = '📋 Скопировать', cls = 'ghost mini' }) {
+  const [ok, setOk] = useState('')
+  const go = () => (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+    .then(() => setOk('Скопировано'), () => setOk('Не скопировалось — выделите текст вручную'))
+  return <><button type="button" className={cls} onClick={go}>{ok === 'Скопировано' ? '✓ Скопировано' : label}</button>{ok && ok !== 'Скопировано' && <span className="small why">{ok}</span>}</>
+}
+
+// «📋 Промпт для ChatGPT» в задании: Claude собирает промпт по брифу, стилю и задаче — дизайнер копирует в ChatGPT Plus
+function GptPrompt({ t, d, setD }) {
+  const [open, setOpen] = useState(false)
+  const [lib, setLib] = useState(null)
+  const [v, setV] = useState({ style: null, task: 'wall', ask: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => { if (open && !lib) gptLib().then(setLib, e => setErr(e.message)) }, [open])
+  const go = () => { setBusy(true); setErr('')
+    api(`/design/tasks/${t.id}/gpt-prompt`, { method: 'POST', body: { style: v.style, task: v.task, ask: v.ask.trim() || null } })
+      .then(r => { setD(r); setBusy(false); setOpen(false) }, e => { setErr(e.message); setBusy(false) }) }
+  const fit = d.fit || []
+  const styles = lib ? [...lib.styles].sort((a, b) => (fit.includes(a.id) ? fit.indexOf(a.id) : 99) - (fit.includes(b.id) ? fit.indexOf(b.id) : 99)) : []
+  if (!open) return <div className="aigpt">
+    {d.gpt && <div className="aiprompt"><p className="small"><b>📋 Промпт для ChatGPT</b> · {d.gpt.title}</p><p className="small muted aiptext">{d.gpt.prompt}</p>
+      <div className="dtbtns"><Copy text={d.gpt.prompt} label="📋 Скопировать промпт" cls="mini" /><button className="ghost mini" onClick={() => setOpen(true)}>Другой промпт</button></div></div>}
+    {!d.gpt && <button className="ghost mini" onClick={() => setOpen(true)}>📋 Промпт для ChatGPT</button>}
+  </div>
+  return <div className="aifix aigpt">
+    <p className="small"><b>📋 Промпт для ChatGPT</b> — Claude напишет готовый запрос по брифу. Скопируйте его в ChatGPT и приложите фото стены. Квоту картинок не тратит.</p>
+    {!lib && !err && <p className="small muted">Загружаю стили…</p>}
+    {lib && <>
+      <p className="small muted">Стиль{fit.length ? ' · ★ — подходят к лайкам клиента' : ''}</p>
+      <div className="chips"><button className={!v.style ? 'on' : ''} onClick={() => setV({ ...v, style: null })}>По брифу</button>
+        {styles.map(st => <button key={st.id} className={v.style === st.id ? 'on' : ''} title={st.look} onClick={() => setV({ ...v, style: st.id })}>{fit.includes(st.id) ? '★ ' : ''}{st.name}</button>)}</div>
+      {v.style && <p className="small muted">{lib.styles.find(st => st.id === v.style).look}</p>}
+      <p className="small muted">Что нужно сделать</p>
+      <div className="chips">{lib.tasks.map(x => <button key={x.id} className={v.task === x.id ? 'on' : ''} title={x.when} onClick={() => setV({ ...v, task: x.id })}>{x.name}</button>)}</div>
+      <textarea rows={2} maxLength={1000} placeholder="Добавить своё (необязательно): например, «место под логотип справа, акцент на барсе»" value={v.ask} onChange={e => setV({ ...v, ask: e.target.value })} />
+    </>}
+    {err && <p className="small why">{err}</p>}
+    <div className="dttwo"><button className="ghost" onClick={() => setOpen(false)}>Отмена</button>
+      <button disabled={!lib || busy} onClick={go}>{busy ? 'Claude пишет… 10–20 сек' : 'Собрать промпт'}</button></div>
+  </div>
+}
+
 export function AiDrafts({ t, mine }) {
   const [d, setD] = useState(null)
   const [err, setErr] = useState('')
@@ -48,6 +95,7 @@ export function AiDrafts({ t, mine }) {
       <button className="ghost mini" disabled={!can || left <= 0} onClick={() => go({})}>✨ {d.items.length ? 'Ещё 3 идеи по брифу' : '3 идеи по брифу'}</button>
       {d.images && <button className="ghost mini" disabled={!can || left <= 0} onClick={() => setOwn({ text: '', image: null })}>✏️ Свой запрос</button>}
     </div>}
+    {mine && <GptPrompt t={t} d={d} setD={setD} />}
     {own && <div className="aifix">
       <textarea rows={3} autoFocus maxLength={1000} placeholder="Что нарисовать: например, «барс в горах акварелью на этой стене, тёплые цвета»" value={own.text} onChange={e => setOwn({ ...own, text: e.target.value })} />
       <div className="dtbtns"><label className="btnlike ghost mini">📎 {own.image ? 'Картинка приложена' : 'Приложить картинку'}
@@ -68,6 +116,7 @@ export function AiDrafts({ t, mine }) {
         {mine && !BUSY.includes(x.status) && x.status !== 'error' && <div className="aibtns">
           <button className={'ghost mini' + (x.mark === 'pick' ? ' on' : '')} onClick={() => mark(x, 'pick')}>👍 Беру</button>
           <button className={'ghost mini' + (x.mark === 'no' ? ' on' : '')} onClick={() => mark(x, 'no')}>👎</button>
+          {x.prompt && x.mode !== 'final' && <Copy text={x.prompt} label="📋 Промпт" />}
           {can && left > 0 && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ from_id: x.id })}>Ещё {Math.min(3, left)} похож{Math.min(3, left) === 1 ? 'ий' : 'их'}</button>}
           {can && left > 0 && d.images && x.thumb && <button className="ghost mini" onClick={() => setFix({ id: x.id, text: '' })}>Поправить словами</button>}
           {can && finLeft > 0 && d.images && x.thumb && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ mode: 'final', from_id: x.id })}>Чистовик</button>}
@@ -92,7 +141,7 @@ export function AiBar({ head }) {
   useEffect(() => { if (head) { api('/design/ai-usage').then(setU, () => setU(null)); loadAsks() } }, [head])
   const grant = (x, g) => api(`/design/tasks/${x.task_id}/ai-more`, { method: 'POST', body: { grant: g } }).then(loadAsks, () => {})
   return <>
-    <button className="ghost mini" onClick={() => setLib(true)}>📚 Библиотека по отраслям</button>
+    <button className="ghost mini" onClick={() => setLib(true)}>📚 Библиотека и промпты</button>
     {!!asks.length && <button className="mini" onClick={() => setShowA(true)}>🙋 Просят ещё ИИ: {asks.length}</button>}
     {u && <button className="ghost mini" onClick={() => setShowU(true)}>✨ ИИ за месяц: ${u.spent} из ${u.cap}</button>}
     {lib && <AiLibrary onClose={() => setLib(false)} />}
@@ -160,13 +209,51 @@ function AiPilot({ d, reload, onClose }) {
 
 // Библиотека по отраслям (HEAD 03.12): утверждённые клиентами эскизы и ИИ-вариации прошлых заданий — смотреть и брать снова.
 function AiLibrary({ onClose }) {
+  const [view, setView] = useState('pics')
+  return <Sheet title="Библиотека" onClose={onClose} wide>
+    <div className="chips"><button className={view === 'pics' ? 'on' : ''} onClick={() => setView('pics')}>🖼 Эскизы</button>
+      <button className={view === 'styles' ? 'on' : ''} onClick={() => setView('styles')}>🎨 Промпты по стилям</button>
+      <button className={view === 'tasks' ? 'on' : ''} onClick={() => setView('tasks')}>🧰 Заготовки задач</button></div>
+    {view === 'pics' ? <AiPics /> : <GptLibrary view={view} />}
+  </Sheet>
+}
+
+// Библиотека промптов для ChatGPT: стили (реально разные семейства) и заготовки под задачи — копировать одной кнопкой
+function GptLibrary({ view }) {
+  const [lib, setLib] = useState(null)
+  const [err, setErr] = useState('')
+  const [open, setOpen] = useState(null)
+  useEffect(() => { gptLib().then(setLib, e => setErr(e.message)) }, [])
+  if (err) return <p className="small why">{err}</p>
+  if (!lib) return <p className="small muted">Загружаю…</p>
+  return <>
+    <div className="dtbox"><p className="dtcap">Как работать в ChatGPT</p>{lib.tips.map(x => <p key={x} className="small">• {x}</p>)}
+      <p className="small muted">В задании есть «📋 Промпт для ChatGPT» — там Claude сам заполнит заготовку по брифу клиента. Здесь — заготовки, [в скобках] подставьте своё.</p></div>
+    {view === 'styles' && <div className="aigrid">{lib.styles.map(st => { const txt = lib.base + '\n\n' + st.prompt
+      return <div key={st.id} className="aicard"><div className="aitxt">
+        <b>{st.name}</b><p className="small">{st.look}</p>
+        <p className="small muted">Для: {st.for} · {st.tech}</p><p className="small muted">Цвета: {st.pal}</p>
+        <p className="small muted">Карточки брифа: {st.cards.join(', ')}</p>
+        {open === st.id && <p className="small aiptext">{txt}</p>}
+        <div className="aibtns"><Copy text={txt} label="📋 Скопировать промпт" cls="mini" />
+          <button className="ghost mini" onClick={() => setOpen(open === st.id ? null : st.id)}>{open === st.id ? 'Скрыть' : 'Показать текст'}</button></div>
+      </div></div> })}</div>}
+    {view === 'tasks' && <div className="aigrid">{lib.tasks.map(x => { const txt = fill(lib, x.prompt)
+      return <div key={x.id} className="aicard"><div className="aitxt">
+        <b>{x.name}</b><p className="small muted">Когда: {x.when}</p><p className="small aiptext">{txt}</p>
+        <div className="aibtns"><Copy text={txt} label="📋 Скопировать" cls="mini" /></div>
+      </div></div> })}</div>}
+  </>
+}
+
+function AiPics() {
   const [d, setD] = useState(null)
   const [cat, setCat] = useState(null)
   const [open, setOpen] = useState(null)
   useEffect(() => { api('/design/ai-library').then(r => { setD(r); if (r.cats.length) setCat(r.cats[0].cat) }, () => setD({ cats: [], items: [] })) }, [])
   useEffect(() => { if (cat) api(`/design/ai-library?cat=${encodeURIComponent(cat)}`).then(r => setD(o => ({ ...o, items: r.items })), () => {}) }, [cat])
   const pics = (d?.items || []).filter(x => x.thumb)
-  return <Sheet title="Библиотека по отраслям" onClose={onClose} wide>
+  return <>
     <p className="small muted">Эскизы, которые утвердили клиенты, и ИИ-вариации прошлых заданий — по отраслям. Смотреть и брать снова — бесплатно. Эти же примеры ИИ берёт за образец в новых заданиях.</p>
     {d && !d.cats.length && <p className="small muted">Пока пусто — появится после первых утверждённых эскизов и ИИ-вариаций.</p>}
     {!!d?.cats.length && <div className="chips">{d.cats.map(c => <button key={c.cat} className={c.cat === cat ? 'on' : ''} onClick={() => setCat(c.cat)}>
@@ -177,5 +264,5 @@ function AiLibrary({ onClose }) {
         <span className={'tag' + (x.src === 'approved' ? ' okt' : '')}>{x.src === 'approved' ? 'утвердил клиент' : x.mark === 'pick' ? 'ИИ · взяли' : 'ИИ'} · № {x.deal_id}</span>
         {x.idea && <p className="small">{x.idea}</p>}</div></div>)}</div>}
     <Viewer f={open} onClose={() => setOpen(null)} list={pics.length > 1 ? pics : null} onNav={setOpen} />
-  </Sheet>
+  </>
 }

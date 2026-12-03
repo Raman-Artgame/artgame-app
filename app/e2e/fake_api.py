@@ -374,7 +374,12 @@ if os.environ.get("E2E_AI"):
         d.rectangle((1180, 380, 1300, 820), fill=(90, 70, 55))           # дверь — не закрашена
         out = BytesIO(); im.save(out, "JPEG", quality=85)
         return out.getvalue()
-    _sk.concepts, _sk.render = _concepts, _render
+    def _gpt(ctx, wall, style, task, ask):
+        return {"title": f"{(style or {}).get('name', 'По брифу')} · кофейня",
+                "prompt": "Прикладываю фото стены. Нарисуй на ЭТОЙ стене роспись так, будто она уже готова: сохрани ракурс и свет. "
+                          f"Стиль: {(style or {}).get('name', 'по брифу')} — тонкий ровный контур, чашки и кофейные зёрна, акцент терракота #c4643f "
+                          "только на одной чашке. 50% стены — чистый фон. Не надо: людей, текста."}, 0.01
+    _sk.concepts, _sk.render, _sk.gpt_prompt = _concepts, _render, _gpt
     _sk.RUN = lambda fn, *a: fn(*a)   # синхронно: экран сразу видит готовое
 
 
