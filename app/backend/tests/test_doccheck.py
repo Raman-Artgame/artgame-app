@@ -70,6 +70,10 @@ def test_compare_rules():
 
 def test_doccheck_api_and_place(bxc, monkeypatch, tmp_path):
     c, ids = bxc
+    # DEALS общий для модулей: test_bx меняет сумму и ИП сделки 1601 — ставим свои значения, monkeypatch вернёт как было
+    for k, v in {"OPPORTUNITY": "589250.00", "MYCOMPANY_ID": "", "COMPANY_ID": "77", "ASSIGNED_BY_ID": "4565"}.items():
+        monkeypatch.setitem(DEALS["1601"], k, v)
+    bx._cache.clear()
     c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     with db.pool.connection() as conn:
         conn.execute("INSERT INTO constants_versions (checksum, values) VALUES ('dc', %s)", (Jsonb({"vat": {"value": "16", "status": "Утверждено"}}),))
