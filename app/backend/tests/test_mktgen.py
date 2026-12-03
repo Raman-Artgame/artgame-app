@@ -90,3 +90,21 @@ def test_shoot_cast_and_bot(client, monkeypatch):
     s = next(x for x in client.get("/api/mkt/shoots?ym=2026-12", headers=hdr(2000)).json()["items"] if x["id"] == sid)
     assert s["cam"][0]["answer"] == "yes" and s["sent_at"]
     assert marketing.on_button(3000, "tr_ok_1") is None                                             # чужая кнопка — не наша
+
+
+def test_founder_not_alina(client):
+    """HEAD 03.12: «Основатель говорит» — Раман или Дмитрий Яковлев, не Алина Холопова."""
+    a = client.post("/api/register", json={"full_name": "Алина Холопова"}, headers=hdr(4000)).json()["id"]
+    r = client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000)).json()["id"]
+    from pathlib import Path
+    sql = (Path(__file__).parent.parent / "migrations" / "155_mkt_founder_fix.sql").read_text()
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET bitrix_user_id=17 WHERE id=%s", (r,))
+        c.execute("UPDATE mkt_series SET person_id=%s WHERE title='Основатель говорит'", (a,))
+        c.execute("UPDATE people SET on_camera='Раман — основатель, экспертность' WHERE id=%s", (a,))
+        c.execute(sql)
+        s = c.execute("SELECT person_id, person_hint FROM mkt_series WHERE title='Основатель говорит'").fetchone()
+        alina = c.execute("SELECT on_camera FROM people WHERE id=%s", (a,)).fetchone()
+        c.execute("UPDATE people SET bitrix_user_id=NULL WHERE id=%s", (r,))
+    assert s["person_id"] == r and "Дмитрий Яковлев" in s["person_hint"]
+    assert alina["on_camera"] is None
