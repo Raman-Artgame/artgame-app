@@ -350,6 +350,37 @@ function TitleSheet({ d, onClose, onDone }) {
   </Sheet>
 }
 
+// Несколько контактов сделки (Ануар, «да» HEAD 03.12): в Битриксе у сделки их бывает несколько — директор, завхоз,
+// дизайнер клиента. Основной — сверху (звонок и WhatsApp), остальные — списком; «+ Контакт» добавляет ещё одного в Битрикс.
+function MoreContacts({ d, onDone }) {
+  const portal = usePortal()
+  const more = (d.contacts || []).filter(x => !x.main)
+  const [open, setOpen] = useState(false)
+  const [f, setF] = useState({ name: '', phone: '', post: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  if (d.client?.no_contact) return null
+  const ok = f.name.trim() && f.phone.replace(/\D/g, '').length >= 10
+  const send = () => { setBusy(true); setErr(''); api(`/bx/deals/${d.id}/contacts`, { method: 'POST', body: { name: f.name.trim(), phone: f.phone.trim(), post: f.post.trim() || null } })
+    .then(r => { setOpen(false); setBusy(false); setF({ name: '', phone: '', post: '' })
+      onDone(r.found ? 'Такой номер уже был в Битриксе — этот контакт привязан к сделке.' : 'Контакт добавлен в сделку в Битриксе.') }, e => { setErr(e.message); setBusy(false) }) }
+  return <div className="morecont">
+    {more.length > 0 && <><div className="small muted">Ещё контакты · {more.length}</div>
+      {more.map(x => <div key={x.id} className="mcrow">
+        <div><b>{x.name}</b>{x.post && <span className="small muted"> · {x.post}</span>}<div className="small muted">{x.phone || 'без телефона'}</div></div>
+        {portal && <a className="btn ghost mini" href={bxLink(portal, 'contact', x.id)} target="_blank" rel="noreferrer">Открыть</a>}
+      </div>)}</>}
+    {!open ? <button className="ghost mini" onClick={() => setOpen(true)}>+ Контакт</button>
+      : <div className="dealedit">
+        <input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="Имя" autoFocus />
+        <input value={f.phone} type="tel" inputMode="tel" onChange={e => setF({ ...f, phone: e.target.value })} placeholder="+7 7__ ___ __ __" />
+        <input value={f.post} onChange={e => setF({ ...f, post: e.target.value })} placeholder="Кто он: директор, завхоз, дизайнер…" />
+        <div className="dealbtns"><button className="mini" disabled={busy || !ok} onClick={send}>{busy ? 'Добавляю…' : 'Добавить в сделку'}</button>
+          <button className="ghost mini" onClick={() => { setOpen(false); setErr('') }}>Отмена</button></div></div>}
+    {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
+  </div>
+}
+
 // Сделка без «Контакта» (перевели в Битриксе «Сделка» без «Контакт»): телефон берём из лида, контакт создаём одной кнопкой.
 function ContactFix({ d, onDone }) {
   const c = d.client || {}
@@ -636,6 +667,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       </div>
       <Contact phone={c.phone} name={[c.name, d.contact && d.contact !== c.name ? d.contact : ''].filter(Boolean).join(' · ')} entity="deal" id={d.id} />
       <ContactFix key={d.modified} d={d} onDone={said} />
+      <MoreContacts key={'mc' + d.modified} d={d} onDone={said} />
       {answer > 0 && <ReplyBox entity="deal" id={d.id} focus={answer} onClose={() => setAnswer(0)} onLose={canLose ? lose : null} scripts={{ codes, algoStep: algo[0], ctx: scriptCtx(d, calc) }} />}
       {wide && <div className="small muted stepscap">Шаги сделки</div>}
       <div className="steps">{st.map(([k, ok, skip], i) => <div key={k} className={(skip ? 'done skip' : ok ? 'done' : i === nextI ? 'next' : '') + (cur === k ? ' cur' : '')}

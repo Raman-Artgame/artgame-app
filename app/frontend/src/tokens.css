@@ -2021,3 +2021,20 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .aigpt { margin: 8px 0; }
 .aiprompt { border: 1px dashed var(--line); border-radius: var(--r2); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
 .aiptext { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--alt); border-radius: 8px; padding: 8px; margin: 4px 0; }
+
+/* Обращения: скриншоты и фото (HEAD 03.12) */
+.fb .fbfiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb .fbfiles a, .fb .fbatt { position: relative; display: block; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--alt); }
+.fb .fbfiles img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fb .fbfiles .dmfic { width: 100%; height: 100%; border-radius: 0; }
+.fb .fbatt button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; font-size: 12px; background: rgba(0, 0, 0, .6); color: #fff; border: 0; }
+.fb .dmclip { justify-self: start; width: auto; }
+
+/* Несколько контактов сделки (HEAD 03.12) */
+.morecont { display: grid; gap: 6px; margin: 0 0 8px; justify-items: start; }
+.morecont .mcrow { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-radius: var(--r2); background: var(--surface); color: var(--text); }
+.morecont .mcrow > div { min-width: 0; overflow-wrap: anywhere; }
+.morecont .mcrow .muted { color: var(--muted); }
+.morecont .mcrow .btn { flex: none; width: auto; }
+.morecont .dealedit { width: 100%; }
+.morecont > button { width: auto; }

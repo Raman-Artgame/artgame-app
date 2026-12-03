@@ -95,6 +95,11 @@ def fake(method, params):
                            {"ID": "4693", "NAME": "Тимур", "LAST_NAME": "Жандосов", "USER_TYPE": "employee"}]}
     if method == "crm.company.get":
         return {"result": {"ID": "77", "TITLE": "ТОО «Ромашка»", "PHONE": [{"VALUE": "+77001112233"}]}}
+    if method == "crm.item.get":   # все контакты сделки (contactIds) — карточка показывает каждого (HEAD 03.12)
+        d = DEALS.get(str(params["id"])) or {}
+        return {"result": {"item": {"id": params["id"], "contactIds": d.get("_CONTACT_IDS") or [int(d.get("CONTACT_ID") or 0)]}}}
+    if method == "crm.contact.get" and int(params["id"]) == 905:
+        return {"result": {"ID": "905", "NAME": "Бауыржан", "POST": "завхоз", "PHONE": [{"VALUE": "+77017770000"}]}}
     if method == "crm.contact.get":
         return {"result": {"ID": params["id"], "NAME": "Айгерим", "LAST_NAME": "Сеитова", "EMAIL": [{"VALUE": "a@x.kz"}]}}
     if method == "crm.stagehistory.list":
@@ -851,3 +856,47 @@ def test_leads_show_new_messages(bxc):
     assert leads._name({"ID": "6813", "NAME": ".", "TITLE": ". - WZ", "PHONE": [{"VALUE": "+77001234567"}]}) == "+77001234567"
     assert leads._name({"ID": "6813", "NAME": "", "TITLE": "Tigr - WZ"}) == "Tigr"
     assert leads._name({"ID": "6813", "NAME": "", "TITLE": "."}) == "Лид № 6813"
+
+
+def test_deal_more_contacts(bxc, monkeypatch):
+    """Ануар (обращение, «да» HEAD 03.12): у сделки в Битриксе несколько контактов — карточка показывает всех, МОП добавляет ещё."""
+    from artgame import bxw
+    from artgame.config import settings
+    c, ids = bxc
+    c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/k/")
+    calls = []
+
+    def fake_call(method, params):
+        calls.append((method, params))
+        if method == "crm.duplicate.findbycomm":
+            return {"result": {"CONTACT": [905]} if params["values"] == ["+7 701 777 00 00"] else []}
+        return {"result": 9300 if method.endswith("contact.add") and method.startswith("crm.contact") else True}
+    monkeypatch.setattr(bxw, "CALL", fake_call)
+    did = next(k for k, d in DEALS.items() if int(d.get("CONTACT_ID") or 0) and d["ASSIGNED_BY_ID"] in ("4565", 4565))
+    cid = int(DEALS[did]["CONTACT_ID"])
+    DEALS[did]["_CONTACT_IDS"] = [905, cid]   # основной в Битриксе может стоять не первым
+    try:
+        card = c.get(f"/api/bx/deals/{did}?fresh=1", headers=hdr(6000)).json()
+        assert [x["id"] for x in card["contacts"]] == [cid, 905] and card["contacts"][0]["main"] is True
+        assert card["contacts"][1] == {"id": 905, "name": "Бауыржан", "post": "завхоз", "phone": "+77017770000", "email": "", "main": False}
+        # тот же номер уже в сделке — второй раз не добавляем
+        assert c.post(f"/api/bx/deals/{did}/contacts", json={"name": "Б", "phone": "8 701 777 0000"}, headers=hdr(6000)).status_code == 409
+        assert c.post(f"/api/bx/deals/{did}/contacts", json={"name": "Б", "phone": "+7 701"}, headers=hdr(6000)).status_code == 400
+        # новый номер — новый контакт и привязка к сделке, основной не меняется
+        calls.clear()
+        r = c.post(f"/api/bx/deals/{did}/contacts", json={"name": "Дана", "phone": "+77015550011", "post": "дизайнер"}, headers=hdr(6000)).json()
+        assert r == {"bx": "ok", "contact": 9300, "found": False}
+        assert [m for m, _ in calls] == ["crm.duplicate.findbycomm", "crm.contact.add", "crm.deal.contact.add", "crm.timeline.comment.add"]
+        assert calls[1][1]["fields"]["POST"] == "дизайнер" and calls[2][1] == {"id": int(did), "fields": {"CONTACT_ID": 9300}}
+        assert not any(m == "crm.deal.update" for m, _ in calls)
+        # номер уже есть в Битриксе (другой сделки) — привязываем его, второй контакт не создаём
+        DEALS[did]["_CONTACT_IDS"] = [cid]
+        calls.clear()
+        r = c.post(f"/api/bx/deals/{did}/contacts", json={"name": "Бауыржан", "phone": "+7 701 777 00 00"}, headers=hdr(6000)).json()
+        assert r["found"] is True and [m for m, _ in calls] == ["crm.duplicate.findbycomm", "crm.deal.contact.add", "crm.timeline.comment.add"]
+        # чужая сделка — нельзя
+        other = next(k for k, d in DEALS.items() if str(d["ASSIGNED_BY_ID"]) != "4565")
+        assert c.post(f"/api/bx/deals/{other}/contacts", json={"name": "X", "phone": "+77010000000"}, headers=hdr(6000)).status_code == 403
+    finally:
+        DEALS[did].pop("_CONTACT_IDS", None)

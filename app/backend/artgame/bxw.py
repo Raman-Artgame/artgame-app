@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import bx, db
 from .config import settings
@@ -619,6 +619,62 @@ def api_contact(deal_id: int, body: ContactIn | None = None, p: dict = Depends(a
     if log["bx"] == "error":
         raise HTTPException(502, log["error"])
     return {"bx": "ok", "contact": log["contact"]}
+
+
+class MoreContactIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    phone: str = Field(min_length=5, max_length=30)
+    post: str | None = Field(default=None, max_length=60)   # кто он: директор, завхоз, дизайнер клиента…
+
+
+def _digits(s: str) -> str:
+    return "".join(ch for ch in (s or "") if ch.isdigit())[-10:]
+
+
+@router.post("/bx/deals/{deal_id}/contacts")
+def api_more_contact(deal_id: int, b: MoreContactIn, p: dict = Depends(active)):
+    """Ещё один контакт в сделку (Ануар, «да» HEAD 03.12): в Битриксе у сделки контактов несколько (crm.deal.contact.add).
+    Номер уже есть в Битриксе — привязываем тот контакт, второй не создаём. Ничего не удаляется: основной контакт не меняется."""
+    d = bx._deal(p, deal_id, fresh=True)
+    if not int(d.get("CONTACT_ID") or 0):
+        raise HTTPException(409, "у сделки ещё нет основного контакта — сначала «Создать контакт»")
+    phone, name = b.phone.strip(), b.name.strip()
+    if len(_digits(phone)) < 10:
+        raise HTTPException(400, "номер неполный: нужно 10 цифр после +7")
+    have = bx.contacts_of(bx.contact_ids(deal_id, d, fresh=True))
+    if any(_digits(c["phone"]) == _digits(phone) for c in have):
+        raise HTTPException(409, "этот номер уже есть в сделке")
+    if not enabled():
+        raise HTTPException(409, "запись в Битрикс выключена")
+    log = {"what": "ещё контакт", "name": name}
+    try:
+        cid = 0
+        try:   # такой номер уже есть в Битриксе — берём его
+            dup = CALL("crm.duplicate.findbycomm", {"entity_type": "CONTACT", "type": "PHONE", "values": [phone]}).get("result") or {}
+            cid = int(((dup.get("CONTACT") if isinstance(dup, dict) else None) or [0])[0] or 0)
+        except Exception:  # noqa: BLE001 — поиск дублей не ответил: создадим новый
+            cid = 0
+        log["found"] = bool(cid)
+        if not cid:
+            j = CALL("crm.contact.add", {"fields": {"NAME": name, "POST": (b.post or "").strip() or None,
+                                                    "PHONE": [{"VALUE": phone, "VALUE_TYPE": "WORK"}],
+                                                    "ASSIGNED_BY_ID": int(d.get("ASSIGNED_BY_ID") or 0) or None}})
+            cid = int(j.get("result") or 0)
+            if not cid:
+                raise RuntimeError("Битрикс не вернул номер контакта")
+        CALL("crm.deal.contact.add", {"id": deal_id, "fields": {"CONTACT_ID": cid}})
+        post = f" ({b.post.strip()})" if (b.post or "").strip() else ""
+        CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": deal_id, "ENTITY_TYPE": "deal",
+                                                     "COMMENT": f"{p['full_name']} (приложение): добавил контакт {name}{post} {phone}"}})
+        log.update(bx="ok", contact=cid)
+        bx._cache.clear()
+    except Exception as ex:
+        log.update(bx="error", error=str(ex)[:300])
+    with db.pool.connection() as conn:
+        db.audit(conn, p["id"], "bx_write", "deal", deal_id, log)
+    if log["bx"] == "error":
+        raise HTTPException(502, log["error"])
+    return {"bx": "ok", "contact": log["contact"], "found": log["found"]}
 
 
 @router.get("/bx/stages")

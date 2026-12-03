@@ -430,6 +430,33 @@ def requisites(company_id) -> dict | None:
     return {k: v for k, v in out.items() if v}
 
 
+def contact_ids(deal_id: int, d: dict, fresh: bool = False) -> list[int]:
+    """Все контакты сделки (в Битриксе их несколько: crm.deal.get отдаёт только первый CONTACT_ID). Ануар, «да» HEAD 03.12."""
+    first = int(d.get("CONTACT_ID") or 0)
+    try:
+        j = read("crm.item.get", {"entityTypeId": 2, "id": int(deal_id)}, fresh=fresh)
+        it = ((j.get("result", j) if isinstance(j, dict) else {}) or {}).get("item") or {}
+        ids = [int(x) for x in (it.get("contactIds") or []) if int(x or 0)]
+    except Exception:  # noqa: BLE001 — шлюз не ответил: хотя бы основной
+        ids = []
+    if first and first not in ids:
+        ids.insert(0, first)
+    elif first:
+        ids.remove(first); ids.insert(0, first)
+    return ids[:10]
+
+
+def contacts_of(ids: list[int], first: dict | None = None) -> list[dict]:
+    out = []
+    for i, cid in enumerate(ids):
+        c = first if i == 0 and first is not None else _entity("crm.contact.get", cid)
+        if not c:
+            continue
+        out.append({"id": cid, "name": " ".join(x for x in (c.get("NAME"), c.get("LAST_NAME")) if x) or "Без имени",
+                    "post": c.get("POST") or "", "phone": _fm(c, "PHONE"), "email": _fm(c, "EMAIL"), "main": i == 0})
+    return out
+
+
 def deal_card(p: dict, deal_id: int, fresh: bool = False, audit: bool = True) -> dict:
     d = _deal(p, deal_id, fresh)
     if audit:
@@ -462,6 +489,7 @@ def deal_card(p: dict, deal_id: int, fresh: bool = False, audit: bool = True) ->
             "address": addr.split("|")[0] if isinstance(addr, str) else "",
             "service": enum_map(SERVICE).get(str(d.get(SERVICE) or ""), ""),
             "object": d.get(OBJECT) or "", "client": client, "contact": contact, "lead_id": lead_id,
+            "contacts": contacts_of(contact_ids(deal_id, d, fresh), cont) if cont or d.get("CONTACT_ID") else [],
             "project": project_values(d),
             "requisites": requisites(d.get("COMPANY_ID")) if comp else None}
 

@@ -139,6 +139,8 @@ def _read(method, params):
         return {"result": [{"STATUS_ID": "CALL", "NAME": "Звонок", "SORT": "10"}, {"STATUS_ID": "3|WZ_WHATSAPP_X", "NAME": "WhatsApp (Wazzup)", "SORT": "20"},
                            {"STATUS_ID": "WEB", "NAME": "Сайт", "SORT": "30"}, {"STATUS_ID": "REPEAT_SALE", "NAME": "Сарафан", "SORT": "40"},
                            {"STATUS_ID": "CALLBACK", "NAME": "Холодная база", "SORT": "60"}]}
+    if method == "crm.contact.get" and str(params["id"]) in NEW_CONTACTS:
+        return {"result": NEW_CONTACTS[str(params["id"])]}
     r = fake_bx(method, params)
     if method == "crm.status.list" and params["filter"].get("ENTITY_ID") == "DEAL_STAGE":
         r = {"result": sorted(r["result"] + CLOSE_STAGES, key=lambda x: int(x["SORT"]))}
@@ -146,6 +148,7 @@ def _read(method, params):
 
 
 bx.READ = _read
+NEW_CONTACTS = {}   # «+ Контакт» в карточке сделки (kontakty.cjs, HEAD 03.12)
 
 # WhatsApp: клиентка лида 3001 (Дана) написала 2 ч назад и ждёт ответа
 from datetime import datetime, timedelta, timezone  # noqa: E402
@@ -180,6 +183,7 @@ DEALS["1663"] = {"ID": "1663", "TITLE": "1663 · ГАРАЖ — КАРАГАНД
 _m1 = datetime.now(timezone(timedelta(hours=5))).replace(day=1, hour=10, minute=0, second=0, microsecond=0).isoformat()
 DEALS["1590"] = {**DEALS["1590"], "CLOSEDATE": _m1, "DATE_MODIFY": _m1}
 BX_CALLS = []
+DEALS["1601"]["_CONTACT_IDS"] = [2223, 905]   # у кафе в Битриксе два контакта: Айгерим и завхоз Бауыржан (kontakty.cjs)
 
 
 REQ, BANK, ADDR = {}, {}, []   # реквизиты, банк и юр. адрес, которые МОП внёс из «Клиент и реквизиты»
@@ -227,7 +231,13 @@ def fake_write(method, params):
     if method == "crm.lead.update":
         LEADS[str(params["id"])].update(params["fields"])
     if method == "crm.contact.add":
-        return {"result": 2300}
+        cid = 2300 + len(NEW_CONTACTS)
+        NEW_CONTACTS[str(cid)] = {"ID": str(cid), "NAME": params["fields"].get("NAME"), "POST": params["fields"].get("POST"),
+                                  "PHONE": params["fields"].get("PHONE") or []}
+        return {"result": cid}
+    if method == "crm.deal.contact.add":
+        d = DEALS[str(params["id"])]
+        d["_CONTACT_IDS"] = (d.get("_CONTACT_IDS") or [int(d.get("CONTACT_ID") or 0)]) + [params["fields"]["CONTACT_ID"]]
     if method == "crm.deal.add":
         DEALS["9100"] = {**params["fields"], "ID": "9100", "DATE_MODIFY": "2026-11-05T10:00:00+05:00", "CATEGORY_ID": "0",
                          "COMPANY_ID": "0", "CONTACT_ID": str(params["fields"].get("CONTACT_ID") or 0)}
