@@ -1981,3 +1981,13 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .lping { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 9px 11px; cursor: pointer; }
 .lping .kmsg { font-size: 13px; margin-top: 4px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .lping.w { border-color: var(--warn); }
+/* Проверка документа перед отправкой и «Заполнить само» в реквизитах (HEAD 03.12) */
+.docsbox .doccheck { border-bottom: 1px solid var(--line2); margin-bottom: 2px; }
+.docsbox .checkres { display: grid; gap: 4px; padding: 10px 12px; margin: 0 0 10px; border-radius: 10px; border: 1px solid var(--line); }
+.docsbox .checkres.ok { border-color: var(--ok); background: var(--okbg); }
+.docsbox .checkres.bad { border-color: var(--hot); }
+.docsbox .checkres.bad b { color: var(--hot); }
+.client .autofill { display: grid; gap: 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; margin-bottom: 6px; }
+.client .autofill textarea { width: 100%; }
+.client .okc { color: var(--ok); font-style: normal; }
+.client label em.why { font-style: normal; }

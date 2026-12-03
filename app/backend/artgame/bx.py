@@ -1104,6 +1104,11 @@ async def place_bx(code: str, tok: str, tool: str, request: Request):
         from .places import read_only
         read_only(p)
         return doc_saved(p, int(args.get("deal") or 0), str(args.get("name") or ""), str(args.get("fid") or ""), args.get("fields") or {})
+    if tool == "doc_check":   # документ скачан → Claude сверяет его со сделкой и «Значениями» перед отправкой (HEAD 03.12)
+        from .doccheck import from_page
+        from .places import read_only
+        read_only(p)
+        return from_page(p, int(args.get("deal") or 0), str(args.get("name") or ""), str(args.get("fid") or ""), args.get("fields") or {})
     if tool == "deal_card":
         return deal_card(p, int(args.get("id") or 0), bool(args.get("fresh")))
     return crm_tool(p, tool, args, _allowed.setdefault(p["id"], set()))
