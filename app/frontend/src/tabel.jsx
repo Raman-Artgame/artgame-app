@@ -263,30 +263,60 @@ export const progressText = x => {
   return parts.length ? parts.join(' · ') : ''
 }
 
-// HEAD 03.12: «чтобы красиво отображалось в виде диаграммы, чтобы понятно было» — смена полосой по этапам:
-// доля смены цветом, рядом ≈ м²; остаток полосы — «другое» (доп. работы чипами); ниже — готовность рисунка на объекте.
-const STAGE_COLOR = { transfer: '#7FA8FF', fill: '#E60041', outline: '#C58CFF', detail: '#F3C38A',
-  print: '#E60041', prep: '#7FA8FF', move: '#5CD3E6', setup: '#C58CFF' }
-export function ShiftChart({ x, children }) {
+// HEAD 03.12: «чтобы красиво отображалось в виде диаграммы, чтобы понятно было» → «сделай как-то покрасивее».
+// Мягкая палитра (не спорит с красными кнопками), итог м² крупно, у каждого этапа — доля и ≈ м²; доп. работы — строкой, не кнопками.
+const STAGE_COLOR = { transfer: '#7C9CFF', fill: '#FF7A9A', outline: '#B694FF', detail: '#FFC870',
+  print: '#FF7A9A', prep: '#7C9CFF', move: '#6FD6E0', setup: '#B694FF' }
+const REST_COLOR = '#3A3640'
+function shiftData(x) {
   const order = (STAGES[x.zone_code] || []).map(s => s[0])   // по ходу работ: перенос → заливка → контур → детализация
   const parts = partsList(x).filter(p => p.pct > 0 || p.m2 > 0).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
   const works = (x.works || []).map(w => (WORKS_BY[x.zone_code] || {})[w] || WORKS[w] || w)
-  if (!parts.length && !works.length && x.ready_pct == null) return null
-  const sum = Math.min(100, parts.reduce((a, p) => a + (p.pct || 0), 0)), rest = 100 - sum
-  const m2 = parts.reduce((a, p) => a + (+p.m2 || 0), 0)
+  const sum = Math.min(100, parts.reduce((a, p) => a + (p.pct || 0), 0))
+  return { parts, works, rest: 100 - sum, m2: parts.reduce((a, p) => a + (+p.m2 || 0), 0) }
+}
+
+// Кольцо: доли смены по кругу, в центре ≈ м² за смену
+function Ring({ parts, rest, m2 }) {
+  const R = 46, C = 2 * Math.PI * R, GAP = parts.length + (rest > 0) > 1 ? 1.2 : 0
+  let at = 0
+  const seg = (pct, color, key) => {
+    const len = Math.max(0, C * pct / 100 - GAP), el = <circle key={key} r={R} cx="60" cy="60" fill="none" stroke={color} strokeWidth="14"
+      strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-at} strokeLinecap="butt" />
+    at += C * pct / 100
+    return el
+  }
+  return <svg viewBox="0 0 120 120" className="shring" role="img" aria-label={`За смену ≈ ${n1(m2)} м²`}>
+    <g transform="rotate(-90 60 60)">{parts.filter(p => p.pct > 0).map(p => seg(p.pct, STAGE_COLOR[p.key] || '#9C97A0', p.key))}
+      {rest > 0 && seg(rest, REST_COLOR, 'rest')}</g>
+    {m2 > 0 ? <><text x="60" y="58" className="shring-n">{n1(m2)}</text><text x="60" y="76" className="shring-u">м² за смену</text></>
+      : <text x="60" y="66" className="shring-u">за смену</text>}
+  </svg>
+}
+
+export function ShiftChart({ x, children, variant }) {
+  const d = shiftData(x)
+  if (!d.parts.length && !d.works.length && x.ready_pct == null) return null
+  let v = variant
+  try { v = v || localStorage.getItem('ag.shchart') } catch { /* нет хранилища */ }
+  v = v === 'tiles' ? 'tiles' : 'ring'
+  const ready = x.ready_pct != null && <div className="shready"><span>{x.zone_code === 'print' ? 'Готовность печати' : 'Готовность рисунка'}</span>
+    <b>{x.ready_pct}%</b><div><i style={{ width: `${Math.max(0, Math.min(100, x.ready_pct))}%` }} /></div></div>
+  const works = d.works.length > 0 && <p className="shworks"><span>Ещё:</span> {d.works.join(', ').toLowerCase()}</p>
+  const restRow = d.rest > 0 && { key: 'rest', title: d.works.length ? 'Другое' : 'Не отмечено', pct: d.rest, color: REST_COLOR }
+  const rows = [...d.parts.map(p => ({ ...p, color: STAGE_COLOR[p.key] || '#9C97A0' })), ...(restRow ? [restRow] : [])]
+  if (v === 'tiles') return <div className="shchart shv-tiles" role="group" aria-label="На что ушла смена">
+    <div className="shhead"><span>На что ушла смена</span>{d.m2 > 0 && <b>≈ {n1(d.m2)} м²</b>}</div>
+    {rows.length > 0 && <div className="shbar">{rows.map(r => r.pct > 0 && <i key={r.key} style={{ flexGrow: r.pct, background: r.color }} />)}</div>}
+    {rows.length > 0 && <div className="shtiles">{rows.map(r => <div key={r.key} style={{ '--c': r.color }}>
+      <span>{r.title}</span><b>{r.pct}%</b><em>{r.m2 > 0 ? `≈ ${n1(r.m2)} м²` : '\u00a0'}</em></div>)}</div>}
+    {works}{ready}{children}
+  </div>
   return <div className="shchart" role="group" aria-label="На что ушла смена">
-    <div className="shhead"><span>На что ушла смена</span>{m2 > 0 && <b>≈ {n1(m2)} м²</b>}</div>
-    {(parts.length > 0 || works.length > 0) && <div className="shbar">
-      {parts.map(p => p.pct > 0 && <i key={p.key} style={{ flexGrow: p.pct, background: STAGE_COLOR[p.key] || '#9C97A0' }} title={`${p.title} ${p.pct}%`}>{p.pct >= 12 ? `${p.pct}%` : ''}</i>)}
-      {rest > 0 && <i className="rest" style={{ flexGrow: rest }} title={`другое ${rest}%`}>{rest >= 12 ? `${rest}%` : ''}</i>}
-    </div>}
-    {parts.length > 0 && <ul className="shleg">{parts.map(p => <li key={p.key}>
-      <i style={{ background: STAGE_COLOR[p.key] || '#9C97A0' }} /><span>{p.title}</span><b>{p.pct || 0}%{p.m2 > 0 && <em> · ≈ {n1(p.m2)} м²</em>}</b></li>)}
-      {rest > 0 && <li><i className="rest" /><span>Другое{works.length ? '' : ' (не отмечено)'}</span><b>{rest}%</b></li>}</ul>}
-    {works.length > 0 && <div className="shworks">{works.map(w => <span key={w}>{w}</span>)}</div>}
-    {x.ready_pct != null && <div className="shready"><span>{x.zone_code === 'print' ? 'Готовность печати' : 'Готовность рисунка'}</span>
-      <b>{x.ready_pct}%</b><div><i style={{ width: `${Math.max(0, Math.min(100, x.ready_pct))}%` }} /></div></div>}
-    {children}
+    <div className="shtop">{rows.length > 0 && <Ring parts={d.parts} rest={d.rest} m2={d.m2} />}
+      <ul className="shleg">{rows.map(r => <li key={r.key}><i style={{ background: r.color }} />
+        <span>{r.title}{r.m2 > 0 && <em>≈ {n1(r.m2)} м²</em>}</span><b>{r.pct}%</b></li>)}</ul></div>
+    {works}{ready}{children}
   </div>
 }
 

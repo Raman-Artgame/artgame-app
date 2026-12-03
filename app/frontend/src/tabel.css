@@ -78,24 +78,33 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
 .tzm2 { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; }
 .tzm2 input { width: 80px; margin: 0; padding: 6px 10px; font-size: 14px; text-align: right; }
-/* HEAD 03.12: смена диаграммой — полоса по этапам, легенда с м², готовность */
-.shchart { margin: 8px 0; padding: 10px 12px; background: var(--alt); border: 1px solid var(--line2); border-radius: 14px; display: grid; gap: 8px; }
-.shhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
-.shhead b { color: var(--text); font-size: 14px; }
+/* HEAD 03.12: смена диаграммой (кольцо / плитки), мягкая палитра — не спорит с красными кнопками */
+.shchart { margin: 8px 0; padding: 12px; background: linear-gradient(160deg, var(--alt), var(--surface)); border: 1px solid var(--line2); border-radius: 18px; display: grid; gap: 10px; }
 .shchart > .fixlink { margin: 0; justify-self: start; font-size: 13px; }
-.shbar { display: flex; height: 22px; border-radius: 8px; overflow: hidden; gap: 2px; }
-.shbar i { flex-basis: 0; min-width: 4px; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 11px; font-weight: 700; color: #0B0B0D; }
-.shbar i.rest, .shleg i.rest { background: repeating-linear-gradient(135deg, var(--line) 0 4px, var(--line2) 4px 8px); color: var(--muted); }
-.shleg { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.shleg li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; font-size: 13px; }
-.shleg li span { line-height: 1.25; min-width: 0; overflow-wrap: normal; word-break: normal; }
-.shleg b { text-align: right; }
-.shleg li > i { width: 10px; height: 10px; border-radius: 3px; }
-.shleg b { font-variant-numeric: tabular-nums; }
-.shleg em { font-style: normal; font-weight: 400; color: var(--muted); }
-.shworks { display: flex; flex-wrap: wrap; gap: 4px; }
-.shworks span { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
-.shready { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
-.shready > div { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
-.shready > div i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+.shtop { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: center; }
+.shring { width: 112px; height: 112px; display: block; }
+.shring-n { text-anchor: middle; font-size: 26px; font-weight: 800; fill: var(--text); font-variant-numeric: tabular-nums; }
+.shring-u { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.shleg { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.shleg li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; line-height: 1.2; }
+.shleg li > i { width: 8px; height: 8px; border-radius: 50%; }
+.shleg li span { min-width: 0; }
+.shleg li span em { display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.shleg b { font-variant-numeric: tabular-nums; font-size: 14px; }
+.shhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.shhead b { color: var(--text); font-size: 18px; margin-left: auto; }
+.shbar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; gap: 3px; }
+.shbar i { flex-basis: 0; min-width: 6px; border-radius: 99px; }
+.shtiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.shtiles > div { padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); display: grid; gap: 1px; min-width: 0; }
+.shtiles span { font-size: 12px; color: var(--muted); }
+.shtiles b { font-size: 20px; color: var(--c); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.shtiles em { font-style: normal; font-size: 11.5px; color: var(--muted); }
+.shworks { margin: 0; font-size: 12.5px; color: var(--text); }
+.shworks span { color: var(--muted); }
+.shready { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.shready > div { grid-column: 1 / -1; height: 6px; border-radius: 99px; background: var(--line2); overflow: hidden; }
+.shready > div i { display: block; height: 100%; background: linear-gradient(90deg, #2FB57D, var(--ok)); border-radius: 99px; }
 .shready b { color: var(--text); font-variant-numeric: tabular-nums; }
+/* в «Проверке» справа только ✓ ✕ сверху — карточку смены тянем на всю ширину строки, под ними */
+.row:has(> .seg) > div:first-child .shchart { margin-right: -104px; }
