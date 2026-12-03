@@ -104,22 +104,82 @@ export function NewDealSheet({ onClose, onDone }) {
 
 // ---------- клиент и реквизиты ----------
 const TYPES = ['Физлицо', 'ТОО', 'ИП']
+const FIELDS = ['type', 'name', 'phone', 'email', 'company', 'bin', 'signer', 'signer_pos', 'bank', 'bik', 'iik', 'address']
+const fileUrl = file => file.type.startsWith('image/') ? shrink(file) : new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = fail; r.readAsDataURL(file) })
+const REG = { ok: 'есть в реестре', notfound: 'нет в реестре', offline: 'реестр не ответил', bad: 'не сходится контрольная цифра' }
+
+// HEAD 03.12 «реквизиты автоматически в карточки компаний, максимально автоматизированно»: карточку предприятия,
+// фото, PDF или текст из переписки Claude разбирает в поля; по БИН подтягивается реестр (название, директор, адрес).
+// БИН подтвердил реестр — пишется в Битрикс сразу (HEAD 03.12 «Само, если БИН верный»), иначе — МОП «Сохранить».
+function AutoFill({ dealId, onFill }) {
+  const inp = useRef(null)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const go = async files => {
+    setBusy(true); setMsg('')
+    try {
+      const data = await Promise.all([...(files || [])].slice(0, 5).map(fileUrl))
+      const r = await api(`/bx/deals/${dealId}/client/parse`, { method: 'POST', body: { text, files: data } })
+      onFill(r.client, r.auto)
+      const n = FIELDS.filter(k => k !== 'type' && r.client[k]).length
+      // HEAD 03.12 «Само, если БИН верный»: реестр подтвердил БИН — уже в Битриксе; иначе — причина и «Сохранить»
+      setMsg(r.auto?.saved ? `✓ БИН подтверждён реестром — записано в Битрикс само: ${r.auto.done.join(', ') || 'всё уже было'}.`
+        : n ? `Заполнено полей: ${n}. ${r.auto?.why ? 'Само не записал: ' + r.auto.why + '. ' : ''}Проверьте и нажмите «Сохранить».` + (r.note ? ' ' + r.note : '')
+        : 'Реквизитов не нашёл.' + (r.note ? ' ' + r.note : ''))
+    } catch (e) { setMsg(e.message) } finally { setBusy(false); if (inp.current) inp.current.value = '' }
+  }
+  return <div className="autofill">
+    <b>Заполнить само</b>
+    <span className="small muted">Карточка предприятия, фото, PDF, Word/Excel или текст из переписки — достану реквизиты, проверю БИН по реестру и, если он верный, сам запишу в Битрикс.</span>
+    <textarea rows={2} value={text} onChange={e => setText(e.target.value)} placeholder="Вставьте текст с реквизитами (необязательно)" />
+    <input ref={inp} type="file" multiple hidden accept="image/*,application/pdf,.pdf,.docx,.xlsx" onChange={e => go(e.target.files)} />
+    <div className="row2">
+      <button className="ghost" disabled={busy} onClick={() => inp.current?.click()}>{busy ? 'Читаю…' : '📎 Из файла или фото'}</button>
+      <button className="ghost" disabled={busy || text.trim().length < 8} onClick={() => go([])}>Из текста</button>
+    </div>
+    {msg && <p className="small">{msg}</p>}
+  </div>
+}
+
 export function ClientSheet({ dealId, onClose, onDone }) {
   const [f, setF] = useState(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  useEffect(() => { api(`/bx/deals/${dealId}/client`).then(c => setF({ ...c, company: c.company || '' }), e => setErr(e.message)) }, [dealId])
+  const [reg, setReg] = useState(null)
+  const [warn, setWarn] = useState([])
+  useEffect(() => { api(`/bx/deals/${dealId}/client`).then(c => setF({ ...c, company: c.company || '', address: c.address || '' }), e => setErr(e.message)) }, [dealId])
   const set = (k, v) => setF({ ...f, [k]: v })
+  // 12 цифр БИН/ИИН → реестр: пустые поля заполняются сами, введённое не трогаем
+  useEffect(() => {
+    if (!f || (f.bin || '').length !== 12) { setReg(null); return }
+    let live = true
+    api(`/requisites/bin/${f.bin}`).then(r => {
+      if (!live) return
+      setReg(r)
+      if (r.check === 'ok') setF(x => ({ ...x,
+        type: x.type === 'Физлицо' && !x.company ? r.kind : x.type,
+        company: x.company || r.company, signer: x.signer || (r.kind === 'ТОО' ? r.signer : ''), address: x.address || r.address }))
+    }, () => {})
+    return () => { live = false }
+  }, [f?.bin])
+  const fill = (c, auto) => {
+    setWarn(c.warnings || [])
+    if (auto?.saved) return api(`/bx/deals/${dealId}/client`).then(x => setF({ ...x, company: x.company || '', address: x.address || '' }), () => {})
+    setF(x => { const y = { ...x }; FIELDS.forEach(k => { if (c[k]) y[k] = c[k] }); return y })
+  }
   const save = () => {
     setBusy(true); setErr('')
-    const { type, name, phone, email, company, bin, signer, signer_pos, bank, bik, iik } = f
-    api(`/bx/deals/${dealId}/client`, { method: 'POST', body: { type, name, phone, email, company, bin, signer, signer_pos, bank, bik, iik } })
-      .then(r => onDone(r.done.length ? 'Записано в Битрикс: ' + r.done.join(', ') + '.' : 'Ничего не поменялось.'), e => setErr(e.message))
+    const body = Object.fromEntries(FIELDS.map(k => [k, f[k] || '']))
+    api(`/bx/deals/${dealId}/client`, { method: 'POST', body })
+      .then(r => onDone((r.done.length ? 'Записано в Битрикс: ' + r.done.join(', ') + '.' : 'Ничего не поменялось.') + (r.warnings?.length ? ' ⚠ ' + r.warnings.join('; ') : '')), e => setErr(e.message))
       .finally(() => setBusy(false))
   }
   const firm = f && f.type !== 'Физлицо'
   return <Sheet title="Клиент и реквизиты" onClose={onClose}>
     {!f ? <p className="muted small">{err || 'Загрузка…'}</p> : <div className="dealedit client">
+      <AutoFill dealId={dealId} onFill={fill} />
+      {warn.length > 0 && <div className="small why">{warn.map((w, i) => <div key={i}>⚠ {w}</div>)}</div>}
       <div className="seg">{TYPES.map(t => <button key={t} className={f.type === t ? '' : 'ghost'} onClick={() => set('type', t)}>{t}</button>)}</div>
       {firm && <label><span>{f.type === 'ИП' ? 'ИП (как в документах)' : 'Название ТОО'}</span>
         <input value={f.company} onChange={e => set('company', e.target.value)} placeholder={f.type === 'ИП' ? 'ИП Иванов' : 'ТОО «Ромашка»'} /></label>}
@@ -127,10 +187,13 @@ export function ClientSheet({ dealId, onClose, onDone }) {
       <label><span>Телефон</span><input value={f.phone} type="tel" inputMode="tel" onChange={e => set('phone', e.target.value)} placeholder="+7 7__ ___ __ __" /></label>
       <label><span>Почта</span><input value={f.email} type="email" inputMode="email" onChange={e => set('email', e.target.value)} placeholder="для договора и счёта" /></label>
       <h4>Реквизиты для договора</h4>
-      <label><span>{f.type === 'ТОО' ? 'БИН' : 'ИИН'}</span><input value={f.bin} inputMode="numeric" onChange={e => set('bin', e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="12 цифр" /></label>
+      <label><span>{f.type === 'ТОО' ? 'БИН' : 'ИИН'}{reg && <em className={'small ' + (reg.check === 'ok' ? 'okc' : 'why')}> · {REG[reg.check]}</em>}</span>
+        <input value={f.bin} inputMode="numeric" onChange={e => set('bin', e.target.value.replace(/\D/g, '').slice(0, 12))} placeholder="12 цифр — остальное подтянется из реестра" /></label>
+      {reg?.check === 'ok' && f.company && reg.company && <p className="small muted">По реестру: {reg.company}{reg.signer ? ', руководитель ' + reg.signer : ''}</p>}
       {f.type === 'ТОО' && <div className="row2">
         <label><span>Кто подписывает</span><input value={f.signer} onChange={e => set('signer', e.target.value)} placeholder="ФИО директора" /></label>
         <label><span>Должность</span><input value={f.signer_pos} onChange={e => set('signer_pos', e.target.value)} placeholder="Директор" /></label></div>}
+      <label><span>{firm ? 'Юридический адрес' : 'Адрес регистрации'}</span><input value={f.address} onChange={e => set('address', e.target.value)} placeholder="город, улица, дом" /></label>
       {firm && <>
         <label><span>Банк</span><input value={f.bank} onChange={e => set('bank', e.target.value)} placeholder="АО «Kaspi Bank»" /></label>
         <div className="row2">
@@ -138,7 +201,7 @@ export function ClientSheet({ dealId, onClose, onDone }) {
           <label><span>ИИК</span><input value={f.iik} onChange={e => set('iik', e.target.value.toUpperCase().replace(/\s/g, '').slice(0, 20))} placeholder="KZ…" /></label></div></>}
       {err && <p className="small why">{err}</p>}
       <button disabled={busy} onClick={save}>{busy ? 'Записываю…' : 'Сохранить'}</button>
-      <p className="small muted">Записывается в Битрикс: в контакт{firm ? ', компанию и её реквизиты' : ''}. Договор и счёт возьмут их сами.</p>
+      <p className="small muted">Записывается в Битрикс: в контакт{firm ? ', компанию и её реквизиты (с юр. адресом и банком)' : ''}. Договор и счёт возьмут их сами.</p>
     </div>}
   </Sheet>
 }
@@ -179,11 +242,46 @@ function DocRow({ d, kind, title, field, hint, onDone }) {
   </div>
 }
 export const DOC_FIELDS = DOCS.map(x => x[2])
+// HEAD 03.12: перед отправкой клиенту Claude сверяет КП/договор/счёт со сделкой: итог (согласованное КП), НДС из
+// «Значений», исполнитель (ИП Яковлев; ИП Артамонов — пока действует), БИН клиента, № договора.
+function DocCheck({ d }) {
+  const inp = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const [res, setRes] = useState(null)
+  const [last, setLast] = useState([])
+  const [err, setErr] = useState('')
+  useEffect(() => { api(`/bx/deals/${d.id}/doccheck`).then(r => setLast(r.checks || []), () => {}) }, [d.id])
+  const pick = async file => {
+    if (!file) return
+    setBusy(true); setErr(''); setRes(null)
+    try {
+      const data = file.type.startsWith('image/') ? await shrink(file) : await readFile(file)
+      const r = await api(`/bx/deals/${d.id}/doccheck`, { method: 'POST', body: { name: file.name, data } })
+      setRes(r); setLast(l => [r, ...l.filter(x => x.kind !== r.kind)])
+    } catch (e) { setErr(e.message) } finally { setBusy(false); if (inp.current) inp.current.value = '' }
+  }
+  return <div className="doccheck">
+    <div className="docrow">
+      <i aria-hidden="true">🔎</i>
+      <div><b>Проверить перед отправкой</b><span className="small muted">КП, договор или счёт — сверю сумму, НДС, ИП и реквизиты со сделкой</span></div>
+      <input ref={inp} type="file" hidden accept="application/pdf,.pdf,.docx,.xlsx,image/*" onChange={e => pick(e.target.files[0])} />
+      <button className="ghost" disabled={busy} onClick={() => inp.current?.click()}>{busy ? 'Проверяю…' : 'Проверить'}</button>
+    </div>
+    {err && <p className="small why">{err}</p>}
+    {res && <div className={'checkres ' + (res.ok ? 'ok' : res.ok === false ? 'bad' : '')}>
+      <b>{res.ok ? `✓ ${res.title}: можно отправлять` : res.ok === false ? `⚠ ${res.title}: не отправляйте — исправьте` : `${res.title}: не проверено. ${res.note}`}</b>
+      {res.items.map((x, i) => <div key={i} className="small">{x.ok ? '✓' : '✗'} {x.text}</div>)}
+    </div>}
+    {!res && last.length > 0 && <p className="small muted">Проверено: {last.map(x => `${x.title} ${x.ok ? '✓' : x.ok === false ? '⚠ ' + (x.bad?.[0] || '') : '—'}`).join(' · ')}</p>}
+  </div>
+}
+
 export function DocsBox({ d, onDone }) {
   return <div className="card docsbox" id="docsbox">
     <h3>Документы</h3>
     {d.no_docs ? <p className="small muted">Сделка «Без ИП, без документов»: договор, счёт и АВР не нужны. Закрытие — оплата с чеком и фото.</p>
       : <><p className="small muted">Каждый файл — в своё место: договор, счёт и акт не смешиваем. Ляжет в сделку в Битриксе и в папку «ДОКУМЕНТЫ».</p>
+        <DocCheck d={d} />
         {DOCS.map(([kind, title, field, hint]) => <DocRow key={kind} d={d} kind={kind} title={title} field={field} hint={hint} onDone={onDone} />)}</>}
   </div>
 }
