@@ -1,0 +1,138 @@
+"""Уведомления маркетингу в бот (HEAD 03.12.2026: «всё утверждаем»; память: всё, что ждёт HEAD, — кнопками).
+
+Сразу:
+  • публикация ушла HEAD → HEAD карточка с кнопкой «✅ Утверждаю» (вернуть с причиной — в приложении, кнопка «Открыть»);
+  • первая проверка → руководителю отдела (Кристине);
+  • HEAD утвердил или вернул → автору, с причиной;
+  • вышло (руками или само по Instagram) → автору;
+  • по кодовому слову пришла заявка → автору публикации и руководителю отдела.
+Утром (notify, 9:00 Астаны), один раз в день:
+  • автору — что сегодня выходит из утверждённого;
+  • SMM и руководителю — сданные объекты для конвейера «объект → контент»;
+  • HEAD — когда бюджет ИИ маркетинга потрачен на 80 % (раз в месяц).
+"""
+from datetime import datetime, timezone
+
+from . import db, notify
+from .config import settings
+
+TZ = notify.TZ
+
+
+def _app_row() -> list:
+    return [{"text": "Открыть приложение", "web_app": {"url": settings.public_origin.rstrip("/") + "/"}}]
+
+
+def _send(tg, text, rows=None) -> bool:
+    if not tg:
+        return False
+    try:
+        notify.SEND(tg, text, rows)
+        return True
+    except Exception as ex:  # noqa: BLE001 — уведомление не должно ломать действие
+        print("mktnotify:", str(ex)[:120])
+        return False
+
+
+def _once(conn, person_id: int, key: str) -> bool:
+    """True — ещё не слали (и теперь отмечено)."""
+    r = conn.execute("INSERT INTO notices (person_id, key) VALUES (%s,%s) ON CONFLICT DO NOTHING RETURNING person_id", (person_id, key)).fetchone()
+    return bool(r)
+
+
+def _people(conn, sql: str, args=()) -> list:
+    return conn.execute("SELECT id, full_name, tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND " + sql, args).fetchall()
+
+
+def _when(d) -> str:
+    return d.strftime("%d.%m") if d else "без даты"
+
+
+def on_move(post_id: int, to: str, by: dict, note: str | None = None) -> int:
+    """Публикация сменила шаг (marketing._move)."""
+    sent = 0
+    with db.pool.connection() as conn:
+        r = conn.execute("""SELECT m.*, a.tg_id AS author_tg, a.full_name AS author FROM mkt_posts m JOIN people a ON a.id=m.author_id
+                            WHERE m.id=%s""", (post_id,)).fetchone()
+        if not r:
+            return 0
+        t = f"«{r['title']}» ({_when(r['plan_date'])})"
+        if to == "pending":
+            rows = [[{"text": "✅ Утверждаю", "callback_data": f"mp_ok_{post_id}"}], _app_row()]
+            for h in _people(conn, "role_code='head'"):
+                sent += _send(h["tg_id"], f"📣 На утверждение: {t}, автор {r['author']}.\n{(r['caption'] or '')[:300]}\n"
+                                          "Вернуть с причиной — в приложении, «Маркетинг» → «На утверждение».", rows)
+        elif to == "check":
+            for x in _people(conn, "role_code='marketer' AND mkt_job='lead'"):
+                sent += _send(x["tg_id"], f"🔎 На проверку: {t}, автор {r['author']}. «Маркетинг» → «Проверка».", [_app_row()])
+        elif to in ("approved", "rejected") and r["author_id"] != by.get("id"):
+            text = f"✅ HEAD утвердил {t}. Выкладывай в срок." if to == "approved" else f"↩ Вернули {t}: {note or r['review_note'] or 'без причины'}"
+            sent += _send(r["author_tg"], text)
+        elif to == "published" and r["author_id"] != by.get("id"):
+            sent += _send(r["author_tg"], f"🚀 Вышло: {t}" + (f"\n{r['url']}" if r["url"] else ""))
+    return sent
+
+
+def on_lead(post_id: int, code: str, channel: str) -> int:
+    sent = 0
+    with db.pool.connection() as conn:
+        r = conn.execute("SELECT m.title, m.author_id FROM mkt_posts m WHERE m.id=%s", (post_id,)).fetchone()
+        if not r:
+            return 0
+        n = conn.execute("SELECT count(*) AS n FROM mkt_lead_src WHERE post_id=%s", (post_id,)).fetchone()["n"]
+        who = _people(conn, "(id=%s OR (role_code='marketer' AND mkt_job='lead'))", (r["author_id"],))
+    for x in who:
+        sent += _send(x["tg_id"], f"🔑 По слову «{code}» пришла заявка ({channel or 'чат'}): «{r['title']}». Всего по ней: {n}.")
+    return sent
+
+
+def on_button(chat_id: int, data: str):
+    """«✅ Утверждаю» из бота — то же, что кнопка в приложении."""
+    if not (data or "").startswith("mp_ok_") or not data[6:].isdigit():
+        return None
+    from fastapi import HTTPException
+
+    from .marketing import ReviewIn, post_review
+    with db.pool.connection() as conn:
+        me = conn.execute("SELECT * FROM people WHERE tg_id=%s AND status='active'", (chat_id,)).fetchone()
+    if not me or me["role_code"] != "head":
+        return ("Утверждает только HEAD", None)
+    try:
+        post_review(int(data[6:]), ReviewIn(approve=True), me)
+    except HTTPException as e:
+        return ("Уже не на утверждении" if e.status_code == 409 else str(e.detail)[:150], None)
+    return ("Утверждено ✅", None)
+
+
+def daily(now: datetime | None = None) -> int:
+    """Утренние напоминания маркетингу (из notify.main, раз в день после 9:00)."""
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not notify.DIGEST_HOUR <= now.hour < notify.HOURS[1]:
+        return 0
+    today, sent = now.date(), 0
+    from . import mktbudget
+    with db.pool.connection() as conn:
+        # 1. автору — что сегодня выходит
+        due = conn.execute("""SELECT m.author_id, string_agg('«' || m.title || '»', ', ' ORDER BY m.id) AS t, count(*) AS n
+                              FROM mkt_posts m WHERE m.status='approved' AND m.plan_date=%s GROUP BY 1""", (today,)).fetchall()
+        for d in due:
+            for x in _people(conn, "id=%s", (d["author_id"],)):
+                if _once(conn, x["id"], f"mkt_due:{today}"):
+                    sent += _send(x["tg_id"], f"📅 Сегодня выходит: {d['t']}. Instagram отметится «Вышло» сам ночью; другие площадки — нажми «Вышло» со ссылкой.")
+        # 2. конвейер: сданные объекты
+        objs = conn.execute("""SELECT id, title, city FROM objects WHERE done_on >= %s::date - 2 AND done_on <= %s
+                               AND publish_ok IS DISTINCT FROM false ORDER BY id""", (today, today)).fetchall()
+        if objs:
+            for x in _people(conn, "role_code='marketer' AND mkt_job IN ('lead','smm')"):
+                new = [o for o in objs if _once(conn, x["id"], f"mkt_conv:{o['id']}")]
+                if new:
+                    sent += _send(x["tg_id"], "🏁 Сдали объект — из одной съёмки 5–8 публикаций: " + "; ".join(f"№{o['id']} {o['title']}, {o['city'] or ''}" for o in new)
+                                  + ". «Контент-план» → «С объектов: что выложить».")
+        # 3. HEAD — бюджет ИИ на 80 %
+        b = mktbudget.state(conn)
+        if b["budget"] and b["spent"] >= b["budget"] * 0.8:
+            for h in _people(conn, "role_code='head'"):
+                if _once(conn, h["id"], f"mkt_budget80:{today:%Y-%m}"):
+                    sent += _send(h["tg_id"], f"🤖 ИИ маркетинга: потрачено {b['spent']} из {b['budget']:g} $ за месяц. Кончится — кнопки ИИ ждут 1-го числа. "
+                                              "Поднять лимит — ключ ai.budget.marketing в «Значениях».")
+    return sent

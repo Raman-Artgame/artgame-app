@@ -248,7 +248,13 @@ def _move(post_id: int, p: dict, frm: tuple, to: str, sets: str = "", args: tupl
             raise HTTPException(409, "уже не на этом шаге")
         conn.execute(f"UPDATE mkt_posts SET status=%s, updated_at=now(){sets} WHERE id=%s", (to, *args, post_id))
         db.audit(conn, p["id"], action or f"mkt_post_{to}", "mkt_posts", post_id, data or {})
-        return _out(conn, _get(conn, post_id))
+        out = _out(conn, _get(conn, post_id))
+    try:   # уведомления в бот (HEAD 03.12): HEAD — карточка «Утверждаю», автору — решение, руководителю — проверка
+        from . import mktnotify
+        mktnotify.on_move(post_id, to, p, (data or {}).get("note"))
+    except Exception as ex:  # noqa: BLE001
+        print("mktnotify:", str(ex)[:120])
+    return out
 
 
 @router.post("/mkt/posts/{post_id}/submit")

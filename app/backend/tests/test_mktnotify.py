@@ -1,0 +1,34 @@
+"""Уведомления маркетингу в бот (HEAD 03.12): HEAD — «Утверждаю» кнопкой, автору — решение, утром — что выходит и сданные объекты."""
+from datetime import datetime, timezone
+
+from conftest import hdr
+
+from artgame import db, mktnotify, mktsrc, notify
+
+
+def test_bot(client, monkeypatch):
+    out = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: out.append((tg, text, rows)))
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    r = client.post("/api/mkt/posts", json={"title": "Кафе до/после", "plan_date": "2026-12-04", "caption": "Было серо", "code": "КАФЕ"},
+                    headers=hdr(2000)).json()
+    assert client.post(f"/api/mkt/posts/{r['id']}/submit", headers=hdr(2000)).json()["status"] == "pending"
+    tg, text, rows = out[-1]
+    assert tg == 1000 and "На утверждение: «Кафе до/после»" in text and rows[0][0]["callback_data"] == f"mp_ok_{r['id']}"
+    assert mktnotify.on_button(2000, f"mp_ok_{r['id']}")[0] == "Утверждает только HEAD"
+    assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Утверждено ✅"
+    assert out[-1][0] == 2000 and "HEAD утвердил «Кафе до/после»" in out[-1][1]
+    assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Уже не на утверждении"
+    with db.pool.connection() as c:
+        mktsrc.attribute(c, {"entity": "lead", "eid": 77}, [{"who": "client", "text": "кафе"}], "instagram")
+    assert out[-1][0] == 2000 and "По слову «КАФЕ» пришла заявка" in out[-1][1]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city, done_on) VALUES (881, 'Школа', 'Астана', '2026-12-04') ON CONFLICT DO NOTHING")
+    n0 = len(out)
+    at = datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc)                       # 10:00 Астаны
+    assert mktnotify.daily(at) >= 2
+    texts = [t for _, t, _ in out[n0:]]
+    assert any("Сегодня выходит: «Кафе до/после»" in t for t in texts) and any("№881 Школа" in t for t in texts)
+    assert mktnotify.daily(at) == 0                                               # один раз в день

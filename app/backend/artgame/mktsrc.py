@@ -53,6 +53,12 @@ def attribute(conn, d: dict, msgs: list, channel: str, note=None) -> dict | None
         return None
     r = conn.execute("""INSERT INTO mkt_lead_src (entity, entity_id, post_id, code, channel, session_id) VALUES (%s,%s,%s,%s,%s,%s)
                         ON CONFLICT DO NOTHING RETURNING post_id""", (d["entity"], d["eid"], c["id"], c["code"], channel, d.get("sid"))).fetchone()
+    if r:
+        try:
+            from . import mktnotify
+            mktnotify.on_lead(c["id"], c["code"], channel)
+        except Exception as ex:  # noqa: BLE001
+            print("mktsrc notify:", str(ex)[:120])
     if r and note:
         note(d["entity"], d["eid"], f"Откуда: публикация «{c['title']}», кодовое слово «{c['code']}» ({channel or 'чат'}). Отметило приложение.")
     return c if r else None
