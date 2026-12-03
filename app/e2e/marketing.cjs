@@ -72,7 +72,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await m.locator('.segf').getByRole('button', { name: 'Контент-план' }).click()
   await m.getByRole('button', { name: '+ Публикация' }).click()
   const s = m.locator('.sheetbox')
-  await s.getByPlaceholder('Например').fill('Рилс «Кафе Алма — до и после»')
+  await s.getByPlaceholder('Например: рилс').fill('Рилс «Кафе Алма — до и после»')
   const d = new Date(); const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-20`
   await s.locator('input[type=date]').fill(day)
   await s.locator('textarea').fill('Было серо — стало Алма 🌿\nРоспись ARTGAME за 5 смен.\n#роспись #астана')
@@ -163,9 +163,10 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await sh.getByPlaceholder('Что снимаем').fill('Интервью HEAD в студии')
   await sh.locator('input[type=date]').fill(day.slice(0, 8) + '18')
   await sh.getByPlaceholder('Время').fill('11:00')
-  await sh.getByPlaceholder('Место').fill('Студия, Кабанбай батыра 5')
+  await sh.locator('.chips').first().getByRole('button', { name: /Студия$/ }).click()   // редизайн 03.12: место — плиткой, адрес отдельно
+  await sh.getByPlaceholder('Адрес или название площадки').fill('Студия, Кабанбай батыра 5')
   await sh.locator('.chips').getByRole('button', { name: 'Айгерим Маркетолог' }).click()
-  await sh.locator('select').nth(1).selectOption({ label: 'Говорящая голова: HEAD о том, как рождается роспись' })
+  await sh.getByLabel('Идея', { exact: true }).selectOption({ label: 'Говорящая голова: HEAD о том, как рождается роспись' })
   await shot(m, 'mkt-13-shoot')
   await sh.getByRole('button', { name: 'Сохранить' }).click()
   await m.getByText('11:00 · Интервью HEAD в студии').waitFor()
@@ -239,16 +240,16 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   const v = await open(b, 2900)
   assert.deepStrictEqual(await v.locator('.mktnav button').allTextContents(), ['Съёмки', 'Идеи', 'Медиа', 'Контент-план', 'Бренд'])
   await v.getByText('11:00 · Интервью HEAD в студии').waitFor()
-  await v.getByText('Что снять на этой неделе').waitFor()
-  await v.locator('.mkthint', { hasText: 'Школа №12' }).getByText('Скоро старт').waitFor()
+  await v.getByText('Объекты: что снять сейчас').waitFor()   // редизайн 03.12: доска объектов
+  await v.locator('.objcard', { hasText: 'Школа №12' }).getByText('Скоро старт').waitFor()
   await noScroll(v); await shot(v, 'mkt-21-video-hints')
-  await v.locator('.mkthint', { hasText: 'Школа №12' }).getByRole('button', { name: 'Предложить' }).click()
+  await v.locator('.objcard', { hasText: 'Школа №12' }).getByRole('button', { name: 'Предложить съёмку' }).click()
   const tmr = new Date(Date.now() + 864e5)   // «Съёмки» — по месяцу: в последний день месяца «завтра» уже в следующем, берём сегодня
   await v.locator('.sheetbox input[type=date]').fill((tmr.getMonth() === new Date().getMonth() ? tmr : new Date()).toLocaleDateString('sv-SE'))
   await v.locator('.sheetbox').getByPlaceholder('Время, например 11:00').fill('10:00')
   await shot(v, 'mkt-22-video-hint-new')
   await v.locator('.sheetbox').getByRole('button', { name: 'Предложить ГИП' }).click()
-  await v.locator('.mkthint', { hasText: 'Школа №12' }).waitFor({ state: 'detached' })
+  await v.locator('.objcard', { hasText: 'Школа №12' }).waitFor({ state: 'detached' })
   await v.getByText('10:00 · Скоро старт: Школа №12').waitFor()
   await v.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   await v.getByText('Объём месяца по договору').waitFor()
@@ -269,7 +270,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   ids[2950] = (await call(2950, '/register', { full_name: 'Евгения Таргет' })).id
   await call(1000, `/people/${ids[2950]}`, { role_code: 'marketer', zones: ['marketing'], mkt_job: 'target' })
   const t = await open(b, 2950)
-  assert.deepStrictEqual(await t.locator('.mktnav button').allTextContents(), ['Реклама', 'Отчёты таргета', 'План', 'Бренд'])
+  assert.deepStrictEqual(await t.locator('.mktnav button').allTextContents(), ['Реклама', 'Отчёты таргета', 'Контент-план', 'Бренд'])
   // «Реклама»: таргетолог вносит расход по площадке и номер WhatsApp — появляется ссылка для объявления
   await t.locator('.mktad', { hasText: 'OLX' }).waitFor()
   await t.getByText('Указать').click()
@@ -321,7 +322,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await t.locator('.mktad', { hasText: 'OLX' }).waitFor()
   await t.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   // «Объём месяца» на телефоне свёрнут в строку (HEAD 01.12) — раскрываем
-  await t.locator('.mktnormsum').click()
+  await t.locator('.mktnorms:not(.pillars) .mktnormsum').click()
   await t.getByText('Рекламные кампании').waitFor()
   await t.getByRole('button', { name: '+ Публикация' }).click()
   assert.deepStrictEqual((await t.locator('.sheetbox .chips').nth(1).locator('button').first().waitFor(), await t.locator('.sheetbox .chips').nth(1).locator('button').allTextContents()), ['Реклама'])
