@@ -12,7 +12,7 @@ HEAD 30.11: «пусть пишет вне рабочего времени МО�
   • В рабочие часы бот клиенту не пишет, а подсказывает МОП в Telegram: новый диалог → расклад и черновик ответа;
     клиент ждёт bot.mop_nudge_min (10) мин → напоминание с черновиком; mop.reply_min (30) → «горит»;
     bot.head_min (120) → второе напоминание МОП (HEAD 02.12: HEAD бот не пишет);
-    bot.day_reply_min (0 = выкл.): МОП молчит столько минут → бот сам отвечает клиенту по скрипту и пишет МОП
+    bot.day_reply_min (10, HEAD 03.12; 0 = выкл.): МОП молчит столько минут → бот сам отвечает клиенту по скрипту и пишет МОП
     «подхватите» (после случая 02.12: днём заявку из Instagram никто не взял);
   • ВАКАНСИИ — в любое время: бот шлёт анкету HR (ссылка по направлению), лид → колонка «Вакансии…»,
     название «Вакансия — Имя — Город — Специализация», в продажи не идёт.
@@ -39,7 +39,7 @@ TYPING_SEC = 60           # клиент часто пишет двумя-тре
 MAX_BOT_MSGS = 10         # сколько раз бот пишет в один диалог за ночь
 WZ_LINK = re.compile(r"app\.wazzup24\.com/[\w-]+/chat/(\w+)/([^/\s\]\[\"<]+)/([0-9a-f-]{36})")
 DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.work_from": 10, "mop.work_to": 19,
-       "mop.work_days": "1-6", "bot.day_reply_min": 0}
+       "mop.work_days": "1-6", "bot.day_reply_min": 10}
 JOB_URL = {"art": "art", "print": "print", "design": "design", "video": "video", "mop": "mop"}
 HANDOVER = re.compile(r"скидк|дешевл\w* можно|договор|счёт|счет на|оплат|рассрочк|наличн|без ндс|жалоб|гаранти|"
                       r"позвон|перезвон|созвон|встрет|встреч|верните|претензи|обман|ужас", re.I)
@@ -733,6 +733,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                 tg(mop["tg_id"], (f"🤖 Клиент ждал {int(mins)} мин — бот ответил сам. Подхватите диалог:\n" if ok else
                                   f"⏳ Клиент ждёт {int(mins)} мин, бот не смог ответить сам — ответьте:\n") +
                    card(p, c["facts"], d["entity"], d["eid"], channel, c) + f"\n\n«{c['reply']}»", rows)
+            for s_ in ("n", "r"):   # «горит» вдогонку не шлём — МОП уже получил «подхватите»
+                _once(conn, mop["id"], f"sb:{s_}:{d['sid']}:{key_w}")
             done.append("day:sent" if ok else "day:draft")
             return done
     steps = [(0 if new else float(v["bot.mop_nudge_min"]), "n"), (float(v["mop.reply_min"]), "r"), (float(v["bot.head_min"]), "h")]

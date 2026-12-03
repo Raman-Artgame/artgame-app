@@ -77,11 +77,11 @@ def env(client, monkeypatch):
     return tgs, sent
 
 
-def go(h, now, sid=8265, eid=6773):
+def go(h, now, sid=8265, eid=6773, v=None):
     from artgame import db
     with db.pool.connection() as c:
         by_bx, heads = sb._people(c)
-        return sb.handle({"sid": sid, "entity": "lead", "eid": eid, "bx_user": 4565}, h, V, now, c, by_bx, heads)
+        return sb.handle({"sid": sid, "entity": "lead", "eid": eid, "bx_user": 4565}, h, v or V, now, c, by_bx, heads)
 
 
 def test_night_bot_answers_once(env):
@@ -109,9 +109,10 @@ def test_day_hints_to_mop(env):
     assert go(h, t(30, 12, 2)) == ["hint:n"]                 # новый диалог — сразу расклад и черновик
     assert tgs[-1][0] == 6000 and "Новый диалог" in tgs[-1][1] and "Ответ по скрипту" in tgs[-1][1]
     assert go(h, t(30, 12, 5)) == []
-    assert go(h, t(30, 12, 31))[0] == "hint:r"               # 30 мин — «горит»
+    off = {**V, "bot.day_reply_min": 0}                      # лестница подсказок без дневного ответа бота
+    assert go(h, t(30, 12, 31), v=off)[0] == "hint:r"        # 30 мин — «горит»
     assert "Горит" in tgs[-1][1]
-    assert go(h, t(30, 14, 1)) == ["hint:h"]                 # 2 часа — снова МОП; HEAD бот не пишет (HEAD 02.12)
+    assert go(h, t(30, 14, 1), v=off) == ["hint:h"]                 # 2 часа — снова МОП; HEAD бот не пишет (HEAD 02.12)
     assert {x[0] for x in tgs} == {6000} and not sent        # клиенту днём бот не пишет
 
 
@@ -186,10 +187,10 @@ def test_head_responsible_goes_to_mop(env):
 
 
 def test_day_bot_replies_when_mop_silent(env):
-    """02.12, Instagram 17:28: днём никто не ответил. bot.day_reply_min: МОП молчит 10 мин → бот отвечает сам."""
+    """02.12, Instagram 17:28: днём никто не ответил. HEAD 03.12: МОП молчит 10 мин → бот отвечает сам."""
     from artgame import db
     tgs, sent = env
-    v = {**V, "bot.day_reply_min": 10}
+    v = V
     h = hist([("system", WZ, t(30, 17)), ("client", "Здравствуйте, настенная печать интересует, г Астана", t(30, 17, 28))])
     d = {"sid": 8349, "entity": "lead", "eid": 6841, "bx_user": 4565}
     with db.pool.connection() as c:
@@ -198,8 +199,8 @@ def test_day_bot_replies_when_mop_silent(env):
         assert sb.handle(d, h, v, t(30, 17, 37), c, by_bx, heads) == [] and not sent
         assert sb.handle(d, h, v, t(30, 17, 38), c, by_bx, heads) == ["day:sent"]  # 10 мин тишины — бот сам
         assert len(sent) == 1 and "бот ответил сам" in tgs[-1][1]
-        assert sb.handle(d, h, v, t(30, 17, 42), c, by_bx, heads) == [] and len(sent) == 1
+        assert sb.handle(d, h, v, t(30, 18, 0), c, by_bx, heads) == [] and len(sent) == 1   # и без «горит» вдогонку
         h2 = hist([("system", WZ, t(30, 12)), ("client", "Роспись в кафе", t(30, 12)), ("mop", "Какой город?", t(30, 12, 5)),
                    ("client", "Астана", t(30, 12, 6))])
         assert "day:sent" not in sb.handle({**d, "sid": 2}, h2, v, t(30, 12, 12), c, by_bx, heads)   # МОП писал 7 мин назад
-        assert sb.handle({**d, "sid": 3}, h, V, t(30, 17, 50), c, by_bx, heads) != ["day:sent"]       # по умолчанию выкл.
+        assert sb.handle({**d, "sid": 3}, h, {**V, "bot.day_reply_min": 0}, t(30, 17, 59), c, by_bx, heads) != ["day:sent"]  # 0 = выкл.
