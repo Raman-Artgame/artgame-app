@@ -171,6 +171,7 @@ nav .cnt { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px;
 .chips button { width: auto; flex: none; padding: 8px 13px; font-size: 13px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 99px; font-weight: 600; }
 .chips button:hover { background: var(--alt); }
 .chips button.on { color: #fff; background: var(--dark); border-color: var(--dark); }
+.chips.rolepick button.on { background: var(--accent); border-color: var(--accent); }   /* тип работы — выбранное видно сразу (03.12) */
 .chips button span { opacity: .65; margin-left: 4px; font-weight: 500; }
 .chips.sub button { padding: 5px 10px; font-size: 12px; }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 12px; padding: 2px 16px 4px; }

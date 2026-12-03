@@ -1040,6 +1040,7 @@ class Decision(BaseModel):
     reason: str | None = None
     stars: int | None = Field(default=None, ge=1, le=5)   # оценка HEAD (смены Главных и Про — обязательно)
     note: str | None = Field(default=None, max_length=1000)
+    role: str | None = None             # обращение «ошибка в смене»: HEAD/куратор сам ставит верный тип работы (HEAD 03.12)
 
 
 # HEAD 12.11: смены Главного художника и Художника-Про HEAD утверждает только со звёздами; остальным — по желанию

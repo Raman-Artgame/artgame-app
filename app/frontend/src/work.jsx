@@ -689,7 +689,8 @@ export function AppealView({ a }) {
 function FixAppeal({ k, x, done, roles = [] }) {
   const hrs = x.ended_at ? Math.round((new Date(x.ended_at) - new Date(x.started_at)) / 36e5 * 10) / 10 : ''
   const [open, setOpen] = useState(false)
-  const [v, set] = useState(k === 'shift' ? { start_time: x.started_at ? clockAt(x.started_at) : '', hours: String(hrs), area_m2: x.area_m2 != null ? String(+x.area_m2) : '', work_done: x.work_done || '', role: x.role_code || '' }
+  const [v, set] = useState(k === 'shift' ? { start_time: x.started_at ? clockAt(x.started_at) : '', hours: String(hrs), area_m2: x.area_m2 != null ? String(+x.area_m2) : '', work_done: x.work_done || '',
+    role: x.role_code || (roles.find(([r]) => (r.startsWith('print_')) === (x.zone_code === 'print')) || [])[0] || '' }
     : { amount: String(+x.amount), note: x.note || '' })
   const [why, setWhy] = useState('')
   const [err, setErr] = useState('')
@@ -697,7 +698,7 @@ function FixAppeal({ k, x, done, roles = [] }) {
   const num = t => t.replace(',', '.').replace(/[^\d.]/g, '')
   const send = () => {
     const body = k === 'shift' ? { start_time: v.start_time || null, hours: v.hours ? +v.hours : null, area_m2: v.area_m2 === '' ? null : +v.area_m2, work_done: v.work_done,
-      role: v.role && v.role !== x.role_code ? v.role : null }
+      role: v.role || null }
       : { amount: v.amount ? +v.amount : null, note: v.note }
     api('/appeals', { method: 'POST', body: { client_uid: uuid(), kind: k + '_fix', target_id: x.id, why, ...body } })
       .then(() => { setOpen(false); done('Обращение ушло: сначала куратору, потом HEAD.') }, e => setErr(e.message))
@@ -706,7 +707,7 @@ function FixAppeal({ k, x, done, roles = [] }) {
     <p className="small muted">Напиши, как правильно. Пока HEAD не утвердит, запись не меняется.</p>
     {k === 'shift' ? <>
       {roles.length > 1 && <><label className="muted small">Тип работы — за какую роль смена</label>
-        <div className="chips">{roles.map(([r, t]) => <button key={r} className={v.role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{t}</button>)}</div></>}
+        <div className="chips rolepick">{roles.map(([r, t]) => <button key={r} className={v.role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{t}</button>)}</div></>}
       <div className="pair"><div><label className="muted small">Начали в</label><input type="time" value={v.start_time} onChange={e => set({ ...v, start_time: e.target.value })} /></div>
         <div><label className="muted small">Часов (до 48)</label><input inputMode="decimal" value={v.hours} onChange={e => set({ ...v, hours: num(e.target.value) })} /></div></div>
       {x.object_id ? <><label className="muted small">Сделано, м²</label><input inputMode="decimal" value={v.area_m2} onChange={e => set({ ...v, area_m2: num(e.target.value) })} /></> : null}
@@ -805,19 +806,20 @@ export function Review({ focus }) {
   const loadPays = () => api('/fin/payments/check').then(setPays, () => setPays(null))
   const [hs, setHs] = useState({})   // звёзды HEAD до ✓: { path: stars } — Главным и Про обязательно (HEAD 12.11)
   const notes = useRef({})            // комментарий — без перерисовки, чтобы поле не теряло фокус
+  const [rp, setRp] = useState({})   // HEAD 03.12: тип работы в обращении «ошибка в смене» — { appealId: role }
   useEffect(() => { load(); loadPays() }, [])
   if (!r) return <div className="card muted">Загрузка…</div>
   const cur = r.curator
   const apps = r.appeals || []
   const pay = (id, ok) => (ok || confirm('Отменить оплату? Она останется в журнале зачёркнутой, «Поступило» в сделке уменьшится.')) &&
     api(`/fin/ledger/${id}/${ok ? 'check' : 'cancel'}`, { method: 'POST' }).then(loadPays, e => alert(e.message))
-  const decide = (path, approve, need) => {
+  const decide = (path, approve, need, extra = {}) => {
     const reason = approve ? null : prompt('Причина отказа')
     if (!approve && !reason) return
     const h = { stars: hs[path], note: notes.current[path] }
     if (approve && need && !h.stars) return alert('Сначала поставь оценку 1–5★')
     if (approve && h.stars && h.stars <= 2 && !(h.note || '').trim()) return alert('Оценка 1–2 — напиши, что не так')
-    api(path, { method: 'POST', body: { approve, reason, ...(approve && h.stars ? { stars: h.stars, note: h.note } : {}) } }).then(load, e => alert(e.message))
+    api(path, { method: 'POST', body: { approve, reason, ...(approve && h.stars ? { stars: h.stars, note: h.note } : {}), ...(approve ? extra : {}) } }).then(load, e => alert(e.message))
   }
   const HeadStars = ({ path, need }) => {
     const st = hs[path] || 0
@@ -851,8 +853,10 @@ export function Review({ focus }) {
     <div><b>{a.person_name}</b><AppealView a={a} />
       {cur ? <RateBox path={`/appeals/${a.id}/rate`} stars={a.kind === 'shift_late'} done={load} /> : <CurMark x={a} />}
       {!cur && a.kind === 'shift_late' && !a.cur_at && <HeadStars path={`/appeals/${a.id}/decide`} need={a.need_stars} />}
+      {!cur && a.roles?.length > 1 && <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
+        <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
       {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
-    {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars)}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
+    {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>
   const shiftLine = x => <>{when(x.started_at, x.ended_at)}{x.area_m2 ? ` · ${+x.area_m2} м²` : ''} · {ZONE[x.zone_code]}{x.plan_m2 ? ` · ${x.zone_code === 'print' ? 'план' : 'норма'} ${m2(x.plan_m2)} м²` : ''}{x.kpd != null ? ` · КПД ${pct(x.kpd)}` : ''}{x.printer ? ` · ${x.printer}` : ''}</>
   const expLine = x => <>{money(x.amount)}{x.category_title && !(x.object_title || '').includes(x.category_title) ? ' · ' + x.category_title : ''} · {x.paid_by === 'own' ? 'свои' : 'компании'}{x.note ? ' · ' + x.note : ''}{x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</>

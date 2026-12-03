@@ -29,6 +29,22 @@ def role_zone(role: str) -> str:
     return "print" if role in PRINT_ROLES else "mural"
 
 
+def person_roles(conn, person_id: int) -> list[str]:
+    pe = conn.execute("SELECT role_code, extra_roles FROM people WHERE id=%s", (person_id,)).fetchone()
+    return [r for r in [pe["role_code"], *(pe["extra_roles"] or [])] if r in SHIFT_ROLES] if pe else []
+
+
+def role_pick(conn, a: dict) -> dict:
+    """Роли сотрудника со сменами и какой тип у смены сейчас / станет — для выбора на проверке."""
+    roles = person_roles(conn, a["person_id"])
+    if len(roles) < 2:
+        return {}
+    s = conn.execute("SELECT role_code, zone_code FROM shifts WHERE id=%s", (a["target_id"],)).fetchone()
+    was = (s and s["role_code"]) or next((r for r in roles if (r in PRINT_ROLES) == ((s or {}).get("zone_code") == "print")), roles[0])
+    t = role_titles(conn, roles)
+    return {"roles": [[r, t.get(r, r)] for r in roles], "role_was": was, "role_now": (a["data"] or {}).get("role") or was}
+
+
 def role_titles(conn, codes) -> dict:
     codes = [c for c in codes if c]
     return {r["code"]: r["title"] for r in conn.execute("SELECT code, title FROM roles WHERE code = ANY(%s)", (codes,)).fetchall()} if codes else {}
@@ -259,6 +275,8 @@ def review_appeals(conn, p: dict) -> list[dict]:
     res = []
     for a in rows:
         a = out(conn, a)
+        if a["kind"] == "shift_fix":   # HEAD 03.12: тип работы можно поставить прямо при утверждении — у кого несколько ролей
+            a.update(role_pick(conn, a))
         a["stage"] = stage_of(a)
         a["closed"] = is_closed(a["day"])
         a["need_stars"] = a["kind"] == "shift_late" and not a.get("cur_at") and a.get("eff_role") in STAR_ROLES
@@ -303,6 +321,17 @@ def decide(aid: int, d: Decision, p: dict = Depends(active)):
         if a["kind"] == "shift_late":   # смена Главного / Про — HEAD ставит звёзды (HEAD 12.11)
             head_rate(conn, "appeals", aid, a["person_id"], d, p)
             a = conn.execute("SELECT * FROM appeals WHERE id=%s", (aid,)).fetchone()
+        if a["kind"] == "shift_fix" and d.role:   # HEAD 03.12: тип работы ставит проверяющий (сотрудник не выбрал)
+            pick = role_pick(conn, a)
+            if d.role not in [r for r, _ in pick.get("roles", [])]:
+                raise HTTPException(400, "Эта роль не его — выбери из ролей сотрудника")
+            data, old = dict(a["data"] or {}), dict(a["old"] or {})
+            if d.role != pick["role_was"]:
+                data["role"], old["role"] = d.role, pick["role_was"]
+            else:
+                data.pop("role", None); old.pop("role", None)
+            from psycopg.types.json import Jsonb
+            a = conn.execute("UPDATE appeals SET data=%s, old=%s WHERE id=%s RETURNING *", (Jsonb(data), Jsonb(old), aid)).fetchone()
         x, closed, cur = a["data"] or {}, is_closed(a["day"]), now_ym()
         pay_ym = cur if closed else None
         note = f"по обращению № {aid}"

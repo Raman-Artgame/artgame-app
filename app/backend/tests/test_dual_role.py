@@ -147,3 +147,28 @@ def test_appeal_wrong_role(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         support = finance.vals(c)["pay.support.shift"]
     assert r["pay_delta"] == 15000 - support
+
+
+def test_head_sets_role_on_decide(client, team, monkeypatch):  # noqa: F811
+    """HEAD 03.12 (Арслан, 30.11): в обращении тип не выбран — HEAD ставит «Оператор настенного принтера» прямо при ✓, разница — в ФОТ месяца утверждения."""
+    from artgame import finance
+    pid = client.post("/api/register", json={"full_name": "Арслан Тип2"}, headers=hdr(6500)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "print_operator", "zones": ["print", "mural"], "extra_roles": ["support"]}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("""UPDATE constants_versions SET values = values || '{"pay.print.operator": {"value": "15000", "status": "Утверждено", "who": "head"}}'::jsonb""")
+    s = _shift(client, 6500, "mural", 25)
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET status='approved' WHERE person_id=%s", (pid,))
+    monkeypatch.setattr(finance, "now_ym", lambda: "2026-12")
+    a = client.post("/api/appeals", json={"client_uid": str(uuid.uuid4()), "kind": "shift_fix", "target_id": s["id"], "hours": 13.3,
+                                          "why": "Записал как роспись+супорт?"}, headers=hdr(6500)).json()
+    assert "role" not in a["data"]
+    rv = next(x for x in client.get("/api/review", headers=hdr(1000)).json()["appeals"] if x["id"] == a["id"])
+    assert [r for r, _ in rv["roles"]] == ["print_operator", "support"] and rv["role_was"] == "support" and rv["role_now"] == "support"
+    assert client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True, "role": "mop"}, headers=hdr(1000)).status_code == 400
+    r = client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True, "role": "print_operator"}, headers=hdr(1000)).json()
+    with db.pool.connection() as c:
+        v = finance.vals(c)
+        row = c.execute("SELECT data, old FROM appeals WHERE id=%s", (a["id"],)).fetchone()
+    assert row["data"]["role"] == "print_operator" and row["old"]["role"] == "support"
+    assert r["pay_delta"] == round(15000 + 3.3 * 15000 / 10 - v["pay.support.shift"], 2)   # было 10 ч саппортом → 13,3 ч печатью
