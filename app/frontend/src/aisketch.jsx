@@ -44,7 +44,7 @@ export function AiDrafts({ t, mine }) {
     {more != null && <div className="aifix"><textarea rows={2} autoFocus maxLength={500} placeholder="Зачем: например, клиент просит другой вариант" value={more} onChange={e => setMore(e.target.value)} />
       <div className="dttwo"><button className="ghost" onClick={() => setMore(null)}>Отмена</button><button onClick={() => ask({ note: more.trim() })}>Попросить</button></div></div>}
     {busy && <p className="small aibusy">ИИ рисует… обычно 1–2 минуты. Можно закрыть карточку — всё сохранится.</p>}
-    {mine && !own && <div className="dtbtns">
+    {mine && !own && (left > 0 || !d.images) && <div className="dtbtns">
       <button className="ghost mini" disabled={!can || left <= 0} onClick={() => go({})}>✨ {d.items.length ? 'Ещё 3 идеи по брифу' : '3 идеи по брифу'}</button>
       {d.images && <button className="ghost mini" disabled={!can || left <= 0} onClick={() => setOwn({ text: '', image: null })}>✏️ Свой запрос</button>}
     </div>}
