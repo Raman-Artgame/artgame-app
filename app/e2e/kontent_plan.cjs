@@ -38,6 +38,9 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
     .filter(x => x[0] >= 1 && x[0] <= 28)
   for (const [n, title, ch, kind, rb, st] of plan)
     sql(`INSERT INTO mkt_posts (title, channel, kind, plan_date, rubric_id, status, author_id) VALUES ('${title}', '${ch}', '${kind}', '${D(n)}', ${rb}, '${st}', ${head})`)
+  const an = (await call(2100, '/register', { full_name: 'Ангелина Вдовина' })).id
+  sql(`UPDATE mkt_posts SET person_id=${head} WHERE title IN ('Сколько стоит роспись', 'Мнение основателя о трендах')`)
+  sql(`UPDATE mkt_posts SET person_id=${an} WHERE title IN ('Команда на объекте', 'Итоги года ARTGAME', 'Скидка до конца года')`)
   const d = await call(1000, `/mkt/posts?ym=${ym}`)
   assert.ok(d.recs.length >= 2 && d.recs.some(r => /Пробел|договору/.test(r.text)), JSON.stringify(d.recs))
   const b = await chromium.launch()
@@ -53,6 +56,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await p.screenshot({ path: `${shots}/plan-3-sovety.png` })
   await p.locator('.planview').getByRole('button', { name: 'Недели' }).click()
   await p.locator('.week.now').waitFor(); await noScroll(p)
+  assert.ok(await p.locator('.week.now .wit', { hasText: '🎥 Раман Холопов' }).count() > 0, 'нет «кто в кадре» в неделе')
   await p.locator('.week.now').evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 8)); await p.waitForTimeout(400)
   await p.screenshot({ path: `${shots}/plan-4-nedeli.png` })
   await p.locator('.planview').getByRole('button', { name: 'Месяц' }).click()

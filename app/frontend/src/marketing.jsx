@@ -531,7 +531,7 @@ function MonthCal({ ym, by, sel, setSel, pcol, gaps }) {
       return <button key={dt} className={'calday' + (dt === today ? ' today' : '') + (dt === sel ? ' on' : '') + (dt < today ? ' past' : '') + (gap.has(dt) ? ' gap' : '')}
         aria-label={day(dt) + (xs.length ? `, публикаций ${xs.length}` : '')} onClick={() => setSel(dt === sel ? null : dt)}>
         <span className="caln">{+dt.slice(8)}</span>
-        <span className="calits">{xs.slice(0, 4).map(x => <span key={x.id} className={'calit st-' + x.status} style={{ '--pc': pcol(x) }} title={x.title}>
+        <span className="calits">{xs.slice(0, 4).map(x => <span key={x.id} className={'calit st-' + x.status} style={{ '--pc': pcol(x) }} title={x.title + (x.person ? ` · в кадре ${x.person}` : '')}>
           <b>{x.status === 'published' ? '✓' : KIC[x.kind] || '•'}</b><em>{x.title}</em></span>)}
           {more > 0 && <span className="calmore">+{more}</span>}</span>
       </button>
@@ -561,7 +561,7 @@ function Weeks({ ym, by, d, pcol, onOpen, onNew }) {
           <span className="wdl">{WD[(new Date(dt + 'T00:00').getDay() + 6) % 7]}<b>{+dt.slice(8)}</b></span>
           <div className="wdits">{ys.length ? ys.map(x => <button key={x.id} className={'wit st-' + x.status} style={{ '--pc': pcol(x) }} onClick={() => onOpen(x)}>
             <span className="witk">{KIC[x.kind] || '•'}</span><span className="witt"><b>{x.title}</b>
-              <span className="small">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}</span></span>
+              <span className="small">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}</span>{x.person && <span className="small wcam">🎥 {x.person}</span>}</span>
             <span className={'badge ' + ST[x.status][1]}>{ST[x.status][0]}</span></button>)
             : onNew && dt >= today ? <button className="wadd" onClick={() => onNew(dt)}>+ добавить</button> : <span className="small muted">—</span>}</div></div> })}</div>
     </div>
@@ -631,7 +631,7 @@ function PostRow({ x, d, onOpen }) {
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
     <div className="mbody"><b>{x.title}</b>
-      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
+      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.person ? ` · 🎥 ${x.person}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
       <span className={'badge ' + ST[x.status][1]} style={{ marginLeft: 0 }}>{ST[x.status][0]}</span>
       {x.result && <span className={'badge ' + (x.result === 'good' ? 'ok' : 'hot')}>{x.result === 'good' ? 'дала результат' : 'без результата'}</span>}
       {x.status === 'rejected' && x.review_note && <div className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</div>}
@@ -681,8 +681,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
+  const [cam, setCam] = useState([])   // кто в кадре: люди с «ролью в кадре» сверху
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
   const [msg, setMsg] = useState('')
   const [up, setUp] = useState(null)   // доля загруженного, пока файл идёт на Диск
@@ -695,13 +696,13 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     }
     setUp(null)
   }
-  useEffect(() => { api('/mkt/dict').then(setD, e => setMsg(e.message)); api('/objects').then(setObjs, () => {}); api('/mkt/rubrics').then(setRubs, () => {}) }, [])
+  useEffect(() => { api('/mkt/dict').then(setD, e => setMsg(e.message)); api('/objects').then(setObjs, () => {}); api('/mkt/rubrics').then(setRubs, () => {}); api('/mkt/series').then(r => setCam(r.people || []), () => {}) }, [])
   const set = (k, v) => setB(s => ({ ...s, [k]: v }))
   const save = () => {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null,
-      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
+      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, person_id: b.person_id ? +b.person_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
   if (pick) return <Sheet title={pick === 'srcs' ? 'Исходники из «Медиа»' : 'Финал из «Медиа»'} onClose={() => setPick(null)}>
@@ -723,6 +724,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
       <label className="muted small">Столп контента</label>
       <div className="chips">{['', 'Работы', 'Экспертность', 'Закулисье', 'Продажа', 'Вовлечение'].map(t => <button key={t} className={b.pillar === t ? 'on' : ''} onClick={() => set('pillar', t)}>
         {t || 'по рубрике' + ((x => x ? ` (${x})` : '')(rubs.find(r => r.id === +b.rubric_id)?.pillar))}</button>)}</div></>}
+    {b.kind !== 'ad' && cam.length > 0 && <><label className="muted small">Кто в кадре</label>
+      <select aria-label="Кто в кадре в публикации" value={b.person_id} onChange={e => set('person_id', e.target.value)}><option value="">— никто / не важно —</option>
+        {cam.map(x => <option key={x.id} value={x.id}>{x.full_name}{x.on_camera ? ` — ${x.on_camera}` : ''}</option>)}</select></>}
     <label className="muted small">Кодовое слово для заявок</label>
     <input placeholder="Одно слово, скажем ЛОФТ — в призыв «Напишите «ЛОФТ»»" maxLength={20} value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
     <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p>

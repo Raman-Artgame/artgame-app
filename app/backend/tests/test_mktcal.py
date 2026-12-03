@@ -20,3 +20,15 @@ def test_recs():
     assert len(r) <= 6
     ok = mktcal.recs([it(d) for d in range(3, 32, 2)], [], None, t0, t1, today)
     assert ok[0]["tone"] == "ok"
+
+
+def test_post_person(client):
+    """Кто в кадре у публикации (HEAD 03.12) — видно в плане месяца."""
+    from conftest import hdr
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    a = client.post("/api/register", json={"full_name": "Ангелина Вдовина"}, headers=hdr(2100)).json()["id"]
+    r = client.post("/api/mkt/posts", json={"title": "Лицо ARTGAME: тренд", "plan_date": "2026-12-10", "person_id": a}, headers=hdr(1000))
+    assert r.status_code == 200 and r.json()["person"] == "Ангелина Вдовина"
+    assert client.post("/api/mkt/posts", json={"title": "x", "person_id": 999999}, headers=hdr(1000)).status_code == 400
+    d = client.get("/api/mkt/posts", params={"ym": "2026-12"}, headers=hdr(1000)).json()
+    assert d["items"][0]["person_id"] == a and "recs" in d and isinstance(d["gaps"], list)

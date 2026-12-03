@@ -2262,3 +2262,4 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .planrec.ok { border-left-color: #10B981; }
 .wit:hover, .wit:focus-visible { background: var(--surface); filter: brightness(1.2); color: inherit; }
 .calday:hover { background: var(--alt); filter: brightness(1.15); color: inherit; }
+.witt .wcam { color: var(--text, #fff); opacity: .85; }
