@@ -35,7 +35,9 @@ SQL = """SELECT t.*, d.full_name AS designer, c.full_name AS by_name, f.name AS 
                 (SELECT count(*) FROM files x WHERE x.object_id=t.deal_id AND x.kind='design' AND x.status='ready' AND x.approved_at IS NOT NULL) AS n_ok,
                 (SELECT count(*) FROM files x WHERE x.object_id=t.deal_id AND x.kind='brief' AND x.status='ready') AS n_brief,
                 (SELECT coalesce(json_agg(json_build_object('id', m.id, 'kind', m.kind, 'text', m.text, 'by', pe.full_name, 'at', m.created_at) ORDER BY m.id), '[]')
-                   FROM design_task_msgs m JOIN people pe ON pe.id=m.person_id WHERE m.task_id=t.id) AS msgs
+                   FROM design_task_msgs m JOIN people pe ON pe.id=m.person_id WHERE m.task_id=t.id) AS msgs,
+                (SELECT coalesce(array_agg(s.person_id ORDER BY s.person_id), '{}') FROM design_unit_shares s
+                   WHERE s.deal_id=t.deal_id AND s.person_id IS DISTINCT FROM t.designer_id) AS co_ids
            FROM design_tasks t LEFT JOIN people d ON d.id=t.designer_id JOIN people c ON c.id=t.created_by
            LEFT JOIN files f ON f.id=t.file_id AND f.status='ready'"""
 
@@ -49,6 +51,7 @@ def _out(r: dict) -> dict:
                      "by": r.get("drop_name") or "", "at": r["dropped_at"].isoformat() if r.get("dropped_at") else "",
                      "seen": bool(r.get("drop_seen_at"))} if gone else None,
             "designer_id": r["designer_id"], "designer": r["designer"] or "", "size": r["size"] or "",
+            "co_ids": list(r.get("co_ids") or []),   # второй дизайнер проекта (соисполнитель) — задача и у него на доске
             "deadline": r["deadline"].isoformat() if r["deadline"] else "", "link": r["link"] or "",
             "file_id": r["file_id"], "file_name": r["file_name"] or "", "by": r["by_name"],
             "created": r["created_at"].isoformat(), "updated": r["updated_at"].isoformat(),
@@ -70,6 +73,16 @@ BRIEF = {"who": ("Дети", "Взрослые", "Сотрудники", "Гос
 def clean_brief(b: dict | None) -> dict:
     """Лёгкий бриф: только известные вопросы и варианты — лишнее отбрасывается."""
     return {k: [x for x in (b or {}).get(k) or [] if x in opts] for k, opts in BRIEF.items() if (b or {}).get(k)}
+
+
+# Второй дизайнер проекта (HEAD 03.12: «если поставить в соисполнители, задача у него не появляется»): кто стоит в долях
+# проекта, тот видит задание на своей доске и работает в нём, как дизайнер задания.
+CO = "EXISTS (SELECT 1 FROM design_unit_shares s WHERE s.deal_id=t.deal_id AND s.person_id=%s)"
+
+
+def mine(conn, t: dict, pid: int) -> bool:
+    return t["designer_id"] in (None, pid) or bool(conn.execute(
+        "SELECT 1 FROM design_unit_shares WHERE deal_id=%s AND person_id=%s", (t["deal_id"], pid)).fetchone())
 
 
 def _bitrix(deal_id: int) -> str:
@@ -166,8 +179,8 @@ def board(p: dict = Depends(active)):
     with db.pool.connection() as conn:
         rows = conn.execute(SQL + """ WHERE ((t.status='active' AND (t.stage<>'done' OR t.approved_at > now() - interval '30 days'))
                                              OR (t.status='dropped' AND t.dropped_at > now() - interval '30 days'))
-                                        AND (%s OR t.designer_id=%s OR t.designer_id IS NULL)
-                                      ORDER BY t.deadline NULLS LAST, t.id""", (see_all, p["id"])).fetchall()
+                                        AND (%s OR t.designer_id=%s OR t.designer_id IS NULL OR """ + CO + """)
+                                      ORDER BY t.deadline NULLS LAST, t.id""", (see_all, p["id"], p["id"])).fetchall()
         # единицы — прямо в задаче (HEAD 28.11): сколько даст проект по размеру и засчитана ли уже единица
         v = consts.latest(conn)
         got = {r["deal_id"]: float(r["units"]) for r in conn.execute(
@@ -198,7 +211,7 @@ def edit(tid: int, b: TaskEdit, p: dict = Depends(active)):
         t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status='active' FOR UPDATE", (tid,)).fetchone()
         if not t:
             raise HTTPException(404, "Нет такой задачи")
-        if not see_all and t["designer_id"] not in (None, p["id"]):
+        if not see_all and not mine(conn, t, p["id"]):
             raise HTTPException(403, "Это задача другого дизайнера")
         upd: dict = {}
         if "designer_id" in sent and b.designer_id != t["designer_id"]:
@@ -329,7 +342,7 @@ def drop(tid: int, b: DropIn, p: dict = Depends(active)):
         t = conn.execute("SELECT * FROM design_tasks WHERE id=%s AND status='active' FOR UPDATE", (tid,)).fetchone()
         if not t:
             raise HTTPException(404, "Нет такой задачи")
-        if p["role_code"] not in ALL and t["designer_id"] not in (None, p["id"]):
+        if p["role_code"] not in ALL and not mine(conn, t, p["id"]):
             raise HTTPException(403, "Это задача другого дизайнера")
         if t["stage"] == "done":
             raise HTTPException(400, "Утверждённое задание неактуальным не делаем")
@@ -351,7 +364,7 @@ def revive(tid: int, p: dict = Depends(active)):
             bx._deal(p, t["deal_id"])
         else:
             need(p)
-            if p["role_code"] not in ALL and t["designer_id"] not in (None, p["id"]):
+            if p["role_code"] not in ALL and not mine(conn, t, p["id"]):
                 raise HTTPException(403, "Это задача другого дизайнера")
         stage = t["stage"] if t["stage"] != "done" else "work"
         conn.execute("""UPDATE design_tasks SET status='active', stage=%s, drop_reason=NULL, drop_note=NULL, dropped_by=NULL,

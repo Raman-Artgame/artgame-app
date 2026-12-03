@@ -22,7 +22,9 @@ def can_edit(conn, p: dict, oid: int) -> bool:
     """Главный дизайнер и HEAD — любой проект; дизайнер — проект, где у него живое задание (Глеб 01.12: второй дизайнер
     и доли — прямо в задании до «Утверждено»)."""
     return p["role_code"] in EDIT or (p["role_code"] in DESIGNERS and bool(conn.execute(
-        "SELECT 1 FROM design_tasks WHERE deal_id=%s AND designer_id=%s AND status='active'", (oid, p["id"])).fetchone()))
+        """SELECT 1 FROM design_tasks WHERE deal_id=%s AND designer_id=%s AND status='active'
+           UNION ALL SELECT 1 FROM design_unit_shares s JOIN design_tasks t ON t.deal_id=s.deal_id AND t.status='active'
+                     WHERE s.deal_id=%s AND s.person_id=%s""", (oid, p["id"], oid, p["id"])).fetchone()))
 
 
 def _obj(conn, oid: int) -> dict:
@@ -104,6 +106,9 @@ def set_designers(oid: int, b: DesignersIn, p: dict = Depends(active)):
                          (oid, b.second, round(1 - share, 4), p["id"]))
         conn.execute("UPDATE design_units SET person_id=%s, bitrix_user_id=coalesce(%s, bitrix_user_id) WHERE deal_id=%s",
                      (b.lead, lead["bitrix_user_id"], oid))
+        # HEAD 03.12: верхний выбор «Дизайнер» в задании убран — дизайнер проекта и есть исполнитель живых заданий сделки
+        conn.execute("""UPDATE design_tasks SET designer_id=%s, updated_at=now()
+                        WHERE deal_id=%s AND status='active' AND designer_id IS DISTINCT FROM %s""", (b.lead, oid, b.lead))
         db.audit(conn, p["id"], "design_designers", "objects", oid, {"lead": b.lead, "second": b.second, "lead_share": share})
         out = designers(conn, oid)
     res = "local"

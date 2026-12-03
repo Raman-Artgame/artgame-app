@@ -300,12 +300,13 @@ export function TaskBoard({ team, me, onUnits }) {
   const [briefFor, setBriefFor] = useState(null)
   const [dropAsk, setDropAsk] = useState(null)   // перенос в «Неактуально» мышью — сперва причина
   const drag = useRef(null), wide = useWide()
-  const load = () => { api('/design/units').then(setU, () => setU(null)); return api('/design/tasks').then(setD, e => setErr(e.message)) }
+  // открытая карточка берёт свежие данные с доски (дизайнер проекта сменился — исполнитель задания тоже)
+  const load = () => { api('/design/units').then(setU, () => setU(null)); return api('/design/tasks').then(x => { setD(x); setOpen(o => o && (x.items.find(t => t.id === o.id) || o)) }, e => setErr(e.message)) }
   useEffect(() => { load() }, [])
   if (err) return <div className="card"><p className="small why">{err}</p></div>
   if (!d) return <div className="card"><p className="muted">Загружаю…</p></div>
   const live = d.items.filter(t => !closed(t)), gone = d.items.filter(t => t.stage === 'drop')
-  const mine = live.filter(t => t.designer_id === d.me), free = live.filter(t => !t.designer_id)
+  const mine = live.filter(t => t.designer_id === d.me || (t.co_ids || []).includes(d.me)), free = live.filter(t => !t.designer_id)
   const scope = only === 'mine' ? mine : only === 'free' ? free : only === 'wait' ? live.filter(t => t.stage === 'wait') : only === 'new' ? live.filter(t => t.stage === 'new' || t.stage === 'urgent') : d.items.filter(t => t.stage !== 'drop')
   const order = ['urgent', 'work', 'fix', 'info', 'new', 'wait', 'mop', 'done']
   const name = Object.fromEntries(d.stages.map(s => [s.id, s.name]))
@@ -328,7 +329,7 @@ export function TaskBoard({ team, me, onUnits }) {
       <div className="dtmain"><b>№ {t.deal_id} {cleanTitle(t.deal_title, t.deal_id)} · {t.title}</b>
         <span className="small muted">{[t.city, [t.size ? t.size.toUpperCase() : '', unitText(t)].filter(Boolean).join(' · '), t.deadline ? 'эскиз к ' + dm(t.deadline) : 'без срока', t.rounds ? `правки, круг ${t.rounds}` : '',
           t.sketches ? `эскизы ${t.sketches_ok} из ${t.sketches}` : '', t.client_brief ? 'бриф клиента ✓' : '', t.materials ? `материалы ${t.materials}` : '',
-          d.all ? (t.designer || 'не назначен') : (t.designer_id ? '' : 'свободна')].filter(Boolean).join(' · ')}</span></div>
+          d.all ? (t.designer || 'не назначен') : !t.designer_id ? 'свободна' : t.designer_id !== d.me && (t.co_ids || []).includes(d.me) ? `второй дизайнер, ведёт ${t.designer}` : ''].filter(Boolean).join(' · ')}</span></div>
       {tag ? <span className="tag none">{tag}</span> : t.ask_open ? <span className="due wait">ждём МОП</span> : due ? <span className={'due' + due.cls}>{due.text}</span> : k === 'new' ? <span className="tag none">взять</span> : null}
     </div> }
   return <>
@@ -398,12 +399,12 @@ export function TaskBoard({ team, me, onUnits }) {
 // Карточка задачи (HEAD 26.11): сверху всё ТЗ в одном месте — от МОП, от клиента, материалы, вопросы; ниже эскизы и решение.
 // Два дизайнера на задании (Глеб 01.12): до «Утверждено» прямо в задании — второй дизайнер и доли единицы ползунком,
 // тот же блок, что в карточке проекта. Ставят Главный дизайнер, HEAD и дизайнер этого задания.
-function TaskDesigners({ t }) {
+function TaskDesigners({ t, onSaved }) {
   const [d, setD] = useState(null)
   const load = () => api(`/design/deal/${t.deal_id}/object`, { method: 'POST' }).then(() => api(`/design/object/${t.deal_id}`)).then(setD, () => setD(null))
   useEffect(() => { load() }, [t.deal_id])
   if (!d || (!d.can_designers && (d.designers || []).length < 2)) return null
-  return <div className="dtbox"><ProjectDesigners id={t.deal_id} d={d} onSaved={load} defLead={t.designer_id} /></div>
+  return <div className="dtbox"><ProjectDesigners id={t.deal_id} d={d} onSaved={() => { load(); onSaved?.() }} defLead={t.designer_id} /></div>
 }
 
 function TaskSheet({ t, d, team, me, onClose, onDone }) {
@@ -414,7 +415,7 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
   const [off, setOff] = useState(false)
   const post = (path, body, close) => { setErr(''); return api(path, { method: 'POST', body }).then(x => { setAsk(null); setTz(null); onDone(close ? null : x) }, e => setErr(e.message)) }
   const save = (body, close) => post(`/design/tasks/${t.id}`, body, close)
-  const mine = d.all || !t.designer_id || t.designer_id === d.me
+  const mine = d.all || !t.designer_id || t.designer_id === d.me || (t.co_ids || []).includes(d.me)   // второй дизайнер проекта — тоже его
   if (t.stage === 'drop') return <Sheet title={`№ ${t.deal_id} · ${t.title}`} onClose={onClose}>
     <p className="small muted">{cleanTitle(t.deal_title, t.deal_id)} · задача от {t.by}</p>
     <div className="dtbox dtdrop"><p className="dtcap">Неактуально · {t.drop.by} · {dm(t.drop.at.slice(0, 10))}</p><p>{dropWhy(t)}</p>
@@ -422,7 +423,6 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
     {err && <p className="small why">{err}</p>}
     {mine && <button onClick={() => post(`/design/tasks/${t.id}/revive`, {}, false)}>Вернуть в работу</button>}
   </Sheet>
-  const designers = (team || []).filter(x => x.id)
   const due = dueOf(t), tags = briefTags(t.brief)
   return <Sheet title={`№ ${t.deal_id} · ${t.title}`} onClose={onClose}>
     <p className="small muted">{cleanTitle(t.deal_title, t.deal_id)}{t.city && !cleanTitle(t.deal_title, t.deal_id).includes(t.city) ? ' — ' + t.city : ''} · задача от {t.by}</p>
@@ -460,13 +460,12 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
     <DealFiles dealId={t.deal_id} me={me} />
     <label>Стадия</label>
     <select value={t.stage} disabled={!mine} onChange={e => save({ stage: e.target.value })}>{d.stages.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-    {d.all ? <><label>Дизайнер</label>
-      <select value={t.designer_id || ''} onChange={e => save({ designer_id: +e.target.value || null })}><option value="">не назначен</option>{designers.map(x => <option key={x.id} value={x.id}>{x.full_name}</option>)}</select></>
-      : !t.designer_id && <button className="ghost" onClick={() => save({ designer_id: d.me, stage: t.stage === 'new' ? 'work' : t.stage })}>Беру в работу</button>}
+    {/* HEAD 03.12: верхний выбор «Дизайнер» убран — исполнителя ставят в блоке «Дизайнер проекта» ниже (Назначить / Изменить) */}
+    {!d.all && !t.designer_id && <button className="ghost" onClick={() => save({ designer_id: d.me, stage: t.stage === 'new' ? 'work' : t.stage })}>Беру в работу</button>}
     <div className="dttwo"><div><label>Размер</label>
       <select value={t.size} disabled={!mine} onChange={e => save({ size: e.target.value || null })}><option value="">—</option>{d.sizes.map(s => <option key={s} value={s}>{s.toUpperCase()}{d.units?.[s] ? ` · ${num(d.units[s])} ед.` : ''}</option>)}</select></div>
       <div><label>Срок</label><input type="date" value={t.deadline} disabled={!mine} onChange={e => save({ deadline: e.target.value || null })} /></div></div>
-    <TaskDesigners t={t} />
+    <TaskDesigners t={t} onSaved={() => onDone(t)} />
     {err && <p className="small why">{err}</p>}
     {mine && t.stage !== 'done' && <div className="dttwo dtacts">
       {t.stage !== 'wait' ? <button className="ghost" onClick={() => save({ stage: 'wait' })}>Жду клиента</button> : <button className="ghost" onClick={() => save({ stage: 'work' })}>Клиент ответил</button>}
