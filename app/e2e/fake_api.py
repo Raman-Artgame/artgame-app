@@ -413,6 +413,12 @@ _mt.WRITE = lambda conn, refs, c: [
     {**_SC, "ref": 2, "title": "Хлопок: было — стало", "trend": "склейка на хлопок", "adapt": "серая стена → роспись на хлопок Ангелины",
      "hook": "Хлопок — и стена другая", "pillar": "Вовлечение", "series": "Лицо ARTGAME", "why": "факт м² и живое лицо бренда"}]
 
+# «✨ Подсказать» в редакторе сторис без Claude (HEAD 03.12)
+from artgame import mktstory as _ms  # noqa: E402
+_ms.ASK = lambda b: {"frame": (b.frames[0]["id"] if b.frames else ""), "elements": ["star_crimson", "pin"], "text": "АСТАНА\nРУКАМИ",
+                     "font": "compacta", "color": "#FFFFFF", "place": "top", "why": "Уличный регистр: работа в центре, одна малиновая звезда и пин города",
+                     "_usd": 0.002, "_model": "claude-haiku-5-5"}
+
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8100)

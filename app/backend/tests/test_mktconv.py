@@ -1,0 +1,35 @@
+"""Конвейер «объект → контент» (HEAD 03.12): сдали проект — набор публикаций, без разрешения клиента в план нельзя."""
+from conftest import hdr
+
+from artgame import db
+
+
+def test_conveyor(client):
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO objects (id, title, city, done_on, publish_ok) VALUES
+                     (771, 'Кофейня Арт', 'Алматы', current_date - 2, NULL), (772, 'Школа', 'Астана', current_date - 1, false),
+                     (773, 'Старый', 'Астана', current_date - 90, true)""")
+        c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags)
+                     SELECT 970 + g, gen_random_uuid(), 771, 'media', 'f.jpg', 'image/jpeg', 1, 'dc' || g, id, 'ready', 'photo',
+                            jsonb_build_object('stage', CASE WHEN g < 2 THEN 'до' ELSE 'после' END)
+                     FROM people, generate_series(0, 4) g WHERE people.id=%s""", (i,))
+    d = client.get("/api/mkt/conveyor", headers=hdr(2000)).json()
+    assert [o["id"] for o in d["items"]] == [771] and d["can"]       # запрет клиента и старые объекты — не показываем
+    o = d["items"][0]
+    assert o["material"]["before"] == 2 and o["material"]["after"] == 3 and o["todo"] == 6 and o["publish_ok"] is None
+    r = client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000))
+    assert r.status_code == 409 and "разрешил" in r.json()["detail"]
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET publish_ok=true WHERE id=771")
+    pid = client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000)).json()["id"]
+    assert client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000)).json()["id"] == pid   # не дублируем
+    with db.pool.connection() as c:
+        post = c.execute("SELECT * FROM mkt_posts WHERE id=%s", (pid,)).fetchone()
+    assert post["kind"] == "reels" and post["object_id"] == 771 and post["status"] == "draft" and "Кофейня Арт" in post["title"]
+    for k in ("stories", "photos", "carousel", "reels_tl"):
+        client.post("/api/mkt/conveyor/771/plan", json={"key": k}, headers=hdr(2000))
+    client.post("/api/mkt/conveyor/771/skip", json={"key": "review"}, headers=hdr(2000))
+    assert client.get("/api/mkt/conveyor", headers=hdr(2000)).json()["items"] == []        # всё в плане или «не будем»

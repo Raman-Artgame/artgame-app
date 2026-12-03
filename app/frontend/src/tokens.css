@@ -1183,7 +1183,8 @@ button.kittile { display: flex; flex-direction: column; align-items: stretch; ga
 .storytools { width: 100%; max-width: 520px; margin-top: auto; padding-top: 8px; touch-action: auto; }
 .storytools textarea { margin: 0 0 6px; } .storytools .chips { margin: 0 0 6px; }
 .storytools .chips .stcol { width: 34px; min-width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 2px solid var(--line); flex: none; } .storytools .chips .stcol.on { border-color: #18C6CF; }
-.storybar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.storybar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.storybar .aisug { border-color: #E60041; color: #fff; font-size: 10px; letter-spacing: -.2px; }
 .storybar button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 2px; font-size: 11px; font-weight: 600; min-width: 0; } .storybar button.on { border-color: #18C6CF; }
 .storybar i { font-style: normal; font-size: 18px; line-height: 1; }
 .storyrng { display: flex; align-items: center; gap: 10px; margin: 2px 0; } .storyrng span { width: 64px; flex: none; font-size: 13px; color: var(--muted); } .storyrng input { flex: 1; margin: 0; padding: 0; }
@@ -2135,3 +2136,15 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 /* Автометки «Медиа» (HEAD 03.12) */
 .mtile .mtbad { position: absolute; top: 6px; left: 6px; background: rgba(0,0,0,.65); color: #fbbf24; border-radius: 8px; padding: 1px 6px; font-size: 12px; }
 .mvai { margin: 4px 0; }
+/* Конвейер «объект → контент» (HEAD 03.12) */
+.convgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; margin-top: 8px; }
+.convcard { border: 1px solid var(--line); border-radius: var(--r2); background: var(--alt); overflow: hidden; }
+.convh { display: flex; gap: 10px; padding: 10px; cursor: pointer; }
+.convh img, .convph { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; flex: none; background: var(--surface); display: grid; place-items: center; }
+.convitems { border-top: 1px solid var(--line); }
+.convit { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.convit > div:first-child { flex: 1 1 200px; min-width: 0; }
+.convit.done, .convit.skip { opacity: .55; }
+.convbtns { display: flex; gap: 6px; flex: none; }
+.convbtns button { width: auto; }
+@media (max-width: 600px) { .convgrid { grid-template-columns: 1fr; } }

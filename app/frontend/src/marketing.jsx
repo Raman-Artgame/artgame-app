@@ -463,7 +463,9 @@ function Plan({ can, onOpen, onNew }) {
   const [d, setD] = useState(null)
   useEffect(() => { setD(null); api(review ? '/mkt/posts?status=pending' : `/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym, review])
   const groups = d ? [...d.items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map())] : []
-  return <div className="card">
+  const [tick, setTick] = useState(0)
+  useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(setD, () => {}) }, [tick])
+  return <><Conveyor onAdded={() => setTick(t => t + 1)} /><div className="card">
     {!review && <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
       <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>}
     {d && !review && <div className="mstats mkt4">
@@ -479,6 +481,41 @@ function Plan({ can, onOpen, onNew }) {
       !d.items.length ? <p className="muted small">{review ? 'Всё утверждено.' : 'В этом месяце пока пусто.'}</p> :
       groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>
         {list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>)}
+  </div></>
+}
+
+// Конвейер «объект → контент» (HEAD 03.12; Книга бренда, глава 6): сдали проект — набор публикаций из одной съёмки
+function Conveyor({ onAdded }) {
+  const [d, setD] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [open, setOpen] = useState(null)
+  const load = () => api('/mkt/conveyor').then(setD, () => setD({ items: [] }))
+  useEffect(() => { load() }, [])
+  if (!d?.items?.length) return null
+  const act = async (o, x, what) => {
+    setMsg('')
+    try {
+      const r = await api(`/mkt/conveyor/${o.id}/${what}`, { method: 'POST', body: { key: x.key } })
+      if (what === 'plan') { setMsg(`«${x.title}» — в плане на ${day(r.plan_date)}, черновиком`); onAdded && onAdded() }
+      load()
+    } catch (e) { setMsg(e.message) }
+  }
+  return <div className="card conv">
+    <b>С объектов: что выложить</b>
+    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). «В план» ставит черновик с объектом и датой.</p>
+    {msg && <p className="small">{msg}</p>}
+    <div className="convgrid">{d.items.map(o => <div key={o.id} className="convcard">
+      <div className="convh" onClick={() => setOpen(open === o.id ? null : o.id)}>
+        {o.cover ? <img src={o.cover} alt="" loading="lazy" /> : <span className="convph">▦</span>}
+        <div><b>№{o.id} {o.title}</b><div className="small muted">{o.city} · сдан {day(o.done_on)} · осталось {o.todo}</div>
+          <div className="small">📷 до {o.material.before} · после {o.material.after} · процесс {o.material.process} · видео {o.material.video}</div>
+          {o.publish_ok !== true && <div className="small why">Клиент ещё не разрешил показ: спросите через МОП, отметка — в карточке проекта</div>}</div></div>
+      {open === o.id && <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
+        <div><span>{x.title}</span><div className="small muted">нужно: {x.need}</div></div>
+        {x.post ? <span className="badge">в плане</span> : x.skip ? <span className="small muted">не будем</span> : d.can && <div className="convbtns">
+          <button className="mini" disabled={o.publish_ok !== true} onClick={() => act(o, x, 'plan')}>В план</button>
+          <button className="ghost mini" onClick={() => act(o, x, 'skip')}>Не будем</button></div>}</div>)}</div>}
+    </div>)}</div>
   </div>
 }
 
