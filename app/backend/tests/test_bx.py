@@ -360,7 +360,8 @@ def test_month(bxc):
     h = c.get("/api/bx/month?ym=2026-11", headers=hdr(1000)).json()
     assert h["all"] and h["managers"][0]["name"] == "Ануар Минкеев" and h["managers"][0]["net"] == 2500000
     assert c.get("/api/bx/month?ym=2026-10", headers=hdr(6000)).json()["company"]["count"] == 0
-    assert m["source"] == "bitrix" and not m["warn"] and "ARTGAME_GOOGLE_SA_FILE" in h["warn"]   # без листа — по Битриксу, HEAD видит почему
+    assert m["source"] == "bitrix" and not m["warn"] and not h["warn"]   # с ноября — по месяцу закрытия в Битриксе (HEAD 03.12), без тревоги
+    assert "ARTGAME_GOOGLE_SA_FILE" in c.get("/api/bx/month?ym=2026-10", headers=hdr(1000)).json()["warn"]   # до ноября без листа — HEAD видит почему
 
 
 def test_month_from_sheet(bxc, monkeypatch):
@@ -372,23 +373,30 @@ def test_month_from_sheet(bxc, monkeypatch):
         conn.execute("INSERT INTO constants_versions (checksum, values) VALUES ('t2', %s)", (Jsonb({"vat": {"value": "16", "status": "Утверждено"}}),))
     c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     seen = {}
-    rows = [["1590", "Ноябрь", "Офис", "Шымкент"] + [""] * 9 + ["03.11.2026", "1 160 000"],
-            ["1601", "Ноябрь", "Школа", "Астана"] + [""] * 9 + ["", "580 000"],          # без даты — по колонке «Месяц»
-            ["999", "Октябрь", "Старое", ""] + [""] * 9 + ["20.10.2026", "100"],          # другой месяц
+    rows = [["1590", "Октябрь", "Офис", "Шымкент"] + [""] * 9 + ["03.10.2026", "1 160 000"],
+            ["1601", "Октябрь", "Школа", "Астана"] + [""] * 9 + ["", "580 000"],         # без даты — по колонке «Месяц»
+            ["999", "Сентябрь", "Старое", ""] + [""] * 9 + ["20.09.2026", "100"],        # другой месяц
+            ["1701", "Ноябрь", "Колледж", ""] + [""] * 9 + ["27.11.2026", "500 000"],    # работы сданы в ноябре — МОП не считает (закрыта в декабре)
             ["Итого", "", "", ""] + [""] * 9 + ["", "9 999 999"]]                          # не сделка
     monkeypatch.setattr(fin, "sheet_values", lambda sid, rng: seen.update(rng=rng) or rows)
     fin._cache.clear()
-    m = c.get("/api/bx/month?ym=2026-11", headers=hdr(6000)).json()
+    m = c.get("/api/bx/month?ym=2026-10", headers=hdr(6000)).json()
     assert seen["rng"] == "Проекты 2026!A2:O" and m["source"] == "sheet"
     assert m["company"]["count"] == 2 and m["company"]["gross"] == 1740000 and m["company"]["net"] == 1500000
-    assert [(d["id"], d["closed"], d["city"], d["manager"]) for d in m["mine"]["deals"]] == [(1590, "2026-11-03", "Шымкент", "Ануар Минкеев"), (1601, "2026-11-01", "Астана", "Ануар Минкеев")]
-    assert c.get("/api/bx/month?ym=2026-10", headers=hdr(1000)).json()["company"]["gross"] == 100
-    d = c.get("/api/bx/month?ym=2026-12", headers=hdr(1000)).json()   # месяца в листе нет — по Битриксу, без тревоги
+    assert [(d["id"], d["closed"], d["city"], d["manager"]) for d in m["mine"]["deals"]] == [(1590, "2026-10-03", "Шымкент", "Ануар Минкеев"), (1601, "2026-10-01", "Астана", "Ануар Минкеев")]
+    assert c.get("/api/bx/month?ym=2026-09", headers=hdr(1000)).json()["company"]["gross"] == 100
+    d = c.get("/api/bx/month?ym=2026-08", headers=hdr(1000)).json()   # месяца в листе нет — по Битриксу, без тревоги
     assert d["source"] == "bitrix" and not d["warn"]
+    # HEAD 03.12: с ноября — в месяце закрытия сделки, и только в нём (1701 и 1709 были и в ноябре, и в декабре)
+    monkeypatch.setitem(DEALS, "1590", {**DEALS["1590"], "CLOSEDATE": "2026-12-03T03:00:00+03:00"})
+    nov = c.get("/api/bx/month?ym=2026-11&fresh=1", headers=hdr(1000)).json()
+    dec = c.get("/api/bx/month?ym=2026-12&fresh=1", headers=hdr(1000)).json()
+    ids_ = lambda r: sorted(x["id"] for m_ in r["managers"] for x in m_["deals"])
+    assert nov["source"] == dec["source"] == "bitrix" and ids_(nov) == [] and ids_(dec) == [1590] and not dec["warn"]
     monkeypatch.setattr(fin, "sheet_values", lambda sid, rng: (_ for _ in ()).throw(RuntimeError("таблица не открыта сервисному аккаунту приложения")))
     fin._cache.clear()
-    h = c.get("/api/bx/month?ym=2026-11&fresh=1", headers=hdr(1000)).json()
-    assert h["source"] == "bitrix" and "не открыта сервисному аккаунту" in h["warn"] and h["company"]["gross"] == 2900000
+    h = c.get("/api/bx/month?ym=2026-10&fresh=1", headers=hdr(1000)).json()
+    assert h["source"] == "bitrix" and "не открыта сервисному аккаунту" in h["warn"]
 
 
 def test_notify(bxc, monkeypatch):

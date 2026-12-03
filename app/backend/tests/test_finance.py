@@ -33,7 +33,9 @@ def setup(client, monkeypatch):
     from artgame import bx   # ответственный сделки — МОП P6000 (Битрикс 4565); Битрикса в тестах нет
     real = bx.read_all
     monkeypatch.setattr(bx, "read_all", lambda method, params, fresh=False: [{"ID": str(i), "ASSIGNED_BY_ID": "4565"} for i in params["filter"]["ID"]]
-                        if method == "crm.deal.list" and "ID" in params.get("filter", {}) else real(method, params, fresh=fresh))
+                        if method == "crm.deal.list" and "ID" in params.get("filter", {})
+                        else closed_deals(params, {}) if method == "crm.deal.list" and ">=CLOSEDATE" in params.get("filter", {})
+                        else real(method, params, fresh=fresh))
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
     ids = {}
     for tg, role, zones in [(2000, "artist", ["mural"]), (3000, "lead_artist", ["mural"]), (6000, "mop", ["sales"]),
@@ -49,6 +51,14 @@ def shift(client, tg, start, end):
     s = client.post("/api/shifts", json={"client_uid": uid(), "object_id": 731, "zone_code": "mural",
                                           "started_at": start, "ended_at": end}, headers=hdr(tg)).json()
     assert client.post(f"/api/shift/{s['id']}/review", json={"approve": True, "stars": 5}, headers=hdr(1000)).json()["status"] == "approved"
+
+
+def closed_deals(params: dict, who: dict) -> list[dict]:
+    """HEAD 03.12: с ноября % МОП — по сделкам, закрытым в месяце (CLOSEDATE). В тестах закрытые сделки — те же строки, что в листе."""
+    d = params["filter"][">=CLOSEDATE"]
+    return [{"ID": str(r["id"]), "TITLE": "", "OPPORTUNITY": str(r["sum"]), "CLOSEDATE": d, "ASSIGNED_BY_ID": str(who.get(r["id"], 4565)),
+             "CATEGORY_ID": "0", "MYCOMPANY_ID": r.get("myco") or ("2071" if r.get("vat_free") else "")}
+            for r in fin.month_rows(int(d[:4]), int(d[5:7]))]
 
 
 def test_finance_flow(client, monkeypatch):
@@ -421,7 +431,8 @@ def test_mop_pct_own_deals(client, monkeypatch):
         {"id": 1557, "sum": 459_504.0, "vat_free": True, "myco": "2071"},          # без документов
         {"id": 1693, "sum": 310_000.0, "vat_free": True, "myco": "2069"}])         # Анна
     who = {1579: 4565, 1347: 4565, 1557: 4565, 1693: 15}
-    monkeypatch.setattr(bx, "read_all", lambda method, params, fresh=False: [{"ID": str(i), "ASSIGNED_BY_ID": str(who[i])} for i in params["filter"]["ID"]] if method == "crm.deal.list" else [])
+    monkeypatch.setattr(bx, "read_all", lambda method, params, fresh=False: ([{"ID": str(i), "ASSIGNED_BY_ID": str(who[i])} for i in params["filter"]["ID"]]
+                        if "ID" in params["filter"] else closed_deals(params, who)) if method == "crm.deal.list" else [])
     r = client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()
     by = {x["name"]: x for x in r["rows"]}
     net = 420_000 / 1.16 + 1_710_000 + 459_504                                      # 2 531 573 → ступень 1, 3 %
