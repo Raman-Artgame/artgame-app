@@ -246,21 +246,24 @@ export function FileLinks() {
   const [f, setF] = useState(null)
   const [list, setList] = useState(null)
   useEffect(() => {
-    const isFile = a => /\/content\b/.test(a.getAttribute('href') || '')
+    // HEAD 03.12: «открывается отдельной вкладкой… везде сделать, чтобы нормально открывалось» —
+    // любой файл приложения (фото, чек, документ) — в просмотре поверх страницы; «Скачать» (dl=1, download) не трогаем
+    const isFile = a => { const h = a.getAttribute('href') || ''; return /\/(content|thumb|hrthumb)\b/.test(h) && !/[?&]dl=1/.test(h) && !a.hasAttribute('download') }
     const item = a => ({ url: a.getAttribute('href'), name: a.getAttribute('title') || a.textContent.trim() || '' })
     const on = e => {
-      const a = e.target.closest?.('a[href*="/api/files/"]')
+      const a = e.target.closest?.('a[href*="/api/files/"], a[href*="/api/hr/files/"]')
       if (!a || !isFile(a) || e.defaultPrevented) return
       e.preventDefault()
       // фото отчёта листаются (HEAD 18.11): все фото-ссылки той же строки смены/проекта — до, после и доп. фото
       const box = a.querySelector('img') && a.closest('.row, .card')
-      const links = box ? [...box.querySelectorAll('a[href*="/api/files/"]')].filter(x => isFile(x) && x.querySelector('img')) : []
+      const links = box ? [...box.querySelectorAll('a[href*="/api/files/"], a[href*="/api/hr/files/"]')].filter(x => isFile(x) && x.querySelector('img')) : []
       const all = links.length > 1 ? links.map(item) : null
       setList(all)
       setF(all ? all[links.indexOf(a)] : item(a))
     }
-    document.addEventListener('click', on)
-    return () => document.removeEventListener('click', on)
+    // перехват на погружении: окна поверх страницы (карточка сделки и др.) гасят всплытие клика, и ссылка уходила в новую вкладку
+    document.addEventListener('click', on, true)
+    return () => document.removeEventListener('click', on, true)
   }, [])
   return <Viewer f={f} list={list} onNav={setF} onClose={() => { setF(null); setList(null) }} />
 }
