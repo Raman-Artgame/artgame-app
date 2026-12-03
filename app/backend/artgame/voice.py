@@ -21,7 +21,7 @@ from .config import settings
 DEFAULT_MODEL = "small"
 MAX_BYTES = 8 * 1024 * 1024      # ~8 минут голосового opus; больше — не расшифровываем, слушает МОП
 MAX_PER_RUN = 6                  # за один прогон бота (таймер раз в 2 минуты)
-RETRY_H = 6
+RETRY_H = 2
 DIR = Path(os.environ.get("ARTGAME_WHISPER_DIR") or Path(__file__).resolve().parents[2] / "whisper")
 
 
@@ -67,8 +67,26 @@ def text(data: bytes, suffix: str = ".ogg") -> str:
     with tempfile.NamedTemporaryFile(suffix=suffix) as f:
         f.write(data)
         f.flush()
-        segs, _info = m.transcribe(f.name, beam_size=1, vad_filter=True, condition_on_previous_text=False)
-        return " ".join(s.text.strip() for s in segs).strip()
+        audio = decode(f.name)
+    segs, _info = m.transcribe(audio, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+    return " ".join(s.text.strip() for s in segs).strip()
+
+
+def decode(path: str, sr: int = 16000):
+    """Аудио → float32 16 кГц моно. Свой декодер: faster-whisper зовёт av.open(metadata_errors=…), которого нет
+    в новых PyAV (03.12 на test: «open() got an unexpected keyword argument 'metadata_errors'»)."""
+    import av
+    import numpy as np
+    res = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=sr)
+    parts = []
+    with av.open(path, mode="r") as c:
+        for frame in c.decode(audio=0):
+            frame.pts = None
+            parts += [x.to_ndarray().reshape(-1) for x in res.resample(frame)]
+        parts += [x.to_ndarray().reshape(-1) for x in res.resample(None)]
+    if not parts:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(parts).astype(np.float32) / 32768.0
 
 
 def _ready() -> bool:
@@ -95,7 +113,7 @@ def cached(conn, key: str, fetch, suffix: str = ".ogg") -> str | None:
                      (RETRY_H, key)).fetchone()
     if r and r["text"]:
         return r["text"]
-    if r and r["recent"]:
+    if r and r["recent"] and "metadata_errors" not in (r["error"] or ""):   # сбой старого декодера — сразу заново
         return None
     global _wanted
     _wanted += 1
