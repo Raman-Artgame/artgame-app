@@ -72,7 +72,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await m.locator('.segf').getByRole('button', { name: 'Контент-план' }).click()
   await m.getByRole('button', { name: '+ Публикация' }).click()
   const s = m.locator('.sheetbox')
-  await s.getByPlaceholder('Например').fill('Рилс «Кафе Алма — до и после»')
+  await s.getByPlaceholder('Например: рилс').fill('Рилс «Кафе Алма — до и после»')
   const d = new Date(); const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-20`
   await s.locator('input[type=date]').fill(day)
   await s.locator('textarea').fill('Было серо — стало Алма 🌿\nРоспись ARTGAME за 5 смен.\n#роспись #астана')
