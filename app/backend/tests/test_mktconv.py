@@ -33,3 +33,21 @@ def test_conveyor(client):
         client.post("/api/mkt/conveyor/771/plan", json={"key": k}, headers=hdr(2000))
     client.post("/api/mkt/conveyor/771/skip", json={"key": "review"}, headers=hdr(2000))
     assert client.get("/api/mkt/conveyor", headers=hdr(2000)).json()["items"] == []        # всё в плане или «не будем»
+
+
+def test_pillars_grid(client):
+    """Сетка столпов (Книга бренда) в контент-плане: столп — свой или по рубрике; реклама не считается."""
+    from conftest import hdr
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    rub = {r["title"]: r["id"] for r in client.get("/api/mkt/rubrics", headers=hdr(2000)).json()}
+    for t, extra in [("Таймлапс", {"rubric_id": rub["До/после"]}), ("Отзыв", {"pillar": "Продажа"}), ("Ещё", {}), ("Реклама", {"kind": "ad"})]:
+        r = client.post("/api/mkt/posts", json={"title": t, "plan_date": "2026-12-10", **extra}, headers=hdr(2000))
+        assert r.status_code == 200, r.text
+    assert client.post("/api/mkt/posts", json={"title": "x", "pillar": "Мемы"}, headers=hdr(2000)).status_code == 400
+    g = client.get("/api/mkt/posts?ym=2026-12", headers=hdr(2000)).json()["pillars"]
+    by = {x["title"]: x for x in g["items"]}
+    assert g["total"] == 3 and g["none"] == 1 and by["Работы"]["planned"] == 1 and by["Продажа"]["planned"] == 1
+    base = g["base"]                     # объём месяца по договору (рилс + посты) или больше, если план уже больше
+    assert base >= 3 and by["Работы"]["share"] == 35 and by["Экспертность"]["short"] == round(base * 0.25)

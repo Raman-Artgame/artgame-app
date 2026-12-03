@@ -19,14 +19,14 @@ from .work import active
 
 router = APIRouter(prefix="/api")
 DAYS = 60
-# пункт: (название, формат, площадка, через сколько дней после сдачи ставить, что нужно из материала)
+# пункт: (название, формат, площадка, через сколько дней после сдачи ставить, что нужно из материала, столп Книги бренда)
 ITEMS = {
-    "stories":  ("Сторис с объекта, 3–5 штук", "stories", "instagram", 1, "процесс и финал в моменте"),
-    "reels_ba": ("Рилс до/после с одной точки", "reels", "instagram", 3, "«до» и «после» с одной точки"),
-    "photos":   ("Фото для сайта, 2ГИС, OLX", "post", "2gis", 5, "8 фото: общий план, детали"),
-    "carousel": ("Карусель-кейс: задача → решение → цифры", "carousel", "instagram", 7, "8 фото + м², дни, город"),
-    "reels_tl": ("Рилс процесса: таймлапс или руки крупно", "reels", "instagram", 10, "таймлапс, клипы процесса"),
-    "review":   ("Отзыв клиента на видео", "reels", "instagram", 14, "видео-отзыв, если клиент согласен"),
+    "stories":  ("Сторис с объекта, 3–5 штук", "stories", "instagram", 1, "процесс и финал в моменте", "Закулисье"),
+    "reels_ba": ("Рилс до/после с одной точки", "reels", "instagram", 3, "«до» и «после» с одной точки", "Работы"),
+    "photos":   ("Фото для сайта, 2ГИС, OLX", "post", "2gis", 5, "8 фото: общий план, детали", "Работы"),
+    "carousel": ("Карусель-кейс: задача → решение → цифры", "carousel", "instagram", 7, "8 фото + м², дни, город", "Работы"),
+    "reels_tl": ("Рилс процесса: таймлапс или руки крупно", "reels", "instagram", 10, "таймлапс, клипы процесса", "Работы"),
+    "review":   ("Отзыв клиента на видео", "reels", "instagram", 14, "видео-отзыв, если клиент согласен", "Продажа"),
 }
 
 
@@ -56,7 +56,7 @@ def conveyor(p: dict = Depends(active)):
                 "SELECT id, conv_key, status, plan_date FROM mkt_posts WHERE object_id=%s AND conv_key IS NOT NULL AND status<>'cancelled'", (o["id"],))}
             skip = {r["conv_key"] for r in conn.execute("SELECT conv_key FROM mkt_conv_skip WHERE object_id=%s", (o["id"],))}
             items = [{"key": k, "title": t, "kind": kind, "need": need,
-                      "post": posts.get(k), "skip": k in skip} for k, (t, kind, ch, d, need) in ITEMS.items()]
+                      "post": posts.get(k), "skip": k in skip} for k, (t, kind, ch, d, need, _pl) in ITEMS.items()]
             todo = [x for x in items if not x["post"] and not x["skip"]]
             if not todo:
                 continue
@@ -75,7 +75,7 @@ def to_plan(oid: int, b: ConvIn, p: dict = Depends(active)):
     _job(p, POST_JOBS, "контент-план")
     if b.key not in ITEMS:
         raise HTTPException(400, "нет такого пункта")
-    t, kind, ch, d, need = ITEMS[b.key]
+    t, kind, ch, d, need, pl = ITEMS[b.key]
     with db.pool.connection() as conn, conn.transaction():
         o = conn.execute("SELECT id, title, city, done_on, publish_ok FROM objects WHERE id=%s", (oid,)).fetchone()
         if not o:
@@ -86,10 +86,10 @@ def to_plan(oid: int, b: ConvIn, p: dict = Depends(active)):
         if had:
             return {"id": had["id"]}
         day = max((o["done_on"] or date.today()) + timedelta(days=d), date.today() + timedelta(days=1))
-        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, object_id, author_id, conv_key)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, object_id, author_id, conv_key, pillar)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (f"{t.split(':')[0]} · {o['title']}", ch, kind, day, f"Нужно: {need}. Объект: {o['title']}, {o['city'] or ''}",
-                          oid, p["id"], b.key)).fetchone()
+                          oid, p["id"], b.key, pl)).fetchone()
         db.audit(conn, p["id"], "mkt_conv_plan", "mkt_posts", r["id"], {"object_id": oid, "key": b.key})
     return {"id": r["id"], "plan_date": day}
 

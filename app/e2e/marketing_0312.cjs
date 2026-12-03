@@ -57,6 +57,9 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await m.getByText(/«Рилс до\/после с одной точки» — в плане/).waitFor()
   assert.ok(await m.locator('.convcard', { hasText: 'Детская Ерлана' }).getByText(/не разрешил/).first().isVisible(), 'нет предупреждения о разрешении')
   await noScroll(m); await shot(m, 'mk0312-7-konveyer')
+  await m.locator('.pillars .mktnormsum').click()
+  await m.locator('.pillars .mktnorm', { hasText: 'Работы' }).getByText(/в плане 1 из/).waitFor()   // конвейер поставил столп «Работы»
+  await m.locator('.pillars').screenshot({ path: `${shots}/mk0312-9-stolpy.png` })
   // 1в. Сторис: фото → «✨ Подсказать» → рамка, элементы и текст по Книге бренда
   await mktTab(m, 'Сторис')
   await m.getByRole('button', { name: 'Собрать сторис' }).click()

@@ -476,6 +476,7 @@ function Plan({ can, onOpen, onNew }) {
         <span className="small">{(() => { const b = d.norms.filter(n => n.behind).length; return b ? `отстаём по ${b} из ${d.norms.length}` : 'всё по плану' })()} {normsOpen ? '▴' : '▾'}</span></button>
       {normsOpen && d.norms.map(n => <div key={n.kind} className="mktnorm"><div><b>{n.title}{n.behind && <span className="badge hot">отстаёт</span>}</b><span className="small muted">в плане {n.planned} из {n.per_month} · вышло {n.done}</span></div>
         <i><em className={n.planned >= n.per_month ? 'ok' : ''} style={{ width: Math.min(100, n.per_month ? n.planned / n.per_month * 100 : 0) + '%' }} /><u style={{ width: Math.min(100, n.per_month ? n.done / n.per_month * 100 : 0) + '%' }} /></i></div>)}</div>}
+    {d?.pillars && <Pillars g={d.pillars} />}
     <div className="seg">{can && <button onClick={onNew}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> :
       !d.items.length ? <p className="muted small">{review ? 'Всё утверждено.' : 'В этом месяце пока пусто.'}</p> :
@@ -519,12 +520,27 @@ function Conveyor({ onAdded }) {
   </div>
 }
 
+// Сетка столпов (Книга бренда, HEAD 03.12): доля месяца по пяти столпам — сколько надо и сколько в плане. Реклама не считается.
+function Pillars({ g }) {
+  const [open, setOpen] = useState(false)
+  const short = g.items.filter(x => x.short > 0)
+  return <div className="mktnorms pillars"><button className="mktnormsum" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <span className="small muted">Столпы Книги бренда (лента и рилс)</span>
+      <span className="small">{!g.total ? 'пока пусто' : short.length ? 'не хватает: ' + short.map(x => `${x.title} +${x.short}`).join(', ') : 'баланс ок'} {open ? '▴' : '▾'}</span></button>
+    {open && <>{g.items.map(x => <div key={x.title} className="mktnorm"><div><b>{x.title} <span className="small muted">{x.share}%</span>{x.short > 0 && <span className="badge hot">+{x.short}</span>}</b>
+        <span className="small muted">в плане {x.planned} из {x.need} · вышло {x.done}</span></div>
+      <i><em className={x.planned >= x.need ? 'ok' : ''} style={{ width: Math.min(100, x.need ? x.planned / x.need * 100 : x.planned ? 100 : 0) + '%' }} /><u style={{ width: Math.min(100, x.need ? x.done / x.need * 100 : 0) + '%' }} /></i>
+      <span className="small muted">{x.about}</span></div>)}
+      {g.none > 0 && <p className="small why">Без столпа и рубрики: {g.none}. Поставь рубрику или столп в публикации.</p>}</>}
+  </div>
+}
+
 function PostRow({ x, d, onOpen }) {
   const f = x.files[0]
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
     <div className="mbody"><b>{x.title}</b>
-      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}</div>
+      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}</div>
       <span className={'badge ' + ST[x.status][1]} style={{ marginLeft: 0 }}>{ST[x.status][0]}</span>
       {x.result && <span className={'badge ' + (x.result === 'good' ? 'ok' : 'hot')}>{x.result === 'good' ? 'дала результат' : 'без результата'}</span>}
       {x.status === 'rejected' && x.review_note && <div className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</div>}
@@ -574,7 +590,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
   const [msg, setMsg] = useState('')
@@ -594,7 +610,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null,
-      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
+      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
   if (pick) return <Sheet title={pick === 'srcs' ? 'Исходники из «Медиа»' : 'Финал из «Медиа»'} onClose={() => setPick(null)}>
@@ -612,7 +628,10 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
       <div className="chips">{Object.entries(d.kinds).filter(([k]) => !onlyAd || k === 'ad').map(([k, t]) => <button key={k} className={b.kind === k ? 'on' : ''} onClick={() => set('kind', k)}>{t}</button>)}</div></>}
     {b.kind !== 'ad' && rubs.length > 0 && <><label className="muted small">Рубрика</label>
       <select value={b.rubric_id} onChange={e => set('rubric_id', e.target.value)}><option value="">Без рубрики (не попадёт в «Итоги» по рубрикам)</option>
-        {rubs.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select></>}
+        {rubs.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select>
+      <label className="muted small">Столп контента</label>
+      <div className="chips">{['', 'Работы', 'Экспертность', 'Закулисье', 'Продажа', 'Вовлечение'].map(t => <button key={t} className={b.pillar === t ? 'on' : ''} onClick={() => set('pillar', t)}>
+        {t || 'по рубрике' + ((x => x ? ` (${x})` : '')(rubs.find(r => r.id === +b.rubric_id)?.pillar))}</button>)}</div></>}
     <label className="muted small">Дата выхода</label>
     <input type="date" value={b.plan_date} onChange={e => set('plan_date', e.target.value)} />
     <label className="muted small">Текст публикации</label>
