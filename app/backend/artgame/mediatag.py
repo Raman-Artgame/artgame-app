@@ -101,7 +101,7 @@ def run(limit: int = PER_RUN) -> dict:
                                       OR (f.mime LIKE 'image/%%' AND f.ai_tags IS NOT NULL AND NOT f.ai_tags ? 'project' AND NOT f.ai_tags ? 'none'))
                                  AND f.status='ready' AND f.drive_id IS NOT NULL
                                  AND (f.kind IN ('media','src','pub')
-                                      OR (f.kind='photo' AND f.mime LIKE 'image/%%' AND o.closed_at IS NULL AND o.status='active'))
+                                      OR (f.kind='photo' AND f.mime LIKE 'image/%%' AND ((o.closed_at IS NULL AND o.status='active') OR o.done_on >= current_date - 60)))
                                ORDER BY f.ai_tagged_at IS NOT NULL, f.kind='photo', f.created_at DESC, f.id DESC LIMIT %s""", (limit,)).fetchall()
     for n, f in enumerate(rows):
         if n % 20 == 0:

@@ -50,3 +50,18 @@ def test_pillars_grid(client):
     assert g["total"] == 3 and g["none"] == 1 and by["Работы"]["planned"] == 1 and by["Продажа"]["planned"] == 1
     base = g["base"]                     # объём месяца по договору (рилс + посты) или больше, если план уже больше
     assert base >= 3 and by["Работы"]["share"] == 35 and by["Экспертность"]["short"] == round(base * 0.25)
+
+
+def test_material_counts_shift_photos(client):
+    """HEAD 03.12 (№943 ФОК «0 фото»): фото отчётов смен (kind='photo') — тоже материал; этап по имени, пока нет автометки."""
+    from conftest import hdr
+    from artgame import db
+    from artgame.mktconv import _material
+    pid = client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000)).json()["id"]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city, done_on) VALUES (943, 'ФОК', 'Атырау', current_date - 30)")
+        for i, n in enumerate(["943 Иван 2026-11-01 после (задним числом).jpg", "943 Иван 2026-10-20 до.jpg", "photo_2511.jpg", "доска.jpg"]):
+            c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status)
+                         VALUES (gen_random_uuid(), 943, 'photo', %s, 'image/jpeg', 1, %s, %s, 'ready')""", (n, f"sp{i}", pid))
+        m = _material(c, 943)
+    assert m["photos"] == 4 and m["after"] == 1 and m["before"] == 1
