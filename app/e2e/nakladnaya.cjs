@@ -19,7 +19,7 @@ async function open(b, id, ai) {
   await p.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
   await p.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   if (ai) {
-    await p.route('**/api/stock/catalog', async r => { const res = await r.fetch(); const j = await res.json(); r.fulfill({ response: res, json: { ...j, ai: true } }) })
+    await p.route('**/api/stock/catalog', async r => { try { const res = await r.fetch(); const j = await res.json(); await r.fulfill({ response: res, json: { ...j, ai: true } }) } catch (e) { /* страница уже закрыта */ } })
     await p.route('**/api/stock/parse', r => r.fulfill({ json: { supplier: 'YANS', doc_no: '000512', total: 51886, note: '', lines: [
       { item_code: 'ХОЗ-003', name: 'x', unit: 'уп', qty: 4, amount: 1600 },
       { item_code: null, name: 'Краска акриловая белая 10 л', unit: 'шт', qty: 6, amount: 42000 },
@@ -47,6 +47,7 @@ async function open(b, id, ai) {
   await h.locator('.dealedit').screenshot({ path: `${shots}/nakladnaya-razobrana.png` })
   await h.getByRole('button', { name: 'Записать покупку' }).click()
   await h.getByText(/Покупка записана|ушла на одобрение/).waitFor()
+  await h.unrouteAll({ behavior: 'ignoreErrors' }); await n.close(); await h.close()
   await b.close()
   console.log('OK: накладная по фото → строки → покупка записана')
 })().catch(e => { console.error(e); process.exit(1) })
