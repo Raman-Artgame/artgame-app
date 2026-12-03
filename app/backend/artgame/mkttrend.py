@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import db, meta
+from . import db, meta, mktbudget
 from .marketing import IDEA_JOBS, _job, _mkt
 from .mktgen import BRAND, as_text
 from .work import active
@@ -176,6 +176,8 @@ def _call(kind: str, system: str, schema: dict, text: str, max_tokens: int) -> d
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": text}],
     )
+    with db.pool.connection() as conn:       # общий бюджет ИИ маркетинга (HEAD 03.12)
+        mktbudget.record(conn, "trend", mktbudget.cost(r.model, r.usage), None, r.model)
     if r.stop_reason == "refusal":
         raise RuntimeError("ИИ отказался")
     return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
@@ -218,6 +220,8 @@ def run(by: int | None = None) -> dict:
         with db.pool.connection() as conn:      # «собирается…» видно на экране сразу, отдельной записью
             _put(conn, "trend_run", st)
         with db.pool.connection() as conn:
+            if not mktbudget.can(conn, "trend"):
+                raise RuntimeError(f"бюджет ИИ маркетинга на месяц ({mktbudget.budget(conn):g} $) исчерпан — подборка в следующем месяце")
             c = cfg(conn)
             try:
                 posts = COLLECT(conn, c, st["errors"])
@@ -245,7 +249,7 @@ def run(by: int | None = None) -> dict:
             elif not st["errors"]:
                 st["errors"].append("Новых постов нет — все уже были в прошлых подборках")
     except Exception as e:  # noqa: BLE001 — итог с ошибкой виден на экране, сервер не падает
-        st["errors"].append(f"{type(e).__name__}: {e}"[:300])
+        st["errors"].append(str(e)[:300] if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}"[:300])
     finally:
         st["running"] = False
         with db.pool.connection() as conn:
@@ -265,7 +269,7 @@ def trends(p: dict = Depends(active)):
                                WHERE t.status<>'nope' OR t.run_at > now() - interval '14 days'
                                ORDER BY t.run_at DESC, t.id LIMIT 60""").fetchall()
         head = p["role_code"] == "head"
-        return {"items": rows, "run": _get(conn, "trend_run", None), "head": head,
+        return {"items": rows, "run": _get(conn, "trend_run", None), "head": head, "budget": mktbudget.state(conn),
                 "can_run": head or p.get("mkt_job") == "lead", "cfg": cfg(conn) if head else None}
 
 
