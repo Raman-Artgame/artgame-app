@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, bxw, db, leads, replyctx, salesbot
+from . import bx, bxw, db, leads, replyctx, salesbot, voice
 from .config import settings
 from .work import active
 
@@ -91,10 +91,12 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
                 j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
                 if isinstance(j, dict) and isinstance(j.get("result"), dict):
                     p["msgs"] = replyctx.merge(replyctx.from_dialog(j["result"]), p["msgs"])
+                    p["_full"] = True   # salesbot.with_history второй раз не тянет
             except Exception as ex:  # noqa: BLE001 — нет истории чата: работаем по последнему диалогу
                 print("reply dialog:", str(ex)[:120])
         with db.pool.connection() as conn:
             mine = conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s AND sent", (sid,)).fetchall()
+            voice.fill(conn, p["msgs"], p.get("audio") or {})   # только готовое: расшифровывает бот, не API (память)
         salesbot.tag_bot(p["msgs"], [r["text"] for r in mine])
     else:
         p, channel, chat_id = {"msgs": [], "wz": None, "name": ""}, "", None
