@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from 'react'
+import { api } from './api.js'
+import { Sheet } from './ui.jsx'
+
+// «Площадки» (HEAD 03.12): OLX, доски, 2ГИС, карты, Threads — в одном месте. Срок «активно до» → «горит» в бот за 3 и 1 день,
+// «Продлил» сдвигает срок. HEAD видит всё, раздаёт площадки людям и выбирает время «Часа площадок».
+const DOW = ['', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+const KIND = { board: 'Доски объявлений', map: 'Карты', social: 'Соцсети' }
+const dm = s => s ? new Date(s + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
+const left = x => x.left == null ? 'бессрочно' : x.left < 0 ? `истекло ${dm(x.active_until)}` : x.left === 0 ? 'гаснет сегодня' : `до ${dm(x.active_until)} · ${x.left} дн.`
+
+export function Places() {
+  const [d, setD] = useState(null)
+  const [tick, setTick] = useState(0)
+  const [edit, setEdit] = useState(null)
+  const [hour, setHour] = useState(null)
+  const [acc, setAcc] = useState(null)
+  const [msg, setMsg] = useState('')
+  useEffect(() => { api('/mkt/places').then(setD, e => setD({ err: e.message })) }, [tick])
+  const act = (path, body) => api(path, { method: 'POST', body: body || {} }).then(() => { setMsg(''); setTick(t => t + 1) }, e => setMsg(e.message))
+  if (!d) return <div className="card"><p className="muted">Загрузка…</p></div>
+  if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
+  const kinds = ['board', 'map', 'social'].filter(k => d.platforms.some(p => p.kind === k))
+  return <>
+    <div className="card places">
+      <div className="head"><h3>Площадки</h3><span className="small">{d.hot ? <span className="badge hot">горит {d.hot}</span> : null} {d.off ? <span className="badge">неактивно {d.off}</span> : null}</span></div>
+      <p className="small muted">Объявления и карточки со сроком. За 3 и 1 день до конца — «горит» в бот с кнопкой «Продлил». Сами ничего не продлеваем и не платим.</p>
+      <div className="plhour"><span className="small">🗺 Час площадок: <b>{DOW[d.hour.dow]} {d.hour.hour}:00</b>{d.hour.every === 2 ? ', раз в 2 недели' : ', каждую неделю'}</span>
+        {d.head && <button className="ghost mini" onClick={() => setHour({ ...d.hour })}>Изменить</button>}
+        {d.head && <button className="ghost mini" onClick={() => setAcc(true)}>Доступы</button>}</div>
+      {msg && <p className="small why">{msg}</p>}
+      {!d.platforms.length && <p className="small muted">Пока нет площадок. Доступ к ним даёт HEAD.</p>}
+      {d.platforms.length > 0 && <button onClick={() => setEdit({ platform: d.platforms.find(p => p.kind !== 'social')?.key || d.platforms[0].key })}>+ Объявление или карточка</button>}
+    </div>
+    {kinds.map(k => <div key={k} className="card"><h3>{KIND[k]}</h3>
+      {d.platforms.filter(p => p.kind === k).map(p => <div key={p.key} className="plplat">
+        <div className="plph"><b>{p.title}</b>{p.hot ? <span className="badge hot">горит {p.hot}</span> : null}{p.off ? <span className="badge">неактивно {p.off}</span> : null}
+          {p.url && <a className="small" href={p.url} target="_blank" rel="noreferrer">кабинет ↗</a>}</div>
+        {!p.items.length ? <p className="small muted">Нет объявлений{k !== 'social' ? ' — нас тут не видят' : ''}.</p> : p.items.map(x => <div key={x.id} className={'plrow st-' + x.state}>
+          <div className="plmain" onClick={() => setEdit(x)}><span>{x.title}{x.city ? <span className="muted"> · {x.city}</span> : null}</span>
+            <span className="small muted">{left(x)}{x.code ? ` · «${x.code}» → заявок ${x.leads}` : ''}{x.owner ? ` · ${x.owner}` : ''}</span>
+            {x.check_status && <span className={'small ' + (x.check_status === 'active' ? 'muted' : 'why')}>проверка: {x.check_status === 'active' ? 'активно' : x.check_status === 'inactive' ? 'НЕ активно' : 'не смог открыть'}{x.check_note ? ` — ${x.check_note}` : ''}</span>}</div>
+          <div className="plbtns">{x.state !== 'ok' && <button className="mini" onClick={() => act(`/mkt/places/listings/${x.id}/renewed`)}>Продлил</button>}
+            {x.url && <a className="ghost mini btnlike" href={x.url} target="_blank" rel="noreferrer">↗</a>}</div>
+        </div>)}
+      </div>)}
+    </div>)}
+    {edit && <ListingSheet x={edit} plats={d.platforms} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); setTick(t => t + 1) }} />}
+    {hour && <Sheet title="Час площадок" onClose={() => setHour(null)}>
+      <p className="small muted">В это время тебе и владельцам объявлений придёт одна карточка: что истекает, что неактивно, что без заявок и где нас нет.</p>
+      <label className="muted small">День</label>
+      <div className="chips">{DOW.slice(1).map((t, i) => <button key={t} className={hour.dow === i + 1 ? 'on' : ''} onClick={() => setHour({ ...hour, dow: i + 1 })}>{t}</button>)}</div>
+      <label className="muted small">Время</label>
+      <div className="chips">{[9, 10, 11, 12, 14, 16, 18].map(h => <button key={h} className={hour.hour === h ? 'on' : ''} onClick={() => setHour({ ...hour, hour: h })}>{h}:00</button>)}</div>
+      <div className="chips">{[[1, 'каждую неделю'], [2, 'раз в 2 недели']].map(([v, t]) => <button key={v} className={hour.every === v ? 'on' : ''} onClick={() => setHour({ ...hour, every: v })}>{t}</button>)}</div>
+      <button onClick={() => act('/mkt/places/hour', hour).then(() => setHour(null))}>Сохранить</button>
+    </Sheet>}
+    {acc && <Sheet title="Доступы к площадкам" onClose={() => setAcc(null)}>
+      <p className="small muted">Человек видит в «Площадках» только отмеченное. Ты видишь всё.</p>
+      {!d.team.length && <p className="small muted">В маркетинге пока никого.</p>}
+      {d.team.map(t => <Access key={t.id} t={t} all={d.platforms} onSave={places => act(`/mkt/places/access/${t.id}`, { places })} />)}
+    </Sheet>}
+  </>
+}
+
+function Access({ t, all, onSave }) {
+  const [on, setOn] = useState(t.mkt_places || [])
+  const flip = k => setOn(o => o.includes(k) ? o.filter(x => x !== k) : [...o, k])
+  return <div className="placc"><b>{t.full_name}</b>
+    <div className="chips">{all.map(p => <button key={p.key} className={on.includes(p.key) ? 'on' : ''} onClick={() => flip(p.key)}>{p.title}</button>)}</div>
+    <button className="mini" onClick={() => onSave(on)}>Сохранить</button></div>
+}
+
+function ListingSheet({ x, plats, onClose, onSaved }) {
+  const [b, setB] = useState({ platform: x.platform, title: x.title || '', url: x.url || '', city: x.city || '', active_until: x.active_until || '', code: x.code || '', note: x.note || '' })
+  const [msg, setMsg] = useState('')
+  const set = (k, v) => setB(o => ({ ...o, [k]: v }))
+  const save = () => api(x.id ? `/mkt/places/listings/${x.id}` : '/mkt/places/listings', { method: 'POST',
+    body: { ...b, url: b.url.trim() || null, city: b.city.trim() || null, active_until: b.active_until || null, code: b.code.trim() || null, note: b.note.trim() || null } }).then(onSaved, e => setMsg(e.message))
+  const status = s => api(`/mkt/places/listings/${x.id}/status`, { method: 'POST', body: { status: s } }).then(onSaved, e => setMsg(e.message))
+  return <Sheet title={x.id ? 'Объявление' : 'Новое объявление'} onClose={onClose}>
+    <label className="muted small">Площадка</label>
+    <div className="chips">{plats.map(p => <button key={p.key} className={b.platform === p.key ? 'on' : ''} onClick={() => set('platform', p.key)}>{p.title}</button>)}</div>
+    <label className="muted small">Название</label>
+    <input placeholder="Например: Роспись стен — Астана" value={b.title} onChange={e => set('title', e.target.value)} />
+    <label className="muted small">Ссылка</label>
+    <input placeholder="https://…" value={b.url} onChange={e => set('url', e.target.value)} />
+    <label className="muted small">Город</label>
+    <input value={b.city} onChange={e => set('city', e.target.value)} />
+    <label className="muted small">Активно до (пусто — бессрочно)</label>
+    <input type="date" value={b.active_until} onChange={e => set('active_until', e.target.value)} />
+    <label className="muted small">Кодовое слово для заявок</label>
+    <input placeholder="Например: OLX1" value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
+    <p className="small muted">Слово нужно завести и в публикации контент-плана — тогда заявки по нему посчитаются.</p>
+    <label className="muted small">Заметка</label>
+    <textarea rows={2} value={b.note} onChange={e => set('note', e.target.value)} />
+    {msg && <p className="small why">{msg}</p>}
+    <button disabled={b.title.trim().length < 2} onClick={save}>Сохранить</button>
+    {x.id && <div className="seg"><button className="ghost" onClick={() => status('paused')}>На паузу</button><button className="ghost" onClick={() => status('removed')}>Убрать</button></div>}
+  </Sheet>
+}

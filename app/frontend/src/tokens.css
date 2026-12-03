@@ -2150,3 +2150,15 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 @media (max-width: 600px) { .convgrid { grid-template-columns: 1fr; } }
 
 .convrev { margin-top: 4px; padding: 6px 8px; border-left: 3px solid #E60041; background: var(--surface); border-radius: 6px; white-space: pre-wrap; }
+
+/* «Площадки» (HEAD 03.12) */
+.plhour { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 10px; }
+.plhour button { width: auto; }
+.plplat + .plplat { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.plph { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .plph a { margin-left: auto; color: var(--muted); }
+.plrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface); margin-bottom: 6px; border-left: 3px solid transparent; }
+.plrow.st-hot { border-left-color: #E60041; } .plrow.st-off { border-left-color: var(--warn); opacity: .85; }
+.plmain { display: grid; gap: 2px; flex: 1; min-width: 0; cursor: pointer; } .plmain > span:first-child { overflow-wrap: anywhere; }
+.plbtns { display: flex; gap: 6px; flex: none; } .plbtns button { width: auto; }
+.btnlike { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; text-decoration: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; color: inherit; }
+.placc { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); } .placc button.mini { width: auto; justify-self: start; }
