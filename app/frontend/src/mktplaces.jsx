@@ -32,6 +32,7 @@ export function Places() {
       {!d.platforms.length && <p className="small muted">Пока нет площадок. Доступ к ним даёт HEAD.</p>}
       {d.platforms.length > 0 && <button onClick={() => setEdit({ platform: d.platforms.find(p => p.kind !== 'social')?.key || d.platforms[0].key })}>+ Объявление или карточка</button>}
     </div>
+    {d.platforms.some(p => p.key === 'threads') && <ThreadsAgent />}
     {kinds.map(k => <div key={k} className="card"><h3>{KIND[k]}</h3>
       {d.platforms.filter(p => p.kind === k).map(p => <div key={p.key} className="plplat">
         <div className="plph"><b>{p.title}</b>{p.hot ? <span className="badge hot">горит {p.hot}</span> : null}{p.off ? <span className="badge">неактивно {p.off}</span> : null}
@@ -98,4 +99,44 @@ function ListingSheet({ x, plats, onClose, onSaved }) {
     <button disabled={b.title.trim().length < 2} onClick={save}>Сохранить</button>
     {x.id && <div className="seg"><button className="ghost" onClick={() => status('paused')}>На паузу</button><button className="ghost" onClick={() => status('removed')}>Убрать</button></div>}
   </Sheet>
+}
+
+// Threads-агент (HEAD 03.12): план недели → «у HEAD» → выходит сам по «Утверждаю»; комментарии — ответ по кнопке.
+const TST = { pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], published: ['вышло', 'ok'], rejected: ['вернул', 'hot'], draft: ['черновик', ''] }
+function ThreadsAgent() {
+  const [d, setD] = useState(null)
+  const [tick, setTick] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [txt, setTxt] = useState({})
+  useEffect(() => { api('/mkt/threads').then(setD, e => setD({ err: e.message })) }, [tick])
+  const go = (path, body) => { setBusy(true); setMsg(''); return api(path, { method: 'POST', body: body || {} })
+    .then(r => { if (r?.error) setMsg(r.error); else if (r?.skip) setMsg(r.skip); setTick(t => t + 1) }, e => setMsg(e.message)).finally(() => setBusy(false)) }
+  if (!d) return null
+  if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
+  const pend = d.posts.filter(x => x.status === 'pending').length
+  return <div className="card thrag">
+    <div className="head"><h3>🧵 Threads-агент</h3><span className="small muted">ИИ: {d.budget.spent} из {d.budget.budget} $</span></div>
+    <p className="small muted">По понедельникам пишет план недели под столпы Книги бренда. Выходит только то, что ты утвердил, — само, в день и время из плана. Комментарии разбирает и предлагает ответ.</p>
+    {!d.token && <p className="small why">Публикация ждёт подключения Threads: нужен вход в Threads и доступ «Threads API» в нашем Meta-приложении. План и черновики уже работают.</p>}
+    {d.run && !d.run.ok && <p className="small why">Прошлый запуск: {d.run.error}</p>}
+    {msg && <p className="small why">{msg}</p>}
+    {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
+      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}</div>}
+    {!d.posts.length ? <p className="small muted">Постов пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
+      <div className="small muted">{dm(x.plan_date)} {x.at_time || ''} · {x.pillar || '—'} <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{(TST[x.status] || [x.status])[0]}</span>
+        {x.views != null && <span> · 👁 {x.views} · ♥ {x.likes ?? 0} · 💬 {x.replies ?? 0}</span>}</div>
+      <p className="thrtext">{x.caption}</p>
+      {x.pub_error && <p className="small why">Threads не принял: {x.pub_error}</p>}
+      {x.review_note && x.status === 'rejected' && <p className="small why">Вернул: {x.review_note}</p>}
+      {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
+    </div>)}
+    {d.replies.length > 0 && <><h4>Комментарии ждут ответа</h4>{d.replies.map(r => <div key={r.id} className={'thrrep' + (r.kind === 'order' ? ' order' : '')}>
+      <div className="small muted">@{r.username} под «{r.title}»{r.kind === 'order' ? ' · про заказ — МОП в курсе' : ''}</div>
+      <p>{r.text}</p>
+      <textarea rows={2} value={txt[r.id] ?? r.draft ?? ''} onChange={e => setTxt(t => ({ ...t, [r.id]: e.target.value }))} />
+      <div className="seg"><button className="mini" disabled={busy} onClick={() => go(`/mkt/threads/replies/${r.id}`, { action: 'send', text: txt[r.id] ?? r.draft })}>Ответить</button>
+        <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/threads/replies/${r.id}`, { action: 'skip' })}>Не отвечать</button></div>
+    </div>)}</>}
+  </div>
 }

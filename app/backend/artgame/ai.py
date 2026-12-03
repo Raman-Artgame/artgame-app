@@ -21,6 +21,9 @@ MODELS = {
     "trend_pick": "claude-opus-5-5",  # агент трендов: отбор постов Instagram (HEAD 03.12: «тренды и сценарии на опусе»)
     "trend_idea": "claude-opus-5-5",  # агент трендов: идеи-карточки под Книгу бренда
     "storyhint": "claude-haiku-5-5",    # «✨ Подсказать» в редакторе сторис: рамка, элементы, текст (HEAD 03.12)
+    "threads_plan": "claude-opus-5-5",    # Threads-агент: план недели под столпы и рубрики (HEAD 03.12 «Да, всё по плану»)
+    "threads_post": "claude-sonnet-5-5",  # Threads-агент: тексты постов в голосе бренда
+    "threads_reply": "claude-haiku-5-5",  # Threads-агент: разбор комментариев и черновик ответа
     "mediatag": "claude-haiku-5-5",     # автометки фото/видео в «Медиа» по рубрикам и категориям (HEAD 03.12: «Да, на Haiku»)
 }
 

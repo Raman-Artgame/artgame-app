@@ -419,6 +419,12 @@ _ms.ASK = lambda b: {"frame": (b.frames[0]["id"] if b.frames else ""), "elements
                      "font": "compacta", "color": "#FFFFFF", "place": "top", "why": "Уличный регистр: работа в центре, одна малиновая звезда и пин города",
                      "_usd": 0.002, "_model": "claude-haiku-5-5"}
 
+# Threads-агент без Claude и без Threads API (HEAD 03.12)
+from artgame import mktthreads as _th  # noqa: E402
+_th.WRITE = lambda conn, week: [
+    {"day": 6, "slot": 0, "pillar": "Работы", "topic": "Стена за пять ночей", "text": "Пять ночей, одна стена, двое художников. Днём здесь кафе, ночью — мы. Утром бариста первым увидел, что получилось."},
+    {"day": 6, "slot": 1, "pillar": "Вовлечение", "topic": "Роспись или печать?", "text": "Две стены рядом: одну расписали руками, вторую напечатали. Где что? Ответ завтра."}]
+
 
 if __name__ == "__main__":
     uvicorn.run(app, host="127.0.0.1", port=8100)

@@ -18,7 +18,7 @@ from .work import active
 
 router = APIRouter(prefix="/api")
 MKT = {"marketer", "head"}
-CHANNELS = {"instagram": "Instagram", "tiktok": "TikTok", "youtube": "YouTube", "2gis": "2ГИС", "olx": "OLX", "site": "Сайт", "other": "Другое"}
+CHANNELS = {"instagram": "Instagram", "threads": "Threads", "tiktok": "TikTok", "youtube": "YouTube", "2gis": "2ГИС", "olx": "OLX", "site": "Сайт", "other": "Другое"}
 KINDS = {"reels": "Рилс", "post": "Пост", "carousel": "Карусель", "stories": "Сторис", "ad": "Реклама"}
 EDITABLE = ("draft", "rejected")
 # Задача человека в отделе (HEAD 14.11): руководитель видит всё и проверяет первой; остальные делают своё.

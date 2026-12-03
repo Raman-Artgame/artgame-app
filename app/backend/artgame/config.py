@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     salesbot_send: bool = True          # ARTGAME_SALESBOT_SEND=0 — бот только подсказывает МОП, клиентам не пишет
     autofill_on: bool = False           # ARTGAME_AUTOFILL_ON=1 — карточка из звонков и переписки пишет пустые поля в Битрикс сама («да» HEAD 03.12); 0 — только разбирает
     reply_send: bool = True             # ARTGAME_REPLY_SEND=0 — «Ответ клиенту» без кнопки «Отправить» (только «Скопировать»), «да» HEAD 30.11
+    threads_token: str = ""             # ARTGAME_THREADS_TOKEN: долгий токен Threads API (threads_basic, content_publish, manage_replies, read_replies, manage_insights)
     content_key: str = ""               # hex 32 байта: расшифровка рабочих мест (places/*.enc)
 
 

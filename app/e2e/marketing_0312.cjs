@@ -143,6 +143,17 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await noScroll(m); await shot(m, 'mk0312-10-ploshchadki')
   await m.locator('.plrow', { hasText: 'Роспись стен' }).getByRole('button', { name: 'Продлил' }).click()
   await m.locator('.plrow.st-ok', { hasText: 'Роспись стен' }).waitFor()
+  // 7. Threads-агент: HEAD «Собрать неделю сейчас» → 2 поста «у HEAD» → «Утвердить все»
+  await h.reload(); await h.locator('nav, aside').first().waitFor()
+  await h.locator('nav, aside').getByRole('button', { name: 'Маркетинг' }).first().click().catch(async () => {
+    await h.getByRole('button', { name: 'Ещё' }).click(); await h.getByRole('button', { name: 'Маркетинг', exact: true }).click() })
+  await mktTab(h, 'Площадки'); await h.getByRole('button', { name: 'Собрать неделю сейчас' }).click()
+  await h.locator('.thrpost', { hasText: 'Пять ночей' }).waitFor()
+  await h.getByRole('button', { name: '✅ Утвердить все 2' }).click()
+  await h.locator('.thrpost .badge.ok').first().waitFor()
+  await h.locator('.thrag').screenshot({ path: `${shots}/mk0312-pk-8-threads.png` })
+  await m.reload(); await m.locator('nav, aside').first().waitFor(); await mktTab(m, 'Площадки'); await m.locator('.thrpost').first().waitFor()
+  await noScroll(m); await m.locator('.thrag').screenshot({ path: `${shots}/mk0312-11-threads.png` })
   console.log('marketing_0312: ok')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })
