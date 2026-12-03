@@ -58,9 +58,10 @@ PROJECT_ONLY = ("coalesce(f.ai_tags->>'project', 'true') <> 'false' AND coalesce
 
 def cover_sql(obj: str = "o.id") -> str:
     """Подзапрос: лучшее фото объекта на обложку — красивое (nice), годное, готовая стена, с объекта; не скрин и не чек."""
-    return f"""(SELECT f.id FROM files f WHERE f.object_id={obj} AND f.status='ready' AND f.mime LIKE 'image/%%'
+    return f"""(SELECT f.id FROM files f WHERE f.object_id={obj} AND f.status='ready'
+                AND (f.mime LIKE 'image/%%' OR (f.mime LIKE 'video/%%' AND f.kind='media'))   -- нет фото — кадр видео
                 AND f.kind IN ('media','photo') AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY}
-                ORDER BY coalesce((f.ai_tags->>'nice')::int, CASE WHEN f.ai_tags->>'ok'='true' THEN 3 WHEN f.ai_tags->>'ok'='false' THEN 1 ELSE 2 END) DESC,
+                ORDER BY f.mime LIKE 'image/%%' DESC, coalesce((f.ai_tags->>'nice')::int, CASE WHEN f.ai_tags->>'ok'='true' THEN 3 WHEN f.ai_tags->>'ok'='false' THEN 1 ELSE 2 END) DESC,
                          (f.ai_tags->>'stage') IN ('после','готово') DESC, f.kind='media' DESC, f.created_at DESC LIMIT 1)"""
 
 

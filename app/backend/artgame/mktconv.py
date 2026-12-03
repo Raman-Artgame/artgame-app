@@ -82,8 +82,8 @@ def to_plan(oid: int, b: ConvIn, p: dict = Depends(active)):
         o = conn.execute("SELECT id, title, city, done_on, publish_ok FROM objects WHERE id=%s", (oid,)).fetchone()
         if not o:
             raise HTTPException(404)
-        if o["publish_ok"] is not True:
-            raise HTTPException(409, "Клиент ещё не разрешил показ объекта — сначала спросите (карточка проекта, строка маркетинга)")
+        if o["publish_ok"] is False:   # HEAD 03.12: показ разрешён по умолчанию; «нельзя» HEAD отмечает сам
+            raise HTTPException(409, "Клиент против показа этого объекта (отметка в карточке проекта)")
         had = conn.execute("SELECT id FROM mkt_posts WHERE object_id=%s AND conv_key=%s AND status<>'cancelled'", (oid, b.key)).fetchone()
         if had:
             return {"id": had["id"]}

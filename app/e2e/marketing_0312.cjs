@@ -51,11 +51,13 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   // 1б. Конвейер «объект → контент»: сдали объект — набор публикаций; без разрешения клиента в план не ставим
   sql("INSERT INTO objects (id, title, city, done_on, publish_ok) VALUES (7310, 'Кофейня Нура', 'Астана', current_date - 2, true), (7311, 'Детская Ерлана', 'Алматы', current_date - 1, null) ON CONFLICT (id) DO UPDATE SET done_on=EXCLUDED.done_on, publish_ok=EXCLUDED.publish_ok")
   await mktTab(m, 'Контент-план')
-  const cv = m.locator('.convcard', { hasText: 'Кофейня Нура' })
-  await cv.waitFor(); await cv.locator('.convh').click()
-  await cv.locator('.convit', { hasText: 'Рилс до/после' }).getByRole('button', { name: 'В план' }).click()
+  const cv = m.locator('.convtile', { hasText: 'Кофейня Нура' })
+  await cv.waitFor(); await cv.click()
+  await m.locator('.convpanel .convit', { hasText: 'Рилс до/после' }).getByRole('button', { name: 'В план' }).click()
   await m.getByText(/«Рилс до\/после с одной точки» — в плане/).waitFor()
-  assert.ok(await m.locator('.convcard', { hasText: 'Детская Ерлана' }).getByText(/не разрешил/).first().isVisible(), 'нет предупреждения о разрешении')
+  assert.strictEqual(await m.getByText(/не разрешил|не спросили/).count(), 0, 'показ по умолчанию разрешён — предупреждений нет')
+  await m.locator('.convtile', { hasText: 'Детская Ерлана' }).click()
+  assert.ok(await m.locator('.convpanel .convit').first().getByRole('button', { name: 'В план' }).isEnabled())
   await noScroll(m); await shot(m, 'mk0312-7-konveyer')
   await m.locator('.pillars .mktnormsum').click()
   await m.locator('.pillars .mktnorm', { hasText: 'Работы' }).getByText(/в плане 1 из/).waitFor()   // конвейер поставил столп «Работы»

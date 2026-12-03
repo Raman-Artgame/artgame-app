@@ -671,7 +671,7 @@ def shoot_hints(p: dict = Depends(active)):
         else:
             continue
         out.append({"object_id": r["id"], "title": r["title"], "city": r["city"], "address": r["address"], "gip": r["gip"],
-                    "why": k, "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"], "ask_client": r["publish_ok"] is None,
+                    "why": k, "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"], 
                     "cover": sign(r["cover_id"], "thumb") if r["cover_id"] else None})
     order = {"final": 0, "start": 1, "before": 2, "process": 3}
     out.sort(key=lambda x: (order[x["why"]], x["media"]))

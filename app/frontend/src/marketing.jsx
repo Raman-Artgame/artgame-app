@@ -504,22 +504,28 @@ function Conveyor({ onAdded }) {
   }
   return <div className="card conv">
     <b>С объектов: что выложить</b>
-    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). «В план» ставит черновик с объектом и датой.</p>
+    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). Нажми на объект — «В план» ставит черновик с датой.</p>
     {msg && <p className="small">{msg}</p>}
-    <div className="convgrid">{d.items.map(o => <div key={o.id} className="convcard">
-      <div className="convh" onClick={() => setOpen(open === o.id ? null : o.id)}>
-        {o.cover ? <img src={o.cover} alt="" loading="lazy" /> : <span className="convph">▦</span>}
-        <div><b>№{o.id} {o.title}</b><div className="small muted">{o.city} · сдан {day(o.done_on)} · осталось {o.todo}</div>
-          <div className="small">📷 до {o.material.before} · после {o.material.after} · процесс {o.material.process} · видео {o.material.video}</div>
-          {o.publish_ok !== true && <div className="small why">Клиент ещё не разрешил показ: спросите через МОП, отметка — в карточке проекта</div>}
-          {o.review?.status === 'got' ? <div className="small convrev">⭐ Отзыв клиента: «{o.review.answer || 'без текста'}»{o.review.files ? ` · файлов ${o.review.files}` : ''}</div>
-            : o.review?.status === 'sent' ? <div className="small muted">⭐ Просьба об отзыве отправлена, ждём ответ</div> : null}</div></div>
-      {open === o.id && <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
+    {/* HEAD 03.12: «красивее, не списком» — галерея крупных плиток с лучшим фото объекта; на телефоне листается пальцем */}
+    <div className="convgal">{d.items.map(o => <button key={o.id} className={'convtile' + (open === o.id ? ' on' : '')} aria-expanded={open === o.id}
+        onClick={() => setOpen(open === o.id ? null : o.id)}>
+      <span className="convimg" style={o.cover ? { backgroundImage: `url(${o.cover})` } : null}>{!o.cover && <span className="convph">{(o.title || '?')[0]}</span>}</span>
+      <span className="convtop"><span className="convleft">{o.todo} {o.todo === 1 ? 'публикация' : o.todo < 5 ? 'публикации' : 'публикаций'}</span>
+        {o.review?.status === 'got' && <span className="convstar">⭐ отзыв</span>}</span>
+      <span className="convcap"><b>{o.title}</b><span className="small">№{o.id} · {o.city} · сдан {day(o.done_on)}</span>
+        <span className="convmat">{[['до', o.material.before], ['после', o.material.after], ['процесс', o.material.process], ['видео', o.material.video]]
+          .map(([t, n]) => <i key={t} className={n ? '' : 'none'}>{t} {n}</i>)}</span></span>
+    </button>)}</div>
+    {d.items.filter(o => o.id === open).map(o => <div key={o.id} className="convpanel">
+      <b>№{o.id} {o.title}: что выложить</b>
+      {o.review?.status === 'got' ? <div className="small convrev">⭐ Отзыв клиента: «{o.review.answer || 'без текста'}»{o.review.files ? ` · файлов ${o.review.files}` : ''}</div>
+        : o.review?.status === 'sent' ? <div className="small muted">⭐ Просьба об отзыве отправлена, ждём ответ</div> : null}
+      <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
         <div><span>{x.title}</span><div className="small muted">нужно: {x.need}</div></div>
         {x.post ? <span className="badge">в плане</span> : x.skip ? <span className="small muted">не будем</span> : d.can && <div className="convbtns">
-          <button className="mini" disabled={o.publish_ok !== true} onClick={() => act(o, x, 'plan')}>В план</button>
-          <button className="ghost mini" onClick={() => act(o, x, 'skip')}>Не будем</button></div>}</div>)}</div>}
-    </div>)}</div>
+          <button className="mini" onClick={() => act(o, x, 'plan')}>В план</button>
+          <button className="ghost mini" onClick={() => act(o, x, 'skip')}>Не будем</button></div>}</div>)}</div>
+    </div>)}
   </div>
 }
 
@@ -1149,7 +1155,6 @@ function Shoots({ can }) {
         <div className="objin"><b>№{x.object_id} {x.title}</b>
           <div className="small muted">{[x.city, x.gip && `ГИП ${x.gip}`].filter(Boolean).join(' · ')}</div>
           <div className="small">{x.what}</div>
-          {x.ask_client ? <span className="badge hot">Клиента о публикации не спросили — уточни у МОП</span> : <span className="badge ok">Клиент: можно</span>}
           {can && <button className="mini" onClick={() => setPlan(x)}>Предложить съёмку</button>}</div></div>)}</div>
       {hints.ideas.length > 0 && <><div className="small muted mkthsub">Идеи без съёмки</div>
         {hints.ideas.map(i => <div key={i.id} className="mkthint"><div><b>{i.title}</b></div>
