@@ -979,6 +979,13 @@ def run(now: datetime | None = None) -> dict:
                 continue
             if r:
                 out["done"][d["sid"]] = r
+        why = voice.problem()
+        if why:   # раз в день HEAD: иначе сбой голосовых виден только в журнале сервера
+            out["voice"] = why
+            day = now.astimezone(TZ).strftime("%Y%m%d")
+            for x in heads:
+                if _once(conn, x["id"], f"sb:voiceerr:{day}"):
+                    tg(x["tg_id"], f"🎙 Голосовые клиентов: {why}. Бот пока просит клиентов написать текстом.")
     return out
 
 

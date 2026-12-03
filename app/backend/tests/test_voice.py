@@ -76,3 +76,17 @@ def test_bot_sees_voice_text(client, monkeypatch):
         except Exception:  # noqa: BLE001 — дальнейшие шаги бота в этом тесте не важны
             pass
         assert c.execute("SELECT text FROM voice_texts WHERE key='bx-file:77'").fetchone()["text"].startswith("Здравствуйте")
+
+
+def test_problem_reported(client, monkeypatch):
+    from artgame import db
+    setup(monkeypatch)
+    voice._wanted, voice.ERRORS[:] = 0, []
+    assert voice.problem() is None
+    monkeypatch.setattr(voice, "DOWNLOAD", lambda fid, url: (_ for _ in ()).throw(RuntimeError("файл не скачался: 403")))
+    with db.pool.connection() as c:
+        p = sb.parse(h())
+        voice.fill(c, p["msgs"], p["audio"], live=True)
+    assert "403" in voice.problem()
+    monkeypatch.setattr(voice, "READY", lambda: False)
+    assert "faster-whisper" in voice.problem()
