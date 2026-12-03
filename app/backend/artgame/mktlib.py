@@ -51,7 +51,7 @@ def src_folder(d, rubric: str, name: str) -> str:
 
 
 def rubrics(conn) -> list[dict]:
-    return conn.execute("SELECT id, title, project FROM mkt_rubrics ORDER BY sort, id").fetchall()
+    return conn.execute("SELECT id, title, project, pillar FROM mkt_rubrics ORDER BY sort, id").fetchall()
 
 
 @router.get("/mkt/rubrics")

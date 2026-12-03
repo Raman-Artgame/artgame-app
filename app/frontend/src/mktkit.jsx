@@ -72,6 +72,7 @@ export function StoryEditor({ kit, start, canPost, onPublish, onClose }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [k, setK] = useState(0.3)
+  const [tip, setTip] = useState(null)            // «✨ Подсказать»: {why, left} | 'busy'
   const drag = useRef(null)
   const fileIn = useRef(null)
   const cur = layers.find(l => l.id === sel)
@@ -97,6 +98,30 @@ export function StoryEditor({ kit, start, canPost, onPublish, onClose }) {
     if (!f.type.startsWith('image/')) return setMsg('Нужно фото. Видео в рамку ставится в монтаже: скачай рамку отдельно.')
     const src = URL.createObjectURL(f)
     try { const i = await loadImg(src); setPhoto({ src, w: i.naturalWidth, h: i.naturalHeight, x: 0, y: 0, s: 1 }); setBg(null); setSel('photo'); setMsg('') } catch (ex) { setMsg(ex.message) }
+  }
+  // «✨ Подсказать» (HEAD 03.12): ИИ смотрит на фото и ставит рамку, 1–2 элемента и короткий текст по Книге бренда.
+  // Всё ставится обычными слоями — двигай, убирай, переписывай. Считается в общем бюджете ИИ маркетинга.
+  const suggest = async () => {
+    setTip('busy'); setMsg('')
+    try {
+      const i = await loadImg(photo.src), z = Math.min(1, 768 / Math.max(i.naturalWidth, i.naturalHeight))
+      const c = document.createElement('canvas'); c.width = Math.round(i.naturalWidth * z); c.height = Math.round(i.naturalHeight * z)
+      c.getContext('2d').drawImage(i, 0, 0, c.width, c.height)
+      const pickF = xs => xs.map(x => ({ id: x.id, title: x.title }))
+      const frames = kit.items.filter(x => x.g === 's_stories'), els = kit.items.filter(x => IN_STORY.includes(x.g) && x.g !== 't_video')
+      const r = await api('/mkt/story/suggest', { method: 'POST', body: { image: c.toDataURL('image/jpeg', 0.8).split(',')[1], frames: pickF(frames), elements: pickF(els) } })
+      setFrame(frames.find(x => x.id === r.frame) || null)
+      const spots = [[230, H - 420], [W - 230, 330]], add = []
+      for (const [n, id] of r.elements.entries()) {
+        let it = els.find(x => x.id === id)
+        if (!it.w) { try { const im = await loadImg(src(it)); it = { ...it, w: im.naturalWidth, h: im.naturalHeight } } catch { continue } }
+        add.push({ ...mk(it), x: spots[n][0], y: spots[n][1], w: Math.min(mk(it).w, 300) })
+      }
+      const tx = r.text?.trim() ? [{ id: seq++, type: 'text', text: r.text.trim(), font: r.font, color: r.color, size: r.font === 'onest' ? 90 : 150, x: W / 2,
+        y: { top: 380, middle: H / 2, bottom: H - 520 }[r.place] || 380, r: r.font === 'script' ? -6 : 0 }] : []
+      setLayers(ls => [...ls.filter(l => !l.ai), ...[...add, ...tx].map(l => ({ ...l, ai: true }))]); setSel(null)
+      setTip({ why: r.why, left: r.budget?.left })
+    } catch (ex) { setTip(null); setMsg(ex.message) }
   }
   const cover = p => { const c = Math.max(W / p.w, H / p.h) * p.s; return { w: p.w * c, h: p.h * c } }
 
@@ -173,6 +198,7 @@ export function StoryEditor({ kit, start, canPost, onPublish, onClose }) {
       </div>
     </div>
     {msg && <p className="small why storymsg">{msg}</p>}
+    {tip && tip !== 'busy' && !cur && <p className="small muted storymsg">✨ {tip.why}{tip.left != null ? ` · осталось ${tip.left} $ на месяц` : ''}</p>}
     {stickers > 3 && <p className="small why storymsg">По книге бренда: до трёх стикеров на кадр. Сейчас {stickers}.</p>}
     <div className="storytools">
       {cur ? <>
@@ -197,6 +223,7 @@ export function StoryEditor({ kit, start, canPost, onPublish, onClose }) {
         <button className="ghost" onClick={addText}><i>Аа</i>Текст</button>
         <button className="ghost" onClick={() => setPick('bg')}><i>▦</i>Фон</button>
         <button className={'ghost' + (grid ? ' on' : '')} onClick={() => setGrid(!grid)}><i>⌗</i>Зоны</button>
+        {photo && <button className="ghost aisug" disabled={tip === 'busy'} onClick={suggest}><i>✨</i>{tip === 'busy' ? 'Думаю…' : 'Подсказать'}</button>}
       </div>}
     </div>
     <input ref={fileIn} type="file" accept="image/*" hidden onChange={onFile} />

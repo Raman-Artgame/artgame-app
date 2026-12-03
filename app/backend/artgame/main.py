@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel, Field
 
 from . import constants as consts
-from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
@@ -57,8 +57,10 @@ app.include_router(adrules.router)     # кампании и объявлени�
 app.include_router(adreports.router)    # отчёт таргетолога: файл на Диск + сверка с Meta и Битриксом, «Принято» HEAD (HEAD 26.11)
 app.include_router(mktlib.router)      # рубрики и поиск «Медиа», исходники в рубрику, сценарий → съёмка (HEAD 24.11)
 app.include_router(mktstats.router)    # «Итоги»: что залетело по рубрикам и форматам, недельный вывод агентства (HEAD 26.11)
+app.include_router(mktstory.router)     # «✨ Подсказать» в редакторе сторис (HEAD 03.12)
 app.include_router(mktgen.router)       # постоянные рубрики «Идей» и генератор сценариев (HEAD 03.12)
 app.include_router(mkttrend.router)     # агент трендовых идей: Instagram → Sonnet → карточки 👍/👎 (HEAD 03.12)
+app.include_router(mktconv.router)      # конвейер «объект → контент»: сдали проект — набор публикаций (HEAD 03.12)
 app.include_router(mediasync.router)   # «Медиа»: подтяжка папок «МЕДИА» сделок с Диска (HEAD 26.11)
 app.include_router(meta.router)        # загрузчик Meta: расход кабинета и статистика Instagram (HEAD 24.11)
 app.include_router(brand.router)       # «Бренд»: книга бренда и паки с Диска (HEAD 14.11)
