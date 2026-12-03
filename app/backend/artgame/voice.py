@@ -32,6 +32,8 @@ class VoiceOff(RuntimeError):
 _model = None
 _model_name = None
 _used = 0       # расшифровок в этом процессе (лимит на прогон)
+ERRORS: list = []   # ошибки этого прогона — бот раз в день шлёт HEAD (на сервер без кнопки не заглянуть)
+_wanted = 0         # голосовых хотели расшифровать в этом прогоне
 
 
 def _name() -> str:
@@ -95,6 +97,8 @@ def cached(conn, key: str, fetch, suffix: str = ".ogg") -> str | None:
         return r["text"]
     if r and r["recent"]:
         return None
+    global _wanted
+    _wanted += 1
     if _used >= MAX_PER_RUN or not READY():
         return None
     t0 = time.time()
@@ -118,7 +122,19 @@ def cached(conn, key: str, fetch, suffix: str = ".ogg") -> str | None:
                     tries=voice_texts.tries + 1, updated_at=now()""", (key, out, err, round(time.time() - t0, 1)))
     if err:
         print("voice", key, err)
+        ERRORS.append(f"{key}: {err}")
     return out or None
+
+
+def problem() -> str | None:
+    """Почему голосовые этого прогона не расшифровались (для HEAD), None — всё хорошо или голосовых не было."""
+    if not _wanted:
+        return None
+    if not READY():
+        return "на сервере не установлен faster-whisper (requirements-voice.txt) — голосовые не расшифровываются"
+    if ERRORS:
+        return "не расшифровалось: " + ERRORS[-1][:300]
+    return None
 
 
 # ---------- файлы чатов Битрикса ----------
@@ -126,7 +142,7 @@ def cached(conn, key: str, fetch, suffix: str = ".ogg") -> str | None:
 def bx_download(file_id: int, url: str = "") -> bytes:
     """Файл из чата открытой линии: disk.file.get тем же вебхуком → DOWNLOAD_URL; нет прав — ссылка из истории."""
     import httpx
-    links = []
+    links, dx = [], ""
     if settings.bitrix_webhook:
         try:
             r = httpx.post(settings.bitrix_webhook.rstrip("/") + "/disk.file.get", json={"id": file_id}, timeout=30)
@@ -134,9 +150,9 @@ def bx_download(file_id: int, url: str = "") -> bytes:
             if isinstance(j, dict) and isinstance(j.get("result"), dict) and j["result"].get("DOWNLOAD_URL"):
                 links.append(j["result"]["DOWNLOAD_URL"])
             elif isinstance(j, dict) and j.get("error"):
-                print("voice disk.file.get:", str(j.get("error"))[:80])
+                dx = f"disk.file.get: {j.get('error_description') or j.get('error')}"[:160]
         except Exception as ex:  # noqa: BLE001
-            print("voice disk.file.get:", str(ex)[:120])
+            dx = f"disk.file.get: {ex}"[:160]
     if url:
         links.append(url)
     last = "нет ссылки на файл"
@@ -144,8 +160,8 @@ def bx_download(file_id: int, url: str = "") -> bytes:
         r = httpx.get(link, timeout=60, follow_redirects=True)
         if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "") and r.content:
             return r.content
-        last = f"файл не скачался: {r.status_code}"
-    raise RuntimeError(last)
+        last = f"файл не скачался: {r.status_code} {(r.headers.get('content-type') or '')[:30]}"
+    raise RuntimeError(f"{dx}; {last}" if dx else last)
 
 
 DOWNLOAD = bx_download   # тесты подменяют
