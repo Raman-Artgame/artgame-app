@@ -70,8 +70,7 @@ function Day({ pid, d, onClose }) {
       {(s.stage_title || s.complexity) && <div className="tzkv"><span>Этап / сложность</span><b>{[s.stage_title, s.complexity, s.at_height && 'высота', s.outdoor && 'улица'].filter(Boolean).join(' · ')}</b></div>}
       {(s.m2 != null || s.plan != null) && <div className="tzkv"><span>Сделано / норма</span><b>{num(s.m2)} м² / {num(s.plan)} м²{s.kpd != null ? ` · КПД ${pct(s.kpd)}` : ''}</b></div>}
       {s.work_done && <div className="tzkv"><span>Что сделал</span><b>{s.work_done}</b></div>}
-      {progressText(s) && <div className="tzkv"><span>Этапы</span><b>{[...s.parts.map(partText), ...(s.works || []),
-        s.ready_pct != null && `готовность ${s.ready_pct}%`].filter(Boolean).join(' · ')}{s.progress_by ? ` · поправил ${s.progress_by}` : ''}</b></div>}
+      {progressText(s) && <><ShiftChart x={s} />{s.progress_by && <p className="small muted">Этапы поправил {s.progress_by}</p>}</>}
       <div className="tzkv"><span>Оценка</span><b>{s.cur_stars ? '★'.repeat(s.cur_stars) + '☆'.repeat(5 - s.cur_stars) : '—'}{s.cur_by ? ` · ${s.cur_by}` : ''}{s.cur_note ? ` «${s.cur_note}»` : ''}</b></div>
       <div className="tzkv"><span>Статус</span><b>{ST[s.status] || s.status}{s.checked_by ? ` · ${s.checked_by}` : ''}</b></div>
       {(s.photo_before_url || s.photo_after_url) && <div className="tzph">
@@ -249,7 +248,7 @@ export function ShiftSliders({ zone = 'mural', v, set, last }) {
     {zone === 'mural' && <p className="small">Сделано за смену ≈ <b>{m2 != null ? n1(m2) : '—'} м²</b> <span className="muted">— сумма по этапам</span></p>}
     <label className="muted">Ещё делал (можно несколько)</label>
     <div className="chips">{Object.entries(WORKS_BY[zone] || {}).map(([k, t]) => <button key={k} className={(v.works || []).includes(k) ? 'on' : 'ghost'} onClick={() => flip(k)}>{t}</button>)}</div>
-    <Range label={zone === 'print' ? 'Готовность печати на объекте' : 'Готовность рисунка на объекте'} value={v.ready_pct ?? last ?? 0} set={x => set({ ...v, ready_pct: x })}
+    <Range label={zone === 'print' ? 'Готовность печати' : 'Готовность рисунка'} value={v.ready_pct ?? last ?? 0} set={x => set({ ...v, ready_pct: x })}
       note={last != null ? `После прошлой смены на объекте было ${last}%.` : 'Насколько всё на объекте готово после этой смены.'} />
   </div>
 }
@@ -264,14 +263,42 @@ export const progressText = x => {
   return parts.length ? parts.join(' · ') : ''
 }
 
+// HEAD 03.12: «чтобы красиво отображалось в виде диаграммы, чтобы понятно было» — смена полосой по этапам:
+// доля смены цветом, рядом ≈ м²; остаток полосы — «другое» (доп. работы чипами); ниже — готовность рисунка на объекте.
+const STAGE_COLOR = { transfer: '#7FA8FF', fill: '#E60041', outline: '#C58CFF', detail: '#F3C38A',
+  print: '#E60041', prep: '#7FA8FF', move: '#5CD3E6', setup: '#C58CFF' }
+export function ShiftChart({ x, children }) {
+  const order = (STAGES[x.zone_code] || []).map(s => s[0])   // по ходу работ: перенос → заливка → контур → детализация
+  const parts = partsList(x).filter(p => p.pct > 0 || p.m2 > 0).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))
+  const works = (x.works || []).map(w => (WORKS_BY[x.zone_code] || {})[w] || WORKS[w] || w)
+  if (!parts.length && !works.length && x.ready_pct == null) return null
+  const sum = Math.min(100, parts.reduce((a, p) => a + (p.pct || 0), 0)), rest = 100 - sum
+  const m2 = parts.reduce((a, p) => a + (+p.m2 || 0), 0)
+  return <div className="shchart" role="group" aria-label="На что ушла смена">
+    <div className="shhead"><span>На что ушла смена</span>{m2 > 0 && <b>≈ {n1(m2)} м²</b>}</div>
+    {(parts.length > 0 || works.length > 0) && <div className="shbar">
+      {parts.map(p => p.pct > 0 && <i key={p.key} style={{ flexGrow: p.pct, background: STAGE_COLOR[p.key] || '#9C97A0' }} title={`${p.title} ${p.pct}%`}>{p.pct >= 12 ? `${p.pct}%` : ''}</i>)}
+      {rest > 0 && <i className="rest" style={{ flexGrow: rest }} title={`другое ${rest}%`}>{rest >= 12 ? `${rest}%` : ''}</i>}
+    </div>}
+    {parts.length > 0 && <ul className="shleg">{parts.map(p => <li key={p.key}>
+      <i style={{ background: STAGE_COLOR[p.key] || '#9C97A0' }} /><span>{p.title}</span><b>{p.pct || 0}%{p.m2 > 0 && <em> · ≈ {n1(p.m2)} м²</em>}</b></li>)}
+      {rest > 0 && <li><i className="rest" /><span>Другое{works.length ? '' : ' (не отмечено)'}</span><b>{rest}%</b></li>}</ul>}
+    {works.length > 0 && <div className="shworks">{works.map(w => <span key={w}>{w}</span>)}</div>}
+    {x.ready_pct != null && <div className="shready"><span>{x.zone_code === 'print' ? 'Готовность печати' : 'Готовность рисунка'}</span>
+      <b>{x.ready_pct}%</b><div><i style={{ width: `${Math.max(0, Math.min(100, x.ready_pct))}%` }} /></div></div>}
+    {children}
+  </div>
+}
+
 // Куратор ГИП / HEAD при оценке: «✎ Поправить» — те же ползунки, было → стало пишется в смену
 export function ProgressFix({ x, done }) {
   const [v, set] = useState(null)
   const [err, setErr] = useState('')
   if (!STAGES[x.zone_code] || x.kind === 'workshop') return null
   const t = progressText(x)
-  if (!v) return <div className="small tzprog">{t ? <>Смена: {t}</> : <span className="muted">Ползунки не заполнены.</span>}
-    {' '}<a className="fixlink" onClick={() => set({ parts: Object.fromEntries(partsList(x).map(p => [p.key, { pct: p.pct, m2: p.m2 ?? '' }])), ready_pct: x.ready_pct, works: x.works || [] })}>✎ Поправить</a></div>
+  const open = () => set({ parts: Object.fromEntries(partsList(x).map(p => [p.key, { pct: p.pct, m2: p.m2 ?? '' }])), ready_pct: x.ready_pct, works: x.works || [] })
+  if (!v) return t ? <ShiftChart x={x}><a className="fixlink" onClick={open}>✎ Поправить</a></ShiftChart>
+    : <div className="small tzprog"><span className="muted">Ползунки не заполнены.</span> <a className="fixlink" onClick={open}>✎ Поправить</a></div>
   const save = () => api(`/shift-progress/${x.id}`, { method: 'POST', body: { ...v, parts: partsBody(v.parts) } }).then(() => { set(null); done() }, e => setErr(e.message))
   return <div className="fixbox"><ShiftSliders zone={x.zone_code} v={v} set={set} />{err && <p className="small why">{err}</p>}
     <div className="seg"><button className="mini" onClick={save}>Сохранить</button><button className="ghost mini" onClick={() => set(null)}>Отмена</button></div></div>

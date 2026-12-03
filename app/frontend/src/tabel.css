@@ -78,3 +78,24 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
 .tzm2 { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; }
 .tzm2 input { width: 80px; margin: 0; padding: 6px 10px; font-size: 14px; text-align: right; }
+/* HEAD 03.12: смена диаграммой — полоса по этапам, легенда с м², готовность */
+.shchart { margin: 8px 0; padding: 10px 12px; background: var(--alt); border: 1px solid var(--line2); border-radius: 14px; display: grid; gap: 8px; }
+.shhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.shhead b { color: var(--text); font-size: 14px; }
+.shchart > .fixlink { margin: 0; justify-self: start; font-size: 13px; }
+.shbar { display: flex; height: 22px; border-radius: 8px; overflow: hidden; gap: 2px; }
+.shbar i { flex-basis: 0; min-width: 4px; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 11px; font-weight: 700; color: #0B0B0D; }
+.shbar i.rest, .shleg i.rest { background: repeating-linear-gradient(135deg, var(--line) 0 4px, var(--line2) 4px 8px); color: var(--muted); }
+.shleg { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.shleg li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 6px 8px; align-items: center; font-size: 13px; }
+.shleg li span { line-height: 1.25; min-width: 0; overflow-wrap: normal; word-break: normal; }
+.shleg b { text-align: right; }
+.shleg li > i { width: 10px; height: 10px; border-radius: 3px; }
+.shleg b { font-variant-numeric: tabular-nums; }
+.shleg em { font-style: normal; font-weight: 400; color: var(--muted); }
+.shworks { display: flex; flex-wrap: wrap; gap: 4px; }
+.shworks span { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.shready { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.shready > div { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--line2); overflow: hidden; }
+.shready > div i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+.shready b { color: var(--text); font-variant-numeric: tabular-nums; }
