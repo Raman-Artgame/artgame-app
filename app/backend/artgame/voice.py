@@ -190,3 +190,21 @@ def fill(conn, msgs: list, audio: dict, live: bool = False) -> int:
         m["voice"] = True
         n += 1
     return n
+
+
+def main():
+    """Проверка после выкладки (deploy.sh печатает в лог Actions): движок, модель, последние расшифровки и ошибки."""
+    print("voice: faster-whisper", "есть" if READY() else "НЕ УСТАНОВЛЕН", "| модель:",
+          ", ".join(sorted(x.name for x in DIR.iterdir())) if DIR.exists() else "ещё не скачана")
+    try:
+        db.open_pool()
+        with db.pool.connection() as conn:
+            for r in conn.execute("SELECT key, left(text, 40) AS t, left(error, 160) AS e, tries, updated_at FROM voice_texts "
+                                  "ORDER BY updated_at DESC LIMIT 5").fetchall():
+                print("voice:", r["key"], r["updated_at"].strftime("%d.%m %H:%M"), "ок «" + r["t"] + "…»" if r["t"] else "ошибка: " + (r["e"] or ""))
+    except Exception as ex:  # noqa: BLE001
+        print("voice: база:", str(ex)[:120])
+
+
+if __name__ == "__main__":
+    main()
