@@ -505,4 +505,4 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
 // Анкета кандидата (HEAD 26.11 «отдел HR»): /?job=art&src=instagram — тоже без входа, кандидат ещё не сотрудник
 const qs = new URLSearchParams(location.search)
 const briefToken = qs.get('brief'), job = qs.get('job'), meToken = qs.get('me')   // ?me= — личная страница кандидата (HEAD 28.11)
-createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} /> : meToken ? <CandStatus token={meToken} /> : <App />)
+createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)

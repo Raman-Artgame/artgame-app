@@ -89,13 +89,20 @@ export function Candidates({ onCount }) {
   const [open, setOpen] = useState(() => { try { const x = sessionStorage.getItem('artgame.cand.open'); sessionStorage.removeItem('artgame.cand.open'); return x ? +x : null } catch { return null } })
   const [links, setLinks] = useState(false)
   const [inv, setInv] = useState(null)
-  const load = () => api('/hr/candidates').then(x => { setB(x); onCount?.(x.new) }, () => setB({ items: [], dirs: {}, links: {} }))
+  // HEAD 03.12 «чтобы я всё видел, кто где и как»: «Воронка» — все живые кандидаты на одном экране; «По этапам» — как раньше
+  const [view, setView] = useState(() => { try { return sessionStorage.getItem('artgame.cand.view') || 'pipe' } catch { return 'pipe' } })
+  const [q, setQ] = useState('')
+  const [hotOnly, setHotOnly] = useState(false)
+  const pickView = x => { setView(x); try { sessionStorage.setItem('artgame.cand.view', x) } catch { /* */ } }
+  const load = () => api('/hr/candidates').then(x => { setB(x); onCount?.(x.new) }, () => setB({ items: [], dirs: {}, links: {}, invited: [] }))
   useEffect(() => { load() }, [])
   if (!b) return <div className="card muted">Загрузка…</div>
   if (open) return <CandCard id={open} back={() => { setOpen(null); load() }} />
   const list = b.items.filter(c => !dir || c.dir === dir)
   const by = k => list.filter(c => c.stage === k)
   const shown = by(stage)
+  const qq = q.trim().toLowerCase(), qd = qq.replace(/\D/g, '')
+  const found = qq ? b.items.filter(c => c.full_name.toLowerCase().includes(qq) || (qd.length >= 3 && c.phone.includes(qd.replace(/^7/, '8')))) : null
   return <>
     <div className="card hrhead">
       <div className="hrrow"><h2>Кандидаты</h2><div className="hrrow">
@@ -108,7 +115,12 @@ export function Candidates({ onCount }) {
           return <Copy key={s} text={url} label={t} /> })}</div></div>)}
         <p className="muted small">Ссылка с меткой показывает, откуда пришёл человек.</p></div>}
     </div>
+    <div className="hrpipebar">
+      <div className="segf hrview">{[['pipe', 'Воронка'], ['stages', 'По этапам']].map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => pickView(k)}>{t}</button>)}</div>
+      <input className="hrsearch" type="search" placeholder="Поиск: имя или телефон" value={q} onChange={e => setQ(e.target.value)} /></div>
+    {found ? <div className="hrlist">{found.length ? found.map(c => <PipeRow key={c.id} c={c} open={setOpen} stage />) : <div className="card muted">Никого не нашёл.</div>}</div> : <>
     <div className="hrstages hrdirs">{[['', 'Все'], ...Object.entries(b.dirs).map(([k, t]) => [k, SHORT[k] || t])].map(([k, t]) => <button key={k} className={dir === k ? 'on' : ''} onClick={() => setDir(k)}>{t}</button>)}</div>
+    {view === 'pipe' ? <Pipeline list={list} b={b} open={setOpen} hotOnly={hotOnly} setHotOnly={setHotOnly} /> : <>
     <div className="hrstages">{STAGE.map(([k, t]) => { const n = by(k).length
       return <button key={k} className={stage === k ? 'on' : n ? '' : 'none'} onClick={() => setStage(k)}>{t}<b>{n}</b></button> })}</div>
     {!shown.length && <div className="card muted">{stage === 'new' ? 'Новых анкет нет. Скопируй ссылку-вакансию и поставь её в Instagram, OLX или hh.kz.' : 'Здесь пока никого.'}</div>}
@@ -122,7 +134,41 @@ export function Candidates({ onCount }) {
           {!c.submitted && <i className="tag">не дописал</i>}
           {c.trial_on && c.stage === 'trial' && <i className="tag">пробная {c.trial_on.slice(8, 10)}.{c.trial_on.slice(5, 7)}</i>}
           {c.stage === 'trial' && c.trial_done && <i className={'tag ' + (c.trial_verdict === 'take' ? 'okt' : c.trial_verdict === 'no' ? 'hott' : 'hrwarn')}>оценили — реши</i>}</span></span>
-    </button>)}</div>
+    </button>)}</div></>}</>}
+  </>
+}
+
+// «Воронка» (HEAD 03.12): этапы сверху вниз (на компьютере — колонками), в строке — что сейчас, кто ведёт, сколько дней.
+// Красным — кто застрял: ждёт тебя или куратора дольше срока. Ниже — кого бот позвал, а анкеты нет.
+const PIPE = [['new', 'Новые анкеты', c => c.stage === 'new' || c.stage === 'talk'], ['interview', 'Собеседование', c => c.stage === 'interview'],
+  ['trial', 'Пробная', c => c.stage === 'trial'], ['guest', 'Гостевая неделя', c => c.stage === 'guest'],
+  ['noapp', 'Приняты — ждём входа', c => c.stage === 'hired' && !c.person_id]]
+const dd = n => n < 1 ? 'сегодня' : `${n} дн.`
+const WAIT = { head: 'ждёт тебя', curator: 'ждёт куратора', cand: 'ждёт кандидата' }
+function PipeRow({ c, open, stage }) {
+  const p = c.pipe || {}
+  return <button className={'hrpiperow' + (p.hot ? ' hot' : '')} onClick={() => open(c.id)}>
+    <span className="hrpname"><b>{c.full_name}</b><i className="muted">{SHORT[c.dir] || c.dir_title}{c.city ? ` · ${c.city}` : ''}</i></span>
+    <span className="hrpnow">{stage && <i className="tag">{STAGE1[c.stage]}</i>}{p.now}</span>
+    <span className="hrpmeta">{p.who ? <>ведёт <b>{p.who}</b> · </> : null}{WAIT[p.wait] ? <><span className={'hrpwait w-' + p.wait}>{WAIT[p.wait]}</span> · </> : null}{dd(p.days || 0)} на этапе</span>
+  </button>
+}
+function Pipeline({ list, b, open, hotOnly, setHotOnly }) {
+  const live = PIPE.map(([k, t, f]) => [k, t, list.filter(f)])
+  const all = live.reduce((n, [, , xs]) => n + xs.length, 0)
+  const hot = live.reduce((n, [, , xs]) => n + xs.filter(c => c.pipe?.hot).length, 0)
+  const inv = b.invited || []
+  return <>
+    <div className="hrpipesum"><span>В работе: <b>{all}</b></span>
+      {hot ? <button className={'mini ' + (hotOnly ? '' : 'ghost')} onClick={() => setHotOnly(!hotOnly)}>Застряли: {hot}{hotOnly ? ' · показать всех' : ''}</button>
+        : <span className="ok small">Никто не застрял</span>}</div>
+    <div className="hrpipe">{live.map(([k, t, xs]) => { const ys = hotOnly ? xs.filter(c => c.pipe?.hot) : xs
+      return <section key={k} className="hrpcol"><h3>{t} <b>{ys.length}</b></h3>
+        {ys.length ? ys.map(c => <PipeRow key={c.id} c={c} open={open} />) : <p className="muted small">Никого</p>}</section> })}</div>
+    {inv.length > 0 && !hotOnly && <div className="card hrinvited"><h3>Позвали — анкету не заполнили <b>{inv.length}</b></h3>
+      <p className="small muted">Бот отправил ссылку-анкету тем, кто написал про работу в WhatsApp или Instagram. Напомнить — в лиде Битрикса.</p>
+      {inv.map(x => <div key={x.entity + x.id} className="hrinvrow"><span><b>{x.name}</b><i className="muted small"> · {SHORT[x.dir] || ''}{x.city ? ` · ${x.city}` : ''} · {x.channel === 'instagram' ? 'Instagram' : 'WhatsApp'} · {ago(x.at)}</i></span>
+        {x.url ? <a className="btn ghost mini" href={x.url} target="_blank" rel="noreferrer">Написать</a> : null}</div>)}</div>}
   </>
 }
 
@@ -140,7 +186,8 @@ export function Invite({ b: given, done, start }) {
   const roles = (b.levels || {})[f.dir] || []
   const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
   const go = () => { setBusy(true); setErr('')
-    api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest } })
+    api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest,
+      ...(f.guest ? { trial_by: +f.trial_by || null, trial_object: +f.trial_object || null } : {}) } })
       .then(setC, e => setErr(e.message)).finally(() => setBusy(false)) }
   if (c) return <div className="hrform hrinv"><p className="small ok">✓ {c.full_name} — {c.stage === 'guest' ? 'гостевая неделя' : 'в команде'}. Отправь ему вход:</p>
     <p className="small hrpre">{inviteText(c)}</p>
@@ -156,8 +203,13 @@ export function Invite({ b: given, done, start }) {
     <label>Направление</label><div className="segf hrdirs2">{Object.entries(b.dirs).map(([k, t]) => <button key={k} className={f.dir === k ? 'on' : ''} onClick={() => setF({ ...f, dir: k })}>{SHORT[k] || t}</button>)}</div>
     <label>Роль</label><select value={role || ''} onChange={e => setF({ ...f, role: e.target.value })}>{roles.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
     <div className="segf">{[[false, 'Сразу в команду'], [true, 'Гостевая неделя']].map(([k, t]) => <button key={t} className={f.guest === k ? 'on' : ''} onClick={() => setF({ ...f, guest: k })}>{t}</button>)}</div>
+    {/* HEAD 03.12: гость без куратора — некому назначить первый выход и дать рекомендацию */}
+    {f.guest && <><label>Куратор гостевой недели</label><select value={f.trial_by || ''} onChange={e => setF({ ...f, trial_by: e.target.value })}>
+      <option value="">Выбрать, кто ведёт…</option>{(b.evaluators || []).map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select>
+      <label>Проект, куда выходит</label><select value={f.trial_object || ''} onChange={e => setF({ ...f, trial_object: e.target.value })}>
+      <option value="">Куратор решит сам</option>{(b.objects || []).map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}{o.city ? ` · ${o.city}` : ''}</option>)}</select></>}
     {err && <p className="hrerr">{err}</p>}
-    <button disabled={busy || !(f.name || '').trim() || !(f.phone || '').trim() || !role} onClick={go}>{busy ? 'Создаю…' : 'Пригласить'}</button></div>
+    <button disabled={busy || !(f.name || '').trim() || !(f.phone || '').trim() || !role || (f.guest && !f.trial_by)} onClick={go}>{busy ? 'Создаю…' : 'Пригласить'}</button></div>
 }
 
 function Answers({ c }) {
@@ -304,6 +356,7 @@ function CandCard({ id, back }) {
           <button className="hot" onClick={() => api(`/hr/candidates/${id}`, { method: 'DELETE' }).then(back, e => setErr(e.message))}>Удалить</button></div></div> :
         <button className="ghost mini hrdelbtn" onClick={() => setAct('delete')}>Удалить анкету</button>)}
     </div>}
+    <History id={id} key={c.stage + c.stage_at} />
     <p className="small muted hrsheet">{c.in_sheet ? '✓ Строка в «Базе кандидатов» обновлена.' : 'Строка в «Базе кандидатов» появится после отправки анкеты.'}</p>
   </>
 }
@@ -311,6 +364,19 @@ function CandCard({ id, back }) {
 
 // Гостевая неделя (HEAD 28.11): сколько смен, рекомендация куратора, решение HEAD — принять / продлить / отказ.
 // Гостевая неделя: первый выход и что получит человек — видно до нажатия (HEAD 01.12 «непонятно, что ей делать»)
+// «История» (HEAD 03.12): что с кандидатом было — по журналу, кто нажал; «бот» — шаги самого кандидата
+function History({ id }) {
+  const [h, setH] = useState(null)
+  const [all, setAll] = useState(false)
+  useEffect(() => { api(`/hr/candidates/${id}/history`).then(x => setH(x.items), () => setH([])) }, [id])
+  if (!h || !h.length) return null
+  const shown = all ? h : h.slice(-5)
+  return <div className="card hrhist"><h3>История</h3>
+    {h.length > 5 && !all && <button className="ghost mini" onClick={() => setAll(true)}>Показать всё ({h.length})</button>}
+    <ol>{shown.map((x, i) => <li key={i}><time>{new Date(x.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</time>
+      <span>{x.text}{x.who ? <i className="muted"> · {x.who}</i> : <i className="muted"> · сам</i>}</span></li>)}</ol></div>
+}
+
 function GuestStart({ c, go }) {
   // HEAD 01.12: день и место — договорённость куратора (из оценки пробной); нет — куратор договорится и впишет сам
   const nx = c.trial_next || {}
@@ -338,7 +404,13 @@ function GuestBlock({ c, save, setAct }) {
   const sentAt = c.guest_info_at && new Date(c.guest_info_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   return <div className={'card hrguest' + (g.asked ? ' late' : '')}><h3>Гостевая неделя{until ? ` до ${until}` : ''}</h3>
     {!g.in_app ? <p className="small hrerr">Ещё не вошёл в приложение. Бот уже пригласил его; если нет Telegram — кнопки вверху карточки.</p> :
-      <p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}. Куратор: {g.curator || 'не назначен'}.</p>}
+      <p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}.</p>}
+    {/* HEAD 03.12: у гостя всегда есть куратор — выбрать или сменить */}
+    <div className={'hrgcur' + (g.curator ? '' : ' none')}><span className="small">Куратор: <b>{g.curator || 'не назначен'}</b></span>
+      <select aria-label="Куратор гостя" value="" onChange={e => e.target.value && save({ trial_by: +e.target.value })}>
+        <option value="">{g.curator ? 'Сменить…' : 'Выбрать куратора…'}</option>{(c.evaluators || []).map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select>
+      {!c.trial_object_id && <select aria-label="Проект гостя" value="" onChange={e => e.target.value && save({ trial_object: +e.target.value, ...(c.trial_by_id ? { trial_by: c.trial_by_id } : {}) })}>
+        <option value="">Проект не выбран…</option>{(c.objects || []).map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}</option>)}</select>}</div>
     <p className="small">Первый выход: {c.guest_first_on ? <b>{`${c.guest_first_on.slice(8, 10)}.${c.guest_first_on.slice(5, 7)}`}{c.guest_first_note ? `, ${c.guest_first_note}` : ''}</b>
       : <span className="why">{g.curator || 'куратор'} договаривается с человеком — впишет день и место сам</span>}
       {sentAt ? <span className="ok"> · ✓ указания ушли {sentAt}</span> : c.bot ? null : <span className="why"> · Telegram нет — отправь указания в WhatsApp</span>}</p>

@@ -2,14 +2,14 @@
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
-from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
+from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
 
@@ -96,6 +96,7 @@ app.include_router(designobj.router)   # дизайн в карточке про
 app.include_router(kpagree.router)   # «Клиент согласовал КП» закрепляет сумму и нормы (HEAD 26.11)
 app.include_router(designtasks.router)   # задачи на дизайн при сделке — доска дизайнера (HEAD 25.11)
 app.include_router(hr.router)   # кандидаты: анкета по ссылке, «Команда → Кандидаты» (HEAD 26.11)
+app.include_router(hrpipe.router)   # HR «Воронка» и история кандидата (HEAD 03.12)
 app.include_router(hrtrial.router)   # пробный день кандидата: оценка куратора ГИП (HEAD 28.11)
 app.include_router(crewlimit.router)   # лимит людей на объекте (HEAD 30.11)
 app.include_router(prodladder.router)   # лестница куратору ГИП за продакшн (HEAD 30.11)
@@ -240,10 +241,15 @@ def profile(body: ProfileIn, p: dict = Depends(current_person)):
 def people(_: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         rows = conn.execute(
-            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.pays, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate,
+            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.pays, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
                       coalesce(array_agg(z.zone_code ORDER BY z.zone_code) FILTER (WHERE z.zone_code IS NOT NULL), '{}') AS zones
                FROM people p LEFT JOIN person_zones z ON z.person_id = p.id
                GROUP BY p.id ORDER BY p.created_at""").fetchall()
+        # метки в «Команде» (HEAD 03.12): гость до …, новичок (принят за 30 дней), не прошёл ознакомление
+        from .onboard import pending as onboard_pending
+        for r in rows:
+            r["onboard_left"] = len(onboard_pending(conn, r)) if r["onboard_from"] else 0
+            r["newbie"] = bool(r["hired_at"] and datetime.now(timezone.utc) - r["hired_at"] < timedelta(days=30))
     for r in rows:
         r["name_issue"] = name_issue(r)
     return rows

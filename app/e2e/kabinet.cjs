@@ -20,6 +20,7 @@ async function open(b, id, width = 390) {
   const d = sign(id)
   await p.addInitScript(d => { window.Telegram = { WebApp: { initData: d, initDataUnsafe: { user: { first_name: 'Т' } }, ready() {} } } }, d)
   await p.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
+  await p.addInitScript(() => { try { sessionStorage.setItem('artgame.cand.view', 'stages') } catch { /* */ } })   // HEAD 03.12: по умолчанию «Воронка», этот тест — «По этапам»
   await p.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   await p.goto('http://127.0.0.1:4173/')
   return p

@@ -346,6 +346,8 @@ def tick(conn, now: datetime | None = None) -> dict:
                                       "Отправь ссылку ещё раз: карточка кандидата → «Отправить в Telegram».")
         conn.execute("UPDATE candidates SET nostart_sent_at=now() WHERE id=%s", (c["id"],))
         n["nostart"] = n.get("nostart", 0) + 1
+    from . import hrpipe   # HEAD 03.12: собеседование без итога; принят/гость не вошёл в приложение
+    n.update(hrpipe.tick(conn, now))
     from . import tabel   # воскресенье вечером: «отметь выходные на неделю» (HEAD 01.12)
     if tabel.tick(conn, now):
         n["dayoff"] = 1
