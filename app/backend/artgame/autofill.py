@@ -313,6 +313,16 @@ def normalize(raw: dict, d: dict) -> dict:
     return out
 
 
+NO_CONFLICT = {"object", "name", "wishes"}   # объект — из него название сделки; имя и пожелания — МОП пишет как удобно
+
+
+def _close(a: str, b: str) -> bool:
+    """«Абая 5» и «ул. Абая, 5» — одно и то же: одно содержит другое без знаков и служебных слов."""
+    n = lambda x: re.sub(r"\b(ул|улица|пр|проспект|мкр|д|дом|г|город)\b|[^\w]", "", x.lower())  # noqa: E731
+    x, y = n(a), n(b)
+    return bool(x and y) and (x in y or y in x)
+
+
 def plan(entity: str, cur: dict, found: dict, have: set) -> tuple[dict, dict, dict]:
     """(поля в Битрикс, что записали {ключ: показ}, расхождения {ключ: {now, new, value}}).
     Пустое — пишем; заполненное МОП — не трогаем (HEAD 03.12), другое значение — в расхождения."""
@@ -325,6 +335,8 @@ def plan(entity: str, cur: dict, found: dict, have: set) -> tuple[dict, dict, di
         if _empty(now):
             fields[code] = val
             written[key] = shown
+        elif key in NO_CONFLICT or _close(_shown(now), str(val)):
+            continue   # своими словами то же самое — МОП не дёргаем
         elif _shown(now).lower() != str(val).lower():
             same_num = False
             try:
