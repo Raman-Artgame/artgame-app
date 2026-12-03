@@ -13,6 +13,7 @@ MODELS = {
     "fill": "claude-haiku-5-5",      # разобрать переписку/анкету в поля сделки
     "invoice": "claude-haiku-5-5",   # фото накладной → строки
     "sketch": "claude-sonnet-5-5",   # идеи эскизов по брифу и фото стены (sketchai.py, HEAD 03.12)
+    "learn": "claude-sonnet-5-5",    # раз в неделю: правки скриптов по переписке недели (scriptlearn)
 }
 
 

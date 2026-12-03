@@ -136,7 +136,31 @@ def parse(hist: dict) -> dict:
                      "who": who, "text": clean(text), "files": kinds})
     msgs.sort(key=lambda x: (x["at"] or datetime.min.replace(tzinfo=timezone.utc), x["id"]))
     name = next((u.get("name") for u in users.values() if u.get("connector")), "") or ""
-    return {"msgs": msgs, "wz": wz, "name": name.strip()}
+    return {"msgs": msgs, "wz": wz, "name": name.strip(), "chat_id": int(hist.get("chatId") or 0) or None}
+
+
+def _history(chat_id: int) -> list:
+    """Вся переписка чата (последние 50), а не один диалог: Битрикс режет переписку на диалоги, и без этого
+    клиент, писавший неделю назад, выглядит новым (HEAD 03.12 «агенты будут понимать контекст?»)."""
+    from . import replyctx
+    j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
+    return replyctx.from_dialog(j["result"]) if isinstance(j, dict) and isinstance(j.get("result"), dict) else []
+
+
+HISTORY = _history  # тесты подменяют
+
+
+def with_history(p: dict) -> dict:
+    """Для ИИ — диалог вместе с прошлыми обращениями клиента. Тайминги бота по-прежнему считаются по текущему диалогу."""
+    if not p.get("chat_id") or p.get("_full"):
+        return p
+    from . import replyctx
+    try:
+        old = HISTORY(p["chat_id"])
+    except Exception as ex:  # noqa: BLE001 — нет истории: отвечаем по текущему диалогу
+        print("salesbot history:", str(ex)[:120])
+        return p
+    return {**p, "msgs": replyctx.merge(old, p["msgs"]), "_full": True}
 
 
 def clean(text: str) -> str:
@@ -282,7 +306,7 @@ def big(f: dict) -> bool:
 # площадь дальше): крупный проект и сомнение бота — сразу МОП (и HEAD), клиенту одно сообщение, дальше бот молчит.
 HOT = re.compile(r"школ|корпус|\bтц\b|торгов\w* (?:центр|дом)|отел|гостиниц|бизнес.?центр|\bбц\b|миллион|\bмлн|тендер|госзакуп|"
                  r"акимат|несколько объект|сеть (?:кафе|магазин|ресторан|клиник)|завод|больниц|поликлиник|детск\w* сад|"
-                 r"университет|колледж|жк\b|жил\w* комплекс|застройщик|аэропорт|вокзал|стадион|фасад", re.I)
+                 r"университет|колледж|образовательн\w* центр|учебн\w* центр|центр развития|жк\b|жил\w* комплекс|застройщик|аэропорт|вокзал|стадион|фасад", re.I)
 OFFSCRIPT = re.compile(r"когда (?:сможете|начн|приступ)|сколько (?:дней|времени)|материал|краск\w* как|гаранти|пример\w* (?:работ|похож)|"
                        r"портфолио|отзыв|адрес (?:офис|студи)|где вы находитесь|вы (?:ип|тоо)|работаете ли", re.I)
 ASK_KEYS = [("в каком городе", "city"), ("что хотите сделать", "service"), ("примерно площадь", "area")]
@@ -374,6 +398,7 @@ SYSTEM = """Ты — ассистент студии росписи ARTGAME (К�
 - Не называй итоговую сумму, не давай скидок, не обсуждай наличные и цену без НДС, не обещай дату начала, не давай реквизиты.
 - Передай менеджеру (handover=true, ответ: «передал менеджеру, он ответит КОГДА»), если: просят звонок или встречу, скидку, договор, счёт, оплату, точную сумму; жалоба или гарантия; клиент злится; площадь больше 1000 м²; сложный рисунок на потолке; повторный клиент; вопрос не про наши услуги.
 - Если пишут про работу или вакансию — handover=false, job=true, ответ не пиши (его отправит система).
+- Вопрос необычный или сложный, в скриптах и правилах ответа нет, или ты не уверен — не выдумывай: handover=true, клиенту «передал менеджеру, он ответит КОГДА», в reason — почему, в next — что менеджеру ответить.
 - Если клиент не знает, что рисовать — предложи 2–3 идеи под его помещение.
 - Если клиент прислал голосовое ([audio]) без текста — поблагодари и попроси коротко написать главное текстом (город, что хотите сделать), голосовые послушает менеджер. Не делай вид, что прослушал.
 - Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
@@ -426,11 +451,31 @@ def knowledge() -> str:
         return ""
 
 
+def scripts_text() -> str:
+    """Свод скриптов МОП (как в «Учёба → Скрипты», с принятыми HEAD правками) — бот пишет теми же репликами.
+    [Имя] и подобные пометки бот заполняет сам. Нет ключа содержимого или свода — пусто, бот работает по правилам выше."""
+    from . import scriptprop
+    try:
+        with db.pool.connection() as conn:
+            data = scriptprop.scripts_for(conn)
+    except Exception:  # noqa: BLE001
+        return ""
+    lines = []
+    for part in ("p1", "p2"):
+        for title, items in ((data or {}).get("scr") or {}).get(part) or []:
+            lines.append(f"\n## {title}")
+            lines += [f"[{it.get('c')}] {it.get('s') or ''}: {it.get('ru') or ''}".strip() for it in items if it.get("ru")]
+    if not lines:
+        return ""
+    return ("СКРИПТЫ ОТДЕЛА ПРОДАЖ (реплики МОП; бери их за основу, подставляй имя и факты клиента, не меняй цифры "
+            "и смысл; ориентир цены — всё равно только фраза ЦЕНА):" + "\n".join(lines))
+
+
 def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "") -> dict:
     from . import ai
     # Неизменная часть (правила + опыт) — первой и в кеше Claude: повторное чтение в 20 раз дешевле.
     # Всё, что меняется от диалога к диалогу, — после неё, иначе кеш не сработает.
-    stable = SYSTEM + ("\n\n" + knowledge() if knowledge() else "")
+    stable = "\n\n".join(x for x in (SYSTEM, scripts_text(), knowledge()) if x)
     now_part = (f"Сейчас:\n- КОГДА (когда ответит менеджер): {next_open(v, now)}\n- ЦЕНА (фраза ориентира): «{price_phrase(f, v)}»\n"
                 f"Канал: {channel}. Клиент: {p.get('name') or 'без имени'}.")
     if mop:
@@ -453,7 +498,7 @@ def compose(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "
     first = not any(m["who"] in ("bot", "out") for m in p["msgs"])
     if settings.anthropic_key:
         try:
-            j = ai_reply(p, f, v, channel, now, mop)
+            j = ai_reply(with_history(p), f, v, channel, now, mop)
             ff = {**f, **{k: x for k, x in (j.get("facts") or {}).items() if x not in ("", 0, None, False)}}
             if big(ff) and not j.get("handover"):   # правило 3.2 сильнее ИИ
                 raise RuntimeError("big")
@@ -662,6 +707,35 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                                                                 {"summary": st["summary"], "next": st["next_step"]}),
                [[notify.deal_button(d["eid"])]] if d["entity"] == "deal" else None)
             done.append("morning")
+        # 03.12, лид 6783: ночью вёл бот, последним писал бот — «клиент не ждёт», и диалог двое суток никто не взял.
+        # Утром ночной диалог без ответа человека: через mop.reply_min от начала дня — «горит» МОП (ответственный
+        # или дежурный), через bot.head_min — всем МОП. Один раз в день на диалог.
+        if work_time(v, now) and st and mop:
+            talk = [m for m in p["msgs"] if m["who"] in ("client", "out", "bot")]
+            bots = [m for m in talk if m["who"] == "bot"]
+            if bots and not any(m["who"] == "out" for m in talk if m["at"] and bots[-1]["at"] and m["at"] > bots[-1]["at"]):
+                day0 = now.astimezone(TZ).replace(hour=int(_hour(v["mop.work_from"])), minute=0, second=0, microsecond=0)
+                start = max(day0, bots[-1]["at"] or day0)
+                mins = (now - start).total_seconds() / 60
+                day = now.astimezone(TZ).date()
+                url = dialog_url(hist)
+                rows = [[{"text": "Открыть диалог", "url": url}]] if url else None
+                body = ("{t}\n" + card(p, st["facts"] or f, d["entity"], d["eid"], channel,
+                                        {"summary": st["summary"], "next": st["next_step"]}) +
+                        "\nПоследним писал бот, человек в диалог не заходил. Примите диалог в Битриксе и напишите клиенту.")
+                if mins >= float(v["bot.head_min"]):
+                    everyone = [x for x in by_bx.values() if x["role_code"] in ("mop", "mop_vip") and x.get("tg_id")] or [mop]
+                    hit = False
+                    for x in everyone:
+                        if _once(conn, x["id"], f"sb:nightall:{d['sid']}:{day}"):
+                            tg(x["tg_id"], body.format(t=f"🚨 Ночной диалог никто не взял уже {int(mins) // 60} ч"), rows)
+                            hit = True
+                    _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}")
+                    if hit:
+                        done.append("night:all")
+                elif mins >= float(v["mop.reply_min"]) and _once(conn, mop["id"], f"sb:nightr:{d['sid']}:{day}"):
+                    tg(mop["tg_id"], body.format(t=f"🔥 Горит: ночной диалог никто не взял {int(mins)} мин"), rows)
+                    done.append("night:r")
         return done
 
     fresh = (now - last_client).total_seconds()
