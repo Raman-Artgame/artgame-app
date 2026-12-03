@@ -360,14 +360,6 @@ def _client(raw: dict) -> dict:
     if len(c["bin"]) != 12:
         c["bin"] = ""
     c = {k: v for k, v in c.items() if v}
-    if c.get("bin"):
-        try:
-            from . import requisites   # тред «Проверять КП и договоры»: проверка БИН и реестр
-            c = requisites.enrich(c)
-        except ImportError:
-            pass
-        except Exception as ex:  # noqa: BLE001 — реестр недоступен: оставляем, что сказал клиент
-            print("autofill requisites:", ex)
     return c
 
 
@@ -400,6 +392,15 @@ def process(conn, entity: str, eid: int, write: bool) -> dict:
         except Exception as ex:  # noqa: BLE001
             status = "error: " + str(ex)[:200]
     client = _client(raw)
+    if write and entity == "deal" and client.get("bin"):
+        # HEAD 03.12 «Само, если БИН верный»: реквизиты в клиента сделки пишет модуль треда «КП и договоры»
+        try:
+            from . import requisites
+            client["saved"] = requisites.auto_save(eid, client)
+        except ImportError:
+            pass
+        except Exception as ex:  # noqa: BLE001
+            print("autofill auto_save:", ex)
     with conn.transaction():
         old = conn.execute("SELECT conflicts FROM autofill WHERE entity=%s AND eid=%s", (entity, eid)).fetchone()
         keep = {k: v for k, v in ((old or {}).get("conflicts") or {}).items() if v.get("dismissed")}
