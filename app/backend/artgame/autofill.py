@@ -249,6 +249,12 @@ def gather(conn, entity: str, eid: int) -> tuple[str, list]:
             if not isinstance(hist, dict):
                 continue
             p = salesbot.parse(hist)
+            if p.get("audio"):   # голосовые клиента → текст (кеш voice_texts общий с ботом продаж; мы в oneshot-службе)
+                try:
+                    from . import voice
+                    voice.fill(conn, p["msgs"], p["audio"], live=True)
+                except Exception as ex:  # noqa: BLE001 — без голосовых разбираем остальное
+                    print("autofill voice:", str(ex)[:200])
             tr = salesbot.transcript(p, limit=80)
             if tr.strip():
                 parts.append((s.get("CREATED") or "", f"[Переписка с {when(s.get('CREATED'))}]\n{tr}"))
