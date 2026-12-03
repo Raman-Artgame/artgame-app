@@ -197,7 +197,6 @@ def call_text(conn, a: dict) -> str | None:
 
 FORCE_RETRY = False      # --one: повторить скачивание звонка сразу
 TRANSCRIBE = call_text   # тесты подменяют
-RETRY_TRIES = 3          # звонок без текста перепроверяем (раз в 6 ч кеша неудач), пока попыток меньше
 
 
 def _old_way(err: str) -> bool:
@@ -206,20 +205,17 @@ def _old_way(err: str) -> bool:
 
 
 def _retry_calls(conn, keys: list[str]) -> set:
-    """Звонки, которые уже разбирали, но расшифровка не вышла: снова в работу (новый способ скачивания, сбой сети).
-    Ошибка старого способа (без «телефония») — всегда, остальные — пока попыток меньше RETRY_TRIES."""
+    """Звонки, которые уже разбирали, но текста звонка нет (ошибка скачивания, движок не был готов, лимит прогона):
+    снова в работу не чаще раза в 2 часа. Звонки берём только за последние DAYS дней — повторы сами кончаются.
+    Ошибка старого способа (только Диск, до Телефонии) — сразу."""
     calls = [k for k in keys if k.startswith("call:")]
     if not calls:
         return set()
-    rows = {r["key"]: r for r in conn.execute(
-        "SELECT key, text, coalesce(tries,1) AS tries, coalesce(error,'') AS error, updated_at < now() - interval '2 hours' AS due "
-        "FROM voice_texts WHERE key = ANY(%s)", (calls,)).fetchall()}
-    out = set()
-    for k in calls:
-        r = rows.get(k)
-        if r is not None and not r["text"] and (_old_way(r["error"]) or (r["due"] and r["tries"] < RETRY_TRIES)):
-            out.add(k)
-    return out
+    rows = conn.execute(
+        """SELECT s.key, coalesce(v.text,'') AS text, coalesce(v.error,'') AS error,
+                  s.seen_at < now() - interval '2 hours' AS due
+           FROM autofill_seen s LEFT JOIN voice_texts v ON v.key = s.key WHERE s.key = ANY(%s)""", (calls,)).fetchall()
+    return {r["key"] for r in rows if not r["text"] and (r["due"] or _old_way(r["error"]))}
 
 
 def when(iso) -> str:
@@ -538,7 +534,7 @@ def run() -> dict:
                 continue
             out["done"][f"{entity}:{eid}"] = r
             with conn.cursor() as cur:
-                cur.executemany("INSERT INTO autofill_seen (key, entity, eid) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",
+                cur.executemany("INSERT INTO autofill_seen (key, entity, eid) VALUES (%s,%s,%s) ON CONFLICT (key) DO UPDATE SET seen_at = now()",
                                 [(k, entity, eid) for k in keys])
             conn.commit()
     return out

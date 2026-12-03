@@ -231,3 +231,20 @@ def test_chat_voice_note_transcribed(client, monkeypatch):
     monkeypatch.setattr(settings, "autofill_on", False)
     af.run()
     assert "(голосовое) к двадцатому декабря успеть" in seen["ai"][0] and "[audio]" not in seen["ai"][0]
+
+
+def test_call_without_text_retried_after_2h(client, monkeypatch):
+    """Звонок отмечен разобранным, а текста нет (движок не был готов) — через 2 часа берём снова, раньше — нет."""
+    seen, calls = setup(monkeypatch)
+    monkeypatch.setattr(settings, "autofill_on", False)
+    with db.pool.connection() as conn:
+        conn.execute("INSERT INTO autofill_seen (key, entity, eid, seen_at) VALUES ('call:21047','deal',1751, now()),"
+                     "('chat:8255:" + CHAT["LAST_UPDATED"] + "','deal',1751, now())")
+        conn.commit()
+    assert af.run()["entities"] == 0
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE autofill_seen SET seen_at = now() - interval '3 hours' WHERE key='call:21047'")
+        conn.commit()
+    assert af.run()["entities"] == 1
+    with db.pool.connection() as conn:   # повтор отмечен — следующий не раньше чем через 2 часа
+        assert conn.execute("SELECT seen_at > now() - interval '1 minute' AS f FROM autofill_seen WHERE key='call:21047'").fetchone()["f"]
