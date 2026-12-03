@@ -31,7 +31,7 @@ export function AiDrafts({ t, mine }) {
   const left = d.images ? q.pics_max - q.pics : 3, finLeft = q.finals_max - q.finals
   const ask = body => { setErr(''); setMore(null); return api(`/design/tasks/${t.id}/ai-more`, { method: 'POST', body }).then(setD, e => setErr(e.message)) }
   return <div className="dtbox aid">
-    <p className="dtcap">✨ ИИ-эскизы{d.items.length ? ` · ${d.items.length}` : ''}{d.spent != null ? ` · за месяц $${d.spent} из $${d.cap}` : ''}</p>
+    <p className="dtcap">✨ ИИ-эскизы <span className="tag">бета</span>{d.items.length ? ` · ${d.items.length}` : ''}{d.spent != null ? ` · за месяц $${d.spent} из $${d.cap}` : ''}</p>
     {!d.items.length && <p className="small muted">ИИ прочитает бриф{d.wall ? ', посмотрит фото стены' : ''} и предложит 3 разные идеи{d.images ? ' с картинкой на стене' : ' словами'}. В пример он берёт наши эскизы, которые клиенты утвердили в похожих сделках, и идеи, которые вы отметили «Беру». Это коридор для вас, не эскиз клиенту.</p>}
     {!d.wall && d.images && !d.items.length && <p className="small muted">Фото стены нет — добавьте его в «Материалы», чтобы ИИ рисовал прямо на ней.</p>}
     {!d.images && <p className="small muted">Картинки включатся, когда на сервере будет ключ модели картинок. Пока — идеи словами.</p>}
@@ -107,10 +107,14 @@ export function AiBar({ head }) {
     </Sheet>}
     <AiPilotButton />
     {showU && <Sheet title="ИИ-эскизы: расход" onClose={() => setShowU(false)}>
-      <p className="small muted">Потолок в месяц — ${u.cap} (ключ «ai.sketch.month_usd» в «Значениях»). Суммы — оценка по прайсу поставщиков: черновик ≈ $0,01, чистовик ≈ $0,2.</p>
+      <p className="small muted">Потолок в месяц — ${u.cap} (ключ «ai.sketch.month_usd» в «Значениях»). Суммы — оценка по прайсу поставщиков: черновик OpenAI ≈ $0,006, Google ≈ $0,07, чистовик (OpenAI, высокое качество) ≈ $0,21.</p>
       {!u.rows.length && <p className="small muted">Пока никто не пользовался.</p>}
       {!!u.rows.length && <table className="aitab"><thead><tr><th>Месяц</th><th>Кто</th><th>Картинок</th><th>Чистовиков</th><th>Взяли</th><th>$</th></tr></thead>
         <tbody>{u.rows.map(r => <tr key={r.ym + r.who}><td>{r.ym}</td><td>{r.who}</td><td>{r.pics}</td><td>{r.finals}</td><td>{r.picked}</td><td>{r.usd}</td></tr>)}</tbody></table>}
+      {!!u.models?.length && <><p className="dtcap" style={{ marginTop: 14 }}>Какая модель лучше (видите только вы)</p>
+        <p className="small muted">Каждую идею рисуют обе модели, дизайнеры не знают, где чья. Чьи черновики чаще берут — та и лучше.</p>
+        <table className="aitab"><thead><tr><th>Модель</th><th>Черновиков</th><th>👍 Беру</th><th>👎</th><th>$</th></tr></thead>
+          <tbody>{u.models.map(m => <tr key={m.provider}><td>{m.provider === 'openai' ? 'OpenAI' : m.provider === 'google' ? 'Google' : m.provider}</td><td>{m.pics}</td><td>{m.picked}</td><td>{m.rejected}</td><td>{m.usd}</td></tr>)}</tbody></table></>}
     </Sheet>}
   </>
 }
