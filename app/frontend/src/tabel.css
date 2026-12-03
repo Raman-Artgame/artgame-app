@@ -78,7 +78,7 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
 .tzm2 { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; }
 .tzm2 input { width: 80px; margin: 0; padding: 6px 10px; font-size: 14px; text-align: right; }
-/* HEAD 03.12: смена диаграммой (кольцо / плитки), мягкая палитра — не спорит с красными кнопками */
+/* HEAD 03.12: смена диаграммой (кольцо), мягкая палитра — не спорит с красными кнопками */
 .shchart { margin: 8px 0; padding: 12px; background: linear-gradient(160deg, var(--alt), var(--surface)); border: 1px solid var(--line2); border-radius: 18px; display: grid; gap: 10px; }
 .shchart > .fixlink { margin: 0; justify-self: start; font-size: 13px; }
 .shtop { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: center; }
@@ -91,15 +91,6 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .shleg li span { min-width: 0; }
 .shleg li span em { display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
 .shleg b { font-variant-numeric: tabular-nums; font-size: 14px; }
-.shhead { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
-.shhead b { color: var(--text); font-size: 18px; margin-left: auto; }
-.shbar { display: flex; height: 10px; border-radius: 99px; overflow: hidden; gap: 3px; }
-.shbar i { flex-basis: 0; min-width: 6px; border-radius: 99px; }
-.shtiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.shtiles > div { padding: 8px 10px; border-radius: 12px; background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 30%, transparent); display: grid; gap: 1px; min-width: 0; }
-.shtiles span { font-size: 12px; color: var(--muted); }
-.shtiles b { font-size: 20px; color: var(--c); font-variant-numeric: tabular-nums; line-height: 1.1; }
-.shtiles em { font-style: normal; font-size: 11.5px; color: var(--muted); }
 .shworks { margin: 0; font-size: 12.5px; color: var(--text); }
 .shworks span { color: var(--muted); }
 .shready { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }

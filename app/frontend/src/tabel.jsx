@@ -264,7 +264,7 @@ export const progressText = x => {
 }
 
 // HEAD 03.12: «чтобы красиво отображалось в виде диаграммы, чтобы понятно было» → «сделай как-то покрасивее».
-// Мягкая палитра (не спорит с красными кнопками), итог м² крупно, у каждого этапа — доля и ≈ м²; доп. работы — строкой, не кнопками.
+// Кольцо (выбор HEAD 03.12 из двух вариантов): мягкая палитра (не спорит с красными кнопками), итог м² крупно, у каждого этапа — доля и ≈ м²; доп. работы — строкой, не кнопками.
 const STAGE_COLOR = { transfer: '#7C9CFF', fill: '#FF7A9A', outline: '#B694FF', detail: '#FFC870',
   print: '#FF7A9A', prep: '#7C9CFF', move: '#6FD6E0', setup: '#B694FF' }
 const REST_COLOR = '#3A3640'
@@ -294,24 +294,14 @@ function Ring({ parts, rest, m2 }) {
   </svg>
 }
 
-export function ShiftChart({ x, children, variant }) {
+export function ShiftChart({ x, children }) {   // HEAD 03.12 выбрал «Кольцо»
   const d = shiftData(x)
   if (!d.parts.length && !d.works.length && x.ready_pct == null) return null
-  let v = variant
-  try { v = v || localStorage.getItem('ag.shchart') } catch { /* нет хранилища */ }
-  v = v === 'tiles' ? 'tiles' : 'ring'
   const ready = x.ready_pct != null && <div className="shready"><span>{x.zone_code === 'print' ? 'Готовность печати' : 'Готовность рисунка'}</span>
     <b>{x.ready_pct}%</b><div><i style={{ width: `${Math.max(0, Math.min(100, x.ready_pct))}%` }} /></div></div>
   const works = d.works.length > 0 && <p className="shworks"><span>Ещё:</span> {d.works.join(', ').toLowerCase()}</p>
   const restRow = d.rest > 0 && { key: 'rest', title: d.works.length ? 'Другое' : 'Не отмечено', pct: d.rest, color: REST_COLOR }
   const rows = [...d.parts.map(p => ({ ...p, color: STAGE_COLOR[p.key] || '#9C97A0' })), ...(restRow ? [restRow] : [])]
-  if (v === 'tiles') return <div className="shchart shv-tiles" role="group" aria-label="На что ушла смена">
-    <div className="shhead"><span>На что ушла смена</span>{d.m2 > 0 && <b>≈ {n1(d.m2)} м²</b>}</div>
-    {rows.length > 0 && <div className="shbar">{rows.map(r => r.pct > 0 && <i key={r.key} style={{ flexGrow: r.pct, background: r.color }} />)}</div>}
-    {rows.length > 0 && <div className="shtiles">{rows.map(r => <div key={r.key} style={{ '--c': r.color }}>
-      <span>{r.title}</span><b>{r.pct}%</b><em>{r.m2 > 0 ? `≈ ${n1(r.m2)} м²` : '\u00a0'}</em></div>)}</div>}
-    {works}{ready}{children}
-  </div>
   return <div className="shchart" role="group" aria-label="На что ушла смена">
     <div className="shtop">{rows.length > 0 && <Ring parts={d.parts} rest={d.rest} m2={d.m2} />}
       <ul className="shleg">{rows.map(r => <li key={r.key}><i style={{ background: r.color }} />
