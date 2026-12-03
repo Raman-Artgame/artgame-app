@@ -82,7 +82,7 @@ export function Marketing({ me, pending }) {
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
     {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
-      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={() => setEdit({})} />}
+      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={dt => setEdit(dt ? { plan_date: dt } : {})} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
       onChanged={x => { setOpen(x.status === 'cancelled' ? null : x); reload() }} />}
@@ -456,34 +456,116 @@ function Review({ onOpen, lead }) {
   </div>
 }
 
+// Контент-план (HEAD 03.12): главное — календарь месяца и недели: что, где, как и в каком статусе; советы по плану; «С объектов» — дополнение
+const PCOL = ['#E60041', '#8B5CF6', '#F59E0B', '#10B981', '#3B82F6']
+const KIC = { reels: '▶', video: '▶', post: '▦', carousel: '▤', stories: '◐', ad: '$' }
+const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+const isoD = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+function monthDays(ym) {
+  const [y, m] = ym.split('-').map(Number)
+  const n = new Date(y, m, 0).getDate(), lead = (new Date(y, m - 1, 1).getDay() + 6) % 7
+  return [...Array(lead).fill(null), ...Array.from({ length: n }, (_, i) => isoD(new Date(y, m - 1, i + 1)))]
+}
+
 function Plan({ can, onOpen, onNew }) {
   // HEAD 01.12: на телефоне шесть полосок закрывали план — свёрнуто в строку «отстаём по N из M», на компьютере раскрыто
   const [normsOpen, setNormsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100)
-  const review = false
   const [ym, setYm] = useState(ymNow())
   const [d, setD] = useState(null)
-  useEffect(() => { setD(null); api(review ? '/mkt/posts?status=pending' : `/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym, review])
-  const groups = d ? [...d.items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map())] : []
+  const [view, setView] = useState(() => { try { return localStorage.getItem('mkt.planView') || 'month' } catch { return 'month' } })
+  const [sel, setSel] = useState(null)
+  const pick = v => { setView(v); try { localStorage.setItem('mkt.planView', v) } catch { /* без памяти */ } }
+  useEffect(() => { setD(null); setSel(null); api(`/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym])
   const [tick, setTick] = useState(0)
   useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(setD, () => {}) }, [tick])
-  return <><Conveyor onAdded={() => setTick(t => t + 1)} /><div className="card">
-    {!review && <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
-      <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>}
-    {d && !review && <div className="mstats mkt4">
+  const pils = (d?.pillars?.items || []).map(x => x.title)
+  const pcol = x => { const i = pils.indexOf(x.pillar || x.pillar_auto); return i >= 0 ? PCOL[i % PCOL.length] : '#6b6b78' }
+  const by = useMemo(() => (d?.items || []).reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d])
+  const groups = [...by]
+  const nodate = by.get('') || []
+  return <><div className="card mktplan">
+    <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
+      <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
+    <div className="segf planview">{[['month', 'Месяц'], ['weeks', 'Недели'], ['list', 'Список']].map(([k, t]) =>
+      <button key={k} className={view === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {d && <div className="mstats mkt4">
       <div><b>{d.counts.draft + d.counts.rejected}</b><span>черновики</span></div><div><b>{d.counts.pending + (d.counts.check || 0)}</b><span>на утверждении</span></div>
       <div><b>{d.counts.approved}</b><span>к выходу</span></div><div><b>{d.counts.published}</b><span>вышло</span></div></div>}
+    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : <>
+      {view === 'month' && <MonthCal ym={ym} by={by} sel={sel} setSel={setSel} pcol={pcol} gaps={d.gaps || []} />}
+      {view === 'month' && sel && <div className="calday-panel"><h3>{day(sel)}</h3>
+        {(by.get(sel) || []).length ? by.get(sel).map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />) : <p className="small muted">В этот день ничего не выходит.</p>}
+        {can && <button className="ghost mini" onClick={() => onNew(sel)}>+ Публикация на {day(sel)}</button>}</div>}
+      {view === 'weeks' && <Weeks ym={ym} by={by} d={d} pcol={pcol} onOpen={onOpen} onNew={can ? onNew : null} />}
+      {view === 'list' && (!d.items.length ? <p className="muted small">В этом месяце пока пусто.</p> :
+        groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>{list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>))}
+      {view !== 'list' && !d.items.length && <p className="muted small">В этом месяце пока пусто. Нажми на день или «+ Публикация».</p>}
+      {view !== 'list' && nodate.length > 0 && <p className="small muted">Без даты: {nodate.length}. Они в «Списке».</p>}
+      {view !== 'list' && <div className="callegend">{pils.map((t, i) => <span key={t}><i style={{ background: PCOL[i % PCOL.length] }} />{t}</span>)}
+        <span className="calst"><b className="st-draft">▶</b>черновик</span><span className="calst"><b className="st-pending">▶</b>у HEAD</span>
+        <span className="calst"><b className="st-approved">▶</b>утверждено</span><span className="calst"><b className="st-published">▶</b>вышло</span>
+        <span className="small muted">▶ рилс · ▦ пост · ▤ карусель · ◐ сторис</span></div>}
+    </>}
+    <div className="seg">{can && <button onClick={() => onNew()}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
+  </div>
+  {d?.recs?.length > 0 && <div className="card planrecs"><h3>Советы по плану</h3>
+    {d.recs.map((r, i) => <div key={i} className={'planrec ' + r.tone}><span>{r.icon}</span><p>{r.text}</p></div>)}
     {d?.norms?.length > 0 && <div className="mktnorms"><button className="mktnormsum" aria-expanded={normsOpen} onClick={() => setNormsOpen(o => !o)}>
         <span className="small muted">Объём месяца по договору</span>
         <span className="small">{(() => { const b = d.norms.filter(n => n.behind).length; return b ? `отстаём по ${b} из ${d.norms.length}` : 'всё по плану' })()} {normsOpen ? '▴' : '▾'}</span></button>
       {normsOpen && d.norms.map(n => <div key={n.kind} className="mktnorm"><div><b>{n.title}{n.behind && <span className="badge hot">отстаёт</span>}</b><span className="small muted">в плане {n.planned} из {n.per_month} · вышло {n.done}</span></div>
         <i><em className={n.planned >= n.per_month ? 'ok' : ''} style={{ width: Math.min(100, n.per_month ? n.planned / n.per_month * 100 : 0) + '%' }} /><u style={{ width: Math.min(100, n.per_month ? n.done / n.per_month * 100 : 0) + '%' }} /></i></div>)}</div>}
     {d?.pillars && <Pillars g={d.pillars} />}
-    <div className="seg">{can && <button onClick={onNew}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
-    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> :
-      !d.items.length ? <p className="muted small">{review ? 'Всё утверждено.' : 'В этом месяце пока пусто.'}</p> :
-      groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>
-        {list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>)}
-  </div></>
+  </div>}
+  <Conveyor onAdded={() => setTick(t => t + 1)} /></>
+}
+
+function MonthCal({ ym, by, sel, setSel, pcol, gaps }) {
+  const today = isoD(new Date())
+  const gap = new Set(gaps)
+  return <div className="cal">
+    <div className="calhd">{WD.map(w => <span key={w}>{w}</span>)}</div>
+    <div className="calgrid">{monthDays(ym).map((dt, i) => {
+      if (!dt) return <span key={'e' + i} className="calempty" />
+      const xs = by.get(dt) || [], more = xs.length - 4
+      return <button key={dt} className={'calday' + (dt === today ? ' today' : '') + (dt === sel ? ' on' : '') + (dt < today ? ' past' : '') + (gap.has(dt) ? ' gap' : '')}
+        aria-label={day(dt) + (xs.length ? `, публикаций ${xs.length}` : '')} onClick={() => setSel(dt === sel ? null : dt)}>
+        <span className="caln">{+dt.slice(8)}</span>
+        <span className="calits">{xs.slice(0, 4).map(x => <span key={x.id} className={'calit st-' + x.status} style={{ '--pc': pcol(x) }} title={x.title + (x.person ? ` · в кадре ${x.person}` : '')}>
+          <b>{x.status === 'published' ? '✓' : KIC[x.kind] || '•'}</b><em>{x.title}</em></span>)}
+          {more > 0 && <span className="calmore">+{more}</span>}</span>
+      </button>
+    })}</div>
+  </div>
+}
+
+function Weeks({ ym, by, d, pcol, onOpen, onNew }) {
+  const days = monthDays(ym).filter(Boolean)
+  const weeks = []
+  days.forEach(dt => { const wd = (new Date(dt + 'T00:00').getDay() + 6) % 7; if (!weeks.length || wd === 0) weeks.push([]); weeks[weeks.length - 1].push(dt) })
+  const per = Object.fromEntries((d.norms || []).map(n => [n.kind, n.per_month]))
+  const KW = [['reels', 'рилс'], ['post', 'посты'], ['stories', 'сторис']]
+  const today = isoD(new Date())
+  return <div className="weeks">{weeks.map((w, i) => {
+    const xs = w.flatMap(dt => by.get(dt) || [])
+    const cnt = k => xs.filter(x => (k === 'post' ? ['post', 'carousel'] : [k]).includes(x.kind)).length
+    const now = w.includes(today)
+    return <div key={w[0]} className={'week' + (now ? ' now' : '')}>
+      <div className="weekhd"><b>Неделя {i + 1}</b><span className="small muted">{+w[0].slice(8)}–{+w[w.length - 1].slice(8)} · {monthName(ym).split(' ')[0].toLowerCase()}</span>
+        {now && <span className="badge ok">сейчас</span>}</div>
+      <div className="weekbars">{KW.map(([k, t]) => { const need = per[k] ? Math.max(1, Math.round(per[k] * w.length / days.length)) : 0, n = cnt(k)
+        return <div key={k} className={'weekbar' + (need && n < need ? ' short' : '')}><span>{t}</span><b>{n}{need ? ` из ${need}` : ''}</b>
+          <i><em style={{ width: need ? Math.min(100, n / need * 100) + '%' : n ? '100%' : 0 }} /></i></div> })}</div>
+      <div className="weekdays">{w.map(dt => { const ys = by.get(dt) || []
+        return <div key={dt} className={'wday' + (ys.length ? '' : ' none') + (dt === today ? ' today' : '')}>
+          <span className="wdl">{WD[(new Date(dt + 'T00:00').getDay() + 6) % 7]}<b>{+dt.slice(8)}</b></span>
+          <div className="wdits">{ys.length ? ys.map(x => <button key={x.id} className={'wit st-' + x.status} style={{ '--pc': pcol(x) }} onClick={() => onOpen(x)}>
+            <span className="witk">{KIC[x.kind] || '•'}</span><span className="witt"><b>{x.title}</b>
+              <span className="small">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}</span>{x.person && <span className="small wcam">🎥 {x.person}</span>}</span>
+            <span className={'badge ' + ST[x.status][1]}>{ST[x.status][0]}</span></button>)
+            : onNew && dt >= today ? <button className="wadd" onClick={() => onNew(dt)}>+ добавить</button> : <span className="small muted">—</span>}</div></div> })}</div>
+    </div>
+  })}</div>
 }
 
 // Конвейер «объект → контент» (HEAD 03.12; Книга бренда, глава 6): сдали проект — набор публикаций из одной съёмки
@@ -504,22 +586,28 @@ function Conveyor({ onAdded }) {
   }
   return <div className="card conv">
     <b>С объектов: что выложить</b>
-    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). «В план» ставит черновик с объектом и датой.</p>
+    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). Нажми на объект — «В план» ставит черновик с датой.</p>
     {msg && <p className="small">{msg}</p>}
-    <div className="convgrid">{d.items.map(o => <div key={o.id} className="convcard">
-      <div className="convh" onClick={() => setOpen(open === o.id ? null : o.id)}>
-        {o.cover ? <img src={o.cover} alt="" loading="lazy" /> : <span className="convph">▦</span>}
-        <div><b>№{o.id} {o.title}</b><div className="small muted">{o.city} · сдан {day(o.done_on)} · осталось {o.todo}</div>
-          <div className="small">📷 до {o.material.before} · после {o.material.after} · процесс {o.material.process} · видео {o.material.video}</div>
-          {o.publish_ok !== true && <div className="small why">Клиент ещё не разрешил показ: спросите через МОП, отметка — в карточке проекта</div>}
-          {o.review?.status === 'got' ? <div className="small convrev">⭐ Отзыв клиента: «{o.review.answer || 'без текста'}»{o.review.files ? ` · файлов ${o.review.files}` : ''}</div>
-            : o.review?.status === 'sent' ? <div className="small muted">⭐ Просьба об отзыве отправлена, ждём ответ</div> : null}</div></div>
-      {open === o.id && <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
+    {/* HEAD 03.12: «красивее, не списком» — галерея крупных плиток с лучшим фото объекта; на телефоне листается пальцем */}
+    <div className="convgal">{d.items.map(o => <button key={o.id} className={'convtile' + (open === o.id ? ' on' : '')} aria-expanded={open === o.id}
+        onClick={() => setOpen(open === o.id ? null : o.id)}>
+      <span className="convimg" style={o.cover ? { backgroundImage: `url(${o.cover})` } : null}>{!o.cover && <span className="convph">{(o.title || '?')[0]}</span>}</span>
+      <span className="convtop"><span className="convleft">{o.todo} {o.todo === 1 ? 'публикация' : o.todo < 5 ? 'публикации' : 'публикаций'}</span>
+        {o.review?.status === 'got' && <span className="convstar">⭐ отзыв</span>}</span>
+      <span className="convcap"><b>{o.title}</b><span className="small">№{o.id} · {o.city} · сдан {day(o.done_on)}</span>
+        <span className="convmat">{[['до', o.material.before], ['после', o.material.after], ['процесс', o.material.process], ['видео', o.material.video]]
+          .map(([t, n]) => <i key={t} className={n ? '' : 'none'}>{t} {n}</i>)}</span></span>
+    </button>)}</div>
+    {d.items.filter(o => o.id === open).map(o => <div key={o.id} className="convpanel">
+      <b>№{o.id} {o.title}: что выложить</b>
+      {o.review?.status === 'got' ? <div className="small convrev">⭐ Отзыв клиента: «{o.review.answer || 'без текста'}»{o.review.files ? ` · файлов ${o.review.files}` : ''}</div>
+        : o.review?.status === 'sent' ? <div className="small muted">⭐ Просьба об отзыве отправлена, ждём ответ</div> : null}
+      <div className="convitems">{o.items.map(x => <div key={x.key} className={'convit' + (x.post ? ' done' : x.skip ? ' skip' : '')}>
         <div><span>{x.title}</span><div className="small muted">нужно: {x.need}</div></div>
         {x.post ? <span className="badge">в плане</span> : x.skip ? <span className="small muted">не будем</span> : d.can && <div className="convbtns">
-          <button className="mini" disabled={o.publish_ok !== true} onClick={() => act(o, x, 'plan')}>В план</button>
-          <button className="ghost mini" onClick={() => act(o, x, 'skip')}>Не будем</button></div>}</div>)}</div>}
-    </div>)}</div>
+          <button className="mini" onClick={() => act(o, x, 'plan')}>В план</button>
+          <button className="ghost mini" onClick={() => act(o, x, 'skip')}>Не будем</button></div>}</div>)}</div>
+    </div>)}
   </div>
 }
 
@@ -543,7 +631,7 @@ function PostRow({ x, d, onOpen }) {
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
     <div className="mbody"><b>{x.title}</b>
-      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
+      <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.person ? ` · 🎥 ${x.person}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
       <span className={'badge ' + ST[x.status][1]} style={{ marginLeft: 0 }}>{ST[x.status][0]}</span>
       {x.result && <span className={'badge ' + (x.result === 'good' ? 'ok' : 'hot')}>{x.result === 'good' ? 'дала результат' : 'без результата'}</span>}
       {x.status === 'rejected' && x.review_note && <div className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</div>}
@@ -593,8 +681,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
+  const [cam, setCam] = useState([])   // кто в кадре: люди с «ролью в кадре» сверху
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
   const [msg, setMsg] = useState('')
   const [up, setUp] = useState(null)   // доля загруженного, пока файл идёт на Диск
@@ -607,13 +696,13 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     }
     setUp(null)
   }
-  useEffect(() => { api('/mkt/dict').then(setD, e => setMsg(e.message)); api('/objects').then(setObjs, () => {}); api('/mkt/rubrics').then(setRubs, () => {}) }, [])
+  useEffect(() => { api('/mkt/dict').then(setD, e => setMsg(e.message)); api('/objects').then(setObjs, () => {}); api('/mkt/rubrics').then(setRubs, () => {}); api('/mkt/series').then(r => setCam(r.people || []), () => {}) }, [])
   const set = (k, v) => setB(s => ({ ...s, [k]: v }))
   const save = () => {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null,
-      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
+      object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, person_id: b.person_id ? +b.person_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
   if (pick) return <Sheet title={pick === 'srcs' ? 'Исходники из «Медиа»' : 'Финал из «Медиа»'} onClose={() => setPick(null)}>
@@ -635,6 +724,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
       <label className="muted small">Столп контента</label>
       <div className="chips">{['', 'Работы', 'Экспертность', 'Закулисье', 'Продажа', 'Вовлечение'].map(t => <button key={t} className={b.pillar === t ? 'on' : ''} onClick={() => set('pillar', t)}>
         {t || 'по рубрике' + ((x => x ? ` (${x})` : '')(rubs.find(r => r.id === +b.rubric_id)?.pillar))}</button>)}</div></>}
+    {b.kind !== 'ad' && cam.length > 0 && <><label className="muted small">Кто в кадре</label>
+      <select aria-label="Кто в кадре в публикации" value={b.person_id} onChange={e => set('person_id', e.target.value)}><option value="">— никто / не важно —</option>
+        {cam.map(x => <option key={x.id} value={x.id}>{x.full_name}{x.on_camera ? ` — ${x.on_camera}` : ''}</option>)}</select></>}
     <label className="muted small">Кодовое слово для заявок</label>
     <input placeholder="Одно слово, скажем ЛОФТ — в призыв «Напишите «ЛОФТ»»" maxLength={20} value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
     <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p>
@@ -1149,7 +1241,6 @@ function Shoots({ can }) {
         <div className="objin"><b>№{x.object_id} {x.title}</b>
           <div className="small muted">{[x.city, x.gip && `ГИП ${x.gip}`].filter(Boolean).join(' · ')}</div>
           <div className="small">{x.what}</div>
-          {x.ask_client ? <span className="badge hot">Клиента о публикации не спросили — уточни у МОП</span> : <span className="badge ok">Клиент: можно</span>}
           {can && <button className="mini" onClick={() => setPlan(x)}>Предложить съёмку</button>}</div></div>)}</div>
       {hints.ideas.length > 0 && <><div className="small muted mkthsub">Идеи без съёмки</div>
         {hints.ideas.map(i => <div key={i.id} className="mkthint"><div><b>{i.title}</b></div>

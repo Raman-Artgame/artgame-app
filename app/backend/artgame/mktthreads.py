@@ -117,7 +117,7 @@ def context(conn, week: date) -> str:
     nope = [f"{r['title']} — {r['review_note']}" for r in conn.execute(
         """SELECT title, review_note FROM mkt_posts WHERE channel='threads' AND status='rejected' ORDER BY updated_at DESC LIMIT 6""")]
     objs = [f"№{r['id']} {r['title']}, {r['city'] or ''}" for r in conn.execute(
-        """SELECT id, title, city FROM objects WHERE done_on >= current_date - 30 AND publish_ok IS TRUE ORDER BY done_on DESC LIMIT 6""")]
+        """SELECT id, title, city FROM objects WHERE done_on >= current_date - 30 AND publish_ok IS DISTINCT FROM false ORDER BY done_on DESC LIMIT 6""")]
     out = [f"Неделя с {week:%d.%m.%Y}. Слоты: 0 — {SLOTS[0]}, 1 — {SLOTS[1]}; дни 0–6 (пн–вс).",
            "Доли столпов за месяц: " + ", ".join(sh), "Рубрики команды: " + ", ".join(rub)]
     if objs:

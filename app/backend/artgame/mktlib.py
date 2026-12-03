@@ -50,6 +50,21 @@ def src_folder(d, rubric: str, name: str) -> str:
     return d.child(d.child(rubric_folder(d, rubric), "Исходники"), name)
 
 
+# Только кадры самого объекта (HEAD 03.12: «в проектах только фотографии проекта, желательно красивые»): автометка
+# project=false (скрин, чек, такси, документ) и «экран или документ» не показываем; PNG без метки — почти всегда скриншот.
+PROJECT_ONLY = ("coalesce(f.ai_tags->>'project', 'true') <> 'false' AND coalesce(f.ai_tags->>'shot', '') <> 'экран или документ' "
+                "AND NOT (f.mime = 'image/png' AND (f.ai_tags IS NULL OR f.ai_tags ? 'none'))")
+
+
+def cover_sql(obj: str = "o.id") -> str:
+    """Подзапрос: лучшее фото объекта на обложку — красивое (nice), годное, готовая стена, с объекта; не скрин и не чек."""
+    return f"""(SELECT f.id FROM files f WHERE f.object_id={obj} AND f.status='ready'
+                AND (f.mime LIKE 'image/%%' OR (f.mime LIKE 'video/%%' AND f.kind='media'))   -- нет фото — кадр видео
+                AND f.kind IN ('media','photo') AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY}
+                ORDER BY f.mime LIKE 'image/%%' DESC, coalesce((f.ai_tags->>'nice')::int, CASE WHEN f.ai_tags->>'ok'='true' THEN 3 WHEN f.ai_tags->>'ok'='false' THEN 1 ELSE 2 END) DESC,
+                         (f.ai_tags->>'stage') IN ('после','готово') DESC, f.kind='media' DESC, f.created_at DESC LIMIT 1)"""
+
+
 def rubrics(conn) -> list[dict]:
     return conn.execute("SELECT id, title, project, pillar FROM mkt_rubrics ORDER BY sort, id").fetchall()
 
@@ -130,10 +145,12 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
     if tag:
         cond.append("EXISTS (SELECT 1 FROM file_tags t WHERE t.file_id=f.id AND t.rubric_id=%s)"); args.append(tag)
     if stage in ("до", "процесс", "после", "готово", "брак"):     # автометки Haiku (HEAD 03.12)
-        if stage == "брак":
-            cond.append("(f.ai_tags->>'ok')='false'")
+        if stage == "брак":        # брак и всё, что не про объект (скрины, чеки) — только здесь
+            cond.append(f"((f.ai_tags->>'ok')='false' OR NOT ({PROJECT_ONLY}))")
         else:
             cond.append("f.ai_tags->>'stage'=%s"); args.append(stage)
+    if stage != "брак":
+        cond.append(PROJECT_ONLY)
     for w in _n(q or "").split()[:5]:
         cond.append("lower(f.name || ' ' || coalesce(o.title,'') || ' ' || coalesce(o.city,'') || ' ' || coalesce(f.src_folder,'') || ' ' || coalesce(f.ai_tags->>'desc','') || ' ' || f.object_id::text) LIKE %s")
         args.append(f"%{w}%")

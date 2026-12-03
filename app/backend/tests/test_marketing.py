@@ -166,7 +166,7 @@ def test_shoot_hints(client, team):
                      VALUES (gen_random_uuid(), %s, 745, 'mural', now() - interval '1 day', now() - interval '20 hours')""", (team[3000],))
     assert client.get("/api/mkt/hints", headers=hdr(3000)).status_code == 403
     h = client.get("/api/mkt/hints", headers=hdr(2000)).json()["items"]
-    assert [(x["object_id"], x["why"], x["ask_client"]) for x in h] == [(745, "start", False), (731, "before", True)]
+    assert [(x["object_id"], x["why"]) for x in h] == [(745, "start"), (731, "before")]
     client.post("/api/mkt/shoots", json={"title": "Процесс", "shoot_date": str(__import__("datetime").date.today()), "object_id": 745}, headers=hdr(2000))
     assert [x["object_id"] for x in client.get("/api/mkt/hints", headers=hdr(2000)).json()["items"]] == [731]
     i = client.post("/api/mkt/ideas", json={"title": "Говорящая голова"}, headers=hdr(2000)).json()["id"]

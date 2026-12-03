@@ -51,11 +51,13 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   // 1б. Конвейер «объект → контент»: сдали объект — набор публикаций; без разрешения клиента в план не ставим
   sql("INSERT INTO objects (id, title, city, done_on, publish_ok) VALUES (7310, 'Кофейня Нура', 'Астана', current_date - 2, true), (7311, 'Детская Ерлана', 'Алматы', current_date - 1, null) ON CONFLICT (id) DO UPDATE SET done_on=EXCLUDED.done_on, publish_ok=EXCLUDED.publish_ok")
   await mktTab(m, 'Контент-план')
-  const cv = m.locator('.convcard', { hasText: 'Кофейня Нура' })
-  await cv.waitFor(); await cv.locator('.convh').click()
-  await cv.locator('.convit', { hasText: 'Рилс до/после' }).getByRole('button', { name: 'В план' }).click()
+  const cv = m.locator('.convtile', { hasText: 'Кофейня Нура' })
+  await cv.waitFor(); await cv.click()
+  await m.locator('.convpanel .convit', { hasText: 'Рилс до/после' }).getByRole('button', { name: 'В план' }).click()
   await m.getByText(/«Рилс до\/после с одной точки» — в плане/).waitFor()
-  assert.ok(await m.locator('.convcard', { hasText: 'Детская Ерлана' }).getByText(/не разрешил/).first().isVisible(), 'нет предупреждения о разрешении')
+  assert.strictEqual(await m.getByText(/не разрешил|не спросили/).count(), 0, 'показ по умолчанию разрешён — предупреждений нет')
+  await m.locator('.convtile', { hasText: 'Детская Ерлана' }).click()
+  assert.ok(await m.locator('.convpanel .convit').first().getByRole('button', { name: 'В план' }).isEnabled())
   await noScroll(m); await shot(m, 'mk0312-7-konveyer')
   await m.locator('.pillars .mktnormsum').click()
   await m.locator('.pillars .mktnorm', { hasText: 'Работы' }).getByText(/в плане 1 из/).waitFor()   // конвейер поставил столп «Работы»
@@ -123,7 +125,7 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   sql(`INSERT INTO mkt_lead_src (entity, entity_id, post_id, code, channel) VALUES ('lead', 9001, ${lp.id}, 'ЛОФТ', 'instagram'), ('deal', 9002, ${lp.id}, 'ЛОФТ', 'whatsapp')`)
   await mktTab(h, 'Итоги'); await h.locator('.leadsrc .metatop', { hasText: 'ЛОФТ' }).waitFor()
   await h.locator('.leadsrc').screenshot({ path: `${shots}/mk0312-pk-6-otkuda-zayavki.png` })
-  await mktTab(m, 'Контент-план'); await m.locator('.mktrow', { hasText: '«ЛОФТ» → заявок 2' }).waitFor()
+  await mktTab(m, 'Контент-план'); await m.locator('.planview').getByRole('button', { name: 'Список' }).click(); await m.locator('.mktrow', { hasText: '«ЛОФТ» → заявок 2' }).waitFor()
   // 6. «Площадки»: HEAD видит всё, OLX гаснет завтра — «горит»; доступ Айгерим к OLX и Threads; час площадок
   const tm = new Date(); tm.setDate(tm.getDate() + 1)
   await call(1000, '/mkt/places/listings', { platform: 'olx', title: 'Роспись стен — Астана', city: 'Астана', url: 'https://www.olx.kz/d/obyavlenie/x', active_until: tm.toLocaleDateString('sv-SE'), code: 'OLX1' })

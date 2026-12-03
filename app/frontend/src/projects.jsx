@@ -260,7 +260,7 @@ function MaterialsBox({ id, head }) {
 }
 
 // Строка маркетинга над фото (HEAD 14.11): что утверждено в Продакшн и разрешил ли клиент публикацию (отмечают МОП и HEAD).
-const PUB = { true: 'разрешил', false: 'не разрешил', null: 'не спросили' }
+const PUB = { true: 'можно', false: 'нельзя показывать', null: 'можно (по умолчанию)' }   // HEAD 03.12: по умолчанию можно
 function PromoLine({ id }) {
   const [d, setD] = useState(null)
   useEffect(() => { api(`/objects/${id}/promo`).then(setD, () => {}) }, [id])
@@ -268,9 +268,9 @@ function PromoLine({ id }) {
   const set = ok => api(`/objects/${id}/publish`, { method: 'POST', body: { ok } }).then(r => setD({ ...d, publish: r.publish }))
   return <div className="promo">
     <span className="small">В Продакшн: фото {d.photo} · видео {d.video} · рилс {d.reels}{d.wait ? ` · ждут HEAD ${d.wait}` : ''}</span>
-    <span className="small">Клиент на публикацию: <b className={d.publish ? 'ok' : d.publish === false ? 'why' : 'muted'}>{PUB[d.publish]}</b></span>
-    {d.can_set && <div className="chips">{[[true, 'Разрешил'], [false, 'Нет'], [null, 'Не спросили']].map(([v, t]) =>
-      <button key={t} className={d.publish === v ? 'on' : 'ghost'} onClick={() => set(v)}>{t}</button>)}</div>}
+    <span className="small">Клиент на публикацию: <b className={d.publish === false ? 'why' : 'ok'}>{PUB[d.publish]}</b></span>
+    {d.can_set && <div className="chips">{[[null, 'Можно'], [false, 'Нельзя']].map(([v, t]) =>
+      <button key={t} className={(d.publish === false) === (v === false) ? 'on' : 'ghost'} onClick={() => set(v)}>{t}</button>)}</div>}
   </div>
 }
 

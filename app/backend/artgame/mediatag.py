@@ -33,8 +33,10 @@ SCHEMA = {
         "pillar": {"type": "string", "enum": ["Работы", "Экспертность", "Закулисье", "Продажа", "Вовлечение"]},
         "rubrics": {"type": "array", "items": {"type": "integer"}},
         "desc": {"type": "string"},
+        "project": {"type": "boolean"},
+        "nice": {"type": "integer"},
     },
-    "required": ["stage", "shot", "ok", "issue", "pillar", "rubrics", "desc"],
+    "required": ["stage", "shot", "ok", "issue", "pillar", "rubrics", "desc", "project", "nice"],
     "additionalProperties": False,
 }
 SYSTEM = """Ты размечаешь медиатеку ARTGAME — команды художников: ручная роспись стен, настенная печать, картины.
@@ -42,7 +44,11 @@ SYSTEM = """Ты размечаешь медиатеку ARTGAME — коман�
 готово — работа без объекта: картина, эскиз, студийный кадр), shot (тип кадра), ok (годится в публикацию: резко, не засвечено,
 горизонт ровный, в кадре нет мусора, вёдер, документов, экранов с перепиской, лиц детей), issue (если ok=false — что не так,
 коротко; иначе пусто), pillar (столп контента), rubrics (id рубрик из списка, которые точно подходят; можно пусто),
-desc (одна строка по-русски, до 120 знаков: что на кадре — сюжет, техника, помещение, цвета; без оценок и восклицаний)."""
+desc (одна строка по-русски, до 120 знаков: что на кадре — сюжет, техника, помещение, цвета; без оценок и восклицаний),
+project (true — кадр про сам объект и работу: стена, роспись, процесс, команда за работой, помещение; false — скриншот,
+чек, накладная, документ, переписка, такси, карта, селфи и всё, что не про объект; HEAD 03.12: «в проектах только
+фотографии проекта»), nice (1–5: насколько кадр годится на обложку проекта — 5 эффектная готовая стена, ровно, светло;
+3 обычный рабочий кадр; 1 леса, мусор, темно, смазано или не про объект)."""
 
 
 def _jpeg(data: bytes) -> str | None:
@@ -91,9 +97,12 @@ def run(limit: int = PER_RUN) -> dict:
         rows = conn.execute("""SELECT f.id, f.drive_id, f.mime, f.size, f.name, f.kind, f.media_type, f.src_folder,
                                       o.title AS object_title, o.city
                                FROM files f LEFT JOIN objects o ON o.id=f.object_id
-                               WHERE f.ai_tagged_at IS NULL AND f.status='ready' AND f.kind IN ('media','src','pub')
-                                 AND f.drive_id IS NOT NULL
-                               ORDER BY f.created_at DESC, f.id DESC LIMIT %s""", (limit,)).fetchall()
+                               WHERE (f.ai_tagged_at IS NULL   -- + старые метки картинок без «объект/красота» (HEAD 03.12) — переметить один раз
+                                      OR (f.mime LIKE 'image/%%' AND f.ai_tags IS NOT NULL AND NOT f.ai_tags ? 'project' AND NOT f.ai_tags ? 'none'))
+                                 AND f.status='ready' AND f.drive_id IS NOT NULL
+                                 AND (f.kind IN ('media','src','pub')
+                                      OR (f.kind='photo' AND f.mime LIKE 'image/%%' AND o.closed_at IS NULL AND o.status='active'))
+                               ORDER BY f.ai_tagged_at IS NOT NULL, f.kind='photo', f.created_at DESC, f.id DESC LIMIT %s""", (limit,)).fetchall()
     for n, f in enumerate(rows):
         if n % 20 == 0:
             with db.pool.connection() as conn:
@@ -112,10 +121,10 @@ def run(limit: int = PER_RUN) -> dict:
                 continue
             hint = "\n".join(x for x in (
                 f"Файл: {f['name']}", f"Тип: {f.get('media_type') or 'фото'}",
-                f"Объект: {f['object_title']}, {f['city'] or ''}" if f["kind"] == "media" and f["object_title"] else "",
+                f"Объект: {f['object_title']}, {f['city'] or ''}" if f["kind"] in ("media", "photo") and f["object_title"] else "",
                 f"Папка: {f['src_folder']}" if f.get("src_folder") else "") if x)
             a = ASK(img, hint, rub)
-            tags = {k: a.get(k) for k in ("stage", "shot", "ok", "issue", "pillar", "desc")}
+            tags = {k: a.get(k) for k in ("stage", "shot", "ok", "issue", "pillar", "desc", "project", "nice")}
             with db.pool.connection() as conn:
                 conn.execute("UPDATE files SET ai_tags=%s, ai_tagged_at=now() WHERE id=%s", (Jsonb(tags), f["id"]))
                 mktbudget.record(conn, "mediatag", a.get("_usd", 0), None, a.get("_model"))

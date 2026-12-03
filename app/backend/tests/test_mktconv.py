@@ -20,10 +20,9 @@ def test_conveyor(client):
     assert [o["id"] for o in d["items"]] == [771] and d["can"]       # запрет клиента и старые объекты — не показываем
     o = d["items"][0]
     assert o["material"]["before"] == 2 and o["material"]["after"] == 3 and o["todo"] == 6 and o["publish_ok"] is None
-    r = client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000))
-    assert r.status_code == 409 and "разрешил" in r.json()["detail"]
-    with db.pool.connection() as c:
-        c.execute("UPDATE objects SET publish_ok=true WHERE id=771")
+    # HEAD 03.12: показ разрешён по умолчанию; нельзя — только где HEAD отметил «нет»
+    r = client.post("/api/mkt/conveyor/772/plan", json={"key": "reels_ba"}, headers=hdr(2000))
+    assert r.status_code == 409 and "против" in r.json()["detail"]
     pid = client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000)).json()["id"]
     assert client.post("/api/mkt/conveyor/771/plan", json={"key": "reels_ba"}, headers=hdr(2000)).json()["id"] == pid   # не дублируем
     with db.pool.connection() as c:
