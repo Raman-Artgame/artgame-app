@@ -8,13 +8,8 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
-<<<<<<< HEAD
-from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel
-from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
-=======
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
-from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
->>>>>>> origin/claude/project-thread-54ahqn
+from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
 

@@ -72,6 +72,15 @@ def test_task_sketches(client, dz, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, status, uploaded_by, drive_id, note)
                      VALUES (gen_random_uuid(), 1601, 'brief', 'wall.jpg', 'image/jpeg', 10, 'ready', %s, 'drv-wall', 'от клиента')""", (ids[7000],))
+        # опыт студии: прошлая сделка-кофейня, клиент утвердил эскиз, дизайнер взял ИИ-идею «Беру»
+        c.execute("INSERT INTO objects (id, title) VALUES (1500, 'Кофейня прошлая') ON CONFLICT DO NOTHING")
+        old = c.execute("""INSERT INTO design_tasks (deal_id, deal_title, title, created_by, deadline, client_brief)
+                           VALUES (1500, 'Кофейня прошлая', 'Стена', %s, '2026-11-01', %s) RETURNING id""",
+                        (ids[7000], json.dumps({"cat": ["Кафе и рестораны"]}))).fetchone()["id"]
+        c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, status, uploaded_by, drive_id, approved_at)
+                     VALUES (gen_random_uuid(), 1500, 'design', 'ok.jpg', 'image/jpeg', 10, 'ready', %s, 'drv-ok', now())""", (ids[7000],))
+        c.execute("""INSERT INTO design_ai_drafts (task_id, deal_id, batch, title, idea, status, mark, created_by)
+                     VALUES (%s, 1500, gen_random_uuid(), 'Кофейные зёрна', 'Крупные зёрна по стене', 'done', 'pick', %s)""", (old, ids[7000]))
 
     # художник не видит, дизайнер видит: ключи есть, фото стены есть
     assert client.get(f"/api/design/tasks/{t['id']}/ai-sketches", headers=hdr(2000)).status_code == 403
@@ -80,18 +89,31 @@ def test_task_sketches(client, dz, monkeypatch):  # noqa: F811
 
     r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).json()
     assert [x["status"] for x in r["items"]] == ["done"] * 3 and all(x["thumb"] for x in r["items"]) and "provider" not in r["items"][0]
-    # Claude получил фото стены, пример из колоды, бриф с палитрой и «чего не надо»
+    # Claude получил фото стены, пример из колоды, утверждённый эскиз прошлой кофейни, бриф с палитрой и «чего не надо»
     msg = claude.calls[0]["messages"][0]["content"]
-    assert sum(1 for x in msg if x["type"] == "image") == 2
+    assert sum(1 for x in msg if x["type"] == "image") == 3
+    assert "Кофейные зёрна: Крупные зёрна" in msg[-1]["text"] and r["items"][0]["learned"] == 2
+    assert r["quota"] == {"pics": 3, "pics_max": 3, "finals": 0, "finals_max": 1, "asked": None, "ask_note": ""}
     assert "Терракота #c4643f" in msg[-1]["text"] and "Чего НЕ надо: Текста" in msg[-1]["text"] and "Меловая доска (" in msg[-1]["text"]
     assert claude.calls[0]["model"] == "claude-sonnet-5-5"
     url, kw = sent[0]
-    assert url.endswith("/images/edits") and kw["data"]["model"] == "gpt-image-2" and len(kw["files"]) == 2
+    assert url.endswith("/images/edits") and kw["data"]["model"] == "gpt-image-2" and len(kw["files"]) == 2   # утверждённый — только Claude
     with db.pool.connection() as c:
         assert c.execute("SELECT count(*) AS n FROM files WHERE kind='ai' AND object_id=1601").fetchone()["n"] == 3
 
-    # «Поправить словами» — один черновик, рисуется поверх прежнего; HEAD видит модель
+    # квота на задание кончилась: дизайнер просит ещё, разрешает только Главный дизайнер или HEAD
     first = r["items"][0]["id"]
+    assert "3 из 3" in client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"from_id": first, "ask": "больше синего"}, headers=hdr(7100)).json()["detail"]
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"note": "клиент хочет синее"}, headers=hdr(7100)).json()
+    assert r["quota"]["asked"] and not r["grant"]
+    assert client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(7100)).status_code == 403
+    a = client.get("/api/design/ai-asks", headers=hdr(7000)).json()["items"]
+    assert a[0]["task_id"] == t["id"] and a[0]["note"] == "клиент хочет синее" and a[0]["pics"] == 3
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(7000)).json()
+    assert r["quota"]["pics_max"] == 6 and r["quota"]["finals_max"] == 2 and not r["quota"]["asked"]
+    assert client.get("/api/design/ai-asks", headers=hdr(1000)).json()["items"] == []
+
+    # «Поправить словами» — один черновик, рисуется поверх прежнего; HEAD видит модель
     assert client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"ask": "больше синего"}, headers=hdr(7100)).status_code == 400
     r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"from_id": first, "ask": "больше синего"}, headers=hdr(1000)).json()
     assert len(r["items"]) == 4 and r["items"][-1]["ask"] == "больше синего" and r["items"][-1]["provider"] == "openai"
@@ -112,10 +134,20 @@ def test_task_sketches(client, dz, monkeypatch):  # noqa: F811
     fin = r["items"][-1]
     assert fin["mode"] == "final" and fin["quality"] == "high" and len(claude.calls) == n and sent[-1][1]["data"]["quality"] == "high"
     assert fin["cost"] == 0.211 and r["spent"] > 0.2
+    # «Ещё 3 похожих» — рисуется сколько осталось в квоте (6 − 5 = 1)
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"from_id": first}, headers=hdr(7100)).json()
+    assert r["quota"]["pics"] == 6 and r["items"][-1]["mode"] == "more" and r["items"][-2]["mode"] == "final"
+    # библиотека по отраслям: утверждённый эскиз сверху, ИИ-вариации кофейни ниже
+    lib = client.get("/api/design/ai-library", headers=hdr(7100)).json()
+    kafe = next(c for c in lib["cats"] if c["cat"] == "Кафе и рестораны")
+    assert kafe["approved"] == 1 and kafe["ai"] == 7
+    items = client.get("/api/design/ai-library", params={"cat": "Кафе и рестораны"}, headers=hdr(7100)).json()["items"]
+    assert items[0]["src"] == "approved" and items[0]["thumb"] and {x["src"] for x in items[1:]} == {"ai"}
+    assert client.get("/api/design/ai-library", headers=hdr(2000)).status_code == 403
     # счётчик HEAD: кто сколько картинок и на сколько $; дизайнеру-помощнику — нельзя
     assert client.get("/api/design/ai-usage", headers=hdr(7100)).status_code == 403
     u = client.get("/api/design/ai-usage", headers=hdr(1000)).json()
-    assert sum(x["pics"] for x in u["rows"]) == 6 and sum(x["finals"] for x in u["rows"]) == 1 and u["cap"] == 40
+    assert sum(x["pics"] for x in u["rows"]) == 7 and sum(x["finals"] for x in u["rows"]) == 1 and u["cap"] == 40
     # потолок в месяц (ai.sketch.month_usd) — дальше не рисуем
     monkeypatch.setattr(sketchai, "_val", lambda k, d: 0.1 if k == "ai.sketch.month_usd" else d)
     assert client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).status_code == 400

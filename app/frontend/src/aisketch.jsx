@@ -15,6 +15,7 @@ export function AiDrafts({ t, mine }) {
   const [fix, setFix] = useState(null)      // { id, text } — «Поправить словами»
   const [own, setOwn] = useState(null)      // { text, image } — «Свой запрос»
   const [open, setOpen] = useState(null)
+  const [more, setMore] = useState(null)    // текст просьбы «Попросить ещё»
   const timer = useRef(null)
   const load = () => api(`/design/tasks/${t.id}/ai-sketches`).then(setD, e => setErr(e.message))
   useEffect(() => { load(); return () => clearTimeout(timer.current) }, [t.id])
@@ -26,16 +27,26 @@ export function AiDrafts({ t, mine }) {
   const pics = d.items.filter(x => x.thumb)
   const rows = [...d.items].reverse()
   const can = mine && !busy && !d.full
+  const q = d.quota || {}
+  const left = d.images ? q.pics_max - q.pics : 3, finLeft = q.finals_max - q.finals
+  const ask = body => { setErr(''); setMore(null); return api(`/design/tasks/${t.id}/ai-more`, { method: 'POST', body }).then(setD, e => setErr(e.message)) }
   return <div className="dtbox aid">
     <p className="dtcap">✨ ИИ-эскизы{d.items.length ? ` · ${d.items.length}` : ''}{d.spent != null ? ` · за месяц $${d.spent} из $${d.cap}` : ''}</p>
-    {!d.items.length && <p className="small muted">ИИ прочитает бриф{d.wall ? ', посмотрит фото стены' : ''} и предложит 3 разные идеи{d.images ? ' с картинкой на стене' : ' словами'}. Или напишите свой запрос и приложите картинку — как в ChatGPT, только всё остаётся в сделке. Это черновики для вас, не эскиз клиенту.</p>}
+    {!d.items.length && <p className="small muted">ИИ прочитает бриф{d.wall ? ', посмотрит фото стены' : ''} и предложит 3 разные идеи{d.images ? ' с картинкой на стене' : ' словами'}. В пример он берёт наши эскизы, которые клиенты утвердили в похожих сделках, и идеи, которые вы отметили «Беру». Это коридор для вас, не эскиз клиенту.</p>}
     {!d.wall && d.images && !d.items.length && <p className="small muted">Фото стены нет — добавьте его в «Материалы», чтобы ИИ рисовал прямо на ней.</p>}
     {!d.images && <p className="small muted">Картинки включатся, когда на сервере будет ключ модели картинок. Пока — идеи словами.</p>}
     {d.full && <p className="small why">Лимит ИИ-картинок на этот месяц исчерпан — скажите HEAD.</p>}
+    {d.images && <p className="small muted aiquota">На это задание: картинок {q.pics} из {q.pics_max}, чистовик {q.finals} из {q.finals_max}.{left <= 0 && !q.asked ? ' Квота кончилась — можно попросить ещё у Главного дизайнера.' : ''}</p>}
+    {q.asked && <p className="small aibusy">Попросили ещё картинок{q.ask_note ? `: «${q.ask_note}»` : ''} — ждём Главного дизайнера.</p>}
+    {d.grant && q.asked && <div className="dtbtns"><button className="mini" onClick={() => ask({ grant: true })}>Разрешить ещё</button>
+      <button className="ghost mini" onClick={() => ask({ grant: false })}>Не сейчас</button></div>}
+    {mine && d.images && (left <= 0 || finLeft <= 0) && !q.asked && more == null && <div className="dtbtns"><button className="ghost mini" onClick={() => setMore('')}>🙋 Попросить ещё</button></div>}
+    {more != null && <div className="aifix"><textarea rows={2} autoFocus maxLength={500} placeholder="Зачем: например, клиент просит другой вариант" value={more} onChange={e => setMore(e.target.value)} />
+      <div className="dttwo"><button className="ghost" onClick={() => setMore(null)}>Отмена</button><button onClick={() => ask({ note: more.trim() })}>Попросить</button></div></div>}
     {busy && <p className="small aibusy">ИИ рисует… обычно 1–2 минуты. Можно закрыть карточку — всё сохранится.</p>}
     {mine && !own && <div className="dtbtns">
-      <button className="ghost mini" disabled={!can} onClick={() => go({})}>✨ {d.items.length ? 'Ещё 3 идеи по брифу' : '3 идеи по брифу'}</button>
-      {d.images && <button className="ghost mini" disabled={!can} onClick={() => setOwn({ text: '', image: null })}>✏️ Свой запрос</button>}
+      <button className="ghost mini" disabled={!can || left <= 0} onClick={() => go({})}>✨ {d.items.length ? 'Ещё 3 идеи по брифу' : '3 идеи по брифу'}</button>
+      {d.images && <button className="ghost mini" disabled={!can || left <= 0} onClick={() => setOwn({ text: '', image: null })}>✏️ Свой запрос</button>}
     </div>}
     {own && <div className="aifix">
       <textarea rows={3} autoFocus maxLength={1000} placeholder="Что нарисовать: например, «барс в горах акварелью на этой стене, тёплые цвета»" value={own.text} onChange={e => setOwn({ ...own, text: e.target.value })} />
@@ -50,15 +61,16 @@ export function AiDrafts({ t, mine }) {
         : BUSY.includes(x.status) ? <div className="aiimg wait">{x.status === 'queued' ? 'думает…' : 'рисует…'}</div> : null}
       <div className="aitxt">
         {x.title && <b>{x.title}</b>}{x.mode === 'final' && <span className="tag okt">чистовик</span>}{x.provider && <span className="tag">{x.provider}{x.cost ? ` · $${x.cost}` : ''}</span>}
+        {!!x.learned && <p className="small muted">учёл опыт студии: {x.learned}</p>}
         {x.ask && x.mode !== 'final' && <p className="small muted">{x.mode === 'own' ? 'запрос' : 'правка'}: «{x.ask}»</p>}
         {x.idea && x.mode !== 'final' && <p className="small">{x.idea}</p>}
         {x.status === 'error' && <p className="small why">{x.error}</p>}
         {mine && !BUSY.includes(x.status) && x.status !== 'error' && <div className="aibtns">
           <button className={'ghost mini' + (x.mark === 'pick' ? ' on' : '')} onClick={() => mark(x, 'pick')}>👍 Беру</button>
           <button className={'ghost mini' + (x.mark === 'no' ? ' on' : '')} onClick={() => mark(x, 'no')}>👎</button>
-          {can && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ from_id: x.id })}>Ещё 3 похожих</button>}
-          {can && d.images && x.thumb && <button className="ghost mini" onClick={() => setFix({ id: x.id, text: '' })}>Поправить словами</button>}
-          {can && d.images && x.thumb && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ mode: 'final', from_id: x.id })}>Чистовик</button>}
+          {can && left > 0 && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ from_id: x.id })}>Ещё {Math.min(3, left)} похож{Math.min(3, left) === 1 ? 'ий' : 'их'}</button>}
+          {can && left > 0 && d.images && x.thumb && <button className="ghost mini" onClick={() => setFix({ id: x.id, text: '' })}>Поправить словами</button>}
+          {can && finLeft > 0 && d.images && x.thumb && x.mode !== 'final' && <button className="ghost mini" onClick={() => go({ mode: 'final', from_id: x.id })}>Чистовик</button>}
         </div>}
         {fix?.id === x.id && <div className="aifix"><textarea rows={2} autoFocus maxLength={1000} placeholder="Например: больше синего, убрать людей, горы крупнее" value={fix.text} onChange={e => setFix({ ...fix, text: e.target.value })} />
           <div className="dttwo"><button className="ghost" onClick={() => setFix(null)}>Отмена</button><button disabled={fix.text.trim().length < 3} onClick={() => go({ from_id: x.id, ask: fix.text.trim() })}>Перерисовать</button></div></div>}
@@ -73,9 +85,26 @@ export function AiDrafts({ t, mine }) {
 export function AiBar({ head }) {
   const [u, setU] = useState(null)
   const [showU, setShowU] = useState(false)
-  useEffect(() => { if (head) api('/design/ai-usage').then(setU, () => setU(null)) }, [head])
+  const [asks, setAsks] = useState([])
+  const [showA, setShowA] = useState(false)
+  const [lib, setLib] = useState(false)
+  const loadAsks = () => api('/design/ai-asks').then(r => setAsks(r.items), () => setAsks([]))
+  useEffect(() => { if (head) { api('/design/ai-usage').then(setU, () => setU(null)); loadAsks() } }, [head])
+  const grant = (x, g) => api(`/design/tasks/${x.task_id}/ai-more`, { method: 'POST', body: { grant: g } }).then(loadAsks, () => {})
   return <>
+    <button className="ghost mini" onClick={() => setLib(true)}>📚 Библиотека по отраслям</button>
+    {!!asks.length && <button className="mini" onClick={() => setShowA(true)}>🙋 Просят ещё ИИ: {asks.length}</button>}
     {u && <button className="ghost mini" onClick={() => setShowU(true)}>✨ ИИ за месяц: ${u.spent} из ${u.cap}</button>}
+    {lib && <AiLibrary onClose={() => setLib(false)} />}
+    {showA && <Sheet title="Просят ещё ИИ-картинок" onClose={() => setShowA(false)}>
+      <p className="small muted">Квота на задание кончилась. «Разрешить» добавит ещё 3 картинки и 1 чистовик.</p>
+      {!asks.length && <p className="small muted">Просьб нет.</p>}
+      {asks.map(x => <div key={x.task_id} className="dtbox"><p className="dtcap">№ {x.deal_id} · {x.title}</p>
+        <p className="small">{x.who}{x.note ? `: «${x.note}»` : ''}</p>
+        <p className="small muted">Уже: картинок {x.pics} из {x.pics_max}, чистовик {x.finals} из {x.finals_max}</p>
+        <div className="dtbtns"><button className="mini" onClick={() => grant(x, true)}>Разрешить ещё</button>
+          <button className="ghost mini" onClick={() => grant(x, false)}>Не сейчас</button></div></div>)}
+    </Sheet>}
     <AiPilotButton />
     {showU && <Sheet title="ИИ-эскизы: расход" onClose={() => setShowU(false)}>
       <p className="small muted">Потолок в месяц — ${u.cap} (ключ «ai.sketch.month_usd» в «Значениях»). Суммы — оценка по прайсу поставщиков: черновик ≈ $0,01, чистовик ≈ $0,2.</p>
@@ -122,5 +151,27 @@ function AiPilot({ d, reload, onClose }) {
                 <button className={'ghost mini' + (v === -1 ? ' on' : '')} onClick={() => vote(i, -1)}>👎</button></div></div></div> })}
       </div></div>)}
     <Viewer f={open} onClose={() => setOpen(null)} />
+  </Sheet>
+}
+
+// Библиотека по отраслям (HEAD 03.12): утверждённые клиентами эскизы и ИИ-вариации прошлых заданий — смотреть и брать снова.
+function AiLibrary({ onClose }) {
+  const [d, setD] = useState(null)
+  const [cat, setCat] = useState(null)
+  const [open, setOpen] = useState(null)
+  useEffect(() => { api('/design/ai-library').then(r => { setD(r); if (r.cats.length) setCat(r.cats[0].cat) }, () => setD({ cats: [], items: [] })) }, [])
+  useEffect(() => { if (cat) api(`/design/ai-library?cat=${encodeURIComponent(cat)}`).then(r => setD(o => ({ ...o, items: r.items })), () => {}) }, [cat])
+  const pics = (d?.items || []).filter(x => x.thumb)
+  return <Sheet title="Библиотека по отраслям" onClose={onClose} wide>
+    <p className="small muted">Эскизы, которые утвердили клиенты, и ИИ-вариации прошлых заданий — по отраслям. Смотреть и брать снова — бесплатно. Эти же примеры ИИ берёт за образец в новых заданиях.</p>
+    {d && !d.cats.length && <p className="small muted">Пока пусто — появится после первых утверждённых эскизов и ИИ-вариаций.</p>}
+    {!!d?.cats.length && <div className="chips">{d.cats.map(c => <button key={c.cat} className={c.cat === cat ? 'on' : ''} onClick={() => setCat(c.cat)}>
+      {c.cat}<span>{c.approved + c.ai}</span></button>)}</div>}
+    {!!pics.length && <div className="aigrid">{pics.map(x => <div key={x.src + x.id} className={'aicard' + (x.src === 'approved' ? ' final' : x.mark === 'pick' ? ' pick' : '')}>
+      <button type="button" className="aiimg" onClick={() => setOpen(x)}><img src={x.thumb} alt="" loading="lazy" /></button>
+      <div className="aitxt"><b>{x.title || `№ ${x.deal_id}`}</b>
+        <span className={'tag' + (x.src === 'approved' ? ' okt' : '')}>{x.src === 'approved' ? 'утвердил клиент' : x.mark === 'pick' ? 'ИИ · взяли' : 'ИИ'} · № {x.deal_id}</span>
+        {x.idea && <p className="small">{x.idea}</p>}</div></div>)}</div>}
+    <Viewer f={open} onClose={() => setOpen(null)} list={pics.length > 1 ? pics : null} onNav={setOpen} />
   </Sheet>
 }

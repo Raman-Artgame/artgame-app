@@ -9,6 +9,11 @@
 модель не рисует; цен нет. Файлы — в папку сделки «ДИЗАЙН» (files.kind='ai'). Модели и лимит — в «Значениях»:
 ai.model.sketch, ai.sketch.provider (openai|google), ai.image.model.openai / .google, ai.sketch.quality (черновик, low) / ai.sketch.quality_final (high), ai.sketch.month_usd (потолок $ в месяц).
 
+Квота (HEAD 03.12 «чтобы ребята думали сами и не стоило огромных денег»): на задание ai.sketch.task_pics картинок (3) и
+ai.sketch.task_finals чистовиков (1). Больше — дизайнер просит, Главный дизайнер или HEAD разрешает (+more_pics / more_finals).
+Обучение (HEAD 03.12 «учиться — основной плюс»): в «3 идеи по брифу» и «Ещё похожих» Claude видит эскизы наших прошлых
+сделок той же отрасли, которые клиент утвердил, и идеи, которые дизайнеры отметили «Беру».
+
 Пилот (python -m artgame.sketchai pilot): 10 прошлых сделок, одни и те же идеи рисуют обе модели, дизайнеры голосуют вслепую.
 """
 import base64
@@ -162,7 +167,8 @@ SYSTEM = """Ты арт-директор студии ARTGAME (Казахста�
 - Никаких букв, слов, цифр и логотипов на картинке: их потом ставит дизайнер. Если клиенту нужен текст — оставь под него чистое место и скажи об этом в idea.
 - Цены и сроки не упоминай.
 - prompt пиши по-английски, подробно (60–120 слов): «Edit the first image (photo of the wall): paint a mural on the wall surface …», сохрани ракурс, перспективу, свет, мебель и всё вокруг стены, роспись только на стене, фотореалистичный вид готовой работы. Следующие картинки (если есть) — примеры стиля, который понравился клиенту: бери от них манеру, не копируй.
-- Если фото стены нет — prompt описывает вид готовой стены в интерьере этой отрасли."""
+- Если фото стены нет — prompt описывает вид готовой стены в интерьере этой отрасли.
+- Если даны эскизы и идеи студии из прошлых сделок — это опыт: что клиенты утверждают и дизайнеры берут. Держи этот уровень, но идеи придумывай новые под этот бриф."""
 
 
 # Прайс поставщиков в $ (не константы ARTGAME — цены OpenAI/Google/Anthropic на 03.12.2026). Нужен только для счётчика
@@ -171,6 +177,9 @@ IMAGE_PRICE = {("openai", "low"): 0.006, ("openai", "medium"): 0.053, ("openai",
                ("google", "medium"): 0.067, ("google", "high"): 0.067}
 CLAUDE_PRICE = {"claude-haiku": (0.10, 0.50), "claude-sonnet": (2.0, 10.0), "claude-opus": (4.0, 20.0)}   # $ за 1 млн токенов вход/выход
 MONTH_USD = 40      # потолок в месяц на все картинки (ai.sketch.month_usd) — как лимит в кабинете OpenAI
+TASK_PICS, TASK_FINALS = 3, 1   # квота на задание (ai.sketch.task_pics / ai.sketch.task_finals)
+MORE_PICS, MORE_FINALS = 3, 1   # «Разрешить ещё» Главного дизайнера (ai.sketch.more_pics / ai.sketch.more_finals)
+LEARN_IMAGES, LEARN_IDEAS = 2, 5   # сколько утверждённых эскизов и идей «Беру» показывать Claude в пример
 
 
 def image_cost(prov: str, quality: str) -> float:
@@ -183,15 +192,23 @@ def quality(final: bool = False) -> str:
 
 
 def concepts(ctx: str, wall: bytes | None, refs: list[bytes], n: int, base: dict | None = None, ask: str | None = None,
-             own: str | None = None) -> tuple[list[dict], float]:
-    """Идеи от Claude и их стоимость в $. base+ask — правка; base — вариации; own — свой запрос дизайнера."""
+             own: str | None = None, learn: dict | None = None) -> tuple[list[dict], float]:
+    """Идеи от Claude и их стоимость в $. base+ask — правка; base — вариации; own — свой запрос дизайнера;
+    learn — опыт студии (утверждённые клиентами эскизы прошлых сделок и идеи «Беру»)."""
     content: list = []
     if wall:
         content += [{"type": "text", "text": "Картинка дизайнера (основа):" if own else "Фото стены:"}, _img(wall)]
     if refs:
         content.append({"type": "text", "text": "Примеры, которые понравились клиенту:"})
         content += [_img(r) for r in refs]
+    learn = learn or {}
+    if learn.get("images"):
+        content.append({"type": "text", "text": "Наши эскизы, которые клиенты утвердили в похожих сделках (уровень и манера студии, "
+                                                "не копировать и не отправлять модели картинок):"})
+        content += [_img(x) for x in learn["images"]]
     task = f"Бриф:\n{ctx}\n\n"
+    if learn.get("ideas"):
+        task += "Идеи, которые наши дизайнеры брали в работу в похожих сделках:\n" + "\n".join(f"- {x}" for x in learn["ideas"]) + "\n\n"
     if own:
         task += (f"Запрос дизайнера: {own}\nСделай ровно то, что просит дизайнер (бриф — только фон). "
                  f"{'Первая картинка — его основа: правь её. ' if wall else ''}Дай {n} идею.")
@@ -288,6 +305,33 @@ def _fail(ids: list[int], msg: str):
         conn.execute("UPDATE design_ai_drafts SET status='error', error=%s, updated_at=now() WHERE id = ANY(%s)", (msg, ids))
 
 
+def _cats(cb: dict) -> list[str]:
+    v = (cb or {}).get("cat") or []
+    return [v] if isinstance(v, str) else [str(x) for x in v]
+
+
+def experience(conn, t: dict) -> dict:
+    """Опыт студии для идей: эскизы прошлых сделок, утверждённые клиентом (сначала той же отрасли), и идеи «Беру»."""
+    cats = _cats(t.get("client_brief") or {})
+    same = """((jsonb_typeof(x.client_brief->'cat')='array' AND x.client_brief->'cat' ?| %(c)s::text[]) OR x.client_brief->>'cat' = ANY(%(c)s))"""
+    a = {"c": cats, "deal": t["deal_id"], "tid": t["id"]}
+    files_ = conn.execute(f"""SELECT f.drive_id FROM files f JOIN design_tasks x ON x.deal_id=f.object_id
+                              WHERE f.kind='design' AND f.status='ready' AND f.approved_at IS NOT NULL AND f.drive_id IS NOT NULL
+                                AND f.mime LIKE 'image/%%' AND f.object_id<>%(deal)s
+                              GROUP BY f.id ORDER BY bool_or({same}) DESC, f.approved_at DESC LIMIT {int(float(_val('ai.sketch.learn_images', LEARN_IMAGES)))}""",
+                           a).fetchall()
+    ideas = conn.execute(f"""SELECT d.title, d.idea FROM design_ai_drafts d JOIN design_tasks x ON x.id=d.task_id
+                             WHERE d.mark='pick' AND d.mode<>'final' AND d.task_id<>%(tid)s AND {same}
+                             ORDER BY d.updated_at DESC LIMIT {LEARN_IDEAS}""", a).fetchall() if cats else []
+    images = []
+    for f in files_:
+        try:
+            images.append(shrink(_download(f["drive_id"])))
+        except Exception as ex:  # noqa: BLE001 — без примера идеи всё равно будут
+            print("sketchai learn:", ex)
+    return {"images": images, "ideas": [f"{x['title']}: {x['idea']}" for x in ideas]}
+
+
 FINAL_PROMPT = ("Re-render this exact image in high quality: keep the composition, the wall, the mural, colours and every detail "
                 "the same; only make it sharper and cleaner, like a finished photo of the completed work. No text, no logos.")
 
@@ -301,6 +345,7 @@ def work(ids: list[int], own_img: bytes | None = None):
         parent = conn.execute("SELECT * FROM design_ai_drafts WHERE id=%s", (first["parent_id"],)).fetchone() if first["parent_id"] else None
         pfile = conn.execute("SELECT drive_id FROM files WHERE id=%s", (parent["file_id"],)).fetchone() if parent and parent["file_id"] else None
         wall = wall_photo(conn, first["deal_id"])
+        learn = experience(conn, t) if first["mode"] in ("brief", "more") else {}
     mode, prov = first["mode"], provider()
     pimg = None
     if mode in ("fix", "final") and pfile:
@@ -319,16 +364,18 @@ def work(ids: list[int], own_img: bytes | None = None):
     base_img = own_img if mode == "own" else pimg if mode == "fix" else None
     try:
         ideas, cost = concepts(brief_text(t), base_img or (None if own_img or mode == "fix" else wall), refs, len(rows),
-                               base=parent, ask=first["ask"] if mode == "fix" else None, own=first["ask"] if mode == "own" else None)
+                               base=parent, ask=first["ask"] if mode == "fix" else None, own=first["ask"] if mode == "own" else None,
+                               learn=learn)
     except Exception as ex:  # noqa: BLE001
         print("sketchai concepts:", ex)
         return _fail(ids, "ИИ не ответил — попробуйте ещё раз")
     with db.pool.connection() as conn:
         for row, c in zip(rows, ideas):
             conn.execute("""UPDATE design_ai_drafts SET title=%s, idea=%s, prompt=%s, status=%s, provider=%s, model=%s, quality=%s,
-                                   cost_usd=%s, updated_at=now() WHERE id=%s""",
+                                   cost_usd=%s, learned=%s, updated_at=now() WHERE id=%s""",
                          (c["title"], c["idea"], c["prompt"], "drawing" if prov else "idea", prov, image_model(prov) if prov else None,
-                          quality() if prov else None, round(cost / max(1, len(ideas)), 4), row["id"]))
+                          quality() if prov else None, round(cost / max(1, len(ideas)), 4),
+                          len(learn.get("images") or []) + len(learn.get("ideas") or []), row["id"]))
     if len(ideas) < len(rows):
         _fail([r["id"] for r in rows[len(ideas):]], "ИИ дал меньше идей")
     if not prov:
@@ -352,7 +399,7 @@ def _can(conn, p: dict, tid: int) -> dict:
 
 
 def _out(r: dict, f: dict | None, head: bool) -> dict:
-    out = {k: r[k] for k in ("id", "parent_id", "ask", "mode", "quality", "title", "idea", "status", "mark", "error")}
+    out = {k: r[k] for k in ("id", "parent_id", "ask", "mode", "quality", "title", "idea", "status", "mark", "error", "learned")}
     out["batch"] = str(r["batch"])
     out["at"] = r["created_at"].isoformat()
     if f:
@@ -380,6 +427,22 @@ def month_cap() -> float:
     return float(_val("ai.sketch.month_usd", MONTH_USD))
 
 
+def _int(key: str, default: int) -> int:
+    try:
+        return max(0, int(float(_val(key, default))))
+    except (TypeError, ValueError):
+        return default
+
+
+def quota(conn, t: dict) -> dict:
+    """Квота задания: сколько картинок и чистовиков нарисовано (ошибки и идеи словами не считаются) и сколько можно."""
+    r = conn.execute("""SELECT count(*) FILTER (WHERE mode<>'final') AS pics, count(*) FILTER (WHERE mode='final') AS finals
+                        FROM design_ai_drafts WHERE task_id=%s AND status IN ('queued','drawing','done')""", (t["id"],)).fetchone()
+    return {"pics": r["pics"], "pics_max": _int("ai.sketch.task_pics", TASK_PICS) + (t.get("ai_extra_pics") or 0),
+            "finals": r["finals"], "finals_max": _int("ai.sketch.task_finals", TASK_FINALS) + (t.get("ai_extra_finals") or 0),
+            "asked": t["ai_ask_at"].isoformat() if t.get("ai_ask_at") else None, "ask_note": t.get("ai_ask_note") or ""}
+
+
 @router.get("/design/tasks/{tid}/ai-sketches")
 def task_list(tid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:
@@ -388,9 +451,11 @@ def task_list(tid: int, p: dict = Depends(active)):
         has_wall = conn.execute("""SELECT 1 FROM files WHERE object_id=%s AND status='ready' AND kind IN ('brief','photo')
                                      AND mime LIKE 'image/%%' LIMIT 1""", (t["deal_id"],)).fetchone() is not None
         spent = month_spent(conn)
+        q = quota(conn, t)
     cap = month_cap()
     return {"on": bool(settings.anthropic_key), "images": provider() is not None, "wall": has_wall,
-            "brief": bool(t["client_brief"] or t["note"] or t["brief"]), "full": spent >= cap, "items": items,
+            "brief": bool(t["client_brief"] or t["note"] or t["brief"]), "full": spent >= cap, "items": items, "quota": q,
+            "grant": p["role_code"] in ALL,
             **({"spent": round(spent, 2), "cap": cap} if p["role_code"] == "head" else {})}
 
 
@@ -433,6 +498,13 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
             raise HTTPException(409, "ИИ ещё рисует прошлое — подождите минуту")
         if provider() and month_spent(conn) >= month_cap():
             raise HTTPException(400, "Лимит ИИ-картинок на этот месяц исчерпан — скажите HEAD")
+        q = quota(conn, t)
+        if provider() and mode == "final" and q["finals"] >= q["finals_max"]:
+            raise HTTPException(400, f"Чистовиков на это задание {q['finals']} из {q['finals_max']} — попросите ещё у Главного дизайнера")
+        if provider() and mode != "final":
+            n = min(n, q["pics_max"] - q["pics"])
+            if n <= 0:
+                raise HTTPException(400, f"Картинок на это задание {q['pics']} из {q['pics_max']} — попросите ещё у Главного дизайнера")
         if b.from_id and not conn.execute("SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s AND status='done'" if mode in ("final", "fix")
                                           else "SELECT 1 FROM design_ai_drafts WHERE id=%s AND task_id=%s", (b.from_id, tid)).fetchone():
             raise HTTPException(404, "Нет такого черновика")
@@ -443,6 +515,82 @@ def task_generate(tid: int, b: GenIn, p: dict = Depends(active)):
         db.audit(conn, p["id"], "design_ai_sketch", "design_tasks", tid, {"deal": t["deal_id"], "n": n, "mode": mode, "from": b.from_id})
     RUN(work, ids, own_img)
     return task_list(tid, p)
+
+
+class MoreIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+    grant: bool | None = None          # Главный дизайнер / HEAD: True — разрешить ещё, False — отказать
+
+
+@router.post("/design/tasks/{tid}/ai-more")
+def ask_more(tid: int, b: MoreIn, p: dict = Depends(active)):
+    """Дизайнер: «Попросить ещё» (квота кончилась). Главный дизайнер или HEAD: «Разрешить ещё» / «Не сейчас»."""
+    with db.pool.connection() as conn, conn.transaction():
+        t = _can(conn, p, tid)
+        if b.grant is None:
+            conn.execute("UPDATE design_tasks SET ai_ask_at=now(), ai_ask_by=%s, ai_ask_note=%s WHERE id=%s",
+                         (p["id"], (b.note or "").strip() or None, tid))
+        else:
+            if p["role_code"] not in ALL:
+                raise HTTPException(403, "Разрешает Главный дизайнер или HEAD")
+            if b.grant:
+                conn.execute("""UPDATE design_tasks SET ai_extra_pics=ai_extra_pics+%s, ai_extra_finals=ai_extra_finals+%s,
+                                       ai_ask_at=NULL, ai_ask_by=NULL, ai_ask_note=NULL WHERE id=%s""",
+                             (_int("ai.sketch.more_pics", MORE_PICS), _int("ai.sketch.more_finals", MORE_FINALS), tid))
+            else:
+                conn.execute("UPDATE design_tasks SET ai_ask_at=NULL, ai_ask_by=NULL, ai_ask_note=NULL WHERE id=%s", (tid,))
+        db.audit(conn, p["id"], "design_ai_more", "design_tasks", tid, {"grant": b.grant, "deal": t["deal_id"]})
+    return task_list(tid, p)
+
+
+@router.get("/design/ai-asks")
+def asks(p: dict = Depends(active)):
+    """Главному дизайнеру и HEAD на доске: кто просит ещё ИИ-картинок."""
+    if p["role_code"] not in ALL:
+        raise HTTPException(403, "Для Главного дизайнера и HEAD")
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT t.*, pe.full_name AS who FROM design_tasks t LEFT JOIN people pe ON pe.id=t.ai_ask_by
+                                WHERE t.ai_ask_at IS NOT NULL AND t.status='active' ORDER BY t.ai_ask_at""").fetchall()
+        return {"items": [{"task_id": t["id"], "deal_id": t["deal_id"], "title": t["title"], "who": t["who"] or "",
+                           "note": t["ai_ask_note"] or "", **{k: v for k, v in quota(conn, t).items() if k != "ask_note"}} for t in rows]}
+
+
+NO_CAT = "Без отрасли"
+CAT_SQL = """CASE jsonb_typeof(x.client_brief->'cat') WHEN 'array' THEN x.client_brief->'cat'->>0 WHEN 'string' THEN x.client_brief->>'cat' END"""
+
+
+@router.get("/design/ai-library")
+def library(cat: str | None = None, p: dict = Depends(active)):
+    """Библиотека по отраслям (HEAD 03.12 «вариации хранятся в базе, используем ещё и ещё, по категориям»):
+    эскизы, которые утвердил клиент, и ИИ-вариации прошлых заданий. Смотреть и брать снова — бесплатно, без нового рисования."""
+    need(p)
+    with db.pool.connection() as conn:
+        rows = conn.execute(f"""
+            SELECT * FROM (
+              SELECT DISTINCT ON (f.id) 'approved' AS src, f.id AS file_id, f.object_id AS deal_id, coalesce(x.title, o.title, '') AS title,
+                     '' AS idea, NULL::text AS mark, f.approved_at AS at, coalesce({CAT_SQL}, %(no)s) AS cat
+              FROM files f LEFT JOIN design_tasks x ON x.deal_id=f.object_id LEFT JOIN objects o ON o.id=f.object_id
+              WHERE f.kind='design' AND f.status='ready' AND f.approved_at IS NOT NULL AND f.mime LIKE 'image/%%'
+              ORDER BY f.id, (x.client_brief IS NOT NULL) DESC
+            ) a
+            UNION ALL
+            SELECT 'ai', d.file_id, d.deal_id, d.title, d.idea, d.mark, d.created_at, coalesce({CAT_SQL}, %(no)s)
+            FROM design_ai_drafts d LEFT JOIN design_tasks x ON x.id=d.task_id
+            WHERE d.status='done' AND d.file_id IS NOT NULL AND coalesce(d.mark,'')<>'no'""", {"no": NO_CAT}).fetchall()
+        cats: dict = {}
+        for r in rows:
+            c = cats.setdefault(r["cat"], {"cat": r["cat"], "approved": 0, "ai": 0})
+            c[r["src"]] += 1
+        pick = [r for r in rows if r["cat"] == cat] if cat else []
+        fs = {f["id"]: f for f in conn.execute("SELECT * FROM files WHERE id = ANY(%s)", ([r["file_id"] for r in pick],)).fetchall()}
+    order = {"approved": 0, "ai": 1}
+    pick.sort(key=lambda r: (order[r["src"]], r["mark"] != "pick", -r["at"].timestamp()))
+    items = []
+    for r in pick[:120]:
+        lk = files.links(fs[r["file_id"]]) if r["file_id"] in fs else {}
+        items.append({"src": r["src"], "deal_id": r["deal_id"], "title": r["title"], "idea": r["idea"], "mark": r["mark"],
+                      "id": r["file_id"], "url": lk.get("url"), "thumb": lk.get("thumb"), "at": r["at"].isoformat()})
+    return {"cats": sorted(cats.values(), key=lambda c: (c["cat"] == NO_CAT, -(c["approved"] + c["ai"]))), "items": items}
 
 
 @router.get("/design/ai-usage")

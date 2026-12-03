@@ -353,7 +353,7 @@ if os.environ.get("E2E_AI"):
               ("Кофейные волны", "Крупные мягкие волны цвета карамели и терракоты на всю стену, чашки как лодки."),
               ("Меловая история", "Белый мел на тёмном фоне: путь зерна от поля до чашки, одна яркая ветка.")]
 
-    def _concepts(ctx, wall, refs, n, base=None, ask=None, own=None):
+    def _concepts(ctx, wall, refs, n, base=None, ask=None, own=None, learn=None):
         if own or ask:
             return [{"title": "По запросу" if own else (base or {}).get("title", "Правка"), "idea": f"Сделано: {own or ask}.", "prompt": "e2e"}], 0.02
         return [{"title": t, "idea": i, "prompt": "e2e"} for t, i in _IDEAS[:n]], 0.04

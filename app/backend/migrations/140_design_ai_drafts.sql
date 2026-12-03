@@ -38,3 +38,13 @@ CREATE TABLE IF NOT EXISTS design_ai_votes (
   at          timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (draft_id, person_id)
 );
+
+-- HEAD 03.12 «квота на задание, всё внутри приложения, учиться»: на задание 3 картинки и 1 чистовик (ai.sketch.task_pics /
+-- task_finals), больше — только если Главный дизайнер или HEAD разрешил (+ai.sketch.more_pics / more_finals за раз).
+ALTER TABLE design_tasks ADD COLUMN IF NOT EXISTS ai_extra_pics   int NOT NULL DEFAULT 0;   -- разрешено сверх квоты
+ALTER TABLE design_tasks ADD COLUMN IF NOT EXISTS ai_extra_finals int NOT NULL DEFAULT 0;
+ALTER TABLE design_tasks ADD COLUMN IF NOT EXISTS ai_ask_at  timestamptz;                   -- дизайнер попросил ещё
+ALTER TABLE design_tasks ADD COLUMN IF NOT EXISTS ai_ask_by  bigint REFERENCES people(id);
+ALTER TABLE design_tasks ADD COLUMN IF NOT EXISTS ai_ask_note text;
+-- обучение: сколько утверждённых клиентами эскизов наших прошлых сделок ИИ взял в пример для этой идеи
+ALTER TABLE design_ai_drafts ADD COLUMN IF NOT EXISTS learned smallint NOT NULL DEFAULT 0;
