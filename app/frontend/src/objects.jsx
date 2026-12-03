@@ -13,6 +13,7 @@ const ABOUT = {
   media: 'Продакшн — лучшее, что HEAD утвердил для соцсетей и портфолио: фото, видео, рилс.',
   doc: 'Договор, счета, акты. Видят HEAD, МОП, Про и главные.' }
 const PROD = new Set(['head', 'lead_artist', 'artist_pro', 'print_master'])
+const DZ_ROLES = new Set(['lead_designer', 'designer_asst'])
 const DOC_ROLES = new Set(['head', 'mop', 'mop_vip', 'artist_pro', 'lead_artist', 'print_master', 'lead_designer'])
 const size = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' МБ' : Math.ceil(b / 1e3) + ' КБ'
 
@@ -181,7 +182,8 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
   useEffect(() => { setList(null); load() }, [kind])
   useEffect(() => { window.addEventListener('artgame:queue', load); return () => window.removeEventListener('artgame:queue', load) }, [kind])
   const kinds = Object.keys(KIND).filter(k => (k !== 'doc' || DOC_ROLES.has(me.role_code)) && (!only || only.includes(k)) && !skip.includes(k))
-  const canBig = (kind === 'design' && (me.role_code === 'head' || me.zones.includes('design'))) || (kind === 'doc' && DOC_ROLES.has(me.role_code))
+  // дизайнер — по роли, не только по зоне (HEAD 03.12: у Глеба не было кнопки «Загрузить эскиз»; сервер пускает так же)
+  const canBig = (kind === 'design' && (me.role_code === 'head' || DZ_ROLES.has(me.role_code) || (me.zones || []).includes('design'))) || (kind === 'doc' && DOC_ROLES.has(me.role_code))
   const canVideo = kind === 'video' && (PROD.has(me.role_code) || me.reels) && !me._view_as
 
   const addPhotos = async files => {

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from . import bx, db, drive
 from .config import settings
 from .design import ALL, need
-from .designtasks import ASK, SQL, _bitrix, _out, ensure_object
+from .designtasks import ASK, SQL, _bitrix, _out, ensure_object, mine
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -55,7 +55,7 @@ def ask(tid: int, b: Text, p: dict = Depends(active)):
     need(p)
     with db.pool.connection() as conn, conn.transaction():
         t = _task(conn, tid)
-        if p["role_code"] not in ALL and t["designer_id"] not in (None, p["id"]):
+        if p["role_code"] not in ALL and not mine(conn, t, p["id"]):
             raise HTTPException(403, "Это задача другого дизайнера")
         if t["stage"] == "done":
             raise HTTPException(400, "Задача уже утверждена")
