@@ -29,7 +29,7 @@ const mem = (k, v) => { try { if (v === undefined) return JSON.parse(localStorag
 const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const readFile = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f) })
 
-export function JobPage({ dir, src }) {
+export function JobPage({ dir, src, lead }) {
   const KEY = `artgame.job.${dir}`
   const saved = mem(KEY) || {}
   const [kk, setKk] = useState(saved.lang === 'kk')
@@ -61,7 +61,7 @@ export function JobPage({ dir, src }) {
   const set = (k, v) => setA(x => ({ ...x, [k]: v }))
   const missing = s.items.filter(it => it.req && !(a[it.key] || '').trim())
   const save = async () => {
-    const r = await post('/api/hr/apply', { dir, answers: a, lang: kk ? 'kk' : 'ru', src })
+    const r = await post('/api/hr/apply', { dir, answers: a, lang: kk ? 'kk' : 'ru', src, lead })
     const j = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : L(T.fail))
     setToken(j.token); return j.token

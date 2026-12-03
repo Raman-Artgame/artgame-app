@@ -394,6 +394,14 @@ def test_month_from_sheet(bxc, monkeypatch):
     fin._cache.clear()
     h = c.get("/api/bx/month?ym=2026-11&fresh=1", headers=hdr(1000)).json()
     assert h["source"] == "bitrix" and "не открыта сервисному аккаунту" in h["warn"] and h["company"]["gross"] == 2900000
+    # HEAD 03.12: сделку закрыли в декабре — у МОП она в декабре, из ноября по листу уходит (1701 и 1709 были в обоих)
+    monkeypatch.setattr(fin, "sheet_values", lambda sid, rng: rows)
+    fin._cache.clear()
+    monkeypatch.setitem(DEALS, "1590", {**DEALS["1590"], "STAGE_SEMANTIC_ID": "S", "CLOSEDATE": "2026-12-03T03:00:00+03:00"})
+    nov = c.get("/api/bx/month?ym=2026-11&fresh=1", headers=hdr(1000)).json()
+    dec = c.get("/api/bx/month?ym=2026-12&fresh=1", headers=hdr(1000)).json()
+    ids_ = lambda r: sorted(x["id"] for m_ in r["managers"] for x in m_["deals"])
+    assert nov["source"] == "sheet" and ids_(nov) == [1601] and dec["source"] == "bitrix" and ids_(dec) == [1590] and not dec["warn"]
 
 
 def test_notify(bxc, monkeypatch):

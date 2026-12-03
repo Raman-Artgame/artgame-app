@@ -94,7 +94,7 @@ function StageSheet({ d, stages, onClose, onDone, onFill, lose, code0 = '', said
   return <Sheet title={lose ? 'Закрыть неуспешно' : 'Стадия сделки'} onClose={onClose}>
     {lose ? <p className="small muted">Сделка закроется в Битриксе как проигранная. Выберите, почему клиент отказался. Вернуть её в работу можно через «Ещё действия» → «Стадия».</p>
     : <select value={stage} onChange={e => setStage(e.target.value)}>{stages.filter(s => s.id !== 'WON' || s.id === d.stage).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
-    {!lose && d.stage === READY && <p className="small muted">«Оплата получена» — через шаг «Закрытие»: «На закрытие», дальше решает HEAD.</p>}
+    {!lose && (d.stage === READY || d.stage === 'UC_AV00QK') && <p className="small muted">«Оплата получена» — через шаг «Закрытие»: «На закрытие», дальше решает HEAD. Стадию для этого менять не нужно.</p>}
     {fail && <>
       <p className="small muted">Причина отказа — одна из списка, к ней строка комментария. «Прочее» нет нарочно: так отчёт покажет, что чинить.</p>
       <div className="chips">{reasons.map(r => <button key={r.code} className={code === r.code ? 'on' : ''} onClick={() => setCode(r.code)}>{r.name}</button>)}</div>
@@ -627,7 +627,12 @@ export function DealCard({ id, back, place, openTools, openProject }) {
   const cur = panel || (nextI >= 0 ? st[nextI][0] : 'work')
   const name = k => STEPS.find(s => s[0] === k)?.[1] || 'История'
   const NEXT = { client: 'Заполнить и позвонить', calc: 'Посчитать цену и срок', kp: 'Собрать КП', docs: 'Договор и счёт', pay: 'Оплата', work: 'Проект',
-    close: d.stage === READY ? 'На закрытие' : 'Что нужно' }
+    close: 'Закрыть сделку ↓' }
+  // МОП 03.12 (1709): «нажимаю „На закрытие“ — ничего не происходит» — кнопка «Следующий шаг» только открывала шаг.
+  // Теперь ведёт к главной кнопке шага «Закрытие» (или к замку с тем, чего не хватает) и подсвечивает её.
+  const goStep = k => { setPanel(k)
+    if (k === 'close') setTimeout(() => { const el = document.querySelector('.closepanel .closego, .closepanel .lockbox') || document.querySelector('.closepanel')
+      if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800) }, 80) }
   const say = () => setAnswer(n => n + 1)   // «Что ответить» наверх карточки (30.11: вместо окна скриптов)
   const algo = PANEL_ALGO[cur] || ['01']
   const codes = [...new Set(algo.flatMap(n => STEP_SCR[n] || []))]
@@ -674,7 +679,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
         title={skip ? 'Стадия в Битриксе уже дальше, в приложении не заполнено' : undefined} onClick={() => setPanel(k)}><i />{name(k)}</div>)}</div>
       <FillBar fill={d.fill} onOpen={() => setSheet({ kind: 'fill' })} />
       <div className="nextstep">{nextI >= 0 ? <><div><span className="small muted">Следующий шаг</span><b>{name(st[nextI][0])}</b></div>
-        <button className="mini" onClick={() => setPanel(st[nextI][0])}>{NEXT[st[nextI][0]]}</button></>
+        <button className="mini" onClick={() => goStep(st[nextI][0])}>{NEXT[st[nextI][0]]}</button></>
         : <div><b>Все шаги пройдены</b><span className="small muted">{d.stage === 'WON' ? 'сделка закрыта · оплата получена' : 'проект в работе'}</span></div>}</div>
       {/* HEAD 14.11 «максимально удобно и понятно»: на виду — три частых действия, редкие — под «Ещё действия» */}
       <div className="dealbtns wrapbtns">

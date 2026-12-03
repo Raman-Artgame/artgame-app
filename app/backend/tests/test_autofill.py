@@ -174,3 +174,60 @@ def test_record_url_telephony_then_disk(monkeypatch):
         raise AssertionError("должна быть ошибка")
     except RuntimeError as ex:
         assert "телефония: нет записи" in str(ex) and "диск: Access denied!" in str(ex)
+
+
+def test_old_call_error_retried(client, monkeypatch):
+    """Звонок упал старым способом («Access denied!» с Диска) и уже отмечен разобранным — следующий прогон берёт его снова."""
+    from artgame import voice
+    seen, calls = setup(monkeypatch)
+    monkeypatch.setattr(af, "TRANSCRIBE", af.call_text)
+    monkeypatch.setattr(voice, "READY", lambda: True)
+    monkeypatch.setattr(voice, "ENGINE", lambda data, suffix: "Клиент: роспись в школе, Астана")
+    monkeypatch.setattr(af, "DOWNLOAD", lambda a: b"mp3")
+    monkeypatch.setattr(settings, "autofill_on", False)
+    with db.pool.connection() as conn:
+        conn.execute("INSERT INTO voice_texts (key, text, error) VALUES ('call:21047', '', 'Access denied!')")
+        conn.execute("INSERT INTO autofill_seen (key, entity, eid) VALUES ('call:21047', 'deal', 1751)")
+        conn.commit()
+    r = af.run()
+    assert r["entities"] == 1 and "[Звонок" in seen["ai"][0] and "Астана" in seen["ai"][0]
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT text FROM voice_texts WHERE key='call:21047'").fetchone()["text"]
+    seen["ai"].clear()
+    assert af.run()["entities"] == 0 and not seen["ai"]          # текст есть — больше не трогаем
+
+
+def test_one_reports_call_cache(client, monkeypatch):
+    from artgame import voice
+    seen, calls = setup(monkeypatch)
+    monkeypatch.setattr(af, "TRANSCRIBE", af.call_text)
+    monkeypatch.setattr(voice, "READY", lambda: True)
+    monkeypatch.setattr(voice, "ENGINE", lambda data, suffix: "Клиент: бюджет полтора миллиона")
+
+    def bad(a):
+        raise RuntimeError("телефония: нет записи; диск: Access denied!")
+    monkeypatch.setattr(af, "DOWNLOAD", bad)
+    monkeypatch.setattr(settings, "autofill_on", False)
+    with db.pool.connection() as conn:   # свежая ошибка нового способа — --one всё равно пробует сразу
+        conn.execute("INSERT INTO voice_texts (key, text, error) VALUES ('call:21047', '', 'телефония: сбой')")
+        conn.commit()
+    r = af.one("deal", 1751)
+    assert r["calls"] == [{"id": "21047", "sec": 180, "origin": None}] and r["whisper"]
+    assert "телефония: нет записи" in r["voice_cache"][0]["error"] and r["voice_cache"][0]["tries"] == 2
+    monkeypatch.setattr(af, "FORCE_RETRY", False)
+
+
+def test_chat_voice_note_transcribed(client, monkeypatch):
+    """Голосовое клиента в WhatsApp/Instagram попадает в разбор текстом, а не «[audio]»."""
+    from artgame import voice
+    seen, calls = setup(monkeypatch)
+    hist = {**HIST, "files": {"77": {"id": 77, "isvoicenote": True, "urlDownload": "https://f/77", "extension": "ogg"}},
+            "message": {**HIST["message"], "2": {"id": "2", "senderid": "1717", "date": ISO(59), "text": "",
+                                                 "params": {"fileId": [77]}}}}
+    monkeypatch.setattr(af.bx, "READ", lambda m, p, _r=bx.READ: {"result": hist} if m == "imopenlines.session.history.get" else _r(m, p))
+    monkeypatch.setattr(voice, "READY", lambda: True)
+    monkeypatch.setattr(voice, "DOWNLOAD", lambda i, url="": b"ogg")
+    monkeypatch.setattr(voice, "ENGINE", lambda data, suffix: "к двадцатому декабря успеть")
+    monkeypatch.setattr(settings, "autofill_on", False)
+    af.run()
+    assert "(голосовое) к двадцатому декабря успеть" in seen["ai"][0] and "[audio]" not in seen["ai"][0]

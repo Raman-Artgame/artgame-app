@@ -139,13 +139,11 @@ async function closeStep(p) {
   assert.strictEqual((await req(2000, '/objects/1710/done', { day: day(-1) })).status, 403, 'художник сдачу не отмечает')
 
   // Продакшн: ГИП загрузил видео с объекта («Продакшн» → «Загрузить») — ждёт «Утверждаю» HEAD (файл на фейковом Диске — от фото с объекта)
-  // МОП переводит на «Оплата+закрывающие документы»: «На закрытие» закрыт — долг, АВР, Продакшн не утверждён, смена на проверке
-  await e2e('/deal/1710', { STAGE_ID: 'UC_BMKDS4' })
-  psql("UPDATE objects SET bitrix_stage='UC_BMKDS4' WHERE id=1710")
+  // МОП 03.12 (сделка 1709): стадию руками не меняет — сделка в «Выполнение проекта», «На закрытие» закрыт — долг, АВР, смена на проверке
   const p = await open(b, 6000)
   let c = await closeStep(p)
   assert.strictEqual(await p.locator('.hero .steps > div').count(), 7)
-  assert.match(await p.locator('.nextstep').textContent(), /Следующий шагЗакрытие.*На закрытие/)
+  assert.match(await p.locator('.nextstep').textContent(), /Следующий шагЗакрытие.*Закрыть сделку ↓/)
   assert.match(await c.locator('.panelhead .badge').textContent(), /^10 из 13$/)
   assert.deepStrictEqual(await c.locator('.lockbox .miss').allTextContents(), ['Долг 0', 'АВР', 'Смены'])   // HEAD 30.11: продакшн закрытие не держит
   assert.deepStrictEqual(await c.locator('.ck.bad b').allTextContents(), ['Долг 0: поступило = сумме сделки', 'Подписанный акт (АВР)',
@@ -195,8 +193,14 @@ async function closeStep(p) {
   assert.strictEqual(await c.locator('.ck').count(), 0); await c.getByRole('button', { name: 'Все 13 пунктов выполнены · показать' }).waitFor()
   await fits(p, 'всё готово')
   await shot(p, 'close-mop-ready', c)
-  await c.getByRole('button', { name: 'На закрытие' }).click()
+  await c.locator('p', { hasText: 'Все пункты выполнены' }).waitFor()
+  // «Следующий шаг» ведёт к главной кнопке и подсвечивает её (МОП 03.12: левая кнопка ничего не отправляла)
+  await p.locator('.nextstep button').click()
+  await c.locator('.closego.flash').waitFor()
+  await shot(p, 'close-mop-nextstep-flash', c)
+  await c.getByRole('button', { name: '🔒 На закрытие' }).click()
   await p.locator('.toast', { hasText: 'Заявка ушла HEAD' }).waitFor()
+  assert.strictEqual((await call(6000, '/bx/deals/1710/close')).stage, 'UC_BMKDS4', '«На закрытие» сам перевёл в «Оплата+закрывающие»')
   await c.locator('.hint', { hasText: 'На закрытии у HEAD с ' + dmy(day(0)) }).waitFor()
   await c.locator('.panelhead .badge', { hasText: 'у HEAD' }).waitFor()
   await shot(p, 'close-mop-sent', c)
@@ -268,6 +272,7 @@ async function closeStep(p) {
   await h.evaluate(() => window.scrollTo(0, 0)); await shot(h, 'close-head-passport-top')
 
   // «Вернуть»: пункт + причина → МОП и ГИП в чате «HEAD», стадия та же
+  const nCalls = (await e2e('/bx_calls')).length   // «На закрытие» из «Выполнения» сам перевёл стадию — это было раньше
   await h.locator('.card.decide').getByRole('button', { name: 'Вернуть' }).click()
   const sh = h.locator('.sheetbox')
   await sh.locator('textarea').fill('Нет фото фасада со стороны входа')
@@ -277,7 +282,7 @@ async function closeStep(p) {
   await sh.getByRole('button', { name: 'Вернуть МОП и ГИП' }).click()
   await h.locator('.toast', { hasText: 'Вернули на доработку: сообщение ушло МОП и ГИП (2)' }).waitFor()
   assert.strictEqual(psql("SELECT count(*) FROM dm WHERE from_head AND text LIKE '%возвращена с закрытия%Нет фото фасада%'"), '0', 'возврат — в бот, не в «Чат»')
-  assert.ok(!(await e2e('/bx_calls')).some(x => x.params.id === 1710 && x.method === 'crm.deal.update' && x.params.fields.STAGE_ID), 'стадию не трогали')
+  assert.ok(!(await e2e('/bx_calls')).slice(nCalls).some(x => x.params.id === 1710 && x.method === 'crm.deal.update' && x.params.fields.STAGE_ID), 'стадию не трогали')
 
   // МОП видит, что вернули и почему; доделал — снова «На закрытие»
   await p.reload()
@@ -288,8 +293,9 @@ async function closeStep(p) {
   await fits(p, 'возврат у МОП')
   await shot(p, 'close-mop-returned', c)
   await call(2000, '/objects/1710/photos', { client_uid: uid(), data: await art(p, 3) })
-  await c.getByRole('button', { name: 'На закрытие' }).click()
+  await c.getByRole('button', { name: '🔒 На закрытие' }).click()
   await p.locator('.toast', { hasText: 'Заявка ушла HEAD' }).waitFor()
+  assert.strictEqual((await call(6000, '/bx/deals/1710/close')).stage, 'UC_BMKDS4', '«На закрытие» сам перевёл в «Оплата+закрывающие»')
 
   // HEAD «Закрыть»: «Оплата получена» и «Окончание факт» в Битрикс, без денег в ленте; паспорт снимком, PDF в «ДОКУМЕНТЫ»
   await h.reload()
@@ -302,7 +308,7 @@ async function closeStep(p) {
   await shot(h, 'close-head-closed-list')
   const calls = (await e2e('/bx_calls')).filter(x => x.params.id === 1710 || x.params.fields?.ENTITY_ID === 1710)
   const upd = calls.filter(x => x.method === 'crm.deal.update' && x.params.fields.STAGE_ID)
-  assert.deepStrictEqual(upd.map(x => x.params.fields), [{ STAGE_ID: 'WON' }])   // «Окончание факт» ушло ещё со «Работы сданы» (HEAD 30.11)
+  assert.deepStrictEqual(upd.map(x => x.params.fields), [{ STAGE_ID: 'UC_BMKDS4' }, { STAGE_ID: 'WON' }])   // «На закрытие» из «Выполнения» → «Оплата+закрывающие», HEAD «Закрыть» → «Оплата получена»;   // «Окончание факт» ушло ещё со «Работы сданы» (HEAD 30.11)
   assert.ok(calls.some(x => x.method === 'crm.deal.update' && x.params.fields.UF_CRM_ARTGAME_PROJECT_END_ACTUAL === day(-1)), 'дата сдачи в сделке')
   const note = calls.filter(x => x.method === 'crm.timeline.comment.add').map(x => x.params.fields.COMMENT).join(' ')
   assert.ok(/паспорт сделки/.test(note) && !/₸|прибыл|марж/i.test(note), 'в ленту Битрикса — без денег: ' + note)

@@ -96,3 +96,45 @@
 .hrgstart .hrrow { flex-wrap: wrap; gap: 8px; } .hrgstart .hrrow input { flex: 1 1 140px; min-width: 0; }
 .hrgtext { font-size: 13px; background: var(--surface); padding: 10px 12px; border-radius: 10px; margin: 0; }
 .hrundo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: -4px 0 10px; }
+
+/* «Воронка» (HEAD 03.12): все живые кандидаты на одном экране — что сейчас, кто ведёт, застрял ли */
+.hrpipebar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
+.hrview { flex: none; }
+.hrview button { width: auto; padding: 8px 14px; }
+.hrsearch { flex: 1 1 200px; margin: 0; }
+.hrpipesum { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 0 0 10px; }
+.hrpipesum button { width: auto; }
+.hrpipesum button:not(.ghost) { background: var(--hot); }
+.hrpipe { display: flex; flex-direction: column; gap: 14px; margin-bottom: 12px; }
+@media (min-width: 1100px) { .hrpipe { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; align-items: start; } }
+.hrpcol h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.hrpcol h3 b { color: var(--text); margin-left: 4px; }
+.hrpcol { display: flex; flex-direction: column; gap: 8px; }
+.hrpiperow { display: flex; flex-direction: column; gap: 4px; align-items: stretch; text-align: left; padding: 10px 12px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--r2); font-weight: 400; width: 100%; }
+.hrpiperow:hover { background: var(--alt); }
+.hrpiperow.hot { border-left-color: var(--hot); background: linear-gradient(90deg, var(--hotbg), var(--surface) 60%); }
+.hrpname { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.hrpname i { font-style: normal; font-size: 12px; }
+.hrpnow { font-size: 14px; line-height: 1.3; }
+.hrpnow .tag { margin: 0 6px 0 0; padding: 1px 8px; font-size: 11px; }
+.hrpiperow.hot .hrpnow { color: var(--hot); font-weight: 600; }
+.hrpmeta { font-size: 12px; color: var(--muted); }
+.hrpmeta b { color: var(--text); font-weight: 600; }
+.hrinvited h3 b { color: var(--muted); margin-left: 4px; }
+.hrinvrow { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line2); }
+.hrinvrow i { font-style: normal; }
+.hrinvrow .btn { flex: none; }
+.hrhist ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.hrhist li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line2); font-size: 14px; }
+.hrhist time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.hrhist li i { font-style: normal; }
+.hrhist button { width: auto; }
+.hrgcur { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.hrgcur select { width: auto; flex: 1 1 160px; margin: 0; padding: 8px 10px; }
+.hrgcur.none b { color: var(--hot); }
+.hrpwait { font-weight: 600; }
+.hrpwait.w-head { color: var(--accent2); }
+.hrpwait.w-curator { color: var(--warn); }
+/* на компьютере «Команда» раскладывается колонками — список кандидатов и воронка во всю ширину (HEAD: «на весь экран») */
+@media (min-width: 900px) { .wrap[data-tab=people]:has(.hrpipebar) { columns: auto !important; } }

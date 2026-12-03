@@ -68,6 +68,8 @@ def pulse(p: dict = Depends(require_head)):
         from .hrtrial import trial_done
         hr["trial_done"] = trial_done(conn)   # куратор оценил пробную — решает HEAD (HEAD 01.12)
         hr["guest_wait"] = guest_wait(conn)   # гостевая неделя закончилась — решение HEAD (HEAD 28.11)
+        from .hrpipe import pulse as hr_pulse
+        hr.update(hr_pulse(conn))   # собеседование без итога, не вошёл в приложение (HEAD 03.12)
         hr["co_new"] = one("SELECT count(*) AS n FROM talent WHERE kind='contractor' AND added_by IS NOT NULL AND verified_at IS NULL")["n"]   # подрядчики от команды (HEAD 28.11)
         from .dm import _head_unread   # «Чат» (HEAD 11.11): «Руководство» + мои личные; обращения — всем HEAD
         u = _head_unread(conn, p["id"])
@@ -92,7 +94,7 @@ def pulse(p: dict = Depends(require_head)):
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
     return {"folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
-            "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "trial_done": hr["trial_done"], "co_new": hr["co_new"]}, "feedback": feedback, "script_props": script_props, "dm": dm,
+            "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "trial_done": hr["trial_done"], "co_new": hr["co_new"], "interview_late": hr["interview_late"], "noapp": hr["noapp"]}, "feedback": feedback, "script_props": script_props, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
 
 

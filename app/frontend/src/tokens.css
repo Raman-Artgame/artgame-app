@@ -557,7 +557,7 @@ body.viewas.web .webbar { margin-top: 0; }
 .lc-feed button { width: auto; flex: none; padding: 0; background: transparent; position: relative; border-radius: 10px; overflow: hidden; }
 .lc-feed img { height: 70px; width: 70px; object-fit: cover; display: block; }
 .lc-feed span { position: absolute; left: 4px; bottom: 4px; font-size: 10px; background: rgba(11, 11, 13, .75); padding: 1px 5px; border-radius: 6px; }
-.lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+.lightbox { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
 .lightbox img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 10px; }
 .lightbox p { color: var(--dark-muted); font-size: 13px; text-align: center; margin: 0; }
 .hints { padding: 0; overflow: hidden; }
@@ -902,6 +902,9 @@ nav.scroll button { flex: 0 0 auto; min-width: 64px; padding: 7px 8px; scroll-sn
 .donerow { display: flex; gap: 8px; align-items: center; }
 .donerow input { flex: 1; min-width: 0; margin: 4px 0; }
 .closepanel > button { margin-top: 10px; }
+.closepanel .closego { display: block; width: 100%; padding: 14px; font-size: 16px; font-weight: 700; }
+.closepanel .flash { animation: flashring 1.8s ease-out; }
+@keyframes flashring { 0%, 60% { box-shadow: 0 0 0 4px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
 .cgroup { border-top: 1px solid var(--line2); }
 .cgroup > .row { border-top: 0; cursor: pointer; }
 .crows { padding: 0 0 8px; }
@@ -1279,7 +1282,7 @@ button.btnlike { padding: 12px 10px; font-size: 13px; font-weight: 600; margin: 
 .mstats div[role=button] { cursor: pointer; border: 1px solid transparent; }
 .mstats div.on { border-color: var(--accent); }
 .viewer .vextra .rvbtns button { min-height: 48px; font-size: 16px; }
-.lightbox.viewer ~ .sheet { z-index: 55; }   /* «Вернуть» поверх просмотра */
+.lightbox.viewer ~ .sheet { z-index: 75; }   /* «Вернуть» поверх просмотра */
 .upi .upn b { color: var(--text); }
 .viewer .vextra .rvbtns button, .viewer .vextra .rvbtns button.ghost { flex: 1 1 0; }
 /* Meta и Instagram в «Рекламе» (HEAD 24.11) */
@@ -2038,3 +2041,15 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .morecont .mcrow .btn { flex: none; width: auto; }
 .morecont .dealedit { width: 100%; }
 .morecont > button { width: auto; }
+/* «Клиент ждёт» (HEAD 03.12): красная полоса вверху «Сегодня» и Пульта, не сворачивается, пока клиенту не ответили */
+.hotstrip { border: 2px solid var(--hot); background: var(--hotbg); }
+.hotstrip h3 { color: var(--hot); margin: 0 0 6px; }
+.hotrow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid color-mix(in srgb, var(--hot) 30%, transparent); flex-wrap: wrap; }
+.hotrow:first-of-type { border-top: 0; }
+.hotmain { flex: 1 1 220px; min-width: 0; cursor: pointer; }
+.hotmins { color: var(--hot); font-weight: 600; }
+.hotbtn { background: var(--hot); color: #fff; border-color: var(--hot); }
+.hotrow .qbtns { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+a.btnlink { display: inline-flex; align-items: center; text-decoration: none; padding: 9px 14px; font: 700 13px/1.2 Onest, Inter, system-ui;
+  border-radius: 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+@media (min-width: 900px) { .hotrow .qbtns { width: auto; flex: none; } .hotrow .qbtns button { width: auto; } }   /* на компьютере кнопки в строку справа */

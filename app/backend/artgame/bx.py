@@ -902,10 +902,17 @@ def _vals() -> dict:
     return {k: consts.num(v["value"]) for k, v in (row["values"] if row else {}).items() if str(v.get("value", "")).strip()}
 
 
+CLOSE_RULE_FROM = (2026, 12)   # HEAD 03.12: с декабря МОП считает сделку в месяце, когда она закрыта (WON), и только в нём
+CLOSE_RULE_MOVED = (2026, 11)  # ноябрь — по листу, но без сделок, закрытых уже в декабре и позже (1671, 1701, 1709)
+
+
 def month_deals(y: int, m: int, fresh: bool = False) -> tuple[list[dict], str, str]:
-    """Сданные сделки месяца с ответственным МОП и признаком «без НДС» (ИП Артамонов, без документов — HEAD 26.11).
-    Источник (HEAD 05.11): лист «Проекты <год>» + сданные сделки Битрикса (fin_projects), по дате завершения работ, с НДС;
-    менеджер — из Битрикса по номеру сделки. Если лист недоступен — выигранные сделки Битрикса по CLOSEDATE."""
+    """Сделки месяца с ответственным МОП и признаком «без НДС» (ИП Артамонов, без документов — HEAD 26.11).
+    HEAD 03.12 (1701, 1709 попали и в ноябрь, и в декабрь): с декабря 2026 сделка идёт МОП в том месяце, когда она закрыта
+    в Битриксе («Оплата получена», CLOSEDATE), и только в нём. Ноябрь — по листу, как считали ФОТ 30.11, но без сделок,
+    закрытых позже (они уходят в месяц закрытия). Раньше — как было (HEAD 05.11): лист «Проекты <год>» по дате завершения
+    работ, менеджер — из Битрикса; лист недоступен — закрытые сделки Битрикса по CLOSEDATE.
+    Выручка компании (Финансы, fin.month_rows) по-прежнему по концу работ."""
     from datetime import date
     from . import fin
     from .deal_money import vat_free
@@ -913,20 +920,26 @@ def month_deals(y: int, m: int, fresh: bool = False) -> tuple[list[dict], str, s
         names = {u["id"]: u["name"] for u in users()}
     except Exception:  # noqa: BLE001 — без имён расчёт тот же (ФОТ считает по ID)
         names = {}
-    source, warn = "sheet", ""
+    source, warn = "bitrix", ""
     try:
+        if (y, m) >= CLOSE_RULE_FROM:
+            raise LookupError("по месяцу закрытия")
         rows = fin.month_rows(y, m, fresh)
         if not rows:
             raise LookupError("в листе за этот месяц пока нет строк")
+        source = "sheet"
         ids = [r["id"] for r in rows]
-        who = {}
+        who, later = {}, set()
         for i in range(0, len(ids), 50):
-            for d in read_all("crm.deal.list", {"filter": {"ID": ids[i:i + 50]}, "select": ["ID", "ASSIGNED_BY_ID"]}, fresh=fresh):
+            for d in read_all("crm.deal.list", {"filter": {"ID": ids[i:i + 50]}, "select": ["ID", "ASSIGNED_BY_ID", "STAGE_SEMANTIC_ID", "CLOSEDATE"]}, fresh=fresh):
                 who[int(d["ID"])] = int(d.get("ASSIGNED_BY_ID") or 0)
+                if (y, m) >= CLOSE_RULE_MOVED and d.get("STAGE_SEMANTIC_ID") == "S" and str(d.get("CLOSEDATE") or "")[:7] > f"{y}-{m:02d}":
+                    later.add(int(d["ID"]))   # закрыта позже — пойдёт МОП в месяц закрытия
+        rows = [r for r in rows if r["id"] not in later]
         deals = [{"id": r["id"], "title": r.get("title", ""), "sum": r["sum"], "closed": r.get("closed", ""), "city": r.get("city", ""),
                   "vat_free": bool(r.get("vat_free")),
                   "manager_id": who.get(r["id"], 0), "manager": names.get(who.get(r["id"], 0), "")} for r in rows]
-    except Exception as e:  # noqa: BLE001 — лист недоступен: считаем по Битриксу и говорим об этом
+    except Exception as e:  # noqa: BLE001 — с декабря или лист недоступен: закрытые сделки Битрикса по дате закрытия
         source, warn = "bitrix", "" if isinstance(e, LookupError) else f"Лист «Проекты {y}» не прочитан ({e}); цифры по дате закрытия сделок в Битриксе."
         start, end = date(y, m, 1), date(y + (m == 12), m % 12 + 1, 1)
         flt = {"CATEGORY_ID": list(CATEGORIES), "STAGE_SEMANTIC_ID": "S", ">=CLOSEDATE": start.isoformat(), "<CLOSEDATE": end.isoformat()}

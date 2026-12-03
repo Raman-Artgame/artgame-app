@@ -10,6 +10,7 @@ import { Spark, mln } from './charts.jsx'
 import { closeAsks, useClosing } from './closing.jsx'
 import { useWide } from './ui.jsx'
 import { SalesDesk } from './salesdesk.jsx'
+import { HotStrip } from './hot.jsx'
 
 // Кабинет HEAD — «Пульт» (HEAD 08.11): сверху то, что ждёт решения, дальше деньги месяца, кто сегодня на объектах,
 // команда и последние действия. Отсюда же — «Смотреть как сотрудник».
@@ -86,7 +87,10 @@ export function Pulse({ me, pulse, go }) {
     p.hr?.guest_wait && { k: 'people:hr', t: `Гостевая неделя — реши: ${p.hr.guest_wait}`, s: 'Принять в команду, продлить или отказ. Не решишь 2 дня — продлится само', hot: true },
     p.hr?.trial_late && { k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
     p.hr?.co_new && { k: 'people:co', t: `Подрядчики от команды: ${p.hr.co_new}`, s: 'Команда → Подрядчики · проверь контакт и нажми «Подтвердить»' },
-    p.hr?.new && { k: 'people:hr', t: `Новые кандидаты: ${p.hr.new}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
+    // HEAD 03.12: «ждут ответа» видно и без новых анкет; собеседование без итога; принят, а в приложение не вошёл
+    (p.hr?.new || p.hr?.waiting) && { k: 'people:hr', t: p.hr.new ? `Новые кандидаты: ${p.hr.new}` : `Кандидаты ждут ответа: ${p.hr.waiting}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
+    p.hr?.interview_late && { k: 'people:hr', t: `Собеседование без итога: ${p.hr.interview_late}`, s: 'Команда → Кандидаты · пробная, резерв или отказ', hot: true },
+    p.hr?.noapp && { k: 'people:hr', t: `Приняты, но не вошли в приложение: ${p.hr.noapp}`, s: 'Отправь вход ещё раз из карточки кандидата', hot: true },
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
     p.catalogs && { k: 'design:cat', t: `Каталоги дизайна на утверждение: ${p.catalogs}`, s: 'утвердить или вернуть' },
     p.design_wait && { k: 'design:units', t: `Дизайн с объектов на утверждение: ${p.design_wait}`, s: 'правки и докидки → единицы дизайнеру' },
@@ -240,10 +244,11 @@ export function Pulse({ me, pulse, go }) {
     </div>
   // «Отдел продаж» (HEAD 28.11): свёрнутая рубрика сразу после «Ждёт вашего решения»
   const deskC = <SalesDesk go={go} />
-  if (wide) return <>{heroC}
+  const hotC = <HotStrip canTake={false} />   // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»)
+  if (wide) return <>{heroC}{hotC}
     <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
   // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — ниже; рубрика продаж — сразу после решений (HEAD 28.11)
-  return <>{heroC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
+  return <>{heroC}{hotC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
   </>
 }
 

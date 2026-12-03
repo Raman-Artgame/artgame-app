@@ -49,7 +49,7 @@ function Dept({ title, list, open, flip, warn, closed, children }) {
   const names = [...list].sort((a, b) => (RANK[a.role_code] ?? 99) - (RANK[b.role_code] ?? 99))
   return <div className={'card dept' + (closed ? ' closed' : '')}>
     <div className="head" onClick={flip}><div><h3>{title} <span className={warn ? 'tag st-rejected' : 'tag'}>{list.length}</span></h3>
-      {!open && <p className="small muted">{names.map(p => p.full_name.split(' ')[0]).join(', ')}</p>}</div>
+      {!open && <p className="small muted">{names.map(p => p.full_name.split(' ')[0] + (p.guest_until ? ' (гость)' : p.newbie ? ' (новичок)' : '')).join(', ')}</p>}</div>
       <span className="muted">{open ? '▴' : '▾'}</span></div>
     {open && [...children].sort((a, b) => (RANK[a.props.p.role_code] ?? 99) - (RANK[b.props.p.role_code] ?? 99))}
   </div>
@@ -73,6 +73,10 @@ function NameEdit({ p, save }) {
 function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole }) {
   return <div className="person">
     <div className="prow" onClick={flip}><div><b>{p.full_name}</b>{p.nickname && <span className="nick"> · {p.nickname}</span>} {p.status === 'pending' && <span className="tag st-rejected">ждёт роли</span>}
+      {/* HEAD 03.12: в «Команде» видно гостей и новичков */}
+      {p.guest_until && <span className="tag hrwarn">гость до {p.guest_until.slice(8, 10)}.{p.guest_until.slice(5, 7)}</span>}
+      {!p.guest_until && p.newbie && <span className="tag okt">новичок</span>}
+      {p.onboard_left > 0 && <span className="tag st-rejected">не прошёл ознакомление</span>}
       <div className="small muted">{[p.acting_role ? `${ROLE[p.role_code] || '—'} · и.о. ${ROLE[p.acting_role]}` : (ROLE[p.role_code] || 'роль не назначена') + (p.role_code === 'marketer' && MKT_JOB[p.mkt_job] ? ` · ${MKT_JOB[p.mkt_job]}` : ''),
         (p.extra_roles || [])[0] && `+ ${ROLE[p.extra_roles[0]]}`, p.city].filter(Boolean).join(' · ')}{!p.profile_at && <span className="why"> · анкета не заполнена</span>}{p.name_issue && <span className="why"> · имя: {p.name_issue}</span>}</div></div>
       <span className="muted">{open ? '▴' : '›'}</span></div>

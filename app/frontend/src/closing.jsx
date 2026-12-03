@@ -108,7 +108,7 @@ export function ClosePanel({ d, onDone, onDocs }) {
       {rq.reason && <div>{rq.reason}</div>}
       {rq.points?.length > 0 && <div>{rq.points.map(x => <span key={x.key} className="miss">{x.title}</span>)}</div>}
       <div className="small" style={{ marginTop: 6 }}>Доделайте и отправьте снова.</div></div>}
-    {!closed && !sent && !s.ready && <p className="small muted">«На закрытие» — со стадии «Оплата+закрывающие документы», когда работы сданы. Ниже — что приложение проверит.</p>}
+    {!closed && !sent && !s.ready && !s.working && <p className="small muted">«На закрытие» — со стадии «Выполнение проекта» или «Оплата+закрывающие документы», когда работы сданы. Ниже — что приложение проверит.</p>}
     {!closed && !sent && s.can_via ? <ViaPick id={d.id} via={s.via} list={s.via_list} onSaved={load} />
       : s.no_docs && <p className="small muted">Сделка без ИП и документов: договор, счёт и АВР не нужны.</p>}
     {s.test && <p className="small why">Тестовая сделка — её не закрываем.</p>}
@@ -116,9 +116,10 @@ export function ClosePanel({ d, onDone, onDocs }) {
     {!closed && s.object && (!s.checks.find(x => x.key === 'end')?.ok || (rq?.status === 'returned' && rq.points?.some(x => x.key === 'end'))) &&
       <DoneBox id={d.id} compact onSaved={load} />}
     {!closed && !sent && s.checks.some(x => x.key === 'gip' && !x.ok) && <DealGipPick dealId={d.id} onSaved={load} />}
-    {!closed && !sent && !s.head && s.ready && !s.test && (miss.length ? <div className="lockbox"><b>🔒 «На закрытие» откроется, когда будет готово:</b>
+    {!closed && !sent && !s.head && (s.ready || s.working) && !s.test && (miss.length ? <div className="lockbox"><b>🔒 «На закрытие» откроется, когда будет готово:</b>
       <div>{miss.map(x => <span key={x.key} className="miss">{x.short || x.title}</span>)}</div></div>
-      : <button disabled={busy} onClick={send}>{busy ? 'Отправляю…' : 'На закрытие'}</button>)}
+      : <><p className="small"><b>Все пункты выполнены.</b> Нажмите «На закрытие» — сделка уйдёт HEAD, он проверит и закроет.</p>
+        <button className="closego" disabled={busy} onClick={send}>{busy ? 'Отправляю…' : '🔒 На закрытие'}</button></>)}
     {!s.head && !closed && !sent && <p className="small muted">В «Оплата получена» сделку переводит только HEAD — после проверки паспорта сделки.</p>}
     {s.head && !s.test && <button className={closed ? 'ghost' : ''} onClick={() => setPass(true)}>{closed ? 'Паспорт сделки' : sent ? 'Открыть заявку · паспорт сделки' : miss.length ? 'Паспорт сделки' : 'Паспорт сделки · закрыть'}</button>}
     {err && <p className="small" style={{ color: 'var(--hot)' }}>{err}</p>}
