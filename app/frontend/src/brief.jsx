@@ -28,6 +28,8 @@ const T = {
   skip: ['Чего точно не надо', 'Не болмауы керек'], budget: ['Ориентир бюджета', 'Бюджет бағдары'], when: ['Когда нужен эскиз', 'Эскиз қашан керек'],
   idea: ['Что ещё важно? (можно пропустить)', 'Тағы не маңызды? (өткізуге болады)'], ideaph: ['тема, герои, слоган, пожелания', 'тақырып, кейіпкерлер, ұран, тілектер'],
   name: ['Как вас зовут', 'Атыңыз кім'], phone: ['Телефон для связи', 'Байланыс телефоны'],
+  need: [['Выберите, где будет роспись', 'Сурет қай жерде болатынын таңдаңыз'], ['Отметьте примерный размер стены 1 — можно «Не знаю»', '1-қабырғаның шамамен өлшемін белгілеңіз — «Білмеймін» де болады'],
+    ['Оцените примеры ♥ или ✕ — или нажмите «Пропустить»', 'Мысалдарды ♥ не ✕ арқылы бағалаңыз — немесе «Өткізу» басыңыз']],
   more: ['Ещё', 'Тағы'], next: ['Дальше', 'Әрі қарай'], back: ['Назад', 'Артқа'], send: ['Отправить', 'Жіберу'], sending: ['Отправляю…', 'Жіберілуде…'],
   passed: ['пройден ★', 'өтті ★'], plus: ['+1 в стиль ♥', '+1 стильге ♥'], minus: ['Понятно, без этого', 'Түсінікті, мұнсыз'],
   fail: ['Не отправилось. Проверьте интернет и нажмите ещё раз.', 'Жіберілмеді. Интернетті тексеріп, қайта басыңыз.'],
@@ -206,7 +208,8 @@ export function ClientBriefPage({ token }) {
     {state === 'fail' && <p className="cbfail">{L(T.fail)}</p>}
     <div className="cbnav">{i > 0 && <button className="cbghost" onClick={() => go(-1)}>{L(T.back)}</button>}
       {i === 4 ? <button className="cbgo" disabled={state === 'sending' || pics.some(p => p.state === 'up')} onClick={send}>{state === 'sending' ? L(T.sending) : L(T.send)}</button>
-        : <button className="cbgo" disabled={!canNext} onClick={() => go(1)}>{L(T.next)}</button>}</div>
+        : <button className="cbgo" disabled={!canNext} onClick={() => go(1)}>{L(T.next)}</button>}
+      {!canNext && i < 3 && <p className="cbneed">{L(T.need[i])}</p>}</div>
     {toast && <div className="cbtoast">{toast}</div>}
   </div>
 }

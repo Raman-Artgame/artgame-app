@@ -65,7 +65,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await m.screenshot({ path: `${shots}/ii-2-tri-idei.png` })
   // квота на задание (3 картинки + 1 чистовик) кончилась — Малика просит ещё
   await box.getByText('картинок 3 из 3').waitFor()
-  assert.ok(await box.getByRole('button', { name: /Свой запрос/ }).isDisabled(), 'после квоты «Свой запрос» должен быть выключен')
+  assert.strictEqual(await box.getByRole('button', { name: /Свой запрос/ }).count(), 0, 'после квоты кнопки рисования прячутся')
   await box.getByRole('button', { name: /Попросить ещё/ }).click()
   await box.locator('.aifix textarea').fill('Клиент хочет вариант с барсом')
   await box.getByRole('button', { name: 'Попросить', exact: true }).click()
