@@ -187,10 +187,39 @@ def call_text(conn, a: dict) -> str | None:
         from . import voice
     except ImportError:
         return None
-    return voice.cached(conn, f"call:{a['ID']}", lambda: DOWNLOAD(a), ".mp3")
+    key = f"call:{a['ID']}"
+    # Ошибка старого способа (только Диск, «Access denied!» до 03.12 16:54) или ручная проверка (--one) —
+    # не ждём 6 часов кеша неудач: сдвигаем время прошлой попытки, текст и ошибка остаются для истории.
+    conn.execute("""UPDATE voice_texts SET updated_at = now() - interval '7 hours'
+                    WHERE key=%s AND text='' AND (%s OR (error LIKE 'Access denied%%' AND error NOT LIKE '%%телефония%%'))""", (key, FORCE_RETRY))
+    return voice.cached(conn, key, lambda: DOWNLOAD(a), ".mp3")
 
 
+FORCE_RETRY = False      # --one: повторить скачивание звонка сразу
 TRANSCRIBE = call_text   # тесты подменяют
+RETRY_TRIES = 3          # звонок без текста перепроверяем (раз в 6 ч кеша неудач), пока попыток меньше
+
+
+def _old_way(err: str) -> bool:
+    """Ошибка скачивания только через Диск (до Телефонии 03.12) — её снимает новый способ."""
+    return err.startswith("Access denied") and "телефония" not in err
+
+
+def _retry_calls(conn, keys: list[str]) -> set:
+    """Звонки, которые уже разбирали, но расшифровка не вышла: снова в работу (новый способ скачивания, сбой сети).
+    Ошибка старого способа (без «телефония») — всегда, остальные — пока попыток меньше RETRY_TRIES."""
+    calls = [k for k in keys if k.startswith("call:")]
+    if not calls:
+        return set()
+    rows = {r["key"]: r for r in conn.execute(
+        "SELECT key, text, coalesce(tries,1) AS tries, coalesce(error,'') AS error, updated_at < now() - interval '2 hours' AS due "
+        "FROM voice_texts WHERE key = ANY(%s)", (calls,)).fetchall()}
+    out = set()
+    for k in calls:
+        r = rows.get(k)
+        if r is not None and not r["text"] and (_old_way(r["error"]) or (r["due"] and r["tries"] < RETRY_TRIES)):
+            out.add(k)
+    return out
 
 
 def when(iso) -> str:
@@ -489,6 +518,7 @@ def run() -> dict:
     srcs = fresh_sources()
     with db.pool.connection() as conn:
         seen = {r["key"] for r in conn.execute("SELECT key FROM autofill_seen WHERE key = ANY(%s)", ([s["key"] for s in srcs],)).fetchall()}
+        seen -= _retry_calls(conn, sorted(seen))
         todo: dict = {}
         for s in srcs:
             if s["key"] not in seen:
@@ -576,11 +606,24 @@ def api_apply(entity: str, eid: int, body: ApplyIn, p: dict = Depends(active)):
 
 def one(entity: str, eid: int) -> dict:
     """Разобрать один лид/сделку сейчас (проверка HEAD 03.12 «разобрать какой-нибудь звонок»): текст + что записали."""
+    global FORCE_RETRY
+    FORCE_RETRY = True
     with db.pool.connection() as conn:
         text, sources = gather(conn, entity, eid)
+        calls, _ = history(entity, eid)
+        keys = [f"call:{a['ID']}" for a in calls]
+        cache = conn.execute("SELECT key, length(text) AS chars, error, tries, updated_at FROM voice_texts WHERE key = ANY(%s)",
+                             (keys,)).fetchall() if keys else []
         r = process(conn, entity, eid, settings.autofill_on)
         conn.commit()
-    return {"sources": sources, "text_start": text[:1500], "result": r}
+    try:
+        from . import voice
+        ready, errors = voice.READY(), list(voice.ERRORS)
+    except ImportError:
+        ready, errors = False, ["voice.py нет"]
+    return {"sources": sources, "calls": [{"id": a["ID"], "sec": call_sec(a), "origin": a.get("ORIGIN_ID")} for a in calls],
+            "whisper": ready, "voice_cache": [dict(c) for c in cache], "voice_errors": errors,
+            "text_start": text[:3000], "result": r}
 
 
 def main():
