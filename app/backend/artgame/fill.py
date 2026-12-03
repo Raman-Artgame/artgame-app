@@ -159,10 +159,9 @@ SCHEMA = {
 
 
 def _ai(text: str, cities: list[str], services: list[str]) -> dict:
-    import anthropic
-    client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=60, max_retries=1)
-    r = client.messages.create(
-        model="claude-opus-5-5", max_tokens=4000,
+    from . import ai
+    r = ai.client().messages.create(
+        model=ai.model("fill"), max_tokens=4000,
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         system=("Ты помогаешь менеджеру студии росписи ARTGAME заполнить карточку сделки. Из переписки или анкеты клиента "
                 "достань только то, что там прямо сказано; ничего не выдумывай, неизвестное оставь пустым или 0. "

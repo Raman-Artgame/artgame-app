@@ -1,0 +1,31 @@
+"""Claude по ключу ARTGAME_ANTHROPIC_KEY: какая модель на какое действие (HEAD 03.12.2026).
+
+HEAD 03.12: «можем подключить разные версии для разных действий?» — да: клиенту отвечает Sonnet (лицо компании),
+простые разборы (поля сделки, накладная) — Haiku (в 20 раз дешевле). Модель берётся из листа «Значения»
+(ключи ai.model.*), если там нет — значение по умолчанию ниже. Так модель меняется в таблице, без программиста.
+Расчёт расходов — Claude Doc «Сколько стоит ключ Claude на сервере» (03.12).
+"""
+from . import constants, db
+from .config import settings
+
+MODELS = {
+    "reply": "claude-sonnet-5-5",    # ответ клиенту: бот продаж, «Ответ клиенту» в приложении
+    "fill": "claude-haiku-5-5",      # разобрать переписку/анкету в поля сделки
+    "invoice": "claude-haiku-5-5",   # фото накладной → строки
+}
+
+
+def model(kind: str) -> str:
+    """ai.model.<kind> из «Значений» (утверждённое), иначе по умолчанию. Мусор в ячейке — тоже по умолчанию."""
+    try:
+        with db.pool.connection() as conn:
+            v = constants.latest(conn).get(f"ai.model.{kind}")
+    except Exception:  # noqa: BLE001 — база недоступна: модель по умолчанию
+        v = None
+    v = str(v or "").strip()
+    return v if v.startswith("claude-") else MODELS[kind]
+
+
+def client(timeout: int = 60):
+    import anthropic
+    return anthropic.Anthropic(api_key=settings.anthropic_key, timeout=timeout, max_retries=1)

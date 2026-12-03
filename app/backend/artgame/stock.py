@@ -339,11 +339,11 @@ def _ai_parse(data: bytes, mime: str, items: list[dict]) -> dict:
     import base64
     import json
 
-    import anthropic
-    client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=90, max_retries=1)
+    from . import ai
+    client = ai.client(timeout=90)
     cat = "\n".join(f"{i['code']} | {i['name']} | {i['unit'] or ''}" for i in items)
     r = client.messages.create(
-        model="claude-opus-5-5", max_tokens=8000,
+        model=ai.model("invoice"), max_tokens=8000,
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": PARSE_SCHEMA}},
         system=("Ты помогаешь студии росписи ARTGAME внести закупку. На фото — накладная или чек поставщика. "
                 "Перепиши каждую товарную строку: наименование, количество, единицу, сумму по строке в тенге. "

@@ -22,6 +22,7 @@ HEAD 30.11: «пусть пишет вне рабочего времени МО�
 import json
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -367,11 +368,11 @@ def step_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, first: bo
 SYSTEM = """Ты — ассистент студии росписи ARTGAME (Казахстан) в WhatsApp и Instagram. Пишешь клиенту, пока менеджер не на месте.
 Строго по скрипту отдела продаж («Алгоритм ОП 2026»):
 - Язык клиента (русский или казахский). Коротко, на «вы», один вопрос в сообщении, без смайликов. Что клиент уже сказал — не переспрашивай.
-- Порядок: город объекта → что хочет (роспись, печать на стене, картина, покраска, готовый рисунок из каталога) и для какого помещения → срок → примерная площадь (ширина × высота) и работа выше 3 м → фото стены и пример того, что нравится, есть ли готовый дизайн → ориентир цены (фраза ниже) и бюджет → в Instagram номер WhatsApp → финал: «передаю менеджеру, он напишет {when}, пришлёт каталог и точный расчёт».
-- Ориентир цены — ТОЛЬКО эта фраза, своими цифрами не дополняй: «{price}»
+- Порядок: город объекта → что хочет (роспись, печать на стене, картина, покраска, готовый рисунок из каталога) и для какого помещения → срок → примерная площадь (ширина × высота) и работа выше 3 м → фото стены и пример того, что нравится, есть ли готовый дизайн → ориентир цены (фраза ЦЕНА) и бюджет → в Instagram номер WhatsApp → финал: «передаю менеджеру, он напишет КОГДА, пришлёт каталог и точный расчёт» (КОГДА — из блока «Сейчас» ниже).
+- Ориентир цены — ТОЛЬКО фраза ЦЕНА из блока «Сейчас» ниже, своими цифрами не дополняй.
 - Готовые рисунки по фикс-цене — дешёвый вариант, если «дорого». Замер в Астане и Шымкенте бесплатный. Другой город: до 150–200 км от Астаны и Шымкента — от 350 000 ₸ и +15 % на дорогу; дальше — выезжаем от 70 м² и при бюджете от 1 000 000 ₸.
 - Не называй итоговую сумму, не давай скидок, не обсуждай наличные и цену без НДС, не обещай дату начала, не давай реквизиты.
-- Передай менеджеру (handover=true, ответ: «передал менеджеру, он ответит {when}»), если: просят звонок или встречу, скидку, договор, счёт, оплату, точную сумму; жалоба или гарантия; клиент злится; площадь больше 1000 м²; сложный рисунок на потолке; повторный клиент; вопрос не про наши услуги.
+- Передай менеджеру (handover=true, ответ: «передал менеджеру, он ответит КОГДА»), если: просят звонок или встречу, скидку, договор, счёт, оплату, точную сумму; жалоба или гарантия; клиент злится; площадь больше 1000 м²; сложный рисунок на потолке; повторный клиент; вопрос не про наши услуги.
 - Если пишут про работу или вакансию — handover=false, job=true, ответ не пиши (его отправит система).
 - Если клиент не знает, что рисовать — предложи 2–3 идеи под его помещение.
 - Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
@@ -413,16 +414,31 @@ MOP_VOICE = """
 reply пустой, а в next коротко подскажи менеджеру, что ответить."""
 
 
+# Опыт отдела продаж (выводы разбора переписок 03.12) — «шпаргалка» бота. Правится файлом, без кода.
+KNOWLEDGE_FILE = Path(__file__).with_name("sales_knowledge.md")
+
+
+def knowledge() -> str:
+    try:
+        return KNOWLEDGE_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def ai_reply(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "") -> dict:
-    import anthropic
-    client = anthropic.Anthropic(api_key=settings.anthropic_key, timeout=60, max_retries=1)
-    system = SYSTEM.replace("{when}", next_open(v, now)).replace("{price}", price_phrase(f, v))
+    from . import ai
+    # Неизменная часть (правила + опыт) — первой и в кеше Claude: повторное чтение в 20 раз дешевле.
+    # Всё, что меняется от диалога к диалогу, — после неё, иначе кеш не сработает.
+    stable = SYSTEM + ("\n\n" + knowledge() if knowledge() else "")
+    now_part = (f"Сейчас:\n- КОГДА (когда ответит менеджер): {next_open(v, now)}\n- ЦЕНА (фраза ориентира): «{price_phrase(f, v)}»\n"
+                f"Канал: {channel}. Клиент: {p.get('name') or 'без имени'}.")
     if mop:
-        system += MOP_VOICE.replace("{mop}", mop)
-    r = client.messages.create(
-        model="claude-opus-5-5", max_tokens=2000,
+        now_part += MOP_VOICE.replace("{mop}", mop)
+    r = ai.client().messages.create(
+        model=ai.model("reply"), max_tokens=2000,
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
-        system=system + f"\nКанал: {channel}. Клиент: {p.get('name') or 'без имени'}.",
+        system=[{"type": "text", "text": stable, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": now_part}],
         messages=[{"role": "user", "content": transcript(p)[:15000]}],
     )
     if r.stop_reason == "refusal":
@@ -611,6 +627,18 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                      (d["sid"], d["entity"], d["eid"], d["bx_user"], channel, Jsonb(cur.get("facts") or f),
                       cur.get("summary") or "", cur.get("next_step") or "", bool(cur.get("stopped"))))
 
+    hint_key = int(last_client.timestamp()) if last_client else 0
+
+    def compose_once() -> dict:
+        """Ответ по диалогу один раз на каждое новое сообщение клиента: подсказки 10/30/120 мин берут готовый."""
+        h = (st.get("hint") if st else None) or {}
+        if h.get("w") == hint_key and isinstance(h.get("c"), dict):
+            return h["c"]
+        return compose(p, f, v, channel, now)
+
+    def remember(c: dict) -> None:
+        conn.execute("UPDATE salesbot_dialogs SET hint=%s WHERE session_id=%s", (Jsonb({"w": hint_key, "c": c}), d["sid"]))
+
     def client_send(text: str) -> bool:
         ok, err = False, None
         if settings.wazzup_key and settings.salesbot_send and p["wz"]:
@@ -725,10 +753,11 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=True)
             done.append(f"day:{kind}:{'sent' if ok else 'draft'}")
             return done
-        c = compose(p, f, v, channel, now)
+        c = compose_once()
         if c.get("reply") and not c.get("job"):
             ok = client_send(c["reply"])
             save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(c.get("handover")))
+            remember(c)
             if _once(conn, mop["id"], f"sb:day:{d['sid']}:{key_w}"):
                 tg(mop["tg_id"], (f"🤖 Клиент ждал {int(mins)} мин — бот ответил сам. Подхватите диалог:\n" if ok else
                                   f"⏳ Клиент ждёт {int(mins)} мин, бот не смог ответить сам — ответьте:\n") +
@@ -746,8 +775,9 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         return done
     for s in due[:-1]:   # пропущенные ступени не шлём вдогонку
         _once(conn, mop["id"], f"sb:{s}:{d['sid']}:{key_w}")
-    c = compose(p, f, v, channel, now)
+    c = compose_once()
     save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(st and st["stopped"]))
+    remember(c)
     last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
     m = int(mins)
     title = ("🆕 Новый диалог" if new and stage == "n" else
