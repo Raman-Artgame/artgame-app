@@ -54,6 +54,8 @@ install -m 644 "$SRC"/deploy/artgame-*.service "$SRC"/deploy/artgame-*.timer /et
 systemctl daemon-reload
 systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer"
 systemctl restart "artgame-api@$ENV"
+# голосовые: что с движком и последними расшифровками — видно в логе выкладки (на сервер без кнопки не заглянуть)
+sudo -u artgame-app bash -c "set -a; . /etc/artgame-app/$ENV.env; set +a; cd $DST/backend && ../venv/bin/python -m artgame.voice" 2>&1 | tail -8 || true
 # Ночная копия базы — для каждого окружения (команда работает на test с 09.11). Старый общий таймер только для prod убран.
 systemctl disable --now artgame-backup.timer 2>/dev/null || true
 rm -f /etc/systemd/system/artgame-backup.service /etc/systemd/system/artgame-backup.timer
