@@ -74,6 +74,7 @@ const SRC = { calc: 'из расчёта МОП', price: 'оценка по су
 export function Promo({ id, zone, compact, onData, role }) {
   const [c, setC] = useState(null)
   const [big, setBig] = useState(null)
+  useEffect(() => { if (!big) return; const k = e => { if (e.key === 'Escape') setBig(null) }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k) }, [big])   // Esc закрывает (HEAD 03.12)
   const [ba, setBa] = useState(50)
   useEffect(() => { if (id) api(`/work/object/${id}?zone=${zone || 'mural'}`).then(x => { setC(x); onData?.(x) }, () => setC(null)) }, [id, zone])
   if (!id || !c) return null

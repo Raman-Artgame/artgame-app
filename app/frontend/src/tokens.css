@@ -557,7 +557,7 @@ body.viewas.web .webbar { margin-top: 0; }
 .lc-feed button { width: auto; flex: none; padding: 0; background: transparent; position: relative; border-radius: 10px; overflow: hidden; }
 .lc-feed img { height: 70px; width: 70px; object-fit: cover; display: block; }
 .lc-feed span { position: absolute; left: 4px; bottom: 4px; font-size: 10px; background: rgba(11, 11, 13, .75); padding: 1px 5px; border-radius: 6px; }
-.lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+.lightbox { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
 .lightbox img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 10px; }
 .lightbox p { color: var(--dark-muted); font-size: 13px; text-align: center; margin: 0; }
 .hints { padding: 0; overflow: hidden; }
@@ -1280,7 +1280,7 @@ button.btnlike { padding: 12px 10px; font-size: 13px; font-weight: 600; margin: 
 .mstats div[role=button] { cursor: pointer; border: 1px solid transparent; }
 .mstats div.on { border-color: var(--accent); }
 .viewer .vextra .rvbtns button { min-height: 48px; font-size: 16px; }
-.lightbox.viewer ~ .sheet { z-index: 55; }   /* «Вернуть» поверх просмотра */
+.lightbox.viewer ~ .sheet { z-index: 75; }   /* «Вернуть» поверх просмотра */
 .upi .upn b { color: var(--text); }
 .viewer .vextra .rvbtns button, .viewer .vextra .rvbtns button.ghost { flex: 1 1 0; }
 /* Meta и Instagram в «Рекламе» (HEAD 24.11) */
