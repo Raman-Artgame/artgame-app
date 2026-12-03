@@ -500,6 +500,16 @@ def main():
         print(f"photo_check={photocheck.run()}")
     except Exception as ex:  # noqa: BLE001
         print(f"photo_check: {ex}")
+    try:   # маркетинг (HEAD 03.12): что сегодня выходит, сданные объекты для конвейера, бюджет ИИ 80 %
+        from . import mktnotify
+        print(f"mkt_daily={mktnotify.daily()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"mkt_daily: {ex}")
+    try:   # «Площадки» (HEAD 03.12): «горит» по срокам объявлений и «Час площадок» в выбранное HEAD время
+        from . import mktplaces
+        print(f"places_hot={mktplaces.hot()} places_hour={mktplaces.hour_tick()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"places: {ex}")
     try:
         print(f"crew_empty={crew_empty()}")
     except Exception as ex:  # noqa: BLE001

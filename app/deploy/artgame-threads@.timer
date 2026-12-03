@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: Threads-агент каждые 10 минут (%i)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

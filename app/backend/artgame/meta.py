@@ -286,6 +286,11 @@ def sync(today: date | None = None, by: int | None = None, history: bool | None 
             except MetaError as e:
                 res["ok"] = False
                 res["errors"].append(str(e))
+        try:   # «Вышло» само: утверждённые публикации ↔ вышедшие посты Instagram (HEAD 03.12)
+            from . import mktauto
+            res["auto_published"] = len(mktauto.link(today))
+        except Exception as e:  # noqa: BLE001
+            res["errors"].append(f"«Вышло» само: {type(e).__name__}")
         try:
             from . import adrules
             res["hints"] = adrules.run(today)
