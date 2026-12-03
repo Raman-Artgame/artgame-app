@@ -69,7 +69,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await box.getByRole('button', { name: /Попросить ещё/ }).click()
   await box.locator('.aifix textarea').fill('Клиент хочет вариант с барсом')
   await box.getByRole('button', { name: 'Попросить', exact: true }).click()
-  await box.getByText(/ждём Главного дизайнера/).waitFor()
+  await box.getByText(/ждём HEAD/).waitFor()
   await box.locator('.aiquota').scrollIntoViewIfNeeded(); await m.waitForTimeout(300)
   await m.screenshot({ path: `${shots}/ii-3-kvota.png` })
   await m.context().close()

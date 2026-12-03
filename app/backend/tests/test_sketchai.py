@@ -101,15 +101,17 @@ def test_task_sketches(client, dz, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         assert c.execute("SELECT count(*) AS n FROM files WHERE kind='ai' AND object_id=1601").fetchone()["n"] == 3
 
-    # квота на задание кончилась: дизайнер просит ещё, разрешает только Главный дизайнер или HEAD
+    # квота на задание кончилась: дизайнер просит ещё, разрешает только HEAD лично
     first = r["items"][0]["id"]
     assert "3 из 3" in client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={"from_id": first, "ask": "больше синего"}, headers=hdr(7100)).json()["detail"]
     r = client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"note": "клиент хочет синее"}, headers=hdr(7100)).json()
     assert r["quota"]["asked"] and not r["grant"]
     assert client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(7100)).status_code == 403
-    a = client.get("/api/design/ai-asks", headers=hdr(7000)).json()["items"]
+    assert client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(7000)).status_code == 403   # Главный — нет
+    assert client.get("/api/design/ai-asks", headers=hdr(7000)).status_code == 403
+    a = client.get("/api/design/ai-asks", headers=hdr(1000)).json()["items"]
     assert a[0]["task_id"] == t["id"] and a[0]["note"] == "клиент хочет синее" and a[0]["pics"] == 3
-    r = client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(7000)).json()
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-more", json={"grant": True}, headers=hdr(1000)).json()
     assert r["quota"]["pics_max"] == 6 and r["quota"]["finals_max"] == 2 and not r["quota"]["asked"]
     assert client.get("/api/design/ai-asks", headers=hdr(1000)).json()["items"] == []
 
