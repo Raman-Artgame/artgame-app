@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from . import db, drive
 from .config import settings
-from .files import MAX_BIG, links
+from .files import MAX_BIG, links, sign
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -493,6 +493,8 @@ class IdeaIn(BaseModel):
     kind: str = "reels"
     object_id: int | None = None
     rubric_id: int | None = None
+    series_id: int | None = None      # постоянная рубрика «Идей» (HEAD 03.12)
+    person_id: int | None = None      # кого снимаем
     status: str | None = Field(default=None, pattern="^(new|work|done|dropped)$")   # None — не менять
 
 
@@ -500,8 +502,10 @@ class IdeaIn(BaseModel):
 def ideas(p: dict = Depends(active)):
     _mkt(p)
     with db.pool.connection() as conn:
-        rows = conn.execute("""SELECT i.*, pe.full_name AS author, o.title AS object_title, r.title AS rubric FROM mkt_ideas i
+        rows = conn.execute("""SELECT i.*, pe.full_name AS author, o.title AS object_title, r.title AS rubric,
+                                      se.title AS series, who.full_name AS person FROM mkt_ideas i
                                JOIN people pe ON pe.id=i.author_id LEFT JOIN objects o ON o.id=i.object_id LEFT JOIN mkt_rubrics r ON r.id=i.rubric_id
+                               LEFT JOIN mkt_series se ON se.id=i.series_id LEFT JOIN people who ON who.id=i.person_id
                                ORDER BY i.status IN ('done','dropped'), i.status<>'pending', i.updated_at DESC LIMIT 300""").fetchall()
         rub = conn.execute("SELECT id, title FROM mkt_rubrics WHERE NOT project ORDER BY sort").fetchall()
     return {"items": rows, "statuses": IDEA_ST, "kinds": KINDS, "rubrics": rub, "head": p["role_code"] == "head",
@@ -525,11 +529,13 @@ def idea_save(b: IdeaIn, idea_id: int | None = None, p: dict = Depends(active)):
                 st = "new"
             elif cur["status"] in ("pending", "approved") and b.status in (None, "new", "work", "done"):
                 st = cur["status"]      # утверждение не снимается сменой статуса; «в съёмке» ставит кнопка «В съёмку»
-            r = conn.execute("""UPDATE mkt_ideas SET title=%s, text=%s, kind=%s, object_id=%s, rubric_id=%s, status=%s, updated_at=now()
-                                WHERE id=%s RETURNING id""", (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, st, idea_id)).fetchone()
+            r = conn.execute("""UPDATE mkt_ideas SET title=%s, text=%s, kind=%s, object_id=%s, rubric_id=%s, series_id=%s, person_id=%s,
+                                       status=%s, updated_at=now() WHERE id=%s RETURNING id""",
+                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, st, idea_id)).fetchone()
         else:
-            r = conn.execute("""INSERT INTO mkt_ideas (title, text, kind, object_id, rubric_id, status, author_id) VALUES (%s,%s,%s,%s,%s,%s,%s)
-                                RETURNING id""", (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.status or "new", p["id"])).fetchone()
+            r = conn.execute("""INSERT INTO mkt_ideas (title, text, kind, object_id, rubric_id, series_id, person_id, status, author_id)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, b.status or "new", p["id"])).fetchone()
         db.audit(conn, p["id"], "mkt_idea_save", "mkt_ideas", r["id"], {"title": b.title, "status": b.status})
     return {"id": r["id"]}
 
@@ -546,6 +552,8 @@ class ShootIn(BaseModel):
     idea_id: int | None = None
     note: str | None = Field(default=None, max_length=2000)
     status: str = Field(default="planned", pattern="^(planned|done|cancelled)$")
+    on_cam: list[int] = Field(default_factory=list, max_length=10)      # кого снимаем (HEAD 03.12)
+    place_kind: str | None = Field(default=None, pattern="^(object|studio|workshop|street|photostudio|other)$")
 
 
 @router.get("/mkt/shoots")
@@ -554,16 +562,22 @@ def shoots(ym: str | None = None, p: dict = Depends(active)):
     y, mo = map(int, (ym or date.today().strftime("%Y-%m")).split("-"))
     t0, t1 = date(y, mo, 1), date(y + mo // 12, mo % 12 + 1, 1)
     with db.pool.connection() as conn:
-        rows = conn.execute("""SELECT s.*, o.title AS object_title, i.title AS idea_title,
-                                      (SELECT array_agg(full_name ORDER BY full_name) FROM people WHERE id = ANY(s.crew)) AS crew_names
+        rows = conn.execute("""SELECT s.*, o.title AS object_title, o.city AS object_city, o.address AS object_address,
+                                      i.title AS idea_title, i.text AS idea_text,
+                                      (SELECT array_agg(full_name ORDER BY full_name) FROM people WHERE id = ANY(s.crew)) AS crew_names,
+                                      (SELECT coalesce(json_agg(json_build_object('id', id, 'name', full_name, 'answer', s.cam_answers->>(id::text))
+                                                                ORDER BY full_name), '[]') FROM people WHERE id = ANY(s.on_cam)) AS cam
                                FROM mkt_shoots s LEFT JOIN objects o ON o.id=s.object_id LEFT JOIN mkt_ideas i ON i.id=s.idea_id
                                WHERE s.status<>'cancelled' AND s.shoot_date >= %s AND s.shoot_date < %s
                                ORDER BY s.shoot_date, s.at_time NULLS LAST, s.id""", (t0, t1)).fetchall()
         team = conn.execute("""SELECT id, full_name, role_code FROM people WHERE status='active'
                                AND (role_code IN ('marketer','head','lead_designer') OR reels) ORDER BY role_code<>'marketer', full_name""").fetchall()
-    return {"items": rows, "team": team}
+        faces = conn.execute("""SELECT id, full_name, on_camera FROM people WHERE status='active'
+                                ORDER BY on_camera IS NULL, full_name""").fetchall()
+    return {"items": rows, "team": team, "faces": faces, "places": PLACES}
 
 
+PLACES = {"object": "Объект", "studio": "Студия", "workshop": "Мастерская", "street": "Улица", "photostudio": "Фотостудия", "other": "Другое"}
 HINTS = {"before": ("Скоро старт", "Сними стену «до»: общий план и детали, пока она пустая."),
          "start": ("Только начали", "Сними первые линии и команду за работой."),
          "process": ("Идёт работа", "Сними процесс: руки, краску, таймлапс."),
@@ -582,7 +596,9 @@ def shoot_hints(p: dict = Depends(active)):
         rows = conn.execute(
             """SELECT o.id, o.title, o.city, o.address, o.publish_ok, o.done_on, concat_ws(', ', g.full_name, g2.full_name) AS gip,
                       sh.first_at, sh.last_at, coalesce(sh.n, 0) AS shifts,
-                      (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready') AS media
+                      (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready') AS media,
+                      (SELECT f.id FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'image/%%'
+                       ORDER BY f.kind='design', f.created_at DESC LIMIT 1) AS cover_id
                FROM objects o LEFT JOIN people g ON g.id=o.gip_person_id LEFT JOIN people g2 ON g2.id=o.gip2_person_id
                LEFT JOIN LATERAL (SELECT min(started_at) AS first_at, max(started_at) AS last_at, count(*) AS n
                                   FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') sh ON true
@@ -611,7 +627,8 @@ def shoot_hints(p: dict = Depends(active)):
         else:
             continue
         out.append({"object_id": r["id"], "title": r["title"], "city": r["city"], "address": r["address"], "gip": r["gip"],
-                    "why": k, "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"], "ask_client": r["publish_ok"] is None})
+                    "why": k, "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"], "ask_client": r["publish_ok"] is None,
+                    "cover": sign(r["cover_id"], "thumb") if r["cover_id"] else None})
     order = {"final": 0, "start": 1, "before": 2, "process": 3}
     out.sort(key=lambda x: (order[x["why"]], x["media"]))
     return {"items": out[:12], "ideas": ideas}
@@ -621,21 +638,103 @@ def shoot_hints(p: dict = Depends(active)):
 @router.post("/mkt/shoots/{shoot_id}")
 def shoot_save(b: ShootIn, shoot_id: int | None = None, p: dict = Depends(active)):
     _job(p, SHOOT_JOBS, "съёмки")
-    vals = (b.title.strip(), b.shoot_date, b.at_time, b.object_id, b.place, b.crew, b.idea_id, b.note, b.status)
+    vals = (b.title.strip(), b.shoot_date, b.at_time, b.object_id, b.place, b.crew, b.idea_id, b.note, b.on_cam,
+            b.place_kind or ("object" if b.object_id else None), b.status)
     with db.pool.connection() as conn, conn.transaction():
         if shoot_id:
             cur = conn.execute("SELECT status FROM mkt_shoots WHERE id=%s", (shoot_id,)).fetchone()
             if cur and cur["status"] == "proposed" and b.status != "cancelled":   # ждёт ГИП — подтверждают в карточке проекта (HEAD 14.11)
                 vals = (*vals[:-1], "proposed")
             r = conn.execute("""UPDATE mkt_shoots SET title=%s, shoot_date=%s, at_time=%s, object_id=%s, place=%s, crew=%s, idea_id=%s,
-                                note=%s, status=%s, updated_at=now() WHERE id=%s RETURNING id""", (*vals, shoot_id)).fetchone()
+                                note=%s, on_cam=%s, place_kind=%s, status=%s, updated_at=now() WHERE id=%s RETURNING id""", (*vals, shoot_id)).fetchone()
             if not r:
                 raise HTTPException(404)
         else:
-            r = conn.execute("""INSERT INTO mkt_shoots (title, shoot_date, at_time, object_id, place, crew, idea_id, note, status, author_id)
-                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""", (*vals, p["id"])).fetchone()
+            r = conn.execute("""INSERT INTO mkt_shoots (title, shoot_date, at_time, object_id, place, crew, idea_id, note, on_cam, place_kind,
+                                                        status, author_id)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""", (*vals, p["id"])).fetchone()
         if b.idea_id and b.status != "cancelled":   # идею взяли в съёмку — «в работе», сняли — «снято»
             conn.execute("UPDATE mkt_ideas SET status=%s, updated_at=now() WHERE id=%s AND status IN ('new','work')",
                          ("done" if b.status == "done" else "work", b.idea_id))
         db.audit(conn, p["id"], "mkt_shoot_save", "mkt_shoots", r["id"], {"title": b.title, "status": b.status})
     return {"id": r["id"]}
+
+
+# ---------- сценарий человеку в бот (HEAD 03.12: «чтобы информация со сценарием приходила к человеку, которого снимаем») ----------
+ANS = {"y": ("yes", "✅ Буду"), "l": ("later", "🔁 Другое время"), "n": ("no", "❌ Не хочу в кадр")}
+
+
+def _dmy(d) -> str:
+    return f"{d.day} {['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'][d.month - 1]}"
+
+
+def shoot_message(s: dict) -> str:
+    import html
+    e = lambda x: html.escape(str(x or ""))  # noqa: E731
+    where = (f"№{s['object_id']} {e(s['object_title'])}" + (f", {e(s['object_address'])}" if s.get("object_address") else "")
+             if s.get("object_id") else e(s.get("place") or PLACES.get(s.get("place_kind") or "", "")))
+    t = [f"🎬 <b>Тебя снимаем {_dmy(s['shoot_date'])}{' в ' + e(s['at_time']) if s.get('at_time') else ''}</b>", where, "",
+         f"<b>{e(s['title'])}</b>"]
+    if s.get("idea_text"):
+        t += ["", e(s["idea_text"])[:2500]]
+    if s.get("note"):
+        t += ["", e(s["note"])[:500]]
+    t += ["", "👕 Форма ARTGAME. Ответь кнопкой ниже, чтобы мы знали."]
+    return "\n".join(t)
+
+
+@router.post("/mkt/shoots/{shoot_id}/send")
+def shoot_send(shoot_id: int, p: dict = Depends(active)):
+    """Сценарий и детали — каждому, кого снимаем, в бот с кнопками «Буду / Другое время / Не хочу в кадр»."""
+    _job(p, SHOOT_JOBS, "съёмки")
+    from . import notify
+    with db.pool.connection() as conn:
+        s = conn.execute("""SELECT s.*, o.title AS object_title, o.address AS object_address, i.text AS idea_text
+                            FROM mkt_shoots s LEFT JOIN objects o ON o.id=s.object_id LEFT JOIN mkt_ideas i ON i.id=s.idea_id
+                            WHERE s.id=%s""", (shoot_id,)).fetchone()
+        if not s:
+            raise HTTPException(404)
+        if not s["on_cam"]:
+            raise HTTPException(400, "Отметь, кого снимаем")
+        who = conn.execute("SELECT id, full_name, tg_id FROM people WHERE id = ANY(%s)", (s["on_cam"],)).fetchall()
+    text, sent, miss = shoot_message(s), [], []
+    for w in who:
+        rows = [[{"text": t, "callback_data": f"sh_{k}_{shoot_id}"} for k, (_, t) in ANS.items()]]
+        try:
+            if not w["tg_id"]:
+                raise RuntimeError("нет Telegram")
+            notify.SEND(w["tg_id"], text, rows)
+            sent.append(w["full_name"])
+        except Exception:  # noqa: BLE001 — один не дошёл, остальным отправляем
+            miss.append(w["full_name"])
+    with db.pool.connection() as conn:
+        if sent:
+            conn.execute("UPDATE mkt_shoots SET sent_at=now() WHERE id=%s", (shoot_id,))
+        db.audit(conn, p["id"], "mkt_shoot_send", "mkt_shoots", shoot_id, {"sent": sent, "miss": miss})
+    return {"sent": sent, "miss": miss}
+
+
+def on_button(chat_id: int, data: str):
+    """Ответ из бота на съёмку. Автору съёмки — короткое сообщение с ответом."""
+    m = re.fullmatch(r"sh_([yln])_(\d+)", data or "")
+    if not m:
+        return None
+    from . import notify
+    ans, label = ANS[m[1]]
+    with db.pool.connection() as conn, conn.transaction():
+        me = conn.execute("SELECT id, full_name FROM people WHERE tg_id=%s", (chat_id,)).fetchone()
+        s = conn.execute("SELECT s.*, a.tg_id AS author_tg FROM mkt_shoots s JOIN people a ON a.id=s.author_id WHERE s.id=%s FOR UPDATE",
+                         (int(m[2]),)).fetchone()
+        if not me or not s or me["id"] not in s["on_cam"]:
+            return ("Эта съёмка не ваша", None)
+        if s["status"] == "cancelled":
+            return ("Съёмку отменили", None)
+        conn.execute("UPDATE mkt_shoots SET cam_answers = cam_answers || jsonb_build_object(%s::text, %s::text) WHERE id=%s",
+                     (str(me["id"]), ans, s["id"]))
+        db.audit(conn, me["id"], "mkt_shoot_answer", "mkt_shoots", s["id"], {"answer": ans})
+    if s["author_tg"] and s["author_tg"] != chat_id:
+        try:
+            notify.SEND(s["author_tg"], f"{me['full_name']} — {label}: «{s['title']}», {_dmy(s['shoot_date'])}")
+        except Exception:  # noqa: BLE001
+            pass
+    return ({"yes": "Отлично, ждём!", "later": "Передали: подберём другое время", "no": "Понятно, найдём другого"}[ans], None)

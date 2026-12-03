@@ -1,0 +1,75 @@
+"""Постоянные рубрики «Идей» под людей в кадре и генератор сценариев (HEAD 03.12)."""
+from conftest import hdr
+
+from artgame import db, mktgen
+
+
+def _team(client):
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    k = client.post("/api/register", json={"full_name": "Куаныш Ахметов"}, headers=hdr(3000)).json()["id"]
+    client.post(f"/api/people/{k}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
+    return k
+
+
+def test_series_and_generator(client, monkeypatch):
+    k = _team(client)
+    seen = {}
+
+    def fake(ctx):
+        seen["ctx"] = ctx
+        return {"title": "Таймлапс на казахском", "hook": "Рука с кистью", "shots": ["0–3 с: стена", "3–8 с: руки"],
+                "on_screen": "Сурет салу", "sound": "трендовый бит", "cta": "Подпишись", "tips": "Свет сбоку"}
+    monkeypatch.setattr(mktgen, "GENERATE", fake)
+    d = client.get("/api/mkt/series", headers=hdr(2000)).json()
+    titles = [s["title"] for s in d["items"]]
+    assert titles[:3] == ["Основатель говорит", "Лицо ARTGAME", "Қазақша"] and len(titles) == 8
+    kz = next(s for s in d["items"] if s["title"] == "Қазақша")
+    assert kz["person_hint"].startswith("Куаныш") and kz["lang"] == "kz"
+    # HEAD связывает рубрику с человеком; маркетологу нельзя
+    assert client.post(f"/api/mkt/series/{kz['id']}", json={"person_id": k}, headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/mkt/series/{kz['id']}", json={"person_id": k, "on_camera": "контент на казахском"}, headers=hdr(1000)).json()["ok"]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city) VALUES (731, 'Кафе Алма', 'Астана') ON CONFLICT DO NOTHING")
+    r = client.post("/api/mkt/scenario", json={"series_id": kz["id"], "object_id": 731, "hint": "зимой"}, headers=hdr(2000)).json()
+    assert r["person_id"] == k and r["title"] == "Таймлапс на казахском" and "1. 0–3 с: стена" in r["text"]
+    assert "казахский" in seen["ctx"] and "Куаныш Ахметов (контент на казахском)" in seen["ctx"] and "Кафе Алма" in seen["ctx"]
+    # сохранили идеей → видна с рубрикой и человеком; HEAD вернул → в следующий раз генератор знает, что так не надо
+    i = client.post("/api/mkt/ideas", json={"title": r["title"], "text": r["text"], "kind": "reels", "series_id": kz["id"],
+                                            "person_id": k, "object_id": 731}, headers=hdr(2000)).json()["id"]
+    it = next(x for x in client.get("/api/mkt/ideas", headers=hdr(2000)).json()["items"] if x["id"] == i)
+    assert (it["series"], it["person"]) == ("Қазақша", "Куаныш Ахметов")
+    with db.pool.connection() as c:
+        c.execute("UPDATE mkt_ideas SET status='rejected' WHERE id=%s", (i,))
+    client.post("/api/mkt/scenario", json={"series_id": kz["id"], "seen": ["Первый вариант"]}, headers=hdr(2000))
+    assert "так не надо): Таймлапс на казахском" in seen["ctx"] and "Первый вариант" in seen["ctx"] and "не на объекте" in seen["ctx"]
+    # нет ключа — понятная ошибка, не 500
+    monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: (_ for _ in ()).throw(RuntimeError("no key")))
+    assert client.post("/api/mkt/scenario", json={"series_id": kz["id"]}, headers=hdr(2000)).status_code == 502
+
+
+def test_shoot_cast_and_bot(client, monkeypatch):
+    """HEAD 03.12: у съёмки «Кто в кадре» и площадка; сценарий уходит человеку в бот, он отвечает кнопкой, автору — ответ."""
+    from artgame import marketing, notify
+    k = _team(client)
+    out = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: out.append((tg, text, rows)))
+    i = client.post("/api/mkt/ideas", json={"title": "Руки крупно", "text": "Кадры:\n1. стена\n2. руки", "kind": "reels"}, headers=hdr(2000)).json()["id"]
+    sid = client.post("/api/mkt/shoots", json={"title": "Студия: руки", "shoot_date": "2026-12-05", "at_time": "11:00", "place": "Студия на Кенесары",
+                                               "place_kind": "studio", "idea_id": i, "on_cam": [k]}, headers=hdr(2000)).json()["id"]
+    d = client.get("/api/mkt/shoots?ym=2026-12", headers=hdr(2000)).json()
+    s = next(x for x in d["items"] if x["id"] == sid)
+    assert s["place_kind"] == "studio" and s["cam"] == [{"id": k, "name": "Куаныш Ахметов", "answer": None}] and d["places"]["studio"] == "Студия"
+    assert any(f["id"] == k for f in d["faces"])
+    r = client.post(f"/api/mkt/shoots/{sid}/send", headers=hdr(2000)).json()
+    assert r == {"sent": ["Куаныш Ахметов"], "miss": []}
+    tg, text, rows = out[-1]
+    assert tg == 3000 and "Тебя снимаем 5 дек в 11:00" in text and "Студия на Кенесары" in text and "2. руки" in text
+    assert [b["callback_data"] for b in rows[0]] == [f"sh_y_{sid}", f"sh_l_{sid}", f"sh_n_{sid}"]
+    assert marketing.on_button(9999, f"sh_y_{sid}")[0] == "Эта съёмка не ваша"
+    assert marketing.on_button(3000, f"sh_y_{sid}")[0] == "Отлично, ждём!"
+    assert out[-1][0] == 2000 and "Куаныш Ахметов — ✅ Буду" in out[-1][1]
+    s = next(x for x in client.get("/api/mkt/shoots?ym=2026-12", headers=hdr(2000)).json()["items"] if x["id"] == sid)
+    assert s["cam"][0]["answer"] == "yes" and s["sent_at"]
+    assert marketing.on_button(3000, "tr_ok_1") is None                                             # чужая кнопка — не наша

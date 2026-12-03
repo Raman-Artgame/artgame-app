@@ -2023,12 +2023,12 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .aiptext { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--alt); border-radius: 8px; padding: 8px; margin: 4px 0; }
 
 /* «Медиа» галереей (HEAD 03.12): сетка превью, группы, счётчики по источникам */
-.mstats { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
-.mstat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 104px; padding: 10px 14px; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line); color: var(--text); }
+.mcounts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
+.mstat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: auto; flex: 0 0 auto; min-width: 110px; padding: 10px 14px; text-align: left; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line); color: var(--text); }
 .mstat span { font-size: 12px; color: var(--muted); font-weight: 500; }
 .mstat b { font-size: 20px; }
 .mstat.on { border-color: var(--accent); }
-.mstats .mlast { margin-left: auto; text-align: right; max-width: 320px; }
+.mcounts .mlast { margin-left: auto; text-align: right; max-width: 320px; }
 .chips .mgl { margin-left: 10px; align-self: center; }
 .mgrp { margin-top: 18px; }
 .mgrph { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px; }
@@ -2049,5 +2049,63 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
   .mgrid { grid-template-columns: repeat(3, 1fr); gap: 4px; }
   .mstat { min-width: 0; flex: 1 1 28%; padding: 8px 10px; }
   .mstat b { font-size: 16px; }
-  .mstats .mlast { margin-left: 0; text-align: left; max-width: none; }
+  .mcounts .mlast { margin-left: 0; text-align: left; max-width: none; }
+}
+
+/* «Идеи»: постоянные рубрики под людей и генератор сценария (HEAD 03.12) */
+.sergrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 10px 0 14px; }
+.sercard { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.sercard.on { border-color: var(--accent); }
+.sercard .serh { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sercard .serh b { font-size: 15px; }
+.sercard .serabout { margin: 2px 0 4px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sercard .serbtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+.scen { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 14px; margin-top: 8px; }
+.scen h3 { margin: 0 0 8px; font-size: 17px; }
+.scen p { margin: 6px 0; font-size: 14px; }
+.scen ol { margin: 6px 0; padding-left: 20px; font-size: 14px; }
+.scen ol li { margin: 3px 0; }
+@media (max-width: 600px) { .sergrid { grid-template-columns: 1fr 1fr; } .sercard .serabout { display: none; } }
+
+/* «Съёмки»: доска карточек объектов, площадки не на объекте, неделя (HEAD 03.12) */
+.shview { margin-bottom: 10px; }
+.objgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin-top: 10px; }
+.objcard { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); overflow: hidden; display: flex; flex-direction: column; }
+.objcover { height: 120px; background: linear-gradient(135deg, #5b3a8c, var(--accent)) center / cover; position: relative; }
+.objcover .badge { position: absolute; left: 8px; top: 8px; margin: 0; }
+.objin { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; flex: 1; }
+.objin b { font-size: 15px; }
+.objin button { margin-top: auto; }
+.plgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.pltile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 2px; min-height: 96px; padding: 12px; border: 0; border-radius: 14px; color: #fff; text-align: left; }
+.pltile .plic { font-size: 22px; margin-bottom: auto; }
+.pltile b { font-size: 16px; }
+.pltile .small { opacity: .8; }
+.pk-studio.pltile { background: linear-gradient(135deg, #2a1d4d, #7a3cff); }
+.pk-workshop.pltile { background: linear-gradient(135deg, #3d2210, #c2621a); }
+.pk-street.pltile { background: linear-gradient(135deg, #0f2d3d, #2a9fd6); }
+.pk-photostudio.pltile { background: linear-gradient(135deg, #2d2d2d, #8a8a8a); }
+.pk-other.pltile { background: var(--alt); border: 1px dashed var(--line); color: var(--text); }
+.shlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+.shcard { background: var(--alt); border-radius: 10px; padding: 10px 12px; border-left: 4px solid var(--muted); cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.shcard.pk-object { border-left-color: var(--accent); }
+.shcard.pk-studio { border-left-color: #7a3cff; }
+.shcard.pk-workshop { border-left-color: #c2621a; }
+.shcard.pk-street { border-left-color: #2a9fd6; }
+.shcard.pk-photostudio { border-left-color: #8a8a8a; }
+.shcard .shtop { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; }
+.shcam { display: flex; flex-wrap: wrap; gap: 4px; }
+.shcam .badge { margin: 0; }
+.shscen { white-space: pre-wrap; background: var(--alt); border-radius: 8px; padding: 8px; }
+.weekgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.wkday { background: var(--alt); border-radius: 10px; padding: 8px; min-height: 180px; display: flex; flex-direction: column; gap: 6px; }
+.wkday.today { outline: 1px solid var(--accent); }
+.wkday h4 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+.wkday .shcard { background: var(--surface); padding: 8px; font-size: 13px; }
+.wkday .wkadd { margin-top: auto; align-self: flex-start; }
+@media (max-width: 700px) {
+  .weekgrid { grid-template-columns: 1fr; }
+  .wkday { min-height: 0; }
+  .objgrid { grid-template-columns: 1fr; }
+  .plgrid { grid-template-columns: 1fr 1fr; }
 }
