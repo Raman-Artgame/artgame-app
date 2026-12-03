@@ -182,7 +182,11 @@ DEALS["1590"] = {**DEALS["1590"], "CLOSEDATE": _m1, "DATE_MODIFY": _m1}
 BX_CALLS = []
 
 
-REQ, BANK = {}, {}   # реквизиты и банк, которые МОП внёс из «Клиент и реквизиты»
+REQ, BANK, ADDR = {}, {}, []   # реквизиты, банк и юр. адрес, которые МОП внёс из «Клиент и реквизиты»
+# Реестр юрлиц (stat.gov.kz) подменён: один известный БИН (rekvizity.cjs, HEAD 03.12)
+from artgame import requisites as _rq  # noqa: E402
+_rq._registry = lambda b: {"name": "ТОО \"Ромашка Арт\"", "fio": "СИДОРОВ САМАТ", "katoAddress": "г. Астана, ул. Достык, 5",
+                           "okedCode": "90030", "okedName": "Художественное творчество", "ip": False} if b == "000740001307" else {}
 
 
 def fake_write(method, params):
@@ -201,6 +205,12 @@ def fake_write(method, params):
         return {"result": n}
     if method in ("crm.requisite.update", "crm.requisite.bankdetail.update"):
         (REQ if method == "crm.requisite.update" else BANK)[str(params["id"])].update(params["fields"])
+        return {"result": True}
+    if method == "crm.address.list":
+        f = params["filter"]
+        return {"result": [a for a in ADDR if a["ENTITY_ID"] == f["ENTITY_ID"] and a["TYPE_ID"] == f["TYPE_ID"]]}
+    if method in ("crm.address.add", "crm.address.update"):
+        ADDR[:] = [a for a in ADDR if a["ENTITY_ID"] != params["fields"]["ENTITY_ID"]] + [params["fields"]]
         return {"result": True}
     if method == "crm.lead.add":
         lid = str(3100 + len(LEADS))

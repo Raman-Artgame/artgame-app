@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     wazzup_key: str = ""                # ARTGAME_WAZZUP_KEY: API-ключ Ваззапа — бот продаж пишет клиентам (salesbot.py), только в env сервера
     salesbot_on: bool = False           # ARTGAME_SALESBOT_ON=1 — бот продаж работает. HEAD 03.12: выключен до агента на новом аккаунте
     salesbot_send: bool = True          # ARTGAME_SALESBOT_SEND=0 — бот только подсказывает МОП, клиентам не пишет
+    autofill_on: bool = False           # ARTGAME_AUTOFILL_ON=1 — карточка из звонков и переписки пишет пустые поля в Битрикс сама («да» HEAD 03.12); 0 — только разбирает
     reply_send: bool = True             # ARTGAME_REPLY_SEND=0 — «Ответ клиенту» без кнопки «Отправить» (только «Скопировать»), «да» HEAD 30.11
     content_key: str = ""               # hex 32 байта: расшифровка рабочих мест (places/*.enc)
 

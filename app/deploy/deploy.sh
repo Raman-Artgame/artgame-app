@@ -41,12 +41,18 @@ fi
 rsync -a --delete "$SRC/deploy/" "$DST/deploy/"
 [ -x "$DST/venv/bin/python" ] || python3 -m venv "$DST/venv"
 "$DST/venv/bin/pip" install -q -r "$DST/backend/requirements.txt"
+# голосовые → текст (~300 МБ пакетов + ~500 МБ модель при первой расшифровке); нет места или сети — без голосовых
+if [ "$(df -Pm "$DST" | awk 'NR==2{print $4}')" -gt 2048 ]; then
+  "$DST/venv/bin/pip" install -q -r "$DST/backend/requirements-voice.txt" || echo "faster-whisper не встал — голосовые не расшифровываются" >&2
+else
+  echo "мало места (<2 ГБ) — faster-whisper не ставим, голосовые не расшифровываются" >&2
+fi
 chown -R artgame-app:artgame-app "$DST"
 chmod 755 /srv/artgame-app "$DST"; chmod -R a+rX "$DST/web"   # Caddy читает web/ при любом umask
 
 install -m 644 "$SRC"/deploy/artgame-*.service "$SRC"/deploy/artgame-*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer"
+systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer"
 systemctl restart "artgame-api@$ENV"
 # Ночная копия базы — для каждого окружения (команда работает на test с 09.11). Старый общий таймер только для prod убран.
 systemctl disable --now artgame-backup.timer 2>/dev/null || true

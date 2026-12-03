@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb  # noqa: F401 — единый стиль модулей с базой
 
-from . import ai, bx, chats, db, scriptprop
+from . import ai, bx, chats, db, scriptprop, voice
 from .config import settings
 
 DAYS = 7
@@ -94,6 +94,7 @@ def collect(conn, since: datetime) -> list[str]:
             p = salesbot.parse(hist)
             mine = conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s AND sent", (int(s),)).fetchall()
             salesbot.tag_bot(p["msgs"], [r["text"] for r in mine])
+            voice.fill(conn, p["msgs"], p["audio"])   # голосовые недели — уже расшифрованные ботом
             if not any(m["who"] == "client" for m in p["msgs"]):
                 continue
             t = salesbot.transcript({**p, "name": ""}, limit=40)

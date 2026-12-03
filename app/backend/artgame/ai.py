@@ -14,6 +14,9 @@ MODELS = {
     "invoice": "claude-haiku-5-5",   # фото накладной → строки
     "sketch": "claude-sonnet-5-5",   # идеи эскизов по брифу и фото стены (sketchai.py, HEAD 03.12)
     "learn": "claude-sonnet-5-5",    # раз в неделю: правки скриптов по переписке недели (scriptlearn)
+    "requisites": "claude-haiku-5-5",  # карточка предприятия / фото / переписка → реквизиты клиента (HEAD 03.12)
+    "doccheck": "claude-haiku-5-5",    # КП, договор, счёт перед отправкой клиенту → цифры и стороны (HEAD 03.12)
+    "photo": "claude-haiku-5-5",     # проверка фото-отчётов смен (HEAD 03.12)
 }
 
 

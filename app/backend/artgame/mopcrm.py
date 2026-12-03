@@ -248,10 +248,21 @@ def _req(entity_type: int, eid: int) -> dict:
     r = rows[0]
     banks = _rows("crm.requisite.bankdetail.list", {"filter": {"ENTITY_ID": int(r["ID"])}, "order": {"ID": "DESC"}})
     b = banks[0] if banks else {}
-    return {"id": int(r["ID"]), "preset": int(r.get("PRESET_ID") or 0), "cname": r.get("RQ_COMPANY_NAME") or r.get("RQ_NAME") or "",
+    return {"addr": _addr(int(r["ID"])), "id": int(r["ID"]), "preset": int(r.get("PRESET_ID") or 0), "cname": r.get("RQ_COMPANY_NAME") or r.get("RQ_NAME") or "",
             "bin": r.get("RQ_BIN") or r.get("RQ_IIN") or "", "signer": r.get("RQ_CEO_NAME") or r.get("RQ_DIRECTOR") or "",
             "signer_pos": r.get("RQ_CEO_WORK_POS") or "", "bank_id": int(b["ID"]) if b.get("ID") else None,
             "bank": b.get("RQ_BANK_NAME") or "", "bik": b.get("RQ_BIK") or "", "iik": b.get("RQ_IIK") or b.get("RQ_ACC_NUM") or ""}
+
+
+ADDR_LEGAL = 6   # тип адреса «Юридический» у реквизита (ENTITY_TYPE_ID 8 — реквизит)
+
+
+def _addr(rid: int) -> str:
+    try:
+        rows = _rows("crm.address.list", {"filter": {"TYPE_ID": ADDR_LEGAL, "ENTITY_TYPE_ID": 8, "ENTITY_ID": rid}})
+    except Exception:  # noqa: BLE001 — адреса нет или метод закрыт: реквизиты без адреса
+        return ""
+    return str(rows[0].get("ADDRESS_1") or "") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else ""
 
 
 def client_of(p: dict, deal_id: int) -> dict:
@@ -268,7 +279,7 @@ def client_of(p: dict, deal_id: int) -> dict:
     return {"deal": deal_id, "type": kind, "contact_id": cid or None, "company_id": coid or None,
             "name": name, "company": title, "phone": phone, "email": email,
             "bin": req.get("bin", ""), "signer": req.get("signer", ""), "signer_pos": req.get("signer_pos", ""),
-            "bank": req.get("bank", ""), "bik": req.get("bik", ""), "iik": req.get("iik", "")}
+            "bank": req.get("bank", ""), "bik": req.get("bik", ""), "iik": req.get("iik", ""), "address": req.get("addr", "")}
 
 
 class ClientIn(BaseModel):
@@ -283,6 +294,7 @@ class ClientIn(BaseModel):
     bank: str = ""
     bik: str = ""
     iik: str = ""
+    address: str = ""             # юридический адрес (адрес регистрации у физлица) — HEAD 03.12
 
 
 def check(b: ClientIn) -> list[str]:
@@ -322,7 +334,8 @@ def _save_req(entity_type: int, eid: int, kind: str, b: ClientIn, name: str) -> 
     bank = {k: v for k, v in bank.items() if v}
     if bank.get("RQ_IIK"):
         bank["RQ_ACC_NUM"] = bank["RQ_IIK"]   # старые реквизиты читались из RQ_ACC_NUM
-    if not want and not bank:
+    addr = re.sub(r"\s+", " ", b.address).strip()[:250]
+    if not want and not bank and not addr:
         return done
     cur = _req(entity_type, eid)
     rid = cur.get("id") if cur.get("preset") == PRESET[kind] else None
@@ -339,6 +352,10 @@ def _save_req(entity_type: int, eid: int, kind: str, b: ClientIn, name: str) -> 
         else:
             bxw.CALL("crm.requisite.bankdetail.add", {"fields": {"ENTITY_ID": rid, "COUNTRY_ID": 6, "NAME": bank.get("RQ_BANK_NAME") or "Счёт", **bank}})
         done.append("банк")
+    if addr and rid and addr != (cur.get("addr") if cur.get("id") == rid else ""):
+        f = {"TYPE_ID": ADDR_LEGAL, "ENTITY_TYPE_ID": 8, "ENTITY_ID": rid, "ADDRESS_1": addr}
+        bxw.CALL("crm.address.update" if cur.get("id") == rid and cur.get("addr") else "crm.address.add", {"fields": f})
+        done.append("юр. адрес")
     return done
 
 
@@ -433,7 +450,10 @@ def api_client_save(deal_id: int, body: ClientIn, p: dict = Depends(active)):
     _audit(p, "deal", deal_id, log)
     if log["bx"] == "error":
         raise HTTPException(502, log["error"] + (f" (уже записано: {', '.join(done)})" if done else ""))
-    return {"bx": "ok", "done": done, "client": after}
+    from .requisites import bin_ok
+    warn = [f"{'БИН' if body.type == 'ТОО' else 'ИИН'} {_digits(body.bin)}: не сходится контрольная цифра — проверьте номер"] \
+        if body.bin.strip() and not bin_ok(body.bin) else []
+    return {"bx": "ok", "done": done, "client": after, "warnings": warn}
 
 
 # ---------- подписанный договор ----------

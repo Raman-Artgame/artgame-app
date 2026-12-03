@@ -8,8 +8,13 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+<<<<<<< HEAD
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel
 from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
+=======
+from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
+from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
+>>>>>>> origin/claude/project-thread-54ahqn
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
 
@@ -46,7 +51,9 @@ app.include_router(projchat.router)   # чат проекта (HEAD 13.11)
 app.include_router(chatfiles.router)   # вложения чатов (HEAD 24.11)
 app.include_router(sketchai.router)   # ИИ-черновики эскизов по брифу (HEAD 03.12)
 app.include_router(relay.router)    # эстафета сделки: «В производство», метка «В работу», полоска пути (HEAD 26.11)
-app.include_router(mopcrm.router)   # МОП: заявка по звонку, клиент и реквизиты, подписанный договор (HEAD 25.11)
+app.include_router(mopcrm.router)
+app.include_router(requisites.router)   # реквизиты из файла/фото/текста, проверка БИН по реестру (HEAD 03.12)
+app.include_router(doccheck.router)     # проверка КП/договора/счёта перед отправкой клиенту (HEAD 03.12)   # МОП: заявка по звонку, клиент и реквизиты, подписанный договор (HEAD 25.11)
 app.include_router(recurring.router)   # график постоянных оплат (HEAD 12.11)
 app.include_router(trips.router)
 app.include_router(marketing.router)   # контент-план маркетинга (HEAD 14.11)
@@ -67,6 +74,7 @@ app.include_router(files.router)
 app.include_router(places.router)
 app.include_router(bx.router)
 app.include_router(bxw.router)
+app.include_router(autofill.router)   # карточка из звонков и переписки (HEAD 03.12)
 app.include_router(mophints.router)   # утренние подсказки ботов-аналитиков (26.11)
 app.include_router(salesdesk.router)   # рубрика «Отдел продаж» на Пульте (HEAD 28.11)
 app.include_router(leads.router)

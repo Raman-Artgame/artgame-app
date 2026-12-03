@@ -21,6 +21,9 @@
     '.agbx select{flex:1 1 240px;min-width:0;max-width:100%;padding:8px;font:inherit;border-radius:8px}' +
     '.agbx button{padding:8px 12px;font:inherit;border-radius:8px;cursor:pointer}' +
     '.agbx-st{font-size:.9em;opacity:.85;flex-basis:100%}' +
+    '.agcheck{margin:8px 0;padding:10px 12px;border-radius:10px;font-size:.92em;line-height:1.4;border:1px solid}' +
+    '.agcheck b{display:block;margin-bottom:4px}.agcheck.ok{border-color:#3DDC97;color:#3DDC97}' +
+    '.agcheck.bad{border-color:#FF5C72;color:#FF5C72;background:rgba(255,92,114,.08)}.agcheck.wait{opacity:.8;border-color:currentColor}' +
     (MODE === 'study' ? '#tabs .tab[data-v=calc],#tabs .tab[data-v=kp],#tabs .tab[data-v=docs],#tabs .tab[data-v=scripts],#tabs .tab[data-v=a],#tabs .tab[data-v=mat]{display:none!important}' +
       '.btns a[href="#calc"],.btns a[href="#kp"],.btns a[href="#docs"],.btns a[href="#scripts"],.btns a[href="#algo"],.btns a[href="#mat"]{display:none!important}' : '') +
     // HEAD 30.11 «я же сказал сделать это полноценным блоком»: вкладки Расчёт · КП · Документы на виду (раньше прятались
@@ -288,6 +291,25 @@
         : r.bx === 'off' ? ' В Битрикс не записано: ключ записи ещё не задан.' : r.bx === 'error' ? ' В Битрикс не записалось: ' + (r.error || '') : ''
       st.textContent = (st.textContent || '') + msg
     }, function (e) { if (st) st.textContent = (st.textContent || '') + ' В Битрикс не записалось: ' + e.message })
+    checkDoc(deal, n, f.fid, fields, st)
+  }
+
+  /* ---- проверка документа перед отправкой клиенту (HEAD 03.12): итог, НДС, исполнитель, БИН клиента ---- */
+  function checkDoc(deal, n, fid, fields, st) {
+    if (!st || !fid) return
+    var box = document.getElementById('agDocCheck')
+    if (!box) { box = document.createElement('div'); box.id = 'agDocCheck'; st.parentNode.insertBefore(box, st.nextSibling) }
+    box.className = 'agcheck wait'; box.textContent = 'Проверяю документ перед отправкой…'
+    BX('doc_check', { deal: deal, name: n, fid: fid, fields: fields }).then(function (r) {
+      if (r.skip) { box.remove(); return }
+      try { if (window.parent !== window) window.parent.postMessage({ type: 'artgame:doccheck', deal: deal, name: n, ok: r.ok, bad: r.bad || [] }, location.origin) } catch (e) {}
+      box.className = 'agcheck ' + (r.ok ? 'ok' : r.ok === false ? 'bad' : 'wait')
+      box.innerHTML = ''
+      var h = document.createElement('b')
+      h.textContent = r.ok ? '✓ Проверено — можно отправлять клиенту' : r.ok === false ? '⚠ Не отправляйте клиенту — исправьте:' : 'Не проверено: ' + (r.note || '')
+      box.appendChild(h)
+      ;(r.items || []).forEach(function (x) { if (r.ok && x.ok) return; var li = document.createElement('div'); li.textContent = (x.ok ? '✓ ' : '✗ ') + x.text; box.appendChild(li) })
+    }, function (e) { box.className = 'agcheck wait'; box.textContent = 'Проверка не прошла: ' + e.message })
   }
 
   new MutationObserver(function () { mountKp(); mountDocs(); mountCalc() }).observe(document.documentElement, { childList: true, subtree: true })
