@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel
-from . import bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
+from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, dossier, files, hr, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
 
@@ -66,6 +66,7 @@ app.include_router(files.router)
 app.include_router(places.router)
 app.include_router(bx.router)
 app.include_router(bxw.router)
+app.include_router(autofill.router)   # карточка из звонков и переписки (HEAD 03.12)
 app.include_router(mophints.router)   # утренние подсказки ботов-аналитиков (26.11)
 app.include_router(salesdesk.router)   # рубрика «Отдел продаж» на Пульте (HEAD 28.11)
 app.include_router(leads.router)
