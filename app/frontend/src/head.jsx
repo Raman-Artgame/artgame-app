@@ -86,7 +86,10 @@ export function Pulse({ me, pulse, go }) {
     p.hr?.guest_wait && { k: 'people:hr', t: `Гостевая неделя — реши: ${p.hr.guest_wait}`, s: 'Принять в команду, продлить или отказ. Не решишь 2 дня — продлится само', hot: true },
     p.hr?.trial_late && { k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
     p.hr?.co_new && { k: 'people:co', t: `Подрядчики от команды: ${p.hr.co_new}`, s: 'Команда → Подрядчики · проверь контакт и нажми «Подтвердить»' },
-    p.hr?.new && { k: 'people:hr', t: `Новые кандидаты: ${p.hr.new}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
+    // HEAD 03.12: «ждут ответа» видно и без новых анкет; собеседование без итога; принят, а в приложение не вошёл
+    (p.hr?.new || p.hr?.waiting) && { k: 'people:hr', t: p.hr.new ? `Новые кандидаты: ${p.hr.new}` : `Кандидаты ждут ответа: ${p.hr.waiting}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
+    p.hr?.interview_late && { k: 'people:hr', t: `Собеседование без итога: ${p.hr.interview_late}`, s: 'Команда → Кандидаты · пробная, резерв или отказ', hot: true },
+    p.hr?.noapp && { k: 'people:hr', t: `Приняты, но не вошли в приложение: ${p.hr.noapp}`, s: 'Отправь вход ещё раз из карточки кандидата', hot: true },
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
     p.catalogs && { k: 'design:cat', t: `Каталоги дизайна на утверждение: ${p.catalogs}`, s: 'утвердить или вернуть' },
     p.design_wait && { k: 'design:units', t: `Дизайн с объектов на утверждение: ${p.design_wait}`, s: 'правки и докидки → единицы дизайнеру' },

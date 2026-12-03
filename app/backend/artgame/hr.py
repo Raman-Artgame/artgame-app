@@ -81,6 +81,7 @@ class ApplyIn(BaseModel):
     answers: dict
     lang: str = "ru"
     src: str | None = Field(default=None, max_length=40)
+    lead: int | str | None = None   # анкета по ссылке из бота продаж: лид Битрикса (HEAD 03.12, «позвали — не заполнили»)
 
 
 def clean(form: dict, a: dict) -> dict:
@@ -124,6 +125,8 @@ def apply(b: ApplyIn):
         raise HTTPException(422, "Напиши город")
     a["phone"] = ph
     src = (b.src or a.get("source") or "").strip()[:40] or None
+    from .hrpipe import lead_param
+    lead = lead_param(b.lead)
     with db.pool.connection() as conn, conn.transaction():
         if conn.execute("SELECT count(*) AS n FROM candidates WHERE created_at > now() - interval '1 hour'").fetchone()["n"] >= HOUR_LIMIT:
             raise HTTPException(429, "Слишком много анкет за час. Попробуй чуть позже.")
@@ -132,13 +135,14 @@ def apply(b: ApplyIn):
                            (ph, b.dir, list(OPEN))).fetchone()
         if old:
             conn.execute("""UPDATE candidates SET full_name=%s, city=%s, level=%s, answers=%s, lang=%s, source=coalesce(source, %s),
-                            updated_at=now() WHERE id=%s""", (name, city, _hint_code(conn, b.dir, a, old["id"]), Jsonb(a), _lang(b.lang), src, old["id"]))
+                            lead_id=coalesce(lead_id, %s), updated_at=now() WHERE id=%s""",
+                         (name, city, _hint_code(conn, b.dir, a, old["id"]), Jsonb(a), _lang(b.lang), src, lead, old["id"]))
             db.audit(conn, None, "hr_apply_again", "candidates", old["id"], {"dir": b.dir})
             return {"token": old["token"], "again": True}
         token = secrets.token_urlsafe(18)
-        cid = conn.execute("""INSERT INTO candidates (token, dir, full_name, phone, city, level, answers, lang, source)
-                              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                           (token, b.dir, name, ph, city, _hint_code(conn, b.dir, a, None), Jsonb(a), _lang(b.lang), src)).fetchone()["id"]
+        cid = conn.execute("""INSERT INTO candidates (token, dir, full_name, phone, city, level, answers, lang, source, lead_id)
+                              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                           (token, b.dir, name, ph, city, _hint_code(conn, b.dir, a, None), Jsonb(a), _lang(b.lang), src, lead)).fetchone()["id"]
         db.audit(conn, None, "hr_apply", "candidates", cid, {"dir": b.dir, "src": src})
     return {"token": token, "again": False}
 
@@ -390,7 +394,8 @@ def _out(c: dict, thumb: int | None = None) -> dict:
             "thumb": thumb and _thumb_url(thumb), "in_sheet": bool(c["sheet_at"]),
             "guest_first_on": c["guest_first_on"] and c["guest_first_on"].isoformat(), "guest_first_note": c["guest_first_note"],
             "guest_info_at": c["guest_info_at"] and c["guest_info_at"].isoformat(),
-            "trial_next": (c["trial_review"] or {}).get("next")}
+            "trial_next": (c["trial_review"] or {}).get("next"), "lead_id": c.get("lead_id"),
+            "trial_by_id": c["trial_by"], "trial_object_id": c["trial_object"]}
 
 
 def _thumb_url(fid: int) -> str:
@@ -401,12 +406,16 @@ def _thumb_url(fid: int) -> str:
 def board(p: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         titles = _role_titles(conn)
-        rows = conn.execute("""SELECT c.*, (SELECT min(f.id) FROM candidate_files f WHERE f.cand_id=c.id AND f.kind='photo' AND f.drive_id<>'') AS th
-                               FROM candidates c ORDER BY c.stage_at DESC LIMIT 500""").fetchall()
-    items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"])} for r in rows]
+        from . import hrpipe, hrtrial   # «Воронка» (HEAD 03.12): что сейчас, кто ведёт, застрял ли
+        rows = conn.execute(hrpipe.PIPE_SQL.replace("SELECT c.*,", """SELECT c.*, (SELECT min(f.id) FROM candidate_files f
+                            WHERE f.cand_id=c.id AND f.kind='photo' AND f.drive_id<>'') AS th,""", 1) + " ORDER BY c.stage_at DESC LIMIT 500").fetchall()
+        invited = hrpipe.invited(conn)
+        evals, objs = hrtrial.evaluators(conn), hrtrial.objects(conn)
+    items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"]), "pipe": hrpipe.state(r)} for r in rows]
     levels = {d: [[k, titles[k]] for k, _ in f["levels"] if k in titles] for d, f in hr_forms.FORMS.items()}
     return {"items": items, "links": {d: f"/?job={d}" for d in hr_forms.FORMS}, "dirs": hr_forms.DIR_TITLE, "levels": levels,
-            "new": sum(1 for i in items if i["stage"] == "new" and i["submitted"]), "waiting": sum(1 for i in items if i["waiting"])}
+            "new": sum(1 for i in items if i["stage"] == "new" and i["submitted"]), "waiting": sum(1 for i in items if i["waiting"]),
+            "hot": sum(1 for i in items if i["pipe"]["hot"]), "invited": invited, "evaluators": evals, "objects": objs}
 
 
 @router.get("/candidates/{cid}")
@@ -467,6 +476,8 @@ class InviteIn(BaseModel):
     role: str
     guest: bool = False
     city: str = Field(default="", max_length=60)
+    trial_by: int | None = None       # гостю — куратор, который ведёт неделю (HEAD 03.12: гость без куратора — дыра)
+    trial_object: int | None = None   # и проект, куда он выходит
 
 
 @router.post("/invite")
@@ -476,6 +487,8 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     вводит имя и этот телефон — роль встаёт сама (on_register)."""
     if b.dir not in hr_forms.FORMS:
         raise HTTPException(400, "Выбери направление")
+    if b.guest and not b.trial_by:
+        raise HTTPException(400, "Гостю нужен куратор: выбери, кто ведёт его неделю")
     ph = hr_sheets.phone(b.phone)
     if not re.fullmatch(r"8\d{10}", ph):
         raise HTTPException(400, "Телефон — 11 цифр, например 8 777 123 45 67")
@@ -495,7 +508,8 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
         db.audit(conn, p["id"], "hr_invite", "candidates", cid, {"role": b.role, "guest": b.guest})
         conn.execute("UPDATE talent SET candidate_id=%s WHERE phone=%s", (cid, ph))   # в «Базе» — метка «приглашён»
     try:
-        return step(cid, StepIn(stage="guest" if b.guest else "hired", hired_role=b.role), bg, p)
+        return step(cid, StepIn(stage="guest" if b.guest else "hired", hired_role=b.role,
+                                **({"trial_by": b.trial_by, "trial_object": b.trial_object} if b.guest else {})), bg, p)
     except HTTPException:
         with db.pool.connection() as conn:
             conn.execute("DELETE FROM candidates WHERE id=%s", (cid,))

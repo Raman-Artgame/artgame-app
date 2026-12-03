@@ -269,9 +269,10 @@ def job_kind(low: str) -> str:
 JOB_TITLE = {"art": "Художник", "print": "Печать", "design": "Дизайнер", "video": "Видео", "mop": "Продажи"}
 
 
-def job_link(kind: str, channel: str) -> str:
+def job_link(kind: str, channel: str, lead: int | None = None) -> str:
+    """Ссылка-анкета соискателю; &lead= — номер лида, чтобы HR видел, кто из позванных анкету не заполнил (HEAD 03.12)."""
     base = settings.public_origin.rstrip("/") + "/"
-    return f"{base}?job={JOB_URL.get(kind, 'art')}&src={'instagram' if channel == 'instagram' else 'wa'}"
+    return f"{base}?job={JOB_URL.get(kind, 'art')}&src={'instagram' if channel == 'instagram' else 'wa'}" + (f"&lead={lead}" if lead else "")
 
 
 # ---------- цены (Алгоритм ОП 3.3) ----------
@@ -808,7 +809,7 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         kind = job_kind(low)
         if fresh >= TYPING_SEC and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine):
             text = ("Здравствуйте! Спасибо за интерес к работе в ARTGAME. Заполните, пожалуйста, анкету — 5–7 минут, с фото "
-                    f"ваших работ: {job_link(kind, channel)} Мы посмотрим и ответим в течение 2 дней.")
+                    f"ваших работ: {job_link(kind, channel, d['eid'] if d['entity'] == 'lead' else None)} Мы посмотрим и ответим в течение 2 дней.")
             if not client_send(text) and mop and _once(conn, mop["id"], f"sb:job:{d['sid']}"):
                 tg(mop["tg_id"], f"👷 Соискатель {p['name'] or ''} ({channel}): анкета не ушла сама, отправьте ему:\n\n{text}")
             col = ""
@@ -817,7 +818,7 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
                     col = lead_to_vacancy(d["eid"], p["name"], f.get("city", ""), kind)
                 except Exception as ex:  # noqa: BLE001
                     print("salesbot vacancy:", ex)
-            save(facts={**f, "job": kind}, summary=f"соискатель ({JOB_TITLE.get(kind)}), анкета отправлена" +
+            save(facts={**f, "job": kind, "job_name": p["name"] or "", "job_at": now.isoformat()}, summary=f"соискатель ({JOB_TITLE.get(kind)}), анкета отправлена" +
                  (f", лид в «{col}»" if col else ""), stopped=True)
             done.append("vacancy")
         return done

@@ -119,7 +119,7 @@ def test_candidate_path(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Кто-то", "phone": "87000000000"}, headers=hdr(7778))
     assert client.get("/api/me", headers=hdr(7778)).json()["status"] == "pending"
     p = client.get("/api/head/pulse", headers=hdr(1000)).json()
-    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0}
+    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0, "interview_late": 0, "noapp": 0}
 
     # знакомство (HEAD 26.11): принятый сначала читает правила роли и ТБ и принимает соглашение — до этого смены закрыты
     assert me["onboard"] == ["duties", "safety", "nda"]
@@ -528,9 +528,14 @@ def test_invite_direct(client, monkeypatch):
     role = lv[0][0]
     assert client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role},
                        headers=hdr(2002)).status_code == 403
-    r = client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role, "guest": True},
-                    headers=hdr(1000)).json()
-    assert r["stage"] == "guest" and r["source"] == "invite" and r["token"]
+    # HEAD 03.12: гость без куратора — дыра (некому назначить первый выход и дать рекомендацию)
+    bad = client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role, "guest": True},
+                      headers=hdr(1000))
+    assert bad.status_code == 400 and "куратор" in bad.json()["detail"]
+    head_id = client.get("/api/me", headers=hdr(1000)).json()["id"]
+    r = client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "8701 555 11 22", "dir": "art", "role": role, "guest": True,
+                                            "trial_by": head_id}, headers=hdr(1000)).json()
+    assert r["stage"] == "guest" and r["source"] == "invite" and r["token"] and r["trial_by_id"] == head_id
     assert client.post("/api/hr/invite", json={"full_name": "Знакомый Арман", "phone": "87015551122", "dir": "art", "role": role},
                        headers=hdr(1000)).status_code == 409
     assert client.post("/api/hr/invite", json={"full_name": "Кто-то", "phone": "87015550000", "dir": "art", "role": "head"},

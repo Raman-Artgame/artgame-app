@@ -21,6 +21,7 @@ async function open(b, id, path = '/', width = 390) {
   if (id) { const d = sign(id)
     await p.addInitScript(d => { window.Telegram = { WebApp: { initData: d, initDataUnsafe: { user: { first_name: 'Т' } }, ready() {} } } }, d) }
   await p.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
+  await p.addInitScript(() => { try { sessionStorage.setItem('artgame.cand.view', 'stages') } catch { /* */ } })   // HEAD 03.12: по умолчанию «Воронка», этот тест — «По этапам»
   await p.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
   await p.goto('http://127.0.0.1:4173' + path)
   return p
@@ -217,6 +218,9 @@ const CO = [
   await h.locator('.hrinv input').nth(1).fill('8 701 555 11 22')
   await h.locator('.hrinv input').nth(2).fill('Астана')
   await h.locator('.hrinv .segf button', { hasText: 'Гостевая неделя' }).click()
+  // HEAD 03.12: гостю — куратор обязательно, без него «Пригласить» не нажать
+  assert.ok(await h.locator('.hrinv > button', { hasText: 'Пригласить' }).isDisabled(), 'гость без куратора')
+  await h.locator('.hrinv select').nth(1).selectOption({ index: 1 })
   await fits(h, 'Пригласить сразу')
   await h.screenshot({ path: `${shots}/9-priglasit-srazu.png` })
   await h.locator('.hrinv > button', { hasText: 'Пригласить' }).click()
