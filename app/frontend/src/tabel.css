@@ -99,3 +99,46 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .shready b { color: var(--text); font-variant-numeric: tabular-nums; }
 /* в «Проверке» справа только ✓ ✕ сверху — карточку смены тянем на всю ширину строки, под ними */
 .row:has(> .seg) > div:first-child .shchart { margin-right: -104px; }
+/* HEAD 03.12: видео «до/после» смены — подсказки, кнопка, запись с таймером, «до» просвечивает при «после» */
+.vtips { list-style: none; margin: 6px 0 10px; padding: 10px 12px; display: grid; gap: 7px; background: var(--alt); border: 1px solid var(--line2); border-radius: 14px; }
+.vtips li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.vtips li i { font-style: normal; font-size: 16px; line-height: 1.1; }
+.vtips li b { color: var(--text); font-weight: 600; }
+.vsnap { display: grid; gap: 6px; margin: 8px 0; }
+.vsnap .vbtn { width: 100%; }
+.vsnap .vskip { justify-self: start; color: var(--muted) !important; }
+.vsnap.done video { width: 100%; max-height: 220px; border-radius: 12px; background: #000; }
+.vsnap.done .row { border: 0; padding: 0; }
+.vsnap.skip { color: var(--warn); }
+.vwhy { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.vsame { display: flex; align-items: center; gap: 8px; }
+.vsame img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.vrec .vghost { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .28; pointer-events: none; }
+.vrec-top { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; text-align: center; font-size: 14px; color: #fff;
+  text-shadow: 0 1px 3px #000; }
+.vrec-dot { color: #fff; background: rgba(230, 0, 65, .85); padding: 4px 12px; border-radius: 99px; font-weight: 700; }
+.vrec-bar { position: absolute; left: 16px; right: 16px; bottom: 110px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, .25); }
+.vrec-bar i { display: block; height: 100%; border-radius: 99px; background: #fff; transition: width 1s linear; }
+.vrec .shutter { background: #E60041 !important; }
+.vrec .shutter.on { border-radius: 12px; transform: scale(.7); }
+.svids { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
+.svid { display: grid; gap: 3px; min-width: 0; }
+.svid video { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; background: #000; }
+.svid.none { align-self: center; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
+.svid .fixlink { margin: 0; }
+.svid .okc { color: var(--ok); }
+/* HEAD 03.12: несколько стен и «общий план» */
+.wallshot { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line2); }
+.wallshot:first-of-type { border-top: 0; }
+.wallhd { display: flex; justify-content: space-between; align-items: baseline; }
+.wallhd b { font-size: 15px; }
+.wallhd a { color: var(--muted) !important; }
+.closebox { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--hotbg); border: 1px solid var(--hot); font-size: 13.5px; }
+.closebox b { color: var(--hot); }
+.closebox .seg { display: flex; align-items: center; gap: 12px; margin: 0; }
+.closebox .seg a { color: var(--muted) !important; }
+.okline { color: var(--ok); margin: 0; }
+.addwall { width: 100%; margin: 6px 0 10px; border-style: dashed !important; }
+.vrec-bar i.ok { background: var(--ok); }
+.vrec .shutter.on:disabled { opacity: .45; }
+.swall { margin: 6px 0; }

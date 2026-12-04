@@ -7,6 +7,7 @@ import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
+import { MAX_WALLS, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
@@ -149,13 +150,21 @@ function Snap({ value, set, label }) {
   </div>
 }
 // Несколько фото: камерой по одному или сразу пачкой из галереи (HEAD 16.11)
-export function MultiPick({ pics, setPics, label }) {
-  const add = async files => { for (const f of files) { const x = await shrink(f); setPics(a => [...a, x]) } }
+export const PICS_MAX = 10   // HEAD 04.12: «фотографий можно делать и загружать до 10 шт»
+export function MultiPick({ pics, setPics, label, max = PICS_MAX }) {
+  const [over, setOver] = useState(false)
+  const add = async files => {
+    const fs = [...files], room = Math.max(0, max - pics.length)
+    setOver(fs.length > room)
+    for (const f of fs.slice(0, room)) { const x = await shrink(f); setPics(a => a.length >= max ? a : [...a, x]) }
+  }
   return <>
-    {label && <label className="muted">{label} · {pics.length ? `выбрано ${pics.length}` : 'сколько угодно'}</label>}
-    <div className="pics">{pics.map((x, i) => <span key={i}><img src={x} alt="" /><button className="ghost mini" onClick={() => setPics(a => a.filter((_, j) => j !== i))}>✕</button></span>)}</div>
-    <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={add}>📷 Камера</CamLabel>
+    {label && <label className="muted">{label} · {pics.length ? `выбрано ${pics.length} из ${max}` : `до ${max}`}</label>}
+    <div className="pics">{pics.map((x, i) => <span key={i}><img src={x} alt="" /><button className="ghost mini" onClick={() => { setOver(false); setPics(a => a.filter((_, j) => j !== i)) }}>✕</button></span>)}</div>
+    {pics.length < max ? <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={add}>📷 Камера</CamLabel>
       <label className="btnlike ghost">🖼 Галерея{fileIn(false, true, add)}</label></div>
+      : <p className="small muted">Это {max} фото — больше не нужно. Лишнее можно убрать ✕.</p>}
+    {over && <p className="small why">Взял первые {max} фото — больше {max} не отправить.</p>}
   </>
 }
 
@@ -342,7 +351,12 @@ function StartShift(props) {
 function StartObject({ d, onStarted, onRoad }) {
   const objs = d.objects.filter(o => o.id)
   const [v, set] = useState({ object_id: objs[0]?.id, zone_code: d.zones[0], own: null })
-  const [photo, setPhoto] = useState('')
+  // HEAD 03.12: по каждой стене — фото общим планом + видео «до» (или «Не могу снять»); стена 1 — фото «до» самой смены
+  const [walls, setWalls] = useState([{}])
+  const photo = walls[0].photo || ''
+  const [plan, setPlan] = useState('')   // HEAD 03.12: «в начале смены кратко писали план работ»
+  const [pics, setPics] = useState([])   // HEAD 04.12: ещё фото «до» — до 10, по желанию
+  const ready = walls.every(w => wallReady(w, false)) && plan.trim().length >= 5
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const [err, setErr] = useState('')
@@ -366,12 +380,20 @@ function StartObject({ d, onStarted, onRoad }) {
     try {
       const geo = await where()
       const pressed = new Date().toISOString()
-      const o = { client_uid: uuid(), object_id: obj.id, object_title: obj.title, zone_code: v.zone_code, started_at: v.own ? pickAt(v.own).toISOString() : pressed, before: photo, role }
+      const o = { client_uid: uuid(), object_id: obj.id, object_title: obj.title, zone_code: v.zone_code, started_at: v.own ? pickAt(v.own).toISOString() : pressed, before: photo, role,
+        walls: await Promise.all(walls.map(w => tiny(w.photo))) }
       const was = failed().length
-      await enqueue('/shifts/start', { client_uid: o.client_uid, object_id: o.object_id, zone_code: o.zone_code, started_at: o.started_at, pressed_at: pressed, photo_before: photo,
+      await enqueue('/shifts/start', { client_uid: o.client_uid, object_id: o.object_id, zone_code: o.zone_code, started_at: o.started_at, pressed_at: pressed, photo_before: photo, plan: plan.trim(),
         geo_lat: geo?.latitude ?? null, geo_lon: geo?.longitude ?? null, ...(roles.length > 1 ? { role } : {}) })
       const f = failed()
       if (f.length > was && f[0].path === '/shifts/start') { setErr(`Сервер не принял: ${f[0].error}`); return }   // 4xx — не делаем вид, что смена идёт
+      // HEAD 03.12: видео «до» — следом в очередь (уйдёт после «Начать», без сети — когда появится); смену не держит
+      walls.forEach((w, i) => {
+        if (i) enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'before', photo: w.photo }).catch(() => {})
+        if (w.vid?.data || w.frame === 'kept') enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'before', close_kept: w.frame === 'kept',
+          ...(w.vid?.data ? { video: w.vid.data } : { reason: 'видео «до» не снимал' }) }).catch(() => {})
+      })
+      for (const x of pics) enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'before' }).catch(() => {})
       onStarted(o)
     } catch (e) {
       setErr(e.status === 403 && looking ? 'Это режим просмотра — смену отсюда не начать.' : `Не получилось начать: ${e.message || e}`)
@@ -393,14 +415,21 @@ function StartObject({ d, onStarted, onRoad }) {
     {cond.trip && <Road obj={obj} zone={v.zone_code} done={onRoad} />}
     <Hints step="start" role={role} cond={cond} v={d.safety || {}} uid={'start-' + obj.id} />
     <div className="card">
-      <h3>Фото стены до начала</h3>
-      <Snap value={photo} set={setPhoto} label="Сфотографировать стену" />
+      <h3>Сними «до»: фото общим планом</h3>
+      <VideoTips tag="before" />
+      {walls.map((w, i) => <WallShot key={i} n={i + 1} many={walls.length > 1} tag="before" w={w} Photo={Snap} api={api}
+        set={x => setWalls(a => a.map((y, j) => j !== i ? y : typeof x === 'function' ? x(y) : x))}
+        onRemove={i ? () => setWalls(a => a.filter((_, j) => j !== i)) : null} />)}
+      {walls.length < MAX_WALLS && <button className="ghost addwall" onClick={() => setWalls(a => [...a, {}])}>+ Ещё стена — работаю сегодня на нескольких</button>}
+      <MultiPick pics={pics} setPics={setPics} label="Ещё фото «до» по желанию — детали, подготовка" />
       {looking && <div className="warnbox">Вы смотрите как сотрудник — это только просмотр, смена не начнётся.
         {d.role && <button className="mini" style={{ marginTop: 8 }} onClick={() => startViewAs('test:' + d.role)}>Пройти как сотрудник · тест</button>}</div>}
       <TimePick label="Начал раньше?" value={v.own} set={x => set({ ...v, own: x })} />
-      <button disabled={!photo || busy} onClick={start}>{busy ? 'Начинаю…' : 'Начать смену'}</button>
+      <label className="muted">План на смену — что сегодня сделаешь</label>
+      <textarea className="planin" rows="2" value={plan} onChange={e => setPlan(e.target.value)} placeholder="Например: фон левой стены, контур зебры, подготовить правую стену под грунт" />
+      <button disabled={!ready || busy} onClick={start}>{busy ? 'Начинаю…' : 'Начать смену'}</button>
       {err && <p className="small why">{err}</p>}
-      {!photo && <p className="small muted">Без фото «до» смену не начать: по нему Главный художник видит, что сделано за день.</p>}
+      {!ready && <p className="small muted">Нужно фото общим планом по каждой стене и план на смену: по ним куратор видит, что задумано и что сделано за день.</p>}
     </div>
   </>
 }
@@ -410,7 +439,9 @@ function Running({ o, d, done }) {
   const [v, set] = useState({ area_m2: '', work_done: '', note: '', printer: d.printer || '', stages: [], own: null, parts: {}, ready_pct: null, works: [] })
   const [lastReady, setLastReady] = useState(null)
   const [pics, setPics] = useState([])   // HEAD 16.11: несколько фото в конце смены — первое «после», остальные к смене
-  const photo = pics[0] || ''
+  // HEAD 03.12: по каждой стене, где работал, — фото общим планом + видео «после»; утреннее «до» просвечивает
+  const [walls, setWalls] = useState(() => (o.walls?.length ? o.walls : [o.before || '']).map(g => ({ ghost: g || o.before || '' })))
+  const photo = walls[0].photo || ''
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const stages = d.stages || []
@@ -422,7 +453,7 @@ function Running({ o, d, done }) {
   useEffect(() => { if (sliders) api(`/shift-progress/last?object_id=${o.object_id}&zone=${o.zone_code}`).then(r => setLastReady(r.ready_pct), () => {}) }, [o.object_id])
   const area = mural ? partsM2(v.parts) : v.area_m2 === '' ? null : +v.area_m2   // роспись: м² = сумма ≈ м² по этапам
   const endAt = v.own ? pickAt(v.own, o.started_at) : null
-  const ok = (photo || shop) && v.work_done.trim().length >= 3 && (!v.own || endAt)
+  const ok = (shop || walls.every(w => wallReady(w))) && v.work_done.trim().length >= 3 && (!v.own || endAt)
   const finish = async () => {
     setBusy(true)
     try {
@@ -431,7 +462,12 @@ function Running({ o, d, done }) {
         work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
         ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
-      for (const x of pics.slice(1)) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x })   // очередь шлёт по порядку: сначала «Закончить»
+      for (const x of pics) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' })   // очередь шлёт по порядку: сначала «Закончить»
+      if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
+        if (i) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo })
+        rest = await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
+          ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) })
+      }
       if (rest > left) left = rest
       done(left ? 'Сохранено на телефоне, отправится, когда будет сеть.' : 'Смена закончена и ушла на проверку.')
     } catch { setBusy(false) }
@@ -459,11 +495,17 @@ function Running({ o, d, done }) {
       {!print && !shop && stages.length > 0 && <><label className="muted">Какие этапы закрыл сегодня · можно несколько</label>
         <div className="chips stagepick">{stages.map(s => { const on = v.stages.includes(s.key); return <button key={s.key} aria-pressed={on} className={on ? 'on' : 'ghost'} onClick={() => set({ ...v, stages: on ? v.stages.filter(x => x !== s.key) : [...v.stages, s.key] })}>{on ? '✓ ' : ''}{s.title}</button> })}</div></>}
       {!shop && <><Hints step="finish" role={o.role || d.role} cond={{ ...cond, handover: v.stages.includes('handover') }} v={d.safety || {}} uid={o.client_uid} />
-      <h3>Фото в конце смены</h3>
-      <MultiPick pics={pics} setPics={setPics} /></>}
+      <h3>Сними «после»: фото и видео</h3>
+      <VideoTips tag="after" />
+      {o.before && <p className="small muted vsame"><img src={o.before} alt="до" /> Утром снимал отсюда — встань туда же.</p>}
+      {walls.map((w, i) => <WallShot key={i} n={i + 1} many={walls.length > 1} tag="after" w={w} Photo={Snap} api={api}
+        set={x => setWalls(a => a.map((y, j) => j !== i ? y : typeof x === 'function' ? x(y) : x))}
+        onRemove={i && !o.walls?.[i] ? () => setWalls(a => a.filter((_, j) => j !== i)) : null} />)}
+      {walls.length < MAX_WALLS && <button className="ghost addwall" onClick={() => setWalls(a => [...a, {}])}>+ Ещё стена</button>}
+      <MultiPick pics={pics} setPics={setPics} label="Ещё фото «после» по желанию — детали, процесс" /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />
       <button disabled={!ok || busy} onClick={finish}>{busy ? 'Отправляю…' : 'Закончить и отправить на проверку'}</button>
-      {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото в конце смены и пара слов, что сделано.'}</p>}
+      {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом и видео «после» по каждой стене и пара слов, что сделано.'}</p>}
       <p className="small"><a onClick={cancel}>Отменить смену</a></p>
     </div>
   </>
@@ -806,6 +848,34 @@ function PhotoCheck({ c }) {
   return <div className="small why photowarn">⚠ Фото: {c.flags.join(' · ')}</div>
 }
 
+// HEAD 03.12: видео «до/после» смены рядом с фото; HEAD лучшее — «В Продакшн» (копия для маркетинга)
+function ShiftVideos({ x, head, reload }) {
+  const [busy, setBusy] = useState(0)
+  const vs = x.videos || [], wp = x.wall_photos || []
+  if (!vs.length && !x.video_req && !wp.length) return null
+  const prod = v => { setBusy(v.file_id); api(`/shift-media/${v.file_id}/prod`, { method: 'POST' }).then(reload, e => alert(e.message)).finally(() => setBusy(0)) }
+  // HEAD 03.12: по каждой стене — фото «до/после» (стена 1 — в паре выше) и видео; «до» видео по желанию, «после» — обязательно
+  const walls = [...new Set([1, ...vs.map(v => v.wall || 1), ...wp.map(w => w.wall)])].sort((a, b) => a - b)
+  const many = walls.length > 1
+  const vid = (n, tag) => {
+    const v = vs.find(y => (y.wall || 1) === n && y.tag === tag)
+    const t = tag === 'after' ? 'после' : 'до'
+    if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">🎬 видео «{t}» ещё не пришло</div> : null
+    if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
+    return <div key={tag} className="svid"><video src={v.url} controls playsInline preload="metadata" />
+      <div className="small"><span className="muted">видео «{t}»</span>{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
+        : <> · <a className="fixlink" onClick={() => prod(v)}>{busy === v.file_id ? 'Копирую…' : 'В Продакшн'}</a></>)}</div></div>
+  }
+  return <>{walls.map(n => {
+    const ph = wp.filter(w => w.wall === n)
+    return <div key={n} className="swall">
+      {many && <div className="small"><b>Стена {n}</b></div>}
+      {ph.length > 0 && <div className="pair">{ph.map(w => <a key={w.tag} href={w.full} target="_blank" rel="noreferrer"><img src={w.url} alt={w.tag === 'after' ? 'после' : 'до'} /></a>)}</div>}
+      <div className="svids">{vid(n, 'before')}{vid(n, 'after')}</div>
+    </div>
+  })}</>
+}
+
 export function Review({ focus }) {
   const [sec, setSec] = useState(focus || 'all')   // HEAD 28.11: с Пульта открывается сразу свой раздел
   const [r, setR] = useState(null)
@@ -846,10 +916,12 @@ export function Review({ focus }) {
   const Item = ({ k, x, children }) => <div className="row">
     <div><b>{x.person_name}</b>{x.person_guest && <span className="tag guesttag">Гость</span>} · {x.object_title}{x.backfill && <span className="tag draft">задним числом</span>}{x.time_edited && <span className="tag draft">время поправлено</span>}<br /><span className="muted small">{children}</span>
       {x.time_note && <div className="small why">{x.time_note}</div>}
+      {x.plan && <div className="small muted">План: {x.plan}</div>}
       {x.work_done && <div className="small">Сделал: {x.work_done}</div>}
       {(x.photo_before_url || x.photo_after_url) && <div className="pair">{x.photo_before_url && <a href={x.photo_before_full} target="_blank" rel="noreferrer"><img src={x.photo_before_url} alt="до" /></a>}
         {x.photo_after_url && <a href={x.photo_after_full} target="_blank" rel="noreferrer"><img src={x.photo_after_url} alt="после" /></a>}</div>}
       <More x={x} />
+      {k === 'shift' && <ShiftVideos x={x} head={!cur} reload={load} />}
       {k === 'shift' && <PhotoCheck c={x.photo_check} />}
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}

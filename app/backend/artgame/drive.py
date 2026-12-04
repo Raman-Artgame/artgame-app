@@ -313,6 +313,8 @@ def decode_data_url(data_url: str) -> tuple[bytes, str]:
 
 
 def _ext(mime: str) -> str:
+    if mime.startswith("video/"):   # видео смены (HEAD 03.12): mp4 с iPhone, webm с Android
+        return {"video/webm": ".webm", "video/quicktime": ".mov"}.get(mime.split(";")[0], ".mp4")
     return ".png" if mime == "image/png" else ".pdf" if mime == "application/pdf" else ".jpg"
 
 

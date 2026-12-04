@@ -75,7 +75,7 @@ async function tab(p, name) {
   {
     const { p: an, ctx: actx } = await page(b, 2000, 'Дана', true)
     await an.getByRole('button', { name: 'Начать смену' }).waitFor()
-    await an.locator('.snapbtns button.btnlike', { hasText: 'Камера' }).click()
+    await an.locator('.snapbtns button.btnlike', { hasText: 'Камера' }).first().click()
     const sh = an.locator('.shooter')
     await sh.locator('video').waitFor()
     await an.waitForFunction(() => document.querySelector('.shooter video')?.videoWidth > 0)
@@ -84,15 +84,68 @@ async function tab(p, name) {
     await sh.getByRole('button', { name: 'Снять' }).click()
     await an.locator('.snap img').waitFor()
     assert.equal(await an.locator('.shooter').count(), 0)
-    assert.ok(!(await an.getByRole('button', { name: 'Начать смену' }).isDisabled()), 'после снимка камерой смену можно начать')
+    assert.ok(await an.locator('.snap img').count() === 1, 'снимок камерой встал в «до»')   // начать — ещё и с видео (HEAD 03.12)
     await an.screenshot({ path: `${shots}/1-android-snyato.png` })
     await actx.close()
   }
-  await a.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  // HEAD 03.12 «фото стены до не должно быть просто близко сфотканной стенкой»: Claude смотрит снимок — крупный план → «Переснять».
+  // В тестовом API ключа Claude нет — ответ подставляем: первый снимок «вблизи», второй — общий план.
+  let frames = 0
+  await a.route('**/api/shifts/frame-check', r => r.fulfill({ json: frames++ ? { wide: true, checked: true } : { wide: false, checked: true, hint: 'Отойди на 3 шага: видна только часть рисунка' } }))
+  await a.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  await a.locator('.closebox').waitFor()
+  await a.locator('.closebox').scrollIntoViewIfNeeded()
+  await a.screenshot({ path: `${shots}/1-blizko.png` })
+  await a.locator('.closebox').getByRole('button', { name: 'Переснять' }).click()
+  await a.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  await a.locator('.okline').waitFor()
   await a.locator('.snap img').waitFor()
+  // HEAD 03.12: в начале смены — коротко план работ (без него не начать); видео «до» — по желанию, «после» — обязательно, от 8 с
+  assert.ok(await a.getByRole('button', { name: 'Начать смену' }).isDisabled(), 'без плана смену не начать')
+  await a.locator('.planin').fill('Фон левой стены и перенос эскиза')
+  assert.ok(await a.getByRole('button', { name: 'Начать смену' }).isEnabled(), 'план есть, видео «до» по желанию — можно начать')
+  await a.locator('.vtips').first().waitFor()
+  await a.getByRole('button', { name: /Снять видео «до»/ }).first().click()
+  await a.waitForFunction(() => document.querySelector('.vrec video')?.videoWidth > 0)
+  await a.screenshot({ path: `${shots}/1-video-kamera.png` })
+  await a.locator('.vrec').getByRole('button', { name: 'Записать' }).click()
+  await a.locator('.vrec-dot').waitFor()
+  await a.waitForTimeout(3000)
+  assert.ok(await a.locator('.vrec').getByRole('button', { name: 'Стоп' }).isDisabled(), 'раньше 8 с не остановить')
+  await a.screenshot({ path: `${shots}/1-video-zapis.png` })
+  await a.locator('.vrec').getByRole('button', { name: 'Стоп' }).and(a.locator(':enabled')).waitFor({ timeout: 10000 })
+  await a.screenshot({ path: `${shots}/1-video-8s.png` })
+  await a.locator('.vrec').getByRole('button', { name: 'Стоп' }).click()
+  await a.locator('.vsnap.done video').waitFor({ timeout: 20000 })
+  // HEAD 03.12 «работа может вестись сразу на нескольких стенах»: «+ Ещё стена» — своё фото «до»
+  await a.getByRole('button', { name: /Ещё стена/ }).click()
+  const w2 = a.locator('.wallshot').nth(1)
+  await w2.locator('.wallhd').getByText('Стена 2').waitFor()
+  assert.ok(await a.getByRole('button', { name: 'Начать смену' }).isDisabled(), 'стена 2 без фото — не начать')
+  await w2.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  await w2.locator('.okline').waitFor()
+  assert.equal(await w2.getByText('Не могу снять видео').count(), 0, 'видео «до» по желанию — без «Не могу снять»')
+  // HEAD 04.12: «фотографий можно делать и загружать до 10 шт» — ещё фото «до»: из 12 выбранных берётся 10
+  await a.locator('.snapbtns').last().locator('input[type=file]').last().setInputFiles(Array(12).fill(__dirname + '/chek.png'))
+  await a.getByText('выбрано 10 из 10').waitFor()
+  await a.getByText('Взял первые 10 фото').waitFor()
+  assert.equal(await a.locator('.pics img').count(), 10)
+  await a.locator('.pics').last().scrollIntoViewIfNeeded()
+  await a.screenshot({ path: `${shots}/1-foto-10.png` })
+  for (let i = 0; i < 8; i++) await a.locator('.pics span button').first().click()
+  await a.getByText('выбрано 2 из 10').waitFor()
   await a.screenshot({ path: `${shots}/1-smena.png`, fullPage: true })
   await a.getByRole('button', { name: 'Начать смену' }).click()
   await a.getByText('Смена идёт').waitFor()
+  for (let i = 0; ; i++) {   // видео «до» ушло очередью следом за «Начать»
+    const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_videos v JOIN files f ON f.id=v.file_id WHERE v.tag='before' AND f.mime LIKE 'video/%'"`).toString().trim()
+    const w = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos WHERE tag='before'"`).toString().trim()
+    if (n === 1 && w === 3) break   // стена 2 «до» + 2 доп. фото «до»
+    if (i > 40) throw new Error('видео «до» не дошло')
+    await a.waitForTimeout(250)
+  }
+  const plan = execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT plan FROM shifts ORDER BY id DESC LIMIT 1"`).toString().trim()
+  assert.equal(plan, 'Фон левой стены и перенос эскиза')
   // роспись (HEAD 01.12): м² — у этапа «Заливка», «Сделано» = сумма по этапам
   await a.locator('.tzsliders input[type=range]').nth(1).fill('50')
   await a.locator('.tzsliders .tzm2 input').first().fill('12,5')
@@ -101,11 +154,26 @@ async function tab(p, name) {
   await a.locator('label.btnlike', { hasText: 'Камера' }).first().waitFor()
   await a.locator('.snapbtns input[type=file]').last().setInputFiles([__dirname + '/chek.png', __dirname + '/chek.png', __dirname + '/chek.png'])
   await a.locator('.pics img').nth(2).waitFor()
+  // «после» по каждой стене, что была утром: фото общим планом (стена 2 — со своим «до» на заднем плане)
+  assert.equal(await a.locator('.wallshot').count(), 2)
+  for (const i of [0, 1]) {
+    await a.locator('.wallshot').nth(i).locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+    await a.locator('.wallshot').nth(i).locator('.okline').waitFor()
+  }
+  const w2a = a.locator('.wallshot').nth(1)
+  await w2a.getByText('Не могу снять видео').click(); await w2a.locator('.vwhy input').fill('мало места'); await w2a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
   // Грузков 03.12: за смену можно закрыть несколько этапов
   const sp = a.locator('.stagepick')
   await sp.getByRole('button', { name: 'Грунт' }).click(); await sp.getByRole('button', { name: 'Перенос эскиза' }).click()
   await sp.getByRole('button', { name: 'Лак' }).click(); await sp.getByRole('button', { name: /Лак/ }).click()   // повторно — снимает
   if (await sp.locator('button.on').count() !== 2) throw new Error('этапы: должно быть выбрано 2')
+  // видео «после»: камера не работает — «Не могу снять видео» с причиной (смена уйдёт, в «Проверке» ⚠)
+  assert.ok(await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).isDisabled(), 'без видео «после» не закончить')
+  const w1a = a.locator('.wallshot').first()
+  await w1a.getByText('Не могу снять видео').click()
+  await w1a.locator('.vwhy input').fill('сел телефон')
+  await w1a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
+  await w1a.locator('.vsnap.skip').waitFor()
   await a.screenshot({ path: `${shots}/1-smena-idet.png`, fullPage: true })
   await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).click()
   await a.getByText('Смена закончена').waitFor()
@@ -113,7 +181,7 @@ async function tab(p, name) {
   if (stg !== 'prep,transfer') throw new Error('этапы смены в базе: ' + stg)
   for (let i = 0; i < 40; i++) {   // доп. фото ушли очередью после «Закончить»
     const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos"`).toString().trim()
-    if (n >= 2) break
+    if (n >= 7) break   // 2 доп. «до» + 3 доп. «после» + стена 2 «до» и «после»
     if (i === 39) throw new Error('доп. фото смены не дошли: ' + n)
     await a.waitForTimeout(250)
   }
@@ -148,17 +216,17 @@ async function tab(p, name) {
   await l.locator('.starpick').first().getByRole('button', { name: '5 из 5' }).click()
   await l.locator('.ratebox textarea').first().fill('Чисто, по эскизу')
   await l.screenshot({ path: `${shots}/3-proverka.png`, fullPage: true })
-  // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 4», стрелки и клавиши
+  // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 9 (с фото стены 2 и доп. «до»)», стрелки и клавиши
   const srow = l.locator('.row', { hasText: 'Загрунтовал стену' }).first()
   await srow.locator('a[href*="/api/files/"] img').first().click()
   const vw = l.locator('.lightbox.viewer')
-  await vw.locator('.vcount', { hasText: '1 из 4' }).waitFor()
+  await vw.locator('.vcount', { hasText: '1 из 9' }).waitFor()
   await vw.locator('.vbox img').waitFor()
   await l.screenshot({ path: `${shots}/3-listat-1.png` })
   await vw.getByRole('button', { name: 'Дальше' }).click()
-  await vw.locator('.vcount', { hasText: '2 из 4' }).waitFor()
+  await vw.locator('.vcount', { hasText: '2 из 9' }).waitFor()
   await l.keyboard.press('ArrowLeft'); await l.keyboard.press('ArrowLeft')
-  await vw.locator('.vcount', { hasText: '4 из 4' }).waitFor()
+  await vw.locator('.vcount', { hasText: '9 из 9' }).waitFor()
   await l.screenshot({ path: `${shots}/3-listat-4.png` })
   // свайп пальцем влево — следующее фото (4 → 1)
   await l.evaluate(() => {
@@ -167,7 +235,7 @@ async function tab(p, name) {
     el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t(300)], changedTouches: [t(300)] }))
     el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [t(120)] }))
   })
-  await vw.locator('.vcount', { hasText: '1 из 4' }).waitFor()
+  await vw.locator('.vcount', { hasText: '1 из 9' }).waitFor()
   await vw.getByRole('button', { name: 'Закрыть' }).click()
   assert.equal(await vw.count(), 0)
   await l.locator('.ratebox').first().getByRole('button', { name: 'Оценить' }).click()
