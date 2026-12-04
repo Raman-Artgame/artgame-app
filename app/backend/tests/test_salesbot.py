@@ -308,6 +308,13 @@ def test_ai_reply_reads_scripts(client, monkeypatch, tmp_path):
     sb.ai_reply(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 22))
     stable = seen["system"][0]["text"]
     assert "[С6] Ориентир цены: Принятая правка HEAD" in stable and "СКРИПТЫ ОТДЕЛА ПРОДАЖ" in stable
+    # HEAD 04.12 «запускаем всё»: раздел 6 разбора 139 сделок, нерабочее время, ссылка на работы из «Значений»
+    assert "ДЛЯ АГЕНТА-ОТВЕТЧИКА" in stable and "не больше двух вопросов" in stable and "наличные" in stable
+    now = seen["system"][1]["text"]
+    assert "ВРЕМЯ: нерабочее" in now and "РАБОТЫ" in now
+    sb.ai_reply(p, sb.facts(p["msgs"]), {**V, "contact.site": "artgame.kz", "contact.instagram": "@artgame.kz"}, "instagram", t(30, 12))
+    now = seen["system"][1]["text"]
+    assert "ВРЕМЯ: рабочее" in now and "Instagram @artgame.kz и artgame.kz" in now
 
 
 def test_ai_sees_earlier_dialogs(env, monkeypatch):
