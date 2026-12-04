@@ -185,3 +185,26 @@ def test_plan_with_media(client, monkeypatch):
     assert mktthreads.plan_week(_d(2026, 12, 7), redo=True)["n"] == 2                   # пересобрал: старые — «отменено», не удалены
     with db.pool.connection() as c:
         assert c.execute("SELECT count(*) AS n FROM mkt_posts WHERE agent='threads' AND status='cancelled'").fetchone()["n"] == 2
+
+
+def test_full_auto(client, monkeypatch):
+    """HEAD 04.12: «полная автоматика» — план недели сразу утверждён и выходит сам; пост можно снять до выхода."""
+    from datetime import date as _d
+    out = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: out.append(text))
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    k = client.post("/api/register", json={"full_name": "Кристина"}, headers=hdr(2700)).json()["id"]
+    client.post(f"/api/people/{k}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "lead"}, headers=hdr(1000))
+    assert client.post("/api/mkt/threads/auto", json={"on": True}, headers=hdr(2700)).status_code == 403
+    assert client.post("/api/mkt/threads/auto", json={"on": True}, headers=hdr(1000)).json()["ok"]
+    monkeypatch.setattr(mktthreads, "WRITE", lambda conn, week: [
+        {"day": 2, "slot": 0, "pillar": "Работы", "topic": "А", "angle": "", "objects": [], "media": "none", "text": "Раз"},
+        {"day": 3, "slot": 1, "pillar": "Вовлечение", "topic": "Б", "angle": "", "objects": [], "media": "none", "text": "Два"}])
+    assert mktthreads.plan_week(_d(2026, 12, 7))["n"] == 2
+    assert "полная автоматика" in out[-1]
+    d = client.get("/api/mkt/threads", headers=hdr(1000)).json()
+    assert d["auto"] and {x["status"] for x in d["posts"]} == {"approved"}
+    pid = d["posts"][0]["id"]
+    assert client.post(f"/api/mkt/threads/posts/{pid}/hold", headers=hdr(1000)).json()["ok"]
+    assert client.post(f"/api/mkt/threads/posts/{pid}/hold", headers=hdr(1000)).status_code == 409
+    assert len(client.get("/api/mkt/threads", headers=hdr(1000)).json()["posts"]) == 1

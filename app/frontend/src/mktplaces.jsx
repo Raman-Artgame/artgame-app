@@ -206,6 +206,8 @@ function ThreadsAgent() {
     {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
+    {d.head && <label className="small thauto"><input type="checkbox" checked={!!d.auto} disabled={busy} onChange={e => go('/mkt/threads/auto', { on: e.target.checked })} />
+      {' '}Полная автоматика — агент пишет и выкладывает сам, без «Утверждаю». Пост можно снять до выхода.</label>}
     {!d.posts.length ? <p className="small muted">Постов пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
       <div className="small muted">{dm(x.plan_date)} {x.at_time || ''} · {x.pillar || '—'} <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{(TST[x.status] || [x.status])[0]}</span>
         {x.views != null && <span> · 👁 {x.views} · ♥ {x.likes ?? 0} · 💬 {x.replies ?? 0}</span>}</div>
@@ -216,6 +218,7 @@ function ThreadsAgent() {
       {x.pub_error && <p className="small why">Threads не принял: {x.pub_error}</p>}
       {x.review_note && x.status === 'rejected' && <p className="small why">Вернул: {x.review_note}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
+      {!x.url && ['approved', 'pending'].includes(x.status) && <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/threads/posts/${x.id}/hold`)}>Снять</button>}
     </div>)}
     {d.replies.length > 0 && <><h4>Комментарии ждут ответа</h4>{d.replies.map(r => <div key={r.id} className={'thrrep' + (r.kind === 'order' ? ' order' : '')}>
       <div className="small muted">@{r.username} под «{r.title}»{r.kind === 'order' ? ' · про заказ — МОП в курсе' : ''}</div>
@@ -228,17 +231,34 @@ function ThreadsAgent() {
 }
 
 // TikTok-агент (HEAD 04.12): утверждённый ролик в день выхода сам уходит в черновики TikTok; SMM добавляет звук и публикует в телефоне.
+// Ключи TikTok for Developers вставляет HEAD прямо здесь (как у Threads), секрет назад не показываем.
+function TikTokKeys({ d, onDone }) {
+  const [k, setK] = useState('')
+  const [sec, setSec] = useState('')
+  const [msg, setMsg] = useState('')
+  const save = () => api('/mkt/tiktok/keys', { method: 'POST', body: { client_key: k.trim(), client_secret: sec.trim() } })
+    .then(() => { setSec(''); onDone() }, () => setMsg('Не похоже на ключи: Client key и Client secret — буквы и цифры без пробелов.'))
+  return <div className="thrconn">
+    <p className="small muted">TikTok for Developers → твоё приложение → «App details»: скопируй «Client key» и «Client secret». Адрес для «Redirect URI» (Login Kit): <code className="sel">{d.redirect}</code></p>
+    <input placeholder="Client key" value={k} onChange={e => setK(e.target.value)} />
+    <input type="password" autoComplete="off" placeholder="Client secret" value={sec} onChange={e => setSec(e.target.value)} />
+    <button disabled={!k || !sec} onClick={save}>Сохранить ключи</button>
+    {msg && <p className="small why">{msg}</p>}
+  </div>
+}
+
 function TikTokAgent() {
   const [d, setD] = useState(null)
   const [msg, setMsg] = useState('')
-  useEffect(() => { api('/mkt/tiktok').then(setD, e => setD({ err: e.message })) }, [])
+  const [tick, setTick] = useState(0)
+  useEffect(() => { api('/mkt/tiktok').then(setD, e => setD({ err: e.message })) }, [tick])
   if (!d) return null
   if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
   const connect = () => api('/mkt/tiktok/connect', { method: 'POST', body: {} }).then(r => goAuth(r.url), e => setMsg(e.message))
   return <div className="card thrag ttag">
     <div className="head"><h3>🎵 TikTok-агент</h3>{d.user?.username && <span className="small muted">@{d.user.username}</span>}</div>
     <p className="small muted">Ролик для TikTok ставится в контент-план (площадка TikTok, рилс) и идёт на «Утверждаю». В день выхода агент сам кладёт его в черновики TikTok и пишет SMM в бот: добавить трендовый звук, вставить подпись, нажать «Опубликовать». Когда вышло — само отметится «Вышло» со ссылкой.</p>
-    {!d.keys && <p className="small why">Ждёт ключей приложения TikTok for Developers на сервере.</p>}
+    {!d.keys && (d.head ? <TikTokKeys d={d} onDone={() => setTick(t => t + 1)} /> : <p className="small why">Ждёт ключей приложения TikTok — вставляет HEAD.</p>)}
     {d.keys && !d.connected && (d.head ? <button onClick={connect}>Подключить TikTok</button> : <p className="small why">TikTok ещё не подключён — подключает HEAD.</p>)}
     {msg && <p className="small why">{msg}</p>}
     {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">

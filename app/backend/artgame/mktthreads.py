@@ -298,6 +298,7 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
         ids = []
         with conn.transaction():
             used: set[int] = set()
+            auto = bool((_get(conn, "threads_auto", None) or {}).get("on"))   # HEAD 04.12: «полная автоматика»
             for p in posts:
                 d = week + timedelta(days=max(0, min(6, p["day"])))
                 at = SLOTS[1 if p["slot"] else 0]
@@ -308,19 +309,24 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
                 oid = (p.get("objects") or [None])[0]
                 oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
                 ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, pillar, agent, status, submitted_at, author_id,
-                                                                  file_ids, object_id)
-                                           VALUES (%s,'threads',%s,%s,%s,%s,%s,'threads','pending',now(),%s,%s,%s) RETURNING id""",
-                                        (p["topic"][:200], "carousel" if len(fids) > 1 else "post", d, at, p["text"], p["pillar"], head["id"],
-                                         fids, oid)).fetchone()["id"])
+                                                                  file_ids, object_id, reviewed_by, reviewed_at)
+                                           VALUES (%s,'threads',%s,%s,%s,%s,%s,'threads',%s,now(),%s,%s,%s,%s,%s) RETURNING id""",
+                                        (p["topic"][:200], "carousel" if len(fids) > 1 else "post", d, at, p["text"], p["pillar"],
+                                         "approved" if auto else "pending", head["id"], fids, oid,
+                                         head["id"] if auto else None, datetime.now(timezone.utc) if auto else None)).fetchone()["id"])
             db.audit(conn, by, "threads_plan", data={"week": str(week), "n": len(ids)})
             _put(conn, "threads_run", {"at": datetime.now(timezone.utc), "ok": True, "week": week, "n": len(ids)})
         heads = conn.execute("SELECT tg_id FROM people WHERE role_code='head' AND status='active' AND tg_id IS NOT NULL").fetchall()
+    app_btn = [{"text": "Открыть приложение", "web_app": {"url": settings.public_origin.rstrip('/') + '/'}}]
     for h in heads:
         try:
-            notify.SEND(h["tg_id"], f"🧵 Threads: план недели с {week:%d.%m} — {len(ids)} постов, черновики «у HEAD» в контент-плане.\n"
-                                    "Выходит только утверждённое, в день и время из плана.",
-                        [[{"text": f"✅ Утвердить все {len(ids)}", "callback_data": f"thr_all_{week:%Y%m%d}"}],
-                         [{"text": "Открыть приложение", "web_app": {"url": settings.public_origin.rstrip('/') + '/'}}]])
+            if auto:
+                notify.SEND(h["tg_id"], f"🧵 Threads: план недели с {week:%d.%m} — {len(ids)} постов, выйдут сами в 12:30 и 19:00 "
+                                        "(полная автоматика). Не нравится пост — открой «Площадки» → Threads и сними его до выхода.", [app_btn])
+            else:
+                notify.SEND(h["tg_id"], f"🧵 Threads: план недели с {week:%d.%m} — {len(ids)} постов, черновики «у HEAD» в контент-плане.\n"
+                                        "Выходит только утверждённое, в день и время из плана.",
+                            [[{"text": f"✅ Утвердить все {len(ids)}", "callback_data": f"thr_all_{week:%Y%m%d}"}], app_btn])
         except Exception as ex:  # noqa: BLE001
             print("threads notify:", str(ex)[:120])
     return {"ok": True, "n": len(ids), "week": str(week)}
@@ -597,7 +603,37 @@ def screen(p: dict = Depends(active)):
         from .marketing import _files
         posts = [{**{k: v for k, v in x.items() if k != "file_ids"}, "files": _files(conn, list(x["file_ids"] or []))} for x in posts]
         return {"posts": posts, "replies": reps, "week": week, "token": has_token(), "keys": bool(_app()[0]), "redirect": _redirect(), "user": _get(conn, "threads_user", None), "head": p["role_code"] == "head",
-                "run": _get(conn, "threads_run", None), "budget": mktbudget.state(conn, "threads")}
+                "auto": bool((_get(conn, "threads_auto", None) or {}).get("on")), "run": _get(conn, "threads_run", None), "budget": mktbudget.state(conn, "threads")}
+
+
+class AutoIn(BaseModel):
+    on: bool
+
+
+@router.post("/mkt/threads/auto")
+def set_auto(b: AutoIn, p: dict = Depends(active)):
+    """HEAD 04.12: «сами пишем, выкладываем — полная автоматика». Вкл — план недели сразу «утверждён» и выходит сам; можно снять пост до выхода."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "включает HEAD")
+    with db.pool.connection() as conn:
+        _put(conn, "threads_auto", {"on": b.on})
+        db.audit(conn, p["id"], "threads_auto", data={"on": b.on})
+        if b.on:                                         # то, что уже ждёт HEAD, — тоже в путь
+            conn.execute("""UPDATE mkt_posts SET status='approved', reviewed_by=%s, reviewed_at=now(), updated_at=now()
+                            WHERE agent='threads' AND status='pending' AND plan_date >= current_date""", (p["id"],))
+    return {"ok": True}
+
+
+@router.post("/mkt/threads/posts/{pid}/hold")
+def hold(pid: int, p: dict = Depends(active)):
+    """Снять пост до выхода (не удаляем — в «отменено»)."""
+    _see(p)
+    with db.pool.connection() as conn:
+        r = conn.execute("""UPDATE mkt_posts SET status='cancelled', review_note='снят до выхода', updated_at=now()
+                            WHERE id=%s AND agent='threads' AND status IN ('approved','pending') AND ext_id IS NULL RETURNING id""", (pid,)).fetchone()
+    if not r:
+        raise HTTPException(409, "уже вышел или снят")
+    return {"ok": True}
 
 
 class RunIn(BaseModel):
