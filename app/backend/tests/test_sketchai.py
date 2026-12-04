@@ -240,3 +240,40 @@ def test_gpt_prompts(client, dz, monkeypatch):  # noqa: F811
     # картинки ИИ отдают свой промпт — дизайнер копирует и продолжает в ChatGPT
     r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).json()
     assert r["items"][0]["prompt"].startswith("Edit the first image") and r["gpt"]
+
+
+def test_material_roles(client, dz, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «с одной картинки нужно просто взять логотип и работать на второй стенке»; «нельзя удалить эти фотографии»."""
+    ids, _ = dz
+    claude = FakeClaude()
+    sent = setup(monkeypatch, claude)
+    got = []
+    monkeypatch.setattr(sketchai, "_download", lambda drive_id: got.append(drive_id) or jpeg(300, 200))
+    t = client.post("/api/bx/deals/1601/design-tasks", json={"title": "Ресепшен", "note": "Логотип крупно на стену", "deadline": "2026-12-20"},
+                    headers=hdr(1000)).json()
+    client.post("/api/design/deal/1601/object", headers=hdr(7000))
+    with db.pool.connection() as c:
+        f = {}
+        for name in ("wall", "logo"):   # логотип загружен последним — без метки ИИ взял бы его за стену
+            f[name] = c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, status, uploaded_by, drive_id, created_at)
+                                   VALUES (gen_random_uuid(), 1601, 'brief', %s, 'image/jpeg', 10, 'ready', %s, %s, now() + %s * interval '1 second')
+                                   RETURNING id""", (name + ".jpg", ids[7000], "drv-" + name, 1 if name == "logo" else 0)).fetchone()["id"]
+    assert client.post(f"/api/design/files/{f['logo']}/role", json={"role": "logo"}, headers=hdr(2000)).status_code == 403   # художник
+    assert client.post(f"/api/design/files/{f['logo']}/role", json={"role": "boss"}, headers=hdr(7100)).status_code == 400
+    assert client.post(f"/api/design/files/{f['logo']}/role", json={"role": "logo"}, headers=hdr(7100)).json()["role"] == "logo"
+    assert client.post(f"/api/design/files/{f['wall']}/role", json={"role": "wall"}, headers=hdr(1000)).json()["ok"]
+    r = client.post(f"/api/design/tasks/{t['id']}/ai-sketches", json={}, headers=hdr(7100)).json()
+    assert [x["status"] for x in r["items"]] == ["done"] * 3
+    assert got[:2] == ["drv-wall", "drv-logo"]                             # стена — отмеченная, логотип — отдельно
+    msg = claude.calls[0]["messages"][0]["content"]
+    assert any(x["type"] == "text" and x["text"] == "Картинка 2 — Логотип клиента:" for x in msg)
+    assert "Логотип клиента" in claude.calls[0]["system"] and "Логотипы не выдумывай" in claude.calls[0]["system"]
+    assert len(sent[0][1]["files"]) == 2                                   # модели картинок: стена + логотип
+    # «Убрать»: из материалов и из ИИ, файл в архиве
+    assert client.post(f"/api/design/files/{f['logo']}/archive", headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/design/files/{f['logo']}/archive", headers=hdr(7100)).json()["ok"]
+    names = [x["name"] for x in client.get("/api/objects/1601/files?kind=brief", headers=hdr(7100)).json()]
+    assert names == ["wall.jpg"]
+    with db.pool.connection() as c:
+        assert c.execute("SELECT status FROM files WHERE id=%s", (f["logo"],)).fetchone()["status"] == "archived"
+        assert sketchai.brief_extras(c, 1601) == []

@@ -79,7 +79,7 @@ def check_sig(file_id: int, what: str, exp: int, sig: str):
 
 def links(f: dict) -> dict:
     out = {k: f.get(k) for k in ("id", "object_id", "kind", "name", "mime", "size", "note", "status", "created_at",
-                                 "media_type", "review", "review_note")}
+                                 "media_type", "review", "review_note", "brief_role")}
     out["by"] = f.get("by")
     out["approved_at"] = f["approved_at"].isoformat() if f.get("approved_at") else None   # эскиз «В работу» (эстафета, HEAD 26.11)
     if f["status"] == "ready":

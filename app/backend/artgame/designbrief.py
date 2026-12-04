@@ -223,3 +223,47 @@ def brief_photo(token: str, b: PhotoIn):
                      (uuid4(), t["deal_id"], name, mime, len(data), drive_id, t["created_by"]))
         db.audit(conn, None, "design_brief_photo", "design_tasks", t["id"], {"deal": t["deal_id"]})
     return {"ok": True, "n": n + 1}
+
+
+# ---------- материалы дизайна: метка и «Убрать» (HEAD 04.12) ----------
+# «Он не понял, что с одной картинки нужно просто взять логотип и работать на второй стенке» — у фото метка:
+# Стена (на ней рисует ИИ), Логотип (переносит как есть), Пример (образец). «Нельзя удалить эти фотографии» — «Убрать»:
+# файл уходит в архив (status='archived'), на Диске остаётся, из задания и из ИИ пропадает. Ничего не удаляем.
+ROLES = {"wall", "logo", "ref"}
+
+
+def _material(conn, fid: int, p: dict) -> dict:
+    f = conn.execute("SELECT * FROM files WHERE id=%s AND kind='brief' AND status='ready' FOR UPDATE", (fid,)).fetchone()
+    if not f:
+        raise HTTPException(404, "Нет такого материала")
+    if p["role_code"] in ASK:
+        bx._deal(p, f["object_id"])   # МОП — только своей сделки
+    elif f["uploaded_by"] != p["id"]:
+        need(p)                        # дизайнеры — любой
+    return f
+
+
+class RoleIn(BaseModel):
+    role: str | None = None
+
+
+@router.post("/design/files/{fid}/role")
+def material_role(fid: int, b: RoleIn, p: dict = Depends(active)):
+    if b.role is not None and b.role not in ROLES:
+        raise HTTPException(400, "Метка: стена, логотип или пример")
+    with db.pool.connection() as conn, conn.transaction():
+        f = _material(conn, fid, p)
+        if b.role == "wall":   # стена одна — прежняя «Стена» сделки снимается
+            conn.execute("UPDATE files SET brief_role=NULL WHERE object_id=%s AND kind='brief' AND brief_role='wall' AND id<>%s", (f["object_id"], fid))
+        conn.execute("UPDATE files SET brief_role=%s WHERE id=%s", (b.role, fid))
+        db.audit(conn, p["id"], "design_material_role", "files", fid, {"role": b.role, "was": f.get("brief_role")})
+    return {"ok": True, "role": b.role}
+
+
+@router.post("/design/files/{fid}/archive")
+def material_archive(fid: int, p: dict = Depends(active)):
+    with db.pool.connection() as conn, conn.transaction():
+        f = _material(conn, fid, p)
+        conn.execute("UPDATE files SET status='archived' WHERE id=%s", (fid,))
+        db.audit(conn, p["id"], "design_material_archive", "files", fid, {"deal": f["object_id"], "name": f["name"]})
+    return {"ok": True}

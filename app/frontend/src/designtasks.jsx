@@ -71,6 +71,7 @@ function BriefChips({ value, onChange }) {
 const briefTags = b => BRIEF.flatMap(([k]) => b?.[k] || [])
 
 // Материалы к ТЗ (HEAD 26.11): фото стен, развёртки, примеры, логотип — пачкой. Ложатся в папку сделки «ДИЗАЙН / Фото объекта».
+const ROLE = { wall: 'Стена', logo: 'Логотип', ref: 'Пример' }
 export function Materials({ dealId, canAdd, onCount }) {
   const [list, setList] = useState(null)
   const [busy, setBusy] = useState('')
@@ -87,14 +88,27 @@ export function Materials({ dealId, canAdd, onCount }) {
     setBusy(bad); load()
   }
   const rows = list || []
+  const [edit, setEdit] = useState(false)   // HEAD 04.12: метки «Стена / Логотип / Пример» и «Убрать»
+  const [gone, setGone] = useState(0)
+  const mark = (f, role) => api(`/design/files/${f.id}/role`, { method: 'POST', body: { role } }).then(load, e => setBusy(e.message))
+  const drop = f => api(`/design/files/${f.id}/archive`, { method: 'POST' }).then(() => { setGone(0); load() }, e => setBusy(e.message))
   return <div className="dtmat">
     {canAdd && <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={add}>📷 Снять</CamLabel>
       <label className="btnlike ghost">📎 Файлы пачкой
         <input type="file" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label></div>}
     {busy && <p className="small muted">{busy}</p>}
-    {!!rows.length && <div className="dtstrip">{(all ? rows : rows.slice(0, 4)).map(f => <button key={f.id} type="button" className="dtthumb" title={f.name} onClick={() => setOpen(f)}>
-      {f.thumb ? <img src={f.thumb} alt="" loading="lazy" onError={e => { e.target.style.visibility = 'hidden' }} /> : <span>{(f.name.split('.').pop() || 'файл').slice(0, 4).toUpperCase()}</span>}</button>)}
-      {!all && rows.length > 4 && <button type="button" className="dtthumb more" onClick={() => setAll(true)}>+{rows.length - 4}</button>}</div>}
+    {!!rows.length && <div className="dtstrip">{(all || edit ? rows : rows.slice(0, 4)).map(f => <div key={f.id} className={'dtmi' + (edit ? ' on' : '')}>
+      <button type="button" className="dtthumb" title={f.name} onClick={() => setOpen(f)}>
+        {f.thumb ? <img src={f.thumb} alt="" loading="lazy" onError={e => { e.target.style.visibility = 'hidden' }} /> : <span>{(f.name.split('.').pop() || 'файл').slice(0, 4).toUpperCase()}</span>}
+        {f.brief_role && <i className={'dtrole ' + f.brief_role}>{ROLE[f.brief_role]}</i>}</button>
+      {edit && <div className="dtmiact">
+        {(f.mime || '').startsWith('image/') && <select value={f.brief_role || ''} onChange={e => mark(f, e.target.value || null)}>
+          <option value="">Метка…</option>{Object.entries(ROLE).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>}
+        {gone === f.id ? <button type="button" className="mini" onClick={() => drop(f)}>Убрать?</button>
+          : <button type="button" className="ghost mini" onClick={() => setGone(f.id)}>✕</button>}</div>}</div>)}
+      {!all && !edit && rows.length > 4 && <button type="button" className="dtthumb more" onClick={() => setAll(true)}>+{rows.length - 4}</button>}</div>}
+    {canAdd && !!rows.length && <p className="small muted dtmihint">{edit ? <>«Стена» — на ней ИИ рисует; «Логотип» — переносит как есть; «Пример» — образец манеры. «Убрать» — из задания и из ИИ, файл остаётся в архиве сделки. <a onClick={() => { setEdit(false); setGone(0) }}>Готово</a></>
+      : <><a onClick={() => setEdit(true)}>Отметить стену и логотип · убрать лишнее</a>{rows.some(f => f.brief_role) ? '' : ' — без меток ИИ берёт за стену последнее фото'}</>}</p>}
     {list && !rows.length && !canAdd && <p className="small muted">Материалов пока нет.</p>}
     <Viewer f={open} onClose={() => setOpen(null)} list={rows.length > 1 ? rows : null} onNav={setOpen} />
   </div>

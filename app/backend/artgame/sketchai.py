@@ -109,10 +109,11 @@ def _download(drive_id: str) -> bytes:
 
 
 def wall_photo(conn, deal_id: int) -> bytes | None:
-    """Фото стены: сначала от клиента из брифа, потом материалы МОП/дизайнера; для старых сделок — самое раннее фото объекта."""
+    """Фото стены: отмеченное «Стена» (HEAD 04.12), потом от клиента из брифа, потом материалы МОП/дизайнера; для старых сделок —
+    самое раннее фото объекта. Отмеченные «Логотип» и «Пример» стеной не бывают — они идут отдельно (brief_extras)."""
     f = conn.execute("""SELECT drive_id FROM files WHERE object_id=%s AND status='ready' AND drive_id IS NOT NULL
-                          AND mime LIKE 'image/%%' AND kind IN ('brief','photo')
-                        ORDER BY (kind='brief') DESC, (note='от клиента') DESC,
+                          AND mime LIKE 'image/%%' AND kind IN ('brief','photo') AND coalesce(brief_role, 'wall') = 'wall'
+                        ORDER BY (brief_role='wall') DESC NULLS LAST, (kind='brief') DESC, (note='от клиента') DESC,
                                  CASE WHEN kind='brief' THEN -extract(epoch FROM created_at) ELSE extract(epoch FROM created_at) END
                         LIMIT 1""", (deal_id,)).fetchone()
     if not f:
@@ -162,6 +163,22 @@ def brief_text(t: dict, deal_title: str = "") -> str:
     return "\n".join(x for x in lines if not x.endswith(": "))
 
 
+MAX_EXTRAS = 3   # логотипов и примеров из материалов в один запрос
+
+
+def brief_extras(conn, deal_id: int) -> list[tuple[str, bytes]]:
+    """Материалы с меткой «Логотип» / «Пример» (HEAD 04.12): [(role, jpeg)], сначала логотипы."""
+    out = []
+    for f in conn.execute("""SELECT drive_id, brief_role FROM files WHERE object_id=%s AND status='ready' AND drive_id IS NOT NULL
+                               AND mime LIKE 'image/%%' AND kind='brief' AND brief_role IN ('logo','ref')
+                             ORDER BY (brief_role='logo') DESC, created_at DESC LIMIT %s""", (deal_id, MAX_EXTRAS)).fetchall():
+        try:
+            out.append((f["brief_role"], shrink(_download(f["drive_id"]))))
+        except Exception as ex:  # noqa: BLE001
+            print("sketchai extra:", ex)
+    return out
+
+
 # ---------- Claude: идеи ----------
 
 SCHEMA = {
@@ -182,7 +199,9 @@ SYSTEM = """Ты арт-директор студии ARTGAME (Казахста�
 - Идеи заметно разные: одна спокойная и надёжная, одна смелая, одна неожиданная — если не сказано иначе.
 - Учитывай отрасль, для кого, настроение, палитру (цвета даны HEX), понравившиеся и не понравившиеся примеры, «чего НЕ надо».
 - Реально исполнимо росписью или печатью на этой стене: двери, окна, розетки не закрашиваем поверх.
-- Никаких букв, слов, цифр и логотипов на картинке: их потом ставит дизайнер. Если клиенту нужен текст — оставь под него чистое место и скажи об этом в idea.
+- Никаких букв, слов и цифр на картинке: их потом ставит дизайнер. Если клиенту нужен текст — оставь под него чистое место и скажи об этом в idea.
+- Логотипы не выдумывай. Если дана картинка «Логотип клиента» — это не стена и не стиль: перенеси на стену именно этот логотип, точно, без искажений и новых букв, там и того размера, как просит бриф (если просит «крупно» — крупно). В prompt прямо скажи, какой по счёту картинкой идёт логотип и что его надо воспроизвести точно.
+- Картинки «Пример от команды» — образец манеры или сюжета, не стена.
 - Цены и сроки не упоминай.
 - prompt пиши по-английски, подробно (60–120 слов): «Edit the first image (photo of the wall): paint a mural on the wall surface …», сохрани ракурс, перспективу, свет, мебель и всё вокруг стены, роспись только на стене, фотореалистичный вид готовой работы. Следующие картинки (если есть) — примеры стиля, который понравился клиенту: бери от них манеру, не копируй.
 - Если фото стены нет — prompt описывает вид готовой стены в интерьере этой отрасли.
@@ -211,12 +230,17 @@ def quality(final: bool = False) -> str:
 
 
 def concepts(ctx: str, wall: bytes | None, refs: list[bytes], n: int, base: dict | None = None, ask: str | None = None,
-             own: str | None = None, learn: dict | None = None) -> tuple[list[dict], float]:
+             own: str | None = None, learn: dict | None = None, extras: list | None = None) -> tuple[list[dict], float]:
     """Идеи от Claude и их стоимость в $. base+ask — правка; base — вариации; own — свой запрос дизайнера;
     learn — опыт студии (утверждённые клиентами эскизы прошлых сделок и идеи «Беру»)."""
     content: list = []
     if wall:
         content += [{"type": "text", "text": "Картинка дизайнера (основа):" if own else "Фото стены:"}, _img(wall)]
+    # порядок картинок как у модели картинок: основа, потом логотипы/примеры команды, потом примеры клиента
+    no = 1 if wall else 0
+    for role, x in extras or []:
+        no += 1
+        content += [{"type": "text", "text": f"Картинка {no} — {'Логотип клиента' if role == 'logo' else 'Пример от команды'}:"}, _img(x)]
     if refs:
         content.append({"type": "text", "text": "Примеры, которые понравились клиенту:"})
         content += [_img(r) for r in refs]
@@ -364,6 +388,7 @@ def work(ids: list[int], own_img: bytes | None = None):
         parent = conn.execute("SELECT * FROM design_ai_drafts WHERE id=%s", (first["parent_id"],)).fetchone() if first["parent_id"] else None
         pfile = conn.execute("SELECT drive_id FROM files WHERE id=%s", (parent["file_id"],)).fetchone() if parent and parent["file_id"] else None
         wall = wall_photo(conn, first["deal_id"])
+        extras = brief_extras(conn, first["deal_id"])
         learn = experience(conn, t) if first["mode"] in ("brief", "more") else {}
     mode = first["mode"]
     prov = first["provider"] if _has(first["provider"]) else (final_provider() if mode == "final" else provider())
@@ -387,7 +412,7 @@ def work(ids: list[int], own_img: bytes | None = None):
     try:
         ideas, cost = concepts(brief_text(t), base_img or (None if own_img or mode == "fix" else wall), refs, len(rows) // k,
                                base=parent, ask=first["ask"] if mode == "fix" else None, own=first["ask"] if mode == "own" else None,
-                               learn=learn)
+                               learn=learn, extras=extras)
     except Exception as ex:  # noqa: BLE001
         print("sketchai concepts:", ex)
         return _fail(ids, "ИИ не ответил — попробуйте ещё раз")
@@ -406,7 +431,7 @@ def work(ids: list[int], own_img: bytes | None = None):
     if not prov:
         return
     # правка — поверх прежнего черновика; свой запрос — поверх картинки дизайнера (если приложил) или стены; иначе — фото стены
-    images = [x for x in [base_img or (wall if mode != "own" or not own_img else None)] if x] + refs
+    images = [x for x in [base_img or (wall if mode != "own" or not own_img else None)] if x] + [x for _, x in extras] + refs
     for row in done:
         draw(row["id"], row["provider"] if _has(row["provider"]) else prov, images)
 

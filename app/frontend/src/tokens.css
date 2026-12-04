@@ -2382,3 +2382,15 @@ body.web .partywrap { max-width: 760px; }
   .party .partylead { grid-area: l; margin: 10px 0 0; } .party .partytimer, .party .partynow { grid-area: c; align-self: center; margin: 0; min-width: 360px; }
   .party .partyrows { grid-area: r; } .party .partyrows > div:first-child { border-top: 0; padding-top: 0; }
   .party .partyedit { grid-area: e; width: auto; justify-self: start; } .party .partybox { grid-area: b; } }
+
+/* материалы дизайна: метка и «Убрать» (HEAD 04.12) */
+.dtmi { position: relative; display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
+.dtmi.on { width: 112px; }
+.dtmi.on .dtthumb { width: 112px !important; max-width: 112px !important; height: 72px !important; flex-basis: auto !important; }
+.dtthumb { position: relative; }
+.dtrole { position: absolute; left: 2px; bottom: 2px; font-style: normal; font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; }
+.dtrole.wall { background: var(--accent, #e2183d); }
+.dtmiact { display: flex; gap: 4px; }
+.dtmiact select { flex: 1; min-width: 0; font-size: 11px; padding: 2px; height: 26px; }
+.dtmiact button { flex: none; padding: 2px 6px; height: 26px; }
+.dtmihint a { cursor: pointer; text-decoration: underline; }
