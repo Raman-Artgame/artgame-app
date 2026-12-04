@@ -247,25 +247,50 @@ function TikTokKeys({ d, onDone }) {
   </div>
 }
 
+// HEAD 04.12: рилс, утверждённый для Instagram, сам идёт в TikTok; агент сам предлагает нарезки из архива — «Утверждаю» здесь же.
+const TTSRC = { tiktok: 'из рилс Instagram', tiktok_cut: 'нарезка из архива' }
 function TikTokAgent() {
   const [d, setD] = useState(null)
   const [msg, setMsg] = useState('')
   const [tick, setTick] = useState(0)
+  const [busy, setBusy] = useState(false)
   useEffect(() => { api('/mkt/tiktok').then(setD, e => setD({ err: e.message })) }, [tick])
   if (!d) return null
   if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
+  const again = () => setTick(t => t + 1)
   const connect = () => api('/mkt/tiktok/connect', { method: 'POST', body: {} }).then(r => goAuth(r.url), e => setMsg(e.message))
+  const c = d.clips || {}
+  const setC = ch => api('/mkt/tiktok/clips', { method: 'POST', body: { mirror: c.mirror, cuts: c.cuts, per_week: c.per_week, ...ch } }).then(again, e => setMsg(e.message))
+  const cutNow = () => { setBusy(true); setMsg('Агент режет ролики — это пара минут…'); api('/mkt/tiktok/clips/run', { method: 'POST', body: {} }).then(r => { setBusy(false); setMsg(typeof r.cuts === 'number' ? `Готово: нарезок ${r.cuts}, рилс из Instagram ${r.mirror}.` : r.cuts); again() }, e => { setBusy(false); setMsg(e.message) }) }
+  const review = (id, approve) => {
+    const note = approve ? null : window.prompt('Что не так? (агент учтёт)')
+    if (!approve && !note) return
+    api(`/mkt/posts/${id}/review`, { method: 'POST', body: { approve, note } }).then(again, e => setMsg(e.message))
+  }
   return <div className="card thrag ttag">
     <div className="head"><h3>🎵 TikTok-агент</h3>{d.user?.username && <span className="small muted">@{d.user.username}</span>}</div>
-    <p className="small muted">Ролик для TikTok ставится в контент-план (площадка TikTok, рилс) и идёт на «Утверждаю». В день выхода агент сам кладёт его в черновики TikTok и пишет SMM в бот: добавить трендовый звук, вставить подпись, нажать «Опубликовать». Когда вышло — само отметится «Вышло» со ссылкой.</p>
-    {!d.keys && (d.head ? <TikTokKeys d={d} onDone={() => setTick(t => t + 1)} /> : <p className="small why">Ждёт ключей приложения TikTok — вставляет HEAD.</p>)}
+    <p className="small muted">Рилс, который ты утвердил для Instagram, сам ставится и в TikTok. Ещё агент сам монтирует ролики из нашего архива видео под бит трендовых звуков (склейки по 120 BPM) — с подписью, хэштегами и подсказкой звука — и ждёт твоего «Утверждаю». В день выхода ролик сам ложится в черновики TikTok, SMM в боте получает подпись: добавить трендовый звук и нажать «Опубликовать». Вышло — отметится само.</p>
+    {!d.keys && (d.head ? <TikTokKeys d={d} onDone={again} /> : <p className="small why">Ждёт ключей приложения TikTok — вставляет HEAD.</p>)}
     {d.keys && !d.connected && (d.head ? <button onClick={connect}>Подключить TikTok</button> : <p className="small why">TikTok ещё не подключён — подключает HEAD.</p>)}
+    {d.head && d.keys && <div className="ttclips">
+      <label className="thauto"><input type="checkbox" checked={!!c.mirror} onChange={e => setC({ mirror: e.target.checked })} /> Рилс из Instagram — сам в TikTok</label>
+      <label className="thauto"><input type="checkbox" checked={!!c.cuts} onChange={e => setC({ cuts: e.target.checked })} /> Нарезки из архива: <select value={c.per_week} disabled={!c.cuts} onChange={e => setC({ per_week: +e.target.value })}>{[2, 3, 4, 5, 7].map(n => <option key={n} value={n}>{n} в неделю</option>)}</select></label>
+      <button className="ghost" disabled={busy || !c.cuts} onClick={cutNow}>✂ Нарезать сейчас</button>
+      {c.last?.at && <span className="small muted"> последний раз {c.last.at}</span>}
+    </div>}
+    {c.sounds?.items?.length > 0 && <details className="ttsounds"><summary className="small">🎶 Трендовые звуки недели ({c.sounds.items.length})</summary>
+      {c.sounds.items.map((x, i) => <p key={i} className="small"><b>{x.title}</b> — {x.artist}<br /><span className="muted">{x.mood}. {x.why}</span></p>)}
+    </details>}
     {msg && <p className="small why">{msg}</p>}
-    {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
-      <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span></div>
+    {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost ttpost">
+      <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span>{TTSRC[x.agent] && <> · {TTSRC[x.agent]}</>}</div>
       <p className="thrtext">{x.title}</p>
+      {x.files?.[0]?.url && <video className="ttvid" src={x.files[0].url} poster={x.files[0].poster || undefined} controls muted playsInline preload="none" />}
+      {x.caption && <p className="small ttcap">{x.caption}</p>}
+      {x.sound && <p className="small muted">🎶 Звук: {x.sound}</p>}
       {x.pub_error && <p className="small why">TikTok не принял: {x.pub_error}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
+      {d.head && x.status === 'pending' && <div className="seg"><button onClick={() => review(x.id, true)}>Утверждаю</button><button className="ghost" onClick={() => review(x.id, false)}>Вернуть</button></div>}
     </div>)}
   </div>
 }
