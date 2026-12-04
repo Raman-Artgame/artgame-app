@@ -2310,4 +2310,4 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
   border-bottom: 1px solid var(--line); }
 .pdfview .pdfpages { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pdfview .pdfpg { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); background: #fff; }
-@media (max-width: 700px) { .offbox { flex-wrap: wrap; } }
+@media (max-width: 700px) { .offbox { flex-wrap: wrap; } .offbox .offtxt { flex: 1 1 calc(100% - 20px); } }   /* узко: текст на всю строку, кнопка ниже — слова не рвём */
