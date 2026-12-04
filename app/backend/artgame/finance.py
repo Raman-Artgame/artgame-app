@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import db, drive
-from .deps import require_head
+from .deps import is_owner, require_head, require_owner
 from .work import active, with_receipt
 
 HIST_CUT = date(2026, 11, 1)   # живой учёт с ноября 2026 (= fin_bx.START); раньше — история из старых таблиц
@@ -90,7 +90,7 @@ def _f(x) -> float:
 # ---------- справочники ----------
 
 @router.get("/fin/dict")
-def fin_dict(_: dict = Depends(require_head)):
+def fin_dict(me: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         return {"accounts": conn.execute("SELECT code, title FROM fin_accounts WHERE active ORDER BY sort").fetchall(),
                 "articles": conn.execute("""SELECT code, title, kind, plan_key,
@@ -98,7 +98,7 @@ def fin_dict(_: dict = Depends(require_head)):
                                             EXISTS (SELECT 1 FROM fin_recurring r WHERE r.article_code=fin_articles.code AND r.active AND r.auto) AS auto
                                      FROM fin_articles WHERE active ORDER BY sort""").fetchall(),
                 "payees": conn.execute("SELECT id, name, grp FROM fin_payees WHERE status='active' ORDER BY grp, name").fetchall(),
-                "groups": GROUP_TITLE}
+                "groups": GROUP_TITLE, "owner": is_owner(me)}   # отменять операции — только HEAD лично (04.12)
 
 
 # ---------- журнал денег ----------
@@ -200,7 +200,7 @@ def ledger_list(ym: str | None = None, _: dict = Depends(require_head)):
 
 
 @router.post("/fin/ledger/{item_id}/cancel")
-def ledger_cancel(item_id: int, bg: BackgroundTasks, p: dict = Depends(require_head)):
+def ledger_cancel(item_id: int, bg: BackgroundTasks, p: dict = Depends(require_owner)):
     """Ошибочная операция: не удаляем, помечаем «отменено» (у перевода — обе строки)."""
     with db.pool.connection() as conn, conn.transaction():
         row = conn.execute("UPDATE fin_ledger SET status='cancelled' WHERE id=%s AND status='active' RETURNING *", (item_id,)).fetchone()

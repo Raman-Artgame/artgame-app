@@ -300,7 +300,7 @@ function Ledger({ m, d }) {
             {d.accounts.map(a => <option key={a.code} value={a.code}>{a.title}</option>)}</select></div>}
         {unchecked(x) && <div className="small why">внёс МОП · на сверке: проверьте чек и выписку</div>}</div>
       {unchecked(x) && <button className="mini" onClick={() => api(`/fin/ledger/${x.id}/check`, { method: 'POST' }).then(load, err(setE))}>✓</button>}
-      {x.status === 'active' && <button className="ghost mini" onClick={() => cancel(x.id)}>✕</button>}
+      {x.status === 'active' && d.owner && <button className="ghost mini" onClick={() => cancel(x.id)}>✕</button>}
     </div>)}
     {rows && !rows.length && !form && <p className="small muted">Операций за месяц нет. Начните с «Остаток на начало» по каждому счёту.</p>}
   </div></>
@@ -417,7 +417,7 @@ function PayRow({ r, m, d, reload, strict }) {
         {x.account_code === 'cash' && (x.ack_at ? ' · получил ' + dshort(x.ack_at) : ' · ждёт «Получил»')}
         {x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : x.account_code !== 'cash' && ' · без чека'}
         {' · '}<a onClick={() => setAtt(att === x.id ? null : x.id)}>{att === x.id ? 'закрыть' : x.receipt_url ? 'заменить чек' : '🧾 прикрепить чек'}</a>
-        {' · '}<a className="undo" onClick={() => undo(x)}>отменить</a></span>
+        {d.owner && <>{' · '}<a className="undo" onClick={() => undo(x)}>отменить</a></>}</span>
         <span className="nowrap">{money(+x.amount)}</span></div>
         {att === x.id && <div className="payatt">{busy ? <p className="small muted">Загружаю чек…</p> : <Receipt pick={f => attach(x.id, f)} />}</div>}</React.Fragment>)}
       {!(r.payments || []).length && <p className="small muted">Выплат за этот месяц ещё не было.</p>}

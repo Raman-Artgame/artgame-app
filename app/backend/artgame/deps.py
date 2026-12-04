@@ -84,3 +84,16 @@ def require_head(p: dict = Depends(current_person)) -> dict:
     if p["role_code"] != "head" or p["status"] != "active":
         raise HTTPException(403, "head only")
     return p
+
+
+def is_owner(p: dict) -> bool:
+    """Лично HEAD (Раман): Telegram ID из ARTGAME_HEAD_TG_ID. Другие с ролью HEAD — нет (HEAD 04.12)."""
+    from .config import settings
+    return bool(settings.head_tg_id) and p.get("tg_id") == settings.head_tg_id and not p.get("_view_as")
+
+
+def require_owner(p: dict = Depends(require_head)) -> dict:
+    """HEAD 04.12: «откатить — сделать только лично у меня»: отмена операций журнала денег (в т.ч. выплат ФОТ)."""
+    if not is_owner(p):
+        raise HTTPException(403, "отменить может только HEAD лично")
+    return p
