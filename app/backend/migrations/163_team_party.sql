@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS team_party (
     starts_at       timestamptz NOT NULL,
     address_open_at timestamptz NOT NULL,
     hide_at         timestamptz NOT NULL,
+    lead            text NOT NULL DEFAULT '',
     address         text NOT NULL DEFAULT '',
     dress           text NOT NULL DEFAULT '',
     gift            text NOT NULL DEFAULT '',
@@ -21,13 +22,14 @@ CREATE TABLE IF NOT EXISTS team_party (
 );
 
 -- Текст — со слов HEAD 04.12; дальше правит HEAD на Пульте. Из саппортов приглашены только Аля Буторина и Индира.
-INSERT INTO team_party (title, starts_at, address_open_at, hide_at, dress, gift, add_ids)
+INSERT INTO team_party (title, lead, starts_at, address_open_at, hide_at, dress, gift, add_ids)
 SELECT 'День рождения ARTGAME',
+       'Собираемся всей командой, чтобы отметить год, который мы раскрасили вместе. Будет красиво, вкусно и громко — ждём каждого.',
        timestamp '2026-12-15 16:00' AT TIME ZONE 'Asia/Almaty',
        timestamp '2026-12-15 12:00' AT TIME ZONE 'Asia/Almaty',
        timestamp '2026-12-16 06:00' AT TIME ZONE 'Asia/Almaty',
-       'Светское мероприятие — приходим нарядными',
-       'Грязный Санта: каждый приходит с подарком до 7 777 ₸',
+       'Светский вечер. Платья, костюмы, блеск — приходи так, чтобы самому захотелось сделать фото.',
+       'Грязный Санта: принеси подарок до 7 777 ₸, красиво упакованный и с сюрпризом. Его могут забрать — а могут и украсть.',
        coalesce((SELECT array_agg(id ORDER BY id) FROM people
                  WHERE status = 'active' AND role_code = 'support'
                    AND (full_name ILIKE '%Буторин%' OR full_name ILIKE 'Индира%' OR full_name ILIKE '% Индира%'
