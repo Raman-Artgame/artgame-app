@@ -196,3 +196,21 @@ def test_brand_videos_not_synced(client):
         mediasync.sync_drive_unit(c, "src", found)
         got = {r["drive_id"] for r in c.execute("SELECT drive_id FROM files WHERE drive_id IN ('brv1','brp1','ctv1')").fetchall()}
     assert got == {"brp1", "ctv1"}
+
+
+def test_mediasync_error_retries(client, monkeypatch):
+    """04.12: сделка с ошибкой Диска не считается сверенной на 12 часов — повтор через час, номер в отчёте."""
+    from artgame import mediasync
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, drive_folder) VALUES (7050, 'Больница', 'fold705') ON CONFLICT (id) DO NOTHING")
+    monkeypatch.setattr(mediasync.drive, "Drive", lambda: None)
+
+    def boom(d, root):
+        raise TimeoutError("drive")
+    monkeypatch.setattr(mediasync, "walk", boom)
+    r = mediasync.run_objects(40)
+    assert {"object_id": 7050, "error": "TimeoutError"} in r["errors"]
+    with db.pool.connection() as c:
+        t = c.execute("SELECT media_synced_at < now() - interval '10 hours' AS soon FROM objects WHERE id=7050").fetchone()
+    assert t["soon"]
