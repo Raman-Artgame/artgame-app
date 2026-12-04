@@ -60,6 +60,15 @@ async function open(b, id, width = 390) {
   await row2.locator('.paysub').click()
   await row2.getByPlaceholder(/Выплата, ₸/).waitFor()
   await row2.locator('.offtag.on', { hasText: /^официально/ }).waitFor()                     // первая выплата — официально
+  // HEAD 04.12: развёрнутая сводка человека — проекты, смены, месяцы, выплаты
+  await row2.getByRole('button', { name: /Подробно: проекты/ }).click()
+  const sh = h.locator('.sheetbox .pslip')
+  await sh.locator('.pmonths button.on').waitFor()
+  await sh.getByText('Выплаты').waitFor()
+  await sh.getByText(/официально/).first().waitFor()
+  await h.waitForTimeout(400)
+  await h.screenshot({ path: `${shots}/zarplata-svodka.png` })
+  await h.locator('.sheetbox .x').click()
   await row2.getByPlaceholder(/Выплата, ₸/).fill('50000')
   await row2.locator('.segf.accs').getByRole('button', { name: 'Наличные' }).click()
   await row2.getByRole('button', { name: /^Выплачено/ }).click()
@@ -73,6 +82,33 @@ async function open(b, id, width = 390) {
   const sent = (await call(1000, '/_e2e/sent')).filter(x => x.tg === 7100 && /Зарплата за/.test(x.text || ''))
   assert.strictEqual(sent.length, 2, 'два сообщения сотруднику')
   assert.ok(/Осталось получить/.test(sent[0].text) && /наличными/.test(sent[1].text) && /выплачено всё/.test(sent[1].text))
+  // HEAD 04.12: сводка человека со сменами по проектам — саппорт с тремя сменами на двух объектах прошлого месяца
+  await call(1000, '/_e2e/consts', { 'pay.final_day': 5, 'pay.support.shift': 10000, 'shift.hours': 10 })
+  const s2 = await call(7101, '/register', { full_name: 'Сводка Ерлан' })
+  await call(1000, `/people/${s2.id}`, { role_code: 'support', zones: ['mural'] })
+  const d0 = `${ym}-1`
+  execSync(`psql ${process.env.ARTGAME_DATABASE_URL} -qc "INSERT INTO objects (id, title, city) VALUES (9701, 'Школа № 12, холл', 'Астана'), (9702, 'Кофейня Bloom', 'Алматы') ON CONFLICT DO NOTHING;
+    INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status, kind, trip, role_code) VALUES
+    (gen_random_uuid(), ${s2.id}, 9701, 'mural', '${d0}0 09:00+05', '${d0}0 19:00+05', 'approved', 'work', false, 'support'),
+    (gen_random_uuid(), ${s2.id}, 9701, 'mural', '${d0}1 09:00+05', '${d0}1 19:00+05', 'approved', 'work', false, 'support'),
+    (gen_random_uuid(), ${s2.id}, 9702, 'mural', '${d0}4 08:00+05', '${d0}4 18:00+05', 'approved', 'road', true, 'support')"`)
+  await call(1000, `/fin/payroll/${ym}/compute`, {})
+  const fr2 = await call(1000, '/fin/payroll/' + ym)
+  const er = fr2.rows.find(x => x.name === 'Сводка Ерлан')
+  const kc = await call(1000, `/fin/payee/${er.id}/card?ym=${ym}`)
+  assert.strictEqual(kc.shifts, 3, 'три смены в сводке')
+  assert.strictEqual(kc.projects.length, 2, 'два проекта')
+  const h2 = await open(b, 1000)
+  const row3 = h2.locator('.card.payday .payrow', { hasText: 'Сводка Ерлан' })
+  await row3.locator('.head').click()
+  await row3.getByRole('button', { name: /Подробно: проекты/ }).click()
+  const sh2 = h2.locator('.sheetbox .pslip')
+  await sh2.locator('.pproj').first().locator('summary').click()
+  await sh2.getByText(/командировка/).count()
+  await sh2.locator('.pproj', { hasText: 'Школа № 12' }).getByText(/Саппорт|support/).first().waitFor()
+  await h2.waitForTimeout(500)
+  assert.ok(await h2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'шире экрана')
+  await h2.screenshot({ path: `${shots}/zarplata-svodka-proekty.png` })
   const pc = await open(b, 1000, 1440)
   await pc.locator('.card.payday').getByText(/Зарплата за/).waitFor()
   await pc.screenshot({ path: `${shots}/zarplata-pk.png` })

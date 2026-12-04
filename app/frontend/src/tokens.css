@@ -2396,3 +2396,15 @@ body.web .partywrap { max-width: 760px; }
 .dtmiact select { flex: 1; min-width: 0; font-size: 11px; padding: 2px; height: 26px; }
 .dtmiact button { flex: none; padding: 2px 6px; height: 26px; }
 .dtmihint a { cursor: pointer; text-decoration: underline; }
+/* Сводка зарплаты сотрудника (HEAD 04.12) */
+.pcardbtn { align-self: flex-start; margin-bottom: 6px; }
+.pslip .pmonths { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 10px; }
+.pslip .pmonths button { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; min-width: 96px; background: var(--card2, rgba(255,255,255,.04)); border: 1px solid var(--line, rgba(255,255,255,.08)); border-radius: 12px; color: var(--text); font-size: 13px; }
+.pslip .pmonths button.on { border-color: var(--accent, #e30b2c); }
+.pslip .pmonths span { color: var(--muted); font-size: 12px; }
+.pslip .pmonths i { font-style: normal; font-size: 11px; color: var(--muted); }
+.pslip .pmonths i.owe { color: var(--warn, #f5a524); }
+.pslip .pproj { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding: 8px 0; }
+.pslip .pproj summary { display: flex; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.pslip .pproj summary > span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.pslip .pproj[open] summary { margin-bottom: 6px; }

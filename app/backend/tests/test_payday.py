@@ -101,3 +101,27 @@ def test_pay_official(client, team, monkeypatch):  # noqa: F811
     assert client.post(f"/api/fin/ledger/{a['id']}/official", json={"official": False}, headers=hdr(2000)).status_code == 403
     assert client.post(f"/api/fin/ledger/{a['id']}/official", json={"official": False}, headers=hdr(1000)).json()["official"] is False
     assert client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["paid_official"] == 0
+
+
+def test_payee_card(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «развёрнутый список полностью — за что человек получил, на каких проектах работал»."""
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    s = _shift(client, 2000, "mural", 3)
+    client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
+    s2 = _shift(client, 2000, "mural", 4)
+    client.post(f"/api/shift/{s2['id']}/review", json={"approve": True}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        st = c.execute("SELECT (started_at AT TIME ZONE 'Asia/Almaty')::date AS d FROM shifts WHERE id=%s", (s["id"],)).fetchone()["d"]
+    ym = f"{st.year}-{st.month:02d}"
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    client.post(f"/api/fin/payroll/{ym}/pay", headers=hdr(1000), json={"client_uid": str(uuid.uuid4()), "payee_id": sup["id"], "amount": 1000,
+                                                                     "account": "cash", "op_date": st.isoformat(), "official": True})
+    assert client.get(f"/api/fin/payee/{sup['id']}/card", headers=hdr(2000)).status_code == 403
+    k = client.get(f"/api/fin/payee/{sup['id']}/card?ym={ym}", headers=hdr(1000)).json()
+    assert k["payee"]["name"] == "P2000" and k["month"] == ym and k["shifts"] == 2
+    assert k["months"][0]["ym"] == ym and k["months"][0]["official"] == 1000 and k["official"] == 1000
+    pr = k["projects"][0]
+    assert len(pr["shifts"]) == 2 and pr["title"] and pr["sum"] == 2 * VALS["pay.support.shift"]
+    assert k["accrued"] == sup["accrued"] and len(k["payments"]) == 1
+    assert not any(o["kind"] == "diff" for o in k["other"])
