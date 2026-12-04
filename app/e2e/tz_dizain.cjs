@@ -85,6 +85,16 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await m.locator('.sheetbox .dtlink').waitFor()
   const url = (await m.locator('.sheetbox .dtlink').textContent()).match(/https?:\S+brief=\S+/)[0]
   await m.screenshot({ path: `${shots}/tz-2-mop-ssylka.png` })
+  // HEAD 04.12: клиент не заполняет — «Заполнить бриф самим»: та же страница брифа поверх приложения, с пометкой
+  await m.locator('.sheetbox').getByRole('button', { name: /Заполнить бриф самим/ }).click()
+  await m.locator('.cbover').getByText('Заполняешь за клиента').waitFor()
+  await m.locator('.cbover .cbtiles button').first().waitFor()
+  await fits(m, 'бриф за клиента')
+  await m.screenshot({ path: `${shots}/tz-2b-brif-samim.png` })
+  await m.locator('.cbover').getByRole('button', { name: /Закрыть/ }).click()
+  await m.locator('.cbover').waitFor({ state: 'detached' })
+  await m.locator('.dtdeal').getByRole('button', { name: /Бриф клиенту|Ссылка на бриф/ }).first().click()
+  await m.locator('.sheetbox .dtlink').waitFor()
   assert.strictEqual(await m.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('artgame.needdesign.')).length), 0, 'черновик стёрт после отправки')
   await m.locator('.sheetbox .x').click()
   await m.locator('.dtdeal .dtrow', { hasText: 'Школа' }).waitFor()

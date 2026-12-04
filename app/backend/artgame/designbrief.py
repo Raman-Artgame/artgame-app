@@ -146,6 +146,7 @@ def brief_get(token: str):
 class BriefIn(BaseModel):
     answers: dict
     lang: str = "ru"
+    by: str | None = None   # "team" — заполнили за клиента МОП/дизайнер/HEAD из задания (HEAD 04.12)
 
 
 def clean_client(a: dict) -> dict:
@@ -176,6 +177,8 @@ def brief_post(token: str, b: BriefIn):
     if not ans:
         raise HTTPException(400, "Ответьте хотя бы на один вопрос")
     ans["lang"] = "kk" if b.lang == "kk" else "ru"
+    if b.by == "team":
+        ans["by"] = "team"
     with db.pool.connection() as conn, conn.transaction():
         t = _by_token(conn, token, lock=True)
         if t["stage"] == "done":

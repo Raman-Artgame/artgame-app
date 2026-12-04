@@ -71,6 +71,13 @@ def test_tz_and_brief(client, dz, monkeypatch):  # noqa: F811
     assert cb["walls"][0] == {"zone": "Коридор", "size": "10–30 м²"} and len(cb["walls"]) == 12 and len(cb["idea"]) == 600 and cb["lang"] == "kk" and "junk" not in cb
     assert r["client_brief_at"] and r["brief_sent"] and r["materials"] == 2
     assert client.get(f"/api/brief/{token}").json()["done"]
+    assert "by" not in cb
+    # HEAD 04.12: бриф за клиента из задания — те же ответы, пометка «заполнила команда»; в подсказку ИИ пометка не идёт
+    client.post(f"/api/brief/{token}", json={"by": "team", "answers": {"cat": "Дети и школы", "pal": ["Пастель"]}})
+    cb = client.get("/api/design/tasks", headers=hdr(7100)).json()["items"][0]["client_brief"]
+    assert cb["by"] == "team" and cb["cat"] == ["Дети и школы"]
+    from artgame import sketchai
+    assert "team" not in sketchai.brief_text({"client_brief": cb})
 
 
 def test_brief_from_deal_without_task(client, dz, monkeypatch):  # noqa: F811

@@ -48,7 +48,9 @@ function restore(ans) {
   return a
 }
 
-export function ClientBriefPage({ token }) {
+// team (HEAD 04.12: «кнопки заполнения брифа самостоятельно, если заказчик не заполнял, чтобы генерации были точнее»):
+// та же страница поверх приложения — МОП, дизайнер или HEAD отвечают за клиента; ответы помечаются «заполнила команда».
+export function ClientBriefPage({ token, team, onClose }) {
   const [kk, setKk] = useState(false)
   const [task, setTask] = useState(undefined)
   const [a, setA] = useState(EMPTY)
@@ -68,12 +70,14 @@ export function ClientBriefPage({ token }) {
       if (r.likes.length || r.nos.length) setCard(99)
       if (t.done) setState('done'); if (t.answers?.lang === 'kk') setKk(true)
     }, () => setTask(null))
+    return () => { if (team) document.body.classList.remove('cbpage') }
   }, [])
   useEffect(() => { if (!toast) return; const h = setTimeout(() => setToast(''), 1300); return () => clearTimeout(h) }, [toast])
 
   if (task === undefined) return <div className="cb"><p className="cbmuted">…</p></div>
   const Lang = <div className="cblang"><button className={!kk ? 'on' : ''} onClick={() => setKk(false)}>RU</button><button className={kk ? 'on' : ''} onClick={() => setKk(true)}>ҚАЗ</button></div>
-  const Top = <div className="cbtop"><b className="cblogo">ARTGAME</b>{Lang}</div>
+  const Top = <><div className="cbtop"><b className="cblogo">ARTGAME</b>{Lang}{team && <button className="cbghost cbclose" onClick={onClose}>✕ Закрыть</button>}</div>
+    {team && <p className="cbmuted cbteam">Заполняешь за клиента — что не знаешь, пропускай. Ответы сразу уйдут в задание, по ним точнее рисует ИИ.</p>}</>
   if (task === null) return <div className="cb">{Top}<div className="cbcard"><h1 className="cbq">{L(T.bad)}</h1></div></div>
 
   const cat = CATS.find(c => c.ru === a.cat)
@@ -115,7 +119,7 @@ export function ClientBriefPage({ token }) {
     } catch { setPics(p => p.map(x => x.id === id ? { ...x, state: 'bad' } : x)) } } }
   const send = () => { setState('sending')
     const walls = a.walls.filter(w => w.zone || w.size)
-    fetch(`/api/brief/${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: { ...a, walls }, lang: kk ? 'kk' : 'ru' }) })
+    fetch(`/api/brief/${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answers: { ...a, walls }, lang: kk ? 'kk' : 'ru', ...(team ? { by: 'team' } : {}) }) })
       .then(r => setState(r.ok ? 'done' : 'fail'), () => setState('fail')) }
 
   let body = null

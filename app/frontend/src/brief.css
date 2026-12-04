@@ -116,3 +116,8 @@ body.cbpage { background: #0e0d10; color: #f3eff4; color-scheme: dark; margin: 0
 @media (prefers-reduced-motion: reduce) { .cbcardx, .cbtoast { transition: none; animation: none; } }
 
 .cbnav .cbneed { order: -1; flex-basis: 100%; margin: 0; font-size: 13px; color: #f0b54a; text-align: center; }   /* что сделать, чтобы «Дальше» включилась (HEAD 03.12 «всё ли понятно») */
+
+/* бриф за клиента поверх приложения (HEAD 04.12) */
+.cbover { position: fixed; inset: 0; z-index: 2000; overflow: auto; background: #0e0d10; color: #f3eff4; }
+.cb .cbclose { width: auto; padding: 4px 10px; font-size: 13px; margin-left: 8px; }
+.cb .cbteam { margin: 6px 0 0; font-size: 13px; }

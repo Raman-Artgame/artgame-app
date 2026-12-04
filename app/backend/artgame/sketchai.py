@@ -148,7 +148,7 @@ def brief_text(t: dict, deal_title: str = "") -> str:
         lines.append(f"ТЗ, {k}: {', '.join(v)}")
     cb = t.get("client_brief") or {}
     for k, v in cb.items():
-        if k in ("lang", "name", "phone", "budget"):
+        if k in ("lang", "name", "phone", "budget", "by"):
             continue
         if k == "walls":
             v = "; ".join(f"{w.get('zone') or 'стена'} {w.get('size') or ''}".strip() for w in v)

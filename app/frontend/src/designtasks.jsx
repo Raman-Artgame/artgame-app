@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Sheet } from './ui.jsx'
+import { ClientBriefPage } from './brief.jsx'
 import { cleanTitle, loadToday } from './crm.jsx'
 import { Gallery, Viewer, uploadBig } from './objects.jsx'
 import { CamLabel } from './camera.jsx'
@@ -108,12 +109,17 @@ export function BriefLink({ task, onClose }) {
   const path = draft ? `/bx/deals/${task.dealId || task.deal_id}/brief-link` : `/design/tasks/${task.id}/brief-link`
   useEffect(() => { api(path, { method: 'POST' }).then(r => setUrl(r.url), e => setMsg(e.message)) }, [path])
   const text = `Здравствуйте! Чтобы дизайнер ARTGAME точнее попал в ваш запрос, пройдите, пожалуйста, короткий бриф: 5 шагов, пара минут, только нажатия — стили выбираете по картинкам-примерам, можно сразу приложить фото стены: ${url}`
+  const [self, setSelf] = useState(false)   // HEAD 04.12: заполнить бриф самим, если клиент не заполнил
+  const token = url ? new URL(url, location.origin).searchParams.get('brief') : ''
+  if (self && token) return <div className="cbover"><ClientBriefPage token={token} team onClose={() => { setSelf(false); onClose() }} /></div>
   const copy = () => navigator.clipboard?.writeText(text).then(() => setMsg('Скопировано — вставьте клиенту в переписку.'), () => setMsg('Не скопировалось — выделите текст и скопируйте вручную.'))
   return <Sheet title="Бриф клиенту" onClose={onClose}>
     <p className="small muted">Клиент открывает ссылку без входа, на русском или казахском, и отвечает нажатиями. {draft ? 'Задания на дизайн ещё нет: оно заведётся само, когда клиент ответит, срок — по ответу клиента. Фото стены лягут в папку сделки.' : `Ответы и фото стены сами попадут в задачу «${task.title}».`}</p>
     {url ? <><div className="dtlink">{text}</div>
       <button onClick={copy}>Скопировать сообщение</button>
-      {navigator.share && <button className="ghost" onClick={() => navigator.share({ text }).catch(() => {})}>Поделиться…</button>}</> : !msg && <p className="muted small">Готовлю ссылку…</p>}
+      {navigator.share && <button className="ghost" onClick={() => navigator.share({ text }).catch(() => {})}>Поделиться…</button>}
+      <p className="small muted">Клиент не заполняет? Ответь за него сам — по брифу точнее рисует ИИ.</p>
+      <button className="ghost" onClick={() => setSelf(true)}>✍️ Заполнить бриф самим</button></> : !msg && <p className="muted small">Готовлю ссылку…</p>}
     {msg && <p className="small why">{msg}</p>}
   </Sheet>
 }
@@ -122,7 +128,7 @@ export function BriefLink({ task, onClose }) {
 export function ClientBrief({ t }) {
   const cb = t.client_brief
   if (!cb) return t.brief_sent ? <p className="small muted">Бриф клиенту отправлен — ответа пока нет.</p> : null
-  return <div className="dtbox"><p className="dtcap">Бриф клиента · {dm(t.client_brief_at)}{cb.lang === 'kk' ? ' · қаз' : ''}</p>
+  return <div className="dtbox"><p className="dtcap">{cb.by === 'team' ? 'Бриф · заполнила команда' : 'Бриф клиента'} · {dm(t.client_brief_at)}{cb.lang === 'kk' ? ' · қаз' : ''}</p>
     {CLIENT.filter(([k]) => cb[k]).map(([k, name]) => <div key={k} className="dtkv"><span className="muted">{name}</span><b>{cbValue(cb, k)}</b></div>)}
     {cb.cat && <p className="small muted">Отрасль клиент выбрал сам — те же категории, что «Категория проекта» в сделке. В Битрикс она сама не пишется: МОП ставит её в «Заполнить недостающее».</p>}</div>
 }
@@ -228,8 +234,8 @@ export function DealDesign({ dealId }) {
         {t.drop && <div className="dtask dtdrop"><p className="dtcap">Дизайнер снял задание · {t.drop.by} · {dm(t.drop.at.slice(0, 10))}</p><p>{dropWhy(t)}</p>
           {d.can_add && <div className="dttwo">{!t.drop.seen ? <button className="ghost mini" onClick={() => act(t, 'seen')}>Понял</button> : <span className="small muted">Отмечено. Сделку закройте сами, если клиент ушёл.</span>}
             <button className="mini" onClick={() => act(t, 'revive')}>Снова нужен дизайн</button></div>}</div>}
-        {t.client_brief && <details className="dtcb"><summary className="small">Ответы клиента ▾</summary><ClientBrief t={t} /></details>}
-        {(t.client_brief || t.sketches > 0) && <p className="small muted dtsub">{[t.client_brief ? `клиент заполнил бриф ${dm(t.client_brief_at)} · ${filled(t.client_brief)} ответов` : '',
+        {t.client_brief && <details className="dtcb"><summary className="small">{t.client_brief.by === 'team' ? 'Бриф (заполнила команда) ▾' : 'Ответы клиента ▾'}</summary><ClientBrief t={t} /></details>}
+        {(t.client_brief || t.sketches > 0) && <p className="small muted dtsub">{[t.client_brief ? `${t.client_brief.by === 'team' ? 'бриф заполнила команда' : 'клиент заполнил бриф'} ${dm(t.client_brief_at)} · ${filled(t.client_brief)} ответов` : '',
           t.sketches ? `эскизы: утверждено ${t.sketches_ok} из ${t.sketches}` : ''].filter(Boolean).join(' · ')}</p>}
         {q && <div className="dtask"><p className="dtcap">Вопрос от дизайнера · {q.by}</p><p>«{q.text}»</p>
           {d.can_add && <><textarea rows={2} maxLength={1000} placeholder="Ответ дизайнеру" value={ans[t.id] || ''} onChange={e => setAns({ ...ans, [t.id]: e.target.value })} />
