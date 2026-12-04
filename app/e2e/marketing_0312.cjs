@@ -132,7 +132,7 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await call(1000, '/mkt/places/listings', { platform: '2gis', title: 'ARTGAME — карточка Астана', city: 'Астана' })
   await mktTab(h, 'Площадки'); await h.locator('.plrow.st-hot', { hasText: 'Роспись стен' }).waitFor()
   await shot(h, 'mk0312-pk-7-ploshchadki')
-  await h.getByRole('button', { name: 'Изменить' }).click(); await h.locator('.sheetbox .chips').first().getByRole('button', { name: 'вт' }).click()
+  await h.locator('.plhour').getByRole('button', { name: 'Изменить' }).click(); await h.locator('.sheetbox .chips').first().getByRole('button', { name: 'вт' }).click()
   await h.locator('.sheetbox').getByRole('button', { name: 'Сохранить' }).click(); await h.getByText('вт 10:00').waitFor()
   await h.getByRole('button', { name: 'Доступы' }).click()
   const acc = h.locator('.placc', { hasText: 'Айгерим SMM' })
