@@ -37,7 +37,7 @@ TZ = notify.TZ
 GRAPH = "https://graph.threads.com"
 API = GRAPH + "/v1.0"
 AUTH = "https://threads.com/oauth/authorize"
-SCOPES = "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_manage_insights"
+SCOPES = "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_manage_insights,threads_keyword_search"
 REFRESH_AFTER = 7 * 86400      # продлеваем раз в неделю (Threads: токен живёт 60 дней, продлевать можно через сутки)
 MAX = 500                      # предел текста поста Threads
 PLAN_HOUR = 8
@@ -560,7 +560,9 @@ def run(now: datetime | None = None) -> dict:
     if TAPI is tapi and not has_token():
         out["api"] = "нет токена Threads — план пишется, публикация ждёт токен"
         return out
-    for k, fn in (("published", lambda: publish(now)), ("replies", lambda: replies(now)), ("sent", send_replies)):
+    from . import mktthunt
+    for k, fn in (("published", lambda: publish(now)), ("replies", lambda: replies(now)), ("sent", send_replies),
+                  ("hunt", lambda: mktthunt.hunt(now)), ("hunt_sent", mktthunt.send), ("hunt_watch", mktthunt.watch)):
         try:
             out[k] = fn()
         except Exception as e:  # noqa: BLE001

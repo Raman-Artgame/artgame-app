@@ -32,7 +32,7 @@ export function Places() {
       {!d.platforms.length && <p className="small muted">Пока нет площадок. Доступ к ним даёт HEAD.</p>}
       {d.platforms.length > 0 && <button onClick={() => setEdit({ platform: d.platforms.find(p => p.kind !== 'social')?.key || d.platforms[0].key })}>+ Объявление или карточка</button>}
     </div>
-    {d.platforms.some(p => p.key === 'threads') && <ThreadsAgent />}
+    {d.platforms.some(p => p.key === 'threads') && <><ThreadsAgent /><ThreadsHunt /></>}
     {d.platforms.some(p => p.key === 'tiktok') && <TikTokAgent />}
     {kinds.map(k => <div key={k} className="card"><h3>{KIND[k]}</h3>
       {d.platforms.filter(p => p.kind === k).map(p => <div key={p.key} className="plplat">
@@ -100,6 +100,47 @@ function ListingSheet({ x, plats, onClose, onSaved }) {
     <button disabled={b.title.trim().length < 2} onClick={save}>Сохранить</button>
     {x.id && <div className="seg"><button className="ghost" onClick={() => status('paused')}>На паузу</button><button className="ghost" onClick={() => status('removed')}>Убрать</button></div>}
   </Sheet>
+}
+
+// Поиск заказов в Threads (HEAD 04.12: «отдельный канал продаж, многие ищут художников через Threads»):
+// агент сам находит «ищу художника», уверенным отвечает сам (≤ лимита в день), остальное — сюда и в бот на кнопку.
+function ThreadsHunt() {
+  const [d, setD] = useState(null)
+  const [tick, setTick] = useState(0)
+  const [txt, setTxt] = useState({})
+  const [msg, setMsg] = useState('')
+  const [edit, setEdit] = useState(null)
+  useEffect(() => { api('/mkt/threads/hunt').then(r => { setD(r); setEdit(null) }, e => setD({ err: e.message })) }, [tick])
+  if (!d || d.err) return null
+  const act = (id, action) => api(`/mkt/threads/hunt/${id}`, { method: 'POST', body: { action, text: txt[id] } }).then(() => setTick(t => t + 1), e => setMsg(e.message))
+  const save = () => api('/mkt/threads/hunt/cfg', { method: 'POST', body: { ...edit, words: edit.words.split('\n') } }).then(() => setTick(t => t + 1), e => setMsg(e.message))
+  const ask = d.items.filter(x => x.status === 'asked'), done = d.items.filter(x => x.status !== 'asked')
+  const s = d.stats
+  return <div className="card thhunt">
+    <div className="head"><h3>🔎 Заказы из Threads</h3><span className="small muted">за 30 дней</span></div>
+    <p className="small muted">Агент дважды в день ищет посты «ищу художника», «роспись стен» и отвечает от @artgame.kz. Сам — только когда прямо ищут исполнителя в Казахстане, не больше {d.cfg.per_day} в день и одному человеку раз в месяц; остальное — тебе на кнопку. В директ зовём со словом «{d.code}» — так заявка засчитывается этому каналу.</p>
+    <div className="thstats"><span><b>{s.found}</b> нашёл</span><span><b>{s.sent}</b> ответили</span><span><b>{s.answered}</b> ответили нам</span><span><b>{s.leads}</b> заявок «{d.code}»</span></div>
+    {!s.found && <p className="small why">Пока пусто: поиск по чужим постам Threads откроет после проверки приложения Meta. До неё агент находит только наши посты.</p>}
+    {msg && <p className="small why">{msg}</p>}
+    {ask.length > 0 && <><h4>Ждут решения</h4>{ask.map(x => <div key={x.id} className="thrrep">
+      <div className="small muted">@{x.username} · уверенность {x.score}/10 {x.permalink && <a href={x.permalink} target="_blank" rel="noreferrer">пост ↗</a>}</div>
+      <p>{x.text}</p>
+      <textarea rows={2} value={txt[x.id] ?? x.draft ?? ''} onChange={e => setTxt(t => ({ ...t, [x.id]: e.target.value }))} />
+      <div className="seg"><button className="mini" onClick={() => act(x.id, 'send')}>Ответить</button><button className="ghost mini" onClick={() => act(x.id, 'skip')}>Не надо</button></div>
+    </div>)}</>}
+    {done.length > 0 && <><h4>Последние отклики</h4>{done.slice(0, 10).map(x => <div key={x.id} className="thrpost">
+      <div className="small muted">@{x.username} · {x.auto ? 'ответил сам' : 'по кнопке'}{x.status === 'fail' ? ' · не ушло' : ''} {x.permalink && <a href={x.permalink} target="_blank" rel="noreferrer">пост ↗</a>}</div>
+      <p className="small">«{x.text.slice(0, 160)}»</p><p className="thrtext">→ {x.draft}</p>
+      {x.answer && <p className="small why">🔥 Ответили: «{x.answer}»</p>}
+    </div>)}</>}
+    {d.head && (edit ? <div className="thrconn">
+      <label className="small muted">Слова поиска, по одному в строке</label>
+      <textarea rows={5} value={edit.words} onChange={e => setEdit({ ...edit, words: e.target.value })} />
+      <label className="small"><input type="checkbox" checked={edit.auto} onChange={e => setEdit({ ...edit, auto: e.target.checked })} /> Отвечать самому уверенным</label>
+      <label className="small muted">Сам — не больше в день: <input type="number" min="0" max="10" value={edit.per_day} onChange={e => setEdit({ ...edit, per_day: +e.target.value })} style={{ width: 64 }} /></label>
+      <div className="seg"><button onClick={save}>Сохранить</button><button className="ghost" onClick={() => setEdit(null)}>Отмена</button></div>
+    </div> : <button className="ghost mini" onClick={() => setEdit({ ...d.cfg, words: d.cfg.words.join('\n') })}>Настроить поиск</button>)}
+  </div>
 }
 
 // Вход в Threads/TikTok из Telegram — во внешнем браузере (в окне Telegram после входа Threads открывает ленту, а не «Разрешить», HEAD 04.12)
