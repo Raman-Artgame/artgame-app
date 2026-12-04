@@ -60,7 +60,7 @@ const sql = q => execSync(`psql ${DB} -qAtc "${q}"`).toString().trim()
   // художник: баннер первым на странице, без кнопки «закрыть», адрес ещё закрыт
   const a = await shot(2104, 'prazdnik-1-hudozhnik')
   assert.ok(await a.p.evaluate(() => { const el = document.querySelector('.party'); const r = el.getBoundingClientRect(); return r.top < 20 }), 'баннер на самом верху')
-  await a.p.getByText('Адрес откроется 15 декабря в 12:00').waitFor()
+  await a.p.getByText('Адрес появится здесь сам 15 декабря в 12:00', { exact: false }).waitFor()
   assert.equal(await a.p.locator('.party button').count(), 0, 'у сотрудника в баннере нет кнопок')
   // таймер идёт
   const t1 = await a.p.locator('.partytimer').innerText(); await a.p.waitForTimeout(1500)

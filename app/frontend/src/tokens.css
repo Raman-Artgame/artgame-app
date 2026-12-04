@@ -2354,6 +2354,7 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
   box-shadow: 0 14px 34px -18px rgba(230, 0, 65, .9); column-span: all; }
 .party::after { content: ''; position: absolute; right: -30px; top: -30px; width: 140px; height: 140px; border-radius: 50%; border: 18px solid rgba(255, 255, 255, .08); pointer-events: none; }
 .party h2 { margin: 4px 0 10px; font: 800 24px/1.1 Onest, Inter, system-ui; letter-spacing: -.01em; text-transform: uppercase; }
+.partylead { margin: -2px 0 12px; font-size: 14px; line-height: 1.4; opacity: .95; }
 .partyhead { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 .partykick { padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .22); }
 .partywhen { opacity: .92; text-align: right; }
@@ -2375,6 +2376,9 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .partywrap .party { margin: 0; }
 body.web .partywrap { max-width: 760px; }
 @media (min-width: 1100px) { .partywrap, body.web .partywrap { max-width: none; padding: 24px 40px 0; }
-  .party { display: grid; grid-template-columns: minmax(260px, 1fr) auto minmax(320px, 1.2fr); gap: 4px 28px; align-items: center; }
-  .party .partyhead { grid-column: 1 / -1; } .party h2 { margin: 0; font-size: 30px; } .party .partytimer { margin: 0; min-width: 360px; }
-  .party .partyrows > div:first-child { border-top: 0; } .party .partyedit, .party .partybox { grid-column: 1 / -1; width: auto; justify-self: start; } .party .partybox { justify-self: stretch; } }
+  .party { display: grid; grid-template-columns: minmax(280px, 1fr) auto minmax(340px, 1.2fr); grid-template-areas: 'h h h' 't c r' 'l c r' 'e e e' 'b b b';
+    grid-template-rows: auto auto 1fr auto auto; gap: 0 32px; align-items: start; }
+  .party .partyhead { grid-area: h; margin-bottom: 10px; } .party h2 { grid-area: t; margin: 0; font-size: 30px; }
+  .party .partylead { grid-area: l; margin: 10px 0 0; } .party .partytimer, .party .partynow { grid-area: c; align-self: center; margin: 0; min-width: 360px; }
+  .party .partyrows { grid-area: r; } .party .partyrows > div:first-child { border-top: 0; padding-top: 0; }
+  .party .partyedit { grid-area: e; width: auto; justify-self: start; } .party .partybox { grid-area: b; } }
