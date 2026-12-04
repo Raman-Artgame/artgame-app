@@ -47,3 +47,23 @@ def test_catalogs(client):
     assert len(h["rows"]) == 23 and h["is_head"] and next(x for x in h["rows"] if x["id"] == n["id"])["hidden"]
     client.post(f"/api/catalogs/{n['id']}/hide", json={"hidden": False}, headers=hdr(1000))
     assert len(client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]) == 20
+
+
+def test_catalog_pdf_through_server(client, monkeypatch):
+    """PDF каталога через сервер — планшет кладёт его в копию для работы без сети (HEAD 04.12)."""
+    from artgame import drive
+    got = []
+
+    class D:
+        def stream(self, fid, rng=None):
+            got.append(fid)
+            yield b"%PDF-1.4 test"
+    monkeypatch.setattr(drive, "Drive", D)
+    _people(client)
+    rows = client.get("/api/catalogs", headers=hdr(6000)).json()["rows"]
+    r = client.get(f"/api/catalogs/{rows[0]['id']}/pdf", headers=hdr(6000))
+    assert r.status_code == 200 and r.content.startswith(b"%PDF") and r.headers["content-type"] == "application/pdf"
+    assert got and got[0] in rows[0]["view"]
+    assert client.get(f"/api/catalogs/{rows[0]['id']}/pdf", headers=hdr(2000)).status_code == 403   # художнику — нет
+    dz = [x for x in client.get("/api/catalogs", headers=hdr(3000)).json()["rows"] if x["status"] == "rework"]
+    assert client.get(f"/api/catalogs/{dz[0]['id']}/pdf", headers=hdr(6000)).status_code == 404   # МОП не видит на переделке

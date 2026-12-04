@@ -8,8 +8,22 @@
   var BASE = m ? m[1] : ''
   var POLL = 15000
 
+  // Без сети (HEAD 04.12, планшет продаж): чтение отдаёт копия планшета (sw.js), запись ждёт сети в очереди и уходит сама.
+  var QKEY = 'artgame.placeq.' + (P.code || '')
+  function queue() { try { return JSON.parse(localStorage.getItem(QKEY) || '{}') } catch (e) { return {} } }
+  function keep(path, data) { var q = queue(); q[path] = data; try { localStorage.setItem(QKEY, JSON.stringify(q)) } catch (e) {} }
+  function flush() {
+    var q = queue(), keys = Object.keys(q)
+    keys.forEach(function (k) {
+      fetch(BASE + '/_db/' + k, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(q[k]) }).then(function (r) {
+        if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 408)) { var n = queue(); delete n[k]; try { localStorage.setItem(QKEY, JSON.stringify(n)) } catch (e) {} }
+      }, function () {})
+    })
+  }
+  window.addEventListener('online', flush)
+  setTimeout(flush, 2000)
   function req(u, o) {
-    return fetch(BASE + u, o).then(function (r) {
+    return fetch(BASE + u, o).catch(function () { var e = new Error('offline'); e.code = 'offline'; throw e }).then(function (r) {
       return r.json().catch(function () { return {} }).then(function (d) {
         if (!r.ok) { var e = new Error(d.detail || String(r.status)); e.code = r.status === 403 ? 'permission_denied' : 'unavailable'; throw e }
         return d
@@ -34,6 +48,7 @@
       get: function () { return get().then(snap) },
       set: function (data) {
         return req('/_db/' + path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
+          .catch(function (e) { if (e.code !== 'offline') throw e; keep(path, data); return { ok: true, queued: true } })
       },
       update: function (data) {
         return get().then(function (d) { return docRef(path).set(Object.assign({}, d.data || {}, data)) })
@@ -59,9 +74,28 @@
     save: function (o) {
       var name = o.filename || 'file'
       var blob = o.data instanceof Blob ? o.data : new Blob([o.data])
+      // без сети файл (КП в PDF, договор) сохраняется прямо на планшете, без сервера
+      // имя латиницей (правило HEAD: кириллица в именах ломается в Windows; браузеры без сети её тоже теряют)
+      var latin = function (t) {
+        var m = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', қ: 'q', ғ: 'g', ұ: 'u', ү: 'u', ң: 'n', ө: 'o', һ: 'h', і: 'i', ә: 'a' }
+        var ext = (t.match(/\.[A-Za-z0-9]{2,5}$/) || [''])[0], base = t.slice(0, t.length - ext.length)
+        base = base.split('').map(function (c) { var l = c.toLowerCase(), r = m[l]; return r === undefined ? c : (c !== l ? r.toUpperCase() : r) }).join('')
+        return (base.replace(/[^A-Za-z0-9.\-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').toUpperCase() || 'FILE') + ext.toLowerCase()
+      }
+      var local = function () {
+        var u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = latin(name)
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u) }, 60000)
+        return { status: 'saved' }
+      }
+      if (navigator.onLine === false) return Promise.resolve(local())
       return fetch(BASE + '/_dl?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob })
-        .then(function (r) { if (!r.ok) throw Object.assign(new Error('download'), { code: 'unavailable' }); return r.json() })
+        .then(function (r) {   // 503 от sw.js или обрыв — сети нет, сохраняем на планшете
+          if (r.status === 503) return { local: true }
+          if (!r.ok) throw Object.assign(new Error('download'), { code: 'unavailable' })
+          return r.json()
+        }, function () { return { local: true } })
         .then(function (d) {
+          if (d && d.local) return local()
           try { if (window.ARTGAME_ON_DOWNLOAD) window.ARTGAME_ON_DOWNLOAD({ name: name, fid: d.url.split('/').pop() }) } catch (e) {}
           var url = location.origin + d.url
           var tg = null

@@ -44,6 +44,7 @@ PLACES = {
 }
 ORDER = ["art", "print", "mop", "dz", "chief"]
 BX_PLACES = {"mop"}  # на этих страницах работает подтяжка сделок Битрикса (bx.py, place_bx.js)
+KP_PLACES = {"mop"}  # конструктор КП: режим «Своё КП» и PDF без сети (place_kp.js, HEAD 04.12)
 # Ссылки между артефактами → места приложения (переписывает place_shim.js).
 ARTIFACTS = {"AUsM36vXPoSqk6J4LQUZqj": "art", "QvriqYAuWNEvypeNKAVAcE": "print", "8uecjatZFajVxKQwneyYQp": "mop",
              "BGKMEr5zCyQxr2pgWXs8oZ": "mop", "73RaYPuD5WLq43NsvkJFVm": "dz"}
@@ -52,6 +53,7 @@ TTL = 12 * 3600
 ROOT = Path(__file__).resolve().parent.parent / "places"
 SHIM = Path(__file__).resolve().parent / "place_shim.js"
 BX_JS = Path(__file__).resolve().parent / "place_bx.js"
+KP_JS = Path(__file__).resolve().parent / "place_kp.js"
 DL_DIR = Path(tempfile.gettempdir()) / "artgame-dl"
 DL_TTL = 15 * 60
 MAX_DL = 50_000_000
@@ -193,6 +195,21 @@ def bx_js():
     return FileResponse(BX_JS, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
 
+@router.get("/p/_kp.js")
+def kp_js():
+    return FileResponse(KP_JS, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@router.get("/p/{code}/{tok}/_list")
+def place_list(code: str, tok: str):
+    """Все файлы места — для «Скачать для работы без сети» (HEAD 04.12): планшет кладёт их в свою копию заранее."""
+    person_by_token(code, tok)
+    base = ROOT / code
+    files = sorted(str(f.relative_to(base))[:-4] for f in base.rglob("*.enc") if f.is_file())
+    return {"files": [f for f in files if f != "index.html" and not f.startswith("_")],
+            "bytes": sum(f.stat().st_size for f in base.rglob("*.enc"))}
+
+
 # ---------- цифры из «Значений» (контракт values_spec.md: config/values) ----------
 
 def config_values(code: str) -> dict:
@@ -320,6 +337,7 @@ def inject(html: bytes, code: str, p: dict) -> bytes:
            "titles": {c: PLACES[c]["title"] for c in ORDER}, "bx": code in BX_PLACES}
     tag = (f'<script>window.ARTGAME_PLACE={json.dumps(cfg, ensure_ascii=False)}</script>'
            '<script src="/api/p/_shim.js"></script>'
+           + ('<script src="/api/p/_kp.js"></script>' if code in KP_PLACES else '')
            + ('<script src="/api/p/_bx.js" defer></script>' if code in BX_PLACES else '')).encode()
     head = html.lstrip()[:200].lower()
     if head.startswith(b"<!doctype") or head.startswith(b"<html"):

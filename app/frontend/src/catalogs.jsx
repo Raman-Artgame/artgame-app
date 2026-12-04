@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Sheet } from './ui.jsx'
 import { Skeleton, bxLink } from './crm.jsx'
+import { useOnline, usePack } from './offline.js'
+import { OfflineBox } from './offlinebox.jsx'
+import { usePlaces } from './places.jsx'
+const PdfView = lazy(() => import('./pdfview.jsx'))
 
 // Каталоги референсов у МОП и дизайнеров (HEAD 30.11 «добавить каталоги, чтобы они были у МОП в доступе, те, которые мы сделали»).
 // PDF лежат на общем Диске с доступом «по ссылке — читатель»: клиент и МОП открывают и скачивают, изменить и удалить не могут.
@@ -29,16 +33,18 @@ async function share(c, setMsg) {
   setMsg(await copy(catText(c)) ? `Ссылка на «${c.title}» скопирована — вставьте клиенту в чат Битрикса.` : 'Не скопировалось — откройте каталог и скопируйте адрес вручную.')
 }
 
-function Row({ c, head, onHide, setMsg }) {
+// onOpen (HEAD 04.12): каталоги сохранены на устройстве или нет сети — открываем в приложении, без Диска
+function Row({ c, head, onHide, setMsg, onOpen }) {
+  const open = onOpen ? e => { e.preventDefault(); onOpen(c) } : undefined
   return <div className={'skat' + (c.hidden ? ' off' : '')}>
-    <a className="skatmain" href={c.view} target="_blank" rel="noreferrer">
+    <a className="skatmain" href={c.view} target="_blank" rel="noreferrer" onClick={open}>
       <span className="skaticon" aria-hidden="true">PDF</span>
       <span><b>{c.title}</b><span className="small muted">{[c.theme, c.works ? works(c.works) : '', c.hidden ? 'спрятан от МОП' : ''].filter(Boolean).join(' · ')}</span></span>
     </a>
     <div className="skatbtns">
       <button className="mini" onClick={() => share(c, setMsg)}>Отправить</button>
-      <a className="btn ghost mini" href={c.view} target="_blank" rel="noreferrer">Открыть</a>
-      <a className="btn ghost mini" href={c.download} target="_blank" rel="noreferrer" aria-label="Скачать файл">↓</a>
+      <a className="btn ghost mini" href={c.view} target="_blank" rel="noreferrer" onClick={open}>Открыть</a>
+      {!onOpen && <a className="btn ghost mini" href={c.download} target="_blank" rel="noreferrer" aria-label="Скачать файл">↓</a>}
       {head && <button className="ghost mini" onClick={() => onHide(c)}>{c.hidden ? 'Вернуть' : 'Спрятать'}</button>}
     </div>
   </div>
@@ -50,6 +56,9 @@ export function Catalogs() {
   const [theme, setTheme] = useState('')
   const [msg, setMsg] = useState('')
   const [add, setAdd] = useState(false)
+  const [view, setView] = useState(null)
+  const online = useOnline(), pack = usePack(), places = usePlaces()
+  const local = pack || !online ? setView : null
   if (!c) return <Skeleton n={4} />
   const ready = c.rows.filter(r => r.status !== 'rework')
   const todo = c.rows.filter(r => r.status === 'rework')
@@ -59,6 +68,7 @@ export function Catalogs() {
   const hide = r => api(`/catalogs/${r.id}/hide`, { method: 'POST', body: { hidden: !r.hidden } }).then(reload, e => setMsg(e.message))
   const done = r => api(`/catalogs/${r.id}/ready`, { method: 'POST' }).then(() => { setMsg(`«${r.title}» открыт МОП и дизайнерам.`); reload() }, e => setMsg(e.message))
   return <div className="skatpage">
+    <OfflineBox places={places} />
     <div className="card">
       <div className="head"><h2>Каталоги референсов</h2>{c.is_head && <button className="mini" onClick={() => setAdd(true)}>+ Каталог</button>}</div>
       <p className="small muted">Клиент выбирает стиль и номера работ. «Отправить» — ссылка с короткой подсказкой клиенту; по ссылке файл только смотрят и скачивают, изменить или удалить его нельзя.
@@ -71,7 +81,7 @@ export function Catalogs() {
       {c.err && <p className="small why">Список не загрузился. Обновите страницу.</p>}
       {!c.err && !rows.length && <p className="small muted">Каталогов пока нет.</p>}
     </div>
-    <div className="skatgrid">{rows.map(r => <Row key={r.id} c={r} head={c.is_head} onHide={hide} setMsg={setMsg} />)}</div>
+    <div className="skatgrid">{rows.map(r => <Row key={r.id} c={r} head={c.is_head} onHide={hide} setMsg={setMsg} onOpen={local} />)}</div>
     {(c.is_head || c.is_design) && <div className="card skattodo">
       <h3>Не хватает{todo.length ? ` · ${todo.length}` : ''}</h3>
       <p className="small muted">{todo.length ? 'Эти каталоги HEAD вернул на переделку — у МОП их пока нет. Исправленный файл — через «Дизайн → Каталоги».' : 'Все каталоги готовы. Новый каталог дизайнер заводит в «Дизайн → Каталоги».'}</p>
@@ -79,6 +89,7 @@ export function Catalogs() {
         <span className="small muted">{r.theme} · на переделке</span>{r.note && <span className="small skatnote">{r.note}</span>}</a>
         {c.is_head && <div className="dealbtns"><button className="ghost mini" onClick={() => done(r)}>Готов — открыть МОП</button></div>}</div>)}
     </div>}
+    {view && <Suspense fallback={null}><PdfView url={`/api/catalogs/${view.id}/pdf`} title={view.title} onClose={() => setView(null)} /></Suspense>}
     {add && <AddSheet onClose={() => setAdd(false)} onDone={() => { setAdd(false); reload() }} themes={themes} />}
   </div>
 }

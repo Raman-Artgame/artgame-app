@@ -36,6 +36,8 @@ import { Onboard } from './onboard.jsx'
 import { TrialInbox, GuestTerms } from './hrtrial.jsx'
 import { GipToday } from './gip.jsx'
 import { NewVersionBar } from './update.jsx'
+import { registerSW } from './offline.js'
+import { NetBar, OfflineBox } from './offlinebox.jsx'
 import { DaysOff, MyMonth, Tabel } from './tabel.jsx'
 
 // Маркетинг (HEAD 01.12): на плашке — должность в отделе, а не общее «Маркетолог»
@@ -73,7 +75,7 @@ function App() {
     return <Onboard me={me} onDone={load}
       docText={doc => JSON.stringify(doc === 'duties' ? [DUTIES[r], POLICY] : ['safety', PRINT.has(r)])}
       renderDoc={doc => doc === 'duties' ? <Duty d={DUTIES[r]} code={r} me={me} /> : <Safety print={PRINT.has(r)} />} /> }
-  return <><NewVersionBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
+  return <><NewVersionBar /><NetBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
     <TrialInbox me={me}>{/* пробный день кандидата у оценщика (HEAD 28.11) */}
     <Main me={me} onMe={setMe} web={web} logout={() => { api('/logout', { method: 'POST', noView: true }).catch(() => {}); setWebToken(''); setViewAs(''); setLogin(true) }} /></TrialInbox></>
 }
@@ -180,7 +182,7 @@ function Main({ me, onMe, web, logout }) {
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     dz ? [['design', 'Дизайн'], ['cats', 'Каталоги'], ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
    [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
-    ...(mopPlace && sales && role !== 'head' ? [['tools', 'Расчёт и документы']] : []),   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
+    ...(mopPlace && sales ? [['tools', role === 'head' ? 'Расчёт и КП' : 'Расчёт и документы']] : []),   // HEAD 04.12: и у HEAD — своё КП, планшет без сети   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
     ...(sales ? [['cats', 'Каталоги']] : []),   // каталоги референсов клиенту (HEAD 30.11)
     ...(mopPlace ? [['study', 'Учёба']] : []),
     ...(other.length ? [['place', 'Место']] : []),
@@ -195,7 +197,7 @@ function Main({ me, onMe, web, logout }) {
   // HEAD 09.11 («кабинет — хаос, много дублей»): внизу 5 главных + «Ещё». Без Смены, Расхода, Кабинета, Места, Сбора и «Сегодня» —
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
-  const HEAD_MORE = ['tabel', 'chat', 'closing', 'people', 'mkt', 'prod', 'design', 'leads', 'cats', 'study', 'scripts', 'journal']   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
+  const HEAD_MORE = ['tools', 'tabel', 'chat', 'closing', 'people', 'mkt', 'prod', 'design', 'leads', 'cats', 'study', 'scripts', 'journal']   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
   const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
@@ -214,7 +216,7 @@ function Main({ me, onMe, web, logout }) {
   const team = !guest && MENTOR.has(role) && !me._view_as ? <TeamPath /> : null
   const folds = dcodes.map(r => <DutyFold key={r} code={r} d={DUTIES[r]} g={path && r === pathCode ? null : GROW[r]} me={me} />)
   if (tab === 'tools' && mopPlace) return <>
-    <div className="toolspage"><ToolsDeal place={mopPlace} openDeal={openDeal} />
+    <div className="toolspage"><OfflineBox places={places} /><ToolsDeal place={mopPlace} openDeal={openDeal} />
       <Places key="tools" list={[mopPlace]} mode="tools" /></div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
   </>
@@ -505,4 +507,5 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
 // Анкета кандидата (HEAD 26.11 «отдел HR»): /?job=art&src=instagram — тоже без входа, кандидат ещё не сотрудник
 const qs = new URLSearchParams(location.search)
 const briefToken = qs.get('brief'), job = qs.get('job'), meToken = qs.get('me')   // ?me= — личная страница кандидата (HEAD 28.11)
+registerSW()   // работа без сети (HEAD 04.12): копия приложения, Расчёта, КП и каталогов на устройстве
 createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)

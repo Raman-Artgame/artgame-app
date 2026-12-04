@@ -5,11 +5,13 @@
 status: ready — готов (у всех); rework — на переделке (видят дизайнеры и HEAD с замечанием, МОП — нет). «Готов» ставит HEAD.
 """
 import re
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import db
+from . import db, drive
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -41,6 +43,23 @@ def catalogs(p: dict = Depends(active)):
         rows = conn.execute("""SELECT * FROM sales_catalogs WHERE %s OR (NOT hidden AND (status = 'ready' OR %s))
                                ORDER BY sort, id""", (head, dz)).fetchall()
     return {"rows": [_row(r) for r in rows], "is_head": head, "is_design": dz}
+
+
+@router.get("/catalogs/{cid}/pdf")
+def catalog_pdf(cid: int, p: dict = Depends(active)):
+    """PDF каталога через сервер — для планшета без сети (HEAD 04.12): «Скачать для работы без сети» кладёт его в копию
+    планшета (sw.js), открывается он в приложении. Видит тот же круг, что и список."""
+    _need(p)
+    head, dz = p["role_code"] == "head", p["role_code"] in DESIGN
+    with db.pool.connection() as conn:
+        r = conn.execute("SELECT * FROM sales_catalogs WHERE id=%s AND (%s OR (NOT hidden AND (status = 'ready' OR %s)))",
+                         (cid, head, dz)).fetchone()
+    if not r:
+        raise HTTPException(404, "Нет такого каталога")
+    name = f"ARTGAME {r['title']}.pdf"
+    return StreamingResponse(drive.Drive().stream(r["file_id"]), media_type="application/pdf",
+                             headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}",
+                                      "Cache-Control": "private, max-age=86400"})
 
 
 class CatIn(BaseModel):
