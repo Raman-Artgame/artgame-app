@@ -4,7 +4,7 @@
 - `GET /fin/payee/{id}/card?ym=` — по месяцам за год (начислено, выплачено, из них официально, осталось) и выбранный месяц:
   «По проектам» — каждая принятая смена из начисления «смены» по объектам (дата, роль, часы, дорога/командировка, сумма по ставке,
   бонус печати), чеки «свои деньги» по объектам, замороженное до продакшна; сделки МОП месяца с суммой без НДС; остальные строки
-  начисления (оклад, суточные, доплата до минимума, единицы дизайна, рилс, обращения, ручные) и все выплаты месяца.
+  начисления (оклад, командировочные, доплата до минимума, единицы дизайна, рилс, обращения, ручные) и все выплаты месяца.
 Сумма по смене — по ставкам «Значений» на сейчас; итог строки «смены» — как начислено при пересчёте (если ставки менялись после
 пересчёта, разница видна строкой «округление/ставки»).
 """
@@ -14,11 +14,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from . import db
 from .deps import require_head
-from .finance import GROUP_TITLE, TZ, _f, bounds, one_shift_pay, rate_role, role_title, vals, with_receipt
+from .finance import GROUP_TITLE, TZ, _f, bounds, checks_by, one_shift_pay, rate_role, role_title, vals, with_receipt
 
 router = APIRouter(prefix="/api")
 KIND = {"piece": "смены", "bonus": "бонус печати", "salary": "оклад", "topup": "доплата до минимума", "mop_pct": "% МОП",
-        "mop_bonus": "бонус МОП за план", "reimburse": "чеки «свои деньги»", "manual": "вручную", "trip_food": "суточные",
+        "mop_bonus": "бонус МОП за план", "reimburse": "чеки «свои деньги»", "manual": "вручную", "trip_food": "командировочные",
         "design_units": "единицы дизайна", "catalog": "каталог", "reels": "рилс", "appeal": "по обращению", "prod_hold": "заморожено", "round": "округление"}
 
 
@@ -60,8 +60,14 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
             """SELECT coalesce(pay_ym, to_char(started_at AT TIME ZONE 'Asia/Almaty', 'YYYY-MM')) AS ym,
                       sum(extract(epoch FROM ended_at - started_at) / 3600) AS h
                FROM shifts WHERE person_id=%s AND status='approved' AND ended_at IS NOT NULL GROUP BY 1""", (f["person_id"],)).fetchall()} if f["person_id"] else {}
-        months = [{"ym": r["ym"], "accrued": _f(r["accrued"]), "paid": _f(r["paid"]), "official": _f(r["official"]),
-                   "left": round(_f(r["accrued"]) - _f(r["paid"]), 2), "hours": round(hrs.get(r["ym"], 0), 1)} for r in months]
+        # HEAD 04.12: чеки «свои деньги» — не в ФОТ месяца (их платят по понедельникам): вычитаем из начислено и выплачено
+        mm = []
+        for r in months:
+            ck = checks_by(conn, r["ym"]).get(pid, {"total": 0.0, "paid": 0.0})
+            a_, p_ = _f(r["accrued"]) - ck["total"], _f(r["paid"]) - ck["paid"]
+            mm.append({"ym": r["ym"], "accrued": round(a_, 2), "paid": round(p_, 2), "official": _f(r["official"]),
+                       "left": round(a_ - p_, 2), "hours": round(hrs.get(r["ym"], 0), 1)})
+        months = mm
         ym = ym or (months[0]["ym"] if months else datetime.now(TZ).strftime("%Y-%m"))
         bounds(ym)
         accs = conn.execute("""SELECT id, kind, amount, detail, ref, status FROM fin_accruals WHERE payee_id=%s AND period=%s
@@ -99,7 +105,7 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
                                  WHERE e.id = ANY(%s) ORDER BY e.created_at""", (exp_ids,)).fetchall() if exp_ids else []:
             pr = proj(e["object_id"], e["title"], e["city"])
             pr["checks"].append({"id": e["id"], "day": e["created_at"].astimezone(TZ).date().isoformat(), "what": e["cat"], "amount": _f(e["amount"])})
-            pr["sum"] += _f(e["amount"])
+            pr["checks_sum"] = pr.get("checks_sum", 0) + _f(e["amount"])   # чеки — справочно, в ФОТ месяца не входят
         piece = sum(_f(a["amount"]) for a in accs if a["kind"] == "piece" and a["status"] == "active")
         other = [{"id": a["id"], "kind": a["kind"], "what": KIND.get(a["kind"], a["kind"]), "detail": a["detail"], "amount": _f(a["amount"]),
                   "pending": a["status"] == "pending"} for a in accs if a["kind"] not in ("piece", "reimburse", "prod_hold")]
@@ -112,12 +118,14 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
                       l.note LIKE 'Аванс:%%' AS advance FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code
                WHERE l.period=%s AND l.payee_id=%s AND l.article_code='payroll' AND l.status='active' ORDER BY l.op_date, l.id""",
             (ym, pid)).fetchall()]
-    accrued = sum(_f(a["amount"]) for a in accs if a["status"] == "active")
-    paid = sum(_f(x["amount"]) for x in pays)
+        cks = checks_by(conn, ym)
+    ck = cks.get(pid, {"total": 0.0, "paid": 0.0, "due": 0.0})
+    accrued = round(sum(_f(a["amount"]) for a in accs if a["status"] == "active") - ck["total"], 2)
+    paid = round(sum(_f(x["amount"]) for x in pays) - ck["paid"], 2)
     plist = sorted(projects.values(), key=lambda x: -(x["sum"] + x["held"]))
     for x in plist:
         x["sum"], x["held"], x["hours"] = round(x["sum"], 2), round(x["held"], 2), round(x["hours"], 1)
     return {"payee": {"id": f["id"], "name": f["name"], "group": GROUP_TITLE[f["grp"]], "scheme": f["scheme"]},
             "months": months, "month": ym, "accrued": accrued, "paid": paid, "official": sum(_f(x["amount"]) for x in pays if x["official"]),
-            "left": round(accrued - paid, 2), "projects": plist, "shifts": len(shifts), "hours": round(sum(x["hours"] for x in plist), 1), "other": other, "deals": deals,
+            "left": round(accrued - paid, 2), "checks": ck, "projects": plist, "shifts": len(shifts), "hours": round(sum(x["hours"] for x in plist), 1), "other": other, "deals": deals,
             "payments": pays, "warn": warn}

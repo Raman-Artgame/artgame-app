@@ -428,6 +428,20 @@ def mop_revenue(y: int, m: int) -> tuple[dict | None, str]:
     return {k: bx.deals_net(ds, vat) for k, ds in by.items()}, w
 
 
+def checks_by(conn, ym: str) -> dict:
+    """HEAD 04.12: «расходы, чеки — не учитывать, мы их каждый понедельник оплачиваем»: чеки «свои деньги» (reimburse) месяца
+    по людям — {payee_id: {"total", "paid", "due"}}; «выплачено» = чек отмечен выплаченным (понедельник). В ФОТ месяца
+    (начислено / выплачено / осталось / переплата) чеки не входят: из начислено вычитается total, из выплачено — paid."""
+    out = {}
+    for r in conn.execute("""SELECT a.payee_id, sum(a.amount) AS total,
+                                    coalesce(sum(a.amount) FILTER (WHERE e.payout_status='paid'), 0) AS paid
+                             FROM fin_accruals a LEFT JOIN expenses e ON a.ref ~ '^[0-9]+$' AND e.id = a.ref::bigint
+                             WHERE a.kind='reimburse' AND a.status='active' AND a.period=%s GROUP BY a.payee_id""", (ym,)).fetchall():
+        t, pd = _f(r["total"]), _f(r["paid"])
+        out[r["payee_id"]] = {"total": t, "paid": pd, "due": round(t - pd, 2)}
+    return out
+
+
 def reround(conn, ym: str, payee_id: int, by_id=None, v: dict | None = None) -> None:
     """HEAD 04.12: «в расчётах округление 500 или 1000». Итог месяца человека (активные начисления) округляется строкой «округление»:
     всегда вверх (сотрудник не теряет) до шага pay.round из «Значений». Ключа нет — не округляем.
@@ -437,8 +451,8 @@ def reround(conn, ym: str, payee_id: int, by_id=None, v: dict | None = None) -> 
     step = v.get("pay.round") or 0
     if step <= 0:
         return
-    total = _f(conn.execute("SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'",
-                            (ym, payee_id)).fetchone()["s"])
+    total = _f(conn.execute("""SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'
+                               AND kind <> 'reimburse'""", (ym, payee_id)).fetchone()["s"])   # чеки — отдельно, по понедельникам
     if total <= 0:
         return
     import math
@@ -523,9 +537,9 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
             if trip_days:
                 food = v.get("pay.trip_food")
                 if food:
-                    acc(f["id"], "trip_food", food * len(trip_days), f"суточные {len(trip_days)} дн. × {food:,.0f} ₸".replace(",", " "))
+                    acc(f["id"], "trip_food", food * len(trip_days), f"командировочные {len(trip_days)} дн. × {food:,.0f} ₸".replace(",", " "))
                 else:
-                    warn.append(f"{f['name']}: {len(trip_days)} дн. командировки, но pay.trip_food в «Значениях» нет — суточные не начислены")
+                    warn.append(f"{f['name']}: {len(trip_days)} дн. командировки, но pay.trip_food в «Значениях» нет — командировочные не начислены")
             acc(f["id"], "bonus", bonus, "бонус печати сверх плана")
             fixed = _f(f["amount"]) or (v.get(f["amount_key"]) or 0 if f["amount_key"] else 0)   # оклад сверх смен, если задан
             acc(f["id"], "salary", fixed, "оклад")
@@ -602,29 +616,34 @@ def payroll(ym: str, p: dict = Depends(require_head)):
         paid = conn.execute("""SELECT payee_id, coalesce(sum(amount),0) AS s, max(op_date) AS last FROM fin_ledger
                                WHERE period=%s AND article_code='payroll' AND status='active' GROUP BY payee_id""", (ym,)).fetchall()
     paid_by = {r["payee_id"]: r for r in paid}
+    with db.pool.connection() as conn:
+        chk = checks_by(conn, ym)
     # HEAD 24.11: «не понятно, что уже выплачивали, что осталось» — каждая выплата месяца у человека: дата, счёт, чек
     with db.pool.connection() as conn:
         pays_all = [with_receipt(x) for x in conn.execute(
             """SELECT l.id, l.payee_id, l.op_date, l.amount, l.account_code, a.title AS account, l.ack_at, l.receipt_file_id,
-                      l.note LIKE 'Аванс:%%' AS advance, l.official
+                      l.note LIKE 'Аванс:%%' AS advance, l.official, coalesce(l.note ~ '(^Понедельник: чеки за|, чеки за [0-9]{4}-[0-9]{2}$)', false) AS checks_pay
                FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code
                WHERE l.period=%s AND l.article_code='payroll' AND l.status='active' ORDER BY l.op_date, l.id""", (ym,)).fetchall()]
     rows = []
     for f in pays:
-        lines = [a for a in accs if a["payee_id"] == f["id"]]
+        mine_acc = [a for a in accs if a["payee_id"] == f["id"]]
+        lines = [a for a in mine_acc if a["kind"] != "reimburse"]   # HEAD 04.12: чеки — не в ФОТ месяца, их платят по понедельникам
+        ck = chk.get(f["id"], {"total": 0.0, "paid": 0.0, "due": 0.0})
         accrued = sum(_f(a["amount"]) for a in lines)
-        got = _f(paid_by.get(f["id"], {}).get("s"))
+        got = round(_f(paid_by.get(f["id"], {}).get("s")) - ck["paid"], 2)
         mine = [x for x in pays_all if x["payee_id"] == f["id"]]
         later = [a for a in pend if a["payee_id"] == f["id"]]
-        if not lines and not got and f["status"] != "active":
+        if not lines and not got and not ck["total"] and f["status"] != "active":
             continue
         rows.append({"id": f["id"], "name": f["name"], "grp": f["grp"], "group": GROUP_TITLE[f["grp"]], "scheme": f["scheme"],
                      "pay_rule": f["pay_rule"], "lines": lines, "accrued": accrued, "paid": got,
                      "payments": mine, "paid_official": sum(_f(x["amount"]) for x in mine if x["official"]),
+                     "checks": [a for a in mine_acc if a["kind"] == "reimburse"], "checks_total": ck["total"], "checks_paid": ck["paid"], "checks_due": ck["due"],
                      "pending": later, "pending_sum": sum(_f(a["amount"]) for a in later),
                      "left": round(accrued - got, 2), "last_paid": paid_by.get(f["id"], {}).get("last")})
     return {"month": ym, "rows": rows, "accrued": sum(r["accrued"] for r in rows), "paid": sum(r["paid"] for r in rows),
-            "paid_official": sum(r["paid_official"] for r in rows), "left": sum(r["left"] for r in rows), "pending": sum(r["pending_sum"] for r in rows)}
+            "paid_official": sum(r["paid_official"] for r in rows), "checks_due": sum(r["checks_due"] for r in rows), "left": sum(r["left"] for r in rows), "pending": sum(r["pending_sum"] for r in rows)}
 
 
 class ManualIn(BaseModel):
@@ -699,14 +718,12 @@ def payroll_pay(ym: str, b: PayIn, bg: BackgroundTasks, p: dict = Depends(requir
                          receipt_file_id=_receipt(conn, p, f"Выплата {b.op_date} {f['name']} {b.amount:.0f}", b.receipt) if b.receipt else None)
         if b.official:
             row = conn.execute("UPDATE fin_ledger SET official=true WHERE id=%s RETURNING *", (row["id"],)).fetchone()
+        # HEAD 04.12: чеки — не в ФОТ месяца (их платят по понедельникам и отмечают там), выплата ФОТ их не закрывает
+        ck = checks_by(conn, ym).get(b.payee_id, {"total": 0.0, "paid": 0.0})
         accrued = _f(conn.execute("SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'",
-                                  (ym, b.payee_id)).fetchone()["s"])
+                                  (ym, b.payee_id)).fetchone()["s"]) - ck["total"]
         paid = _f(conn.execute("""SELECT coalesce(sum(amount),0) AS s FROM fin_ledger WHERE period=%s AND payee_id=%s
-                                  AND article_code='payroll' AND status='active'""", (ym, b.payee_id)).fetchone()["s"])
-        if accrued and paid >= accrued:
-            conn.execute("""UPDATE expenses SET payout_status='paid' WHERE payout_status='to_pay' AND id IN
-                            (SELECT ref::bigint FROM fin_accruals WHERE kind='reimburse' AND payee_id=%s AND period=%s AND status='active')""",
-                         (b.payee_id, ym))
+                                  AND article_code='payroll' AND status='active'""", (ym, b.payee_id)).fetchone()["s"]) - ck["paid"]
         db.audit(conn, p["id"], "fin_pay", "fin_ledger", row["id"], {"payee": b.payee_id, "amount": b.amount, "period": ym, "official": b.official})
         # HEAD 04.12 «Мне нужно выплачивать ребятам деньги»: сотруднику — «выплачено» в бот (после записи)
         from .payday import paid_note

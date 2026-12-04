@@ -410,9 +410,10 @@ function PayRow({ r, m, d, reload, strict }) {
         <span className="nowrap">{money(+a.amount)} {a.kind === 'manual' && <a onClick={() => drop(a.id)}>убрать</a>}</span></div>)}
       {!r.lines.length && <p className="small muted">Начислений за месяц нет.</p>}
       {r.pending?.map(a => <div key={a.id} className="small wline muted"><span>{a.detail} · после конца месяца</span><span className="nowrap">{money(+a.amount)}</span></div>)}
-      <div className="paysec">Что уже выплачено<b>{money(r.paid)}</b></div>
+      {r.checks_total > 0 && <p className="small muted">Чеки «свои деньги» {money(r.checks_total)} — не в зарплате, их платят по понедельникам{r.checks_due >= 1 ? ` (ждут ${money(r.checks_due)})` : ' (выплачены)'}.</p>}
+      <div className="paysec">Что уже выплачено{r.checks_paid > 0 ? ' (без чеков)' : ''}<b>{money(r.paid)}</b></div>
       {r.paid_official > 0 && <p className="small muted">из них официально {money(r.paid_official)}, неофициально {money(r.paid - r.paid_official)}</p>}
-      {(r.payments || []).map(x => <React.Fragment key={x.id}><div className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''}
+      {(r.payments || []).map(x => <React.Fragment key={x.id}><div className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''}{x.checks_pay ? ' · чеки (понедельник, не в зарплате)' : ''}
         {' · '}<a className={'offtag' + (x.official ? ' on' : '')} title="Нажми, чтобы поменять" onClick={() => offi(x)}>{x.official ? 'официально' : 'неофициально'}</a>
         {x.account_code === 'cash' && (x.ack_at ? ' · получил ' + dshort(x.ack_at) : ' · ждёт «Получил»')}
         {x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : x.account_code !== 'cash' && ' · без чека'}
@@ -644,7 +645,7 @@ function WeeklyDetail({ id }) {
         {m.checks.map(c => <div key={c.id} className="wline small"><span>{dmy(c.created_at)} · {c.category}{c.object_title ? ` · ${c.object_title}` : ''}{c.note ? ` · ${c.note}` : ''}
           {c.receipt_url ? <> · <a href={c.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</span><b>{money(c.amount)}</b></div>)}</>}
       {m.paid_before > 0 && <div className="wline small muted"><span>Уже выплачено за месяц</span><b>−{money(m.paid_before)}</b></div>}
-      {Math.abs(m.shifts_sum + m.checks_sum - m.paid_before - m.due) >= 1 && <div className="wline small muted"><span>Прочее по ФОТ (бонусы, суточные, доплаты)</span>
+      {Math.abs(m.shifts_sum + m.checks_sum - m.paid_before - m.due) >= 1 && <div className="wline small muted"><span>Прочее по ФОТ (бонусы, командировочные, доплаты)</span>
         <b>{money(m.due - m.shifts_sum - m.checks_sum + m.paid_before)}</b></div>}
       <div className="wline small"><span>К выплате за месяц</span><b>{money(m.due)}</b></div>
     </div>))}

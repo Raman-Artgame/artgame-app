@@ -98,7 +98,7 @@ def state(conn, by: dict, d: date | None = None) -> dict:
         row = conn.execute("""SELECT data FROM audit_log WHERE action='fin_payroll_compute' AND entity_id=%s ORDER BY at DESC LIMIT 1""", (ym,)).fetchone()
         warn = ((row or {}).get("data") or {}).get("warn") or []
     p = payroll(ym, by)
-    rows = [{k: r[k] for k in ("id", "name", "group", "pay_rule", "lines", "payments", "accrued", "paid", "left", "last_paid")}
+    rows = [{k: r[k] for k in ("id", "name", "group", "pay_rule", "lines", "payments", "accrued", "paid", "left", "last_paid", "pending", "paid_official", "checks", "checks_total", "checks_paid", "checks_due")}
             for r in p["rows"] if r["accrued"] > 0 or r["paid"] > 0]
     owe = [r for r in rows if r["left"] >= 1]
     deadline = d.replace(day=fd)
@@ -133,10 +133,12 @@ def paid_note(conn, payee_id: int, ym: str, amount: float, account: str) -> tupl
                         WHERE f.id=%s AND pe.status='active' AND pe.tg_id IS NOT NULL""", (payee_id,)).fetchone()
     if not r:
         return None
+    from .finance import checks_by   # чеки — отдельно, по понедельникам (HEAD 04.12)
+    ck = checks_by(conn, ym).get(payee_id, {"total": 0.0, "paid": 0.0})
     acc = _f(conn.execute("SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'",
-                          (ym, payee_id)).fetchone()["s"])
+                          (ym, payee_id)).fetchone()["s"]) - ck["total"]
     got = _f(conn.execute("""SELECT coalesce(sum(amount),0) AS s FROM fin_ledger WHERE period=%s AND payee_id=%s
-                             AND article_code='payroll' AND status='active'""", (ym, payee_id)).fetchone()["s"])
+                             AND article_code='payroll' AND status='active'""", (ym, payee_id)).fetchone()["s"]) - ck["paid"]
     text = f"💸 Зарплата за {month_name(ym)}: выплачено {rub(amount)}"
     text += " наличными. Получил — нажми «Получил» в «Мои выплаты»." if account == "cash" else "."
     left = acc - got

@@ -159,7 +159,7 @@ function Trip({ id }) {
   if (t === undefined) return null
   if (t === 'none') return <p className="small muted">Командировка: объект появится в приложении со стадии «Отправка счёта», тогда можно отметить.</p>
   const put = v => api(`/objects/${id}/trip`, { method: 'POST', body: { trip: v } }).then(o => { setT(o.trip); setMsg('') }, e => setMsg(e.message))
-  return <><label>Командировка <span className="muted">· суточные и дорога команде считаются сами</span></label>
+  return <><label>Командировка <span className="muted">· командировочные и дорога команде считаются сами</span></label>
     <div className="chips">{[[null, 'По городу'], [true, 'Да, выезд'], [false, 'Нет, в городе']].map(([v, n]) => <button key={String(v)} className={t === v ? 'on' : ''} onClick={() => put(v)}>{n}</button>)}</div>
     {msg && <p className="small why">{msg}</p>}</>
 }

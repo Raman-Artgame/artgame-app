@@ -130,7 +130,7 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole }) {
       {p.role_code && p.role_code !== 'head' && <label className="small muted">Личная ставка в час, ₸ <span>· если есть — каждая смена = часы × ставка (+ ночные), ставка смены роли не действует; пусто — по «Значениям»</span>
         <input type="number" inputMode="numeric" min="0" defaultValue={p.hour_rate ? +p.hour_rate : ''} placeholder="по ставкам роли"
           onBlur={e => (+e.target.value || 0) !== (+p.hour_rate || 0) && save(p.id, { hour_rate: +e.target.value || 0 })} /></label>}
-      <label className="small muted">Город сотрудника <span>· объект в другом городе — командировка: дорога как смена и суточные</span>
+      <label className="small muted">Город сотрудника <span>· объект в другом городе — командировка: дорога как смена и командировочные</span>
         <input defaultValue={p.city || ''} placeholder="Астана" onBlur={e => e.target.value.trim() !== (p.city || '') && save(p.id, { city: e.target.value })} /></label>
       <IssuedEdit person={p} />
       {p.role_code !== 'head' && p.status !== 'blocked' && <a className="seeas" onClick={() => startViewAs(p.id)}>смотреть как {p.full_name.split(' ')[0]}</a>}

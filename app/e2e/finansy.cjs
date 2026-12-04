@@ -158,12 +158,14 @@ async function tab(p, name) {
   // HEAD 24.11: ФОТ — сверху «осталось выплатить», вкладки «Осталось / Выплачено / Все»; у человека — что начислено и каждая выплата
   await fot.locator('.fotsum').waitFor()
   await fot.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/fin-payroll.png` })
-  await fot.locator('.fottabs').getByRole('button', { name: /Выплачено/ }).click()
-  await fot.locator('.payrow', { hasText: 'Плотник Арман' }).first().locator('.paystate.done').waitFor()
+  // HEAD 04.12: чеки «свои деньги» — не в зарплате месяца (их платят по понедельникам): у плотника только чек — в ФОТ ему 0
+  await fot.locator('.fottabs').getByRole('button', { name: /Все/ }).click()
   // HEAD 14.11: раскрытый сотрудник в ФОТ не шире экрана (счета в две строки, сумма не уезжает)
   await fot.locator('.payrow', { hasText: 'Плотник Арман' }).first().locator('.head').click()
-  await fot.getByText('Что уже выплачено').waitFor()
-  await fot.getByText('✓ За этот месяц всё выплачено.').waitFor()
+  await fot.getByText('Что уже выплачено (без чеков)').waitFor()
+  await fot.getByText(/Чеки «свои деньги» 12\s000 ₸ — не в зарплате, их платят по понедельникам \(выплачены\)/).waitFor()
+  await fot.getByText('Выплачивать нечего.').waitFor()
+  await fot.getByText(/чеки \(понедельник, не в зарплате\)/).waitFor()
   await fot.locator('summary', { hasText: 'Внести ещё одну выплату' }).click()
   await fot.getByRole('button', { name: 'Отметить выплату' }).waitFor()
   const wide = await h.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)

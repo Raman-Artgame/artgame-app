@@ -112,7 +112,7 @@ def test_finance_flow(client, monkeypatch):
     # HEAD 14.11: пока месяц идёт, доплата до минимума — «по итогам месяца», в начислено и «осталось» не входит
     monkeypatch.setattr(finance, "now_ym", lambda: YM)
     run = {x["name"]: x for x in client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()["rows"]}["P3000"]
-    assert run["accrued"] == 70000 + 40000 and run["pending_sum"] == 80000 and "topup" not in {a["kind"] for a in run["lines"]}
+    assert run["accrued"] == 70000 and run["checks_total"] == 40000 and run["pending_sum"] == 80000 and "topup" not in {a["kind"] for a in run["lines"]}
     assert "по итогам месяца" in run["pending"][0]["detail"]
     my3 = client.get("/api/fin/my", params={"ym": YM}, headers=hdr(3000)).json()
     assert my3["pending"][0]["kind"] == "topup" and my3["accrued"] == 110000
@@ -121,23 +121,23 @@ def test_finance_flow(client, monkeypatch):
     r = client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()
     assert r["pending"] == 0
     by = {x["name"]: x for x in r["rows"]}
-    assert by["P2000"]["accrued"] == 15000 * 2 + 4 * 1500 + 7000           # 2 смены + 4 ч + возмещение чека
-    assert by["P3000"]["accrued"] == 150000 + 40000                         # 20 000 + оклад 50 000 + доплата 80 000 + склад своими
+    assert by["P2000"]["accrued"] == 15000 * 2 + 4 * 1500 and by["P2000"]["checks_due"] == 7000   # 2 смены + 4 ч; чек — отдельно (HEAD 04.12)
+    assert by["P3000"]["accrued"] == 150000                                  # 20 000 + оклад 50 000 + доплата 80 000 (склад своими — по понедельникам)
     assert {a["kind"]: float(a["amount"]) for a in by["P3000"]["lines"]}["topup"] == 80000
     assert by["P6000"]["accrued"] == 200000 + 400000                        # оклад + 4 % от 10 млн
-    assert by["P8000"]["accrued"] == 200000 + 25000 and any("pay.carpenter.shift" in w for w in r["warn"]) is False
+    assert by["P8000"]["accrued"] == 200000 and any("pay.carpenter.shift" in w for w in r["warn"]) is False
     assert by["Бухгалтер"]["accrued"] == 120000 and by["Бухгалтер"]["group"] == "Офис"
     # повторный пересчёт не удваивает; ручная премия остаётся
     client.post(f"/api/fin/payroll/{YM}/accrual", json={"payee_id": acc["id"], "amount": 10000, "detail": "премия"}, headers=hdr(1000))
     r = client.post(f"/api/fin/payroll/{YM}/compute", headers=hdr(1000)).json()
     assert {x["name"]: x["accrued"] for x in r["rows"]}["Бухгалтер"] == 130000
-    assert {x["name"]: x["accrued"] for x in r["rows"]}["P2000"] == 43000
-    # выплата: частично, потом остаток → чеки «выплачено»
+    assert {x["name"]: x["accrued"] for x in r["rows"]}["P2000"] == 36000
+    # выплата: частично, потом остаток; чеки ФОТ не закрывает — их платят по понедельникам (HEAD 04.12)
     pid = by["P2000"]["id"]
     pay = lambda amt: client.post(f"/api/fin/payroll/{YM}/pay", json={"client_uid": uid(), "payee_id": pid, "amount": amt,  # noqa: E731
                                                                     "account": "kaspi", "op_date": "2026-11-15"}, headers=hdr(1000)).json()
     first = pay(20000)
-    assert first["left"] == 23000 and first["receipt_file_id"] is None
+    assert first["left"] == 16000 and first["receipt_file_id"] is None
     # HEAD 29.11: чек к уже внесённой выплате — только HEAD, ссылка появляется в «Что уже выплачено»
     assert client.post(f"/api/fin/ledger/{first['id']}/receipt", json={"receipt": JPG}, headers=hdr(2000)).status_code == 403
     att = client.post(f"/api/fin/ledger/{first['id']}/receipt", json={"receipt": JPG}, headers=hdr(1000)).json()
@@ -146,26 +146,26 @@ def test_finance_flow(client, monkeypatch):
     assert next(x for x in pr["payments"] if x["id"] == first["id"])["receipt_url"]
     with db.pool.connection() as conn:
         assert conn.execute("SELECT payout_status FROM expenses WHERE id=%s", (e["id"],)).fetchone()["payout_status"] == "to_pay"
-    assert pay(23000)["left"] == 0
+    assert pay(16000)["left"] == 0
     with db.pool.connection() as conn:
-        assert conn.execute("SELECT payout_status FROM expenses WHERE id=%s", (e["id"],)).fetchone()["payout_status"] == "paid"
+        assert conn.execute("SELECT payout_status FROM expenses WHERE id=%s", (e["id"],)).fetchone()["payout_status"] == "to_pay"
     assert client.post(f"/api/fin/payroll/{YM}/pay", json={"client_uid": uid(), "payee_id": pid, "amount": 1, "account": "kaspi",
                                                           "op_date": "2026-11-15"}, headers=hdr(2000)).status_code == 403
     # каждый видит своё
     my = client.get("/api/fin/my", params={"ym": YM}, headers=hdr(2000)).json()
-    assert my["accrued"] == 43000 and my["paid"] == 43000 and my["left"] == 0
+    assert my["accrued"] == 43000 and my["paid"] == 36000 and my["left"] == 7000   # у сотрудника чек виден — ждёт понедельника
     # сводка месяца
     s = client.get("/api/fin/summary", params={"ym": YM}, headers=hdr(1000)).json()
     assert s["revenue"]["net"] == 10_000_000 and s["revenue"]["vat"] == 1_600_000
     c = s["costs"]
     assert c["project"] == 7000 and c["stock"] == 40000 and c["canvas"] == 25000 and c["fixed"] == 300000
-    assert c["payroll"] == r["accrued"] - 7000 - 40000 - 25000                # возмещения не считаются второй раз
+    assert c["payroll"] == r["accrued"]                                       # возмещения не считаются второй раз
     assert s["profit"] == 10_000_000 - sum(c.values()) and s["ipn"] == round(s["profit"] * 0.10)
     studio = next(b for b in s["budget"] if b["code"] == "rent_studio")
     assert next(b for b in s["budget"] if b["code"] == "bitrix")["plan"] == 10000   # годовая сумма / 12
     assert next(b for b in s["budget"] if b["code"] == "ads_target")["plan"] == 30000   # 1000 ₸ в день × 30 дней ноября
     assert studio["plan"] == 300000 and studio["fact"] == 300000
-    assert s["cash"]["in"] == 1_160_000 and s["cash"]["out"] == 300_000 + 43000
+    assert s["cash"]["in"] == 1_160_000 and s["cash"]["out"] == 300_000 + 36000
     # HEAD 14.11: месяц идёт — на Пульте оклады и минимумы по прошедшим дням (15 из 30), прибыль «на сегодня» выше на остаток
     monkeypatch.setattr(finance, "now_ym", lambda: YM)
     monkeypatch.setattr(finance, "today_day", lambda: 15)

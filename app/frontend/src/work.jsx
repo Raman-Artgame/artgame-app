@@ -115,7 +115,7 @@ export function Promo({ id, zone, compact, onData, role }) {
       {last.work_done && <p className="small muted">«{last.work_done}»</p>}</>}
     {c.feed?.length > 1 && !compact && <div className="lc-feed">{c.feed.slice(1).map(f => <button key={f.id} onClick={() => setBig({ thumb: f.after || f.before, url: f.after_full || f.before_full, name: f.work_done })}>
       <img src={f.after || f.before} alt="" loading="lazy" /><span>{new Date(f.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })}</span></button>)}</div>}
-    {c.trip && <p className="small trip-note">✈ Командировка: день дороги — кнопкой «Дорога», суточные начислятся сами.</p>}
+    {c.trip && <p className="small trip-note">✈ Командировка: день дороги — кнопкой «Дорога», командировочные начислятся сами.</p>}
     <p className="small muted">Условия — из сделки. Не так на объекте — скажи {BOSS[role] || 'Главному художнику'}.</p>
     {big && <div className="lightbox" onClick={() => setBig(null)}><img src={big.url && big.mime?.startsWith('image/') ? big.url : big.thumb} alt={big.name || ''} />
       {big.name && <p>{big.name}{big.path ? ` · ${big.path}` : ''}</p>}<button className="ghost mini">Закрыть</button></div>}
@@ -274,7 +274,7 @@ function Road({ obj, zone, done }) {
   }
   return <div className="card road">
     <h3>✈ Сегодня в дороге?</h3>
-    <p className="small muted">Объект в другом городе — день дороги оплачивается как смена, суточные начисляются сами.</p>
+    <p className="small muted">Объект в другом городе — день дороги оплачивается как смена, командировочные начисляются сами.</p>
     <div className="segf"><button className={dir === 'there' ? 'on' : ''} onClick={() => setDir('there')}>На объект</button>
       <button className={dir === 'back' ? 'on' : ''} onClick={() => setDir('back')}>Обратно</button></div>
     <Snap value={ticket} set={setTicket} label="Билет или чек (по желанию)" />
