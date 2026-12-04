@@ -65,3 +65,27 @@ def test_material_counts_shift_photos(client):
                          VALUES (gen_random_uuid(), 943, 'photo', %s, 'image/jpeg', 1, %s, %s, 'ready')""", (n, f"sp{i}", pid))
         m = _material(c, 943)
     assert m["photos"] == 4 and m["after"] == 1 and m["before"] == 1
+
+
+def test_story_pack(client):
+    """Сторис-пакет из объекта (HEAD 04.12): до → процесс → после ×2 → призыв; скрин и брак не берём."""
+    import json
+    from conftest import hdr
+    from artgame import db
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        pid = c.execute("SELECT id FROM people LIMIT 1").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, done_on) VALUES (951, 'Кафе Нур', 'Астана', current_date - 2)")
+        for i, (mime, tags) in enumerate([("image/jpeg", {"stage": "до", "nice": 3}), ("image/jpeg", {"stage": "процесс", "nice": 4}),
+                                          ("image/jpeg", {"stage": "после", "nice": 5}), ("image/jpeg", {"stage": "после", "nice": 4}),
+                                          ("image/jpeg", {"stage": "после", "nice": 3}), ("image/jpeg", {"stage": "после", "nice": 5, "ok": False}),
+                                          ("image/png", None)]):
+            c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags)
+                         VALUES (%s, gen_random_uuid(), 951, 'photo', 'f', %s, 1, %s, %s, 'ready', %s)""",
+                      (9510 + i, mime, f"sp{i}", pid, json.dumps(tags) if tags else None))
+    r = client.post("/api/mkt/conveyor/951/plan", json={"key": "stories"}, headers=hdr(1000)).json()
+    assert r["n"] == 5
+    with db.pool.connection() as c:
+        rows = c.execute("SELECT kind, src_ids, caption FROM mkt_posts WHERE object_id=951 ORDER BY id").fetchall()
+    assert [x["src_ids"][0] for x in rows] == [9510, 9511, 9512, 9513, 9514]
+    assert rows[0]["caption"].startswith("Было. Астана") and "директ" in rows[-1]["caption"] and all(x["kind"] == "stories" for x in rows)

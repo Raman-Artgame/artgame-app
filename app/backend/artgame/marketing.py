@@ -52,7 +52,7 @@ def _files(conn, ids: list[int]) -> list[dict]:
     if not ids:
         return []
     rows = conn.execute("""SELECT f.*, pe.full_name AS by FROM files f JOIN people pe ON pe.id=f.uploaded_by
-                           WHERE f.id = ANY(%s) AND f.kind IN ('media','pub','src')""", (ids,)).fetchall()
+                           WHERE f.id = ANY(%s) AND f.kind IN ('media','photo','pub','src')""", (ids,)).fetchall()
     by = {r["id"]: r for r in rows}
     return [links(by[i]) for i in ids if i in by]
 

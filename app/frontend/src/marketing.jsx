@@ -580,7 +580,7 @@ function Conveyor({ onAdded }) {
     setMsg('')
     try {
       const r = await api(`/mkt/conveyor/${o.id}/${what}`, { method: 'POST', body: { key: x.key } })
-      if (what === 'plan') { setMsg(`«${x.title}» — в плане на ${day(r.plan_date)}, черновиком`); onAdded && onAdded() }
+      if (what === 'plan') { setMsg(r.n > 1 ? `Сторис-пакет: ${r.n} сторис из лучших фото объекта — в плане на ${day(r.plan_date)}, черновиками. Открой в «Сторис», поправь и отправь на «Утверждаю».` : `«${x.title}» — в плане на ${day(r.plan_date)}, черновиком`); onAdded && onAdded() }
       load()
     } catch (e) { setMsg(e.message) }
   }
@@ -627,7 +627,7 @@ function Pillars({ g }) {
 }
 
 function PostRow({ x, d, onOpen }) {
-  const f = x.files[0]
+  const f = x.files[0] || x.srcs?.[0]
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
     <div className="mbody"><b>{x.title}</b>

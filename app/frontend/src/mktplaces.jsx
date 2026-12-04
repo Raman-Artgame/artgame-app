@@ -33,6 +33,7 @@ export function Places() {
       {d.platforms.length > 0 && <button onClick={() => setEdit({ platform: d.platforms.find(p => p.kind !== 'social')?.key || d.platforms[0].key })}>+ Объявление или карточка</button>}
     </div>
     {d.platforms.some(p => p.key === 'threads') && <ThreadsAgent />}
+    {d.platforms.some(p => p.key === 'tiktok') && <TikTokAgent />}
     {kinds.map(k => <div key={k} className="card"><h3>{KIND[k]}</h3>
       {d.platforms.filter(p => p.kind === k).map(p => <div key={p.key} className="plplat">
         <div className="plph"><b>{p.title}</b>{p.hot ? <span className="badge hot">горит {p.hot}</span> : null}{p.off ? <span className="badge">неактивно {p.off}</span> : null}
@@ -138,5 +139,28 @@ function ThreadsAgent() {
       <div className="seg"><button className="mini" disabled={busy} onClick={() => go(`/mkt/threads/replies/${r.id}`, { action: 'send', text: txt[r.id] ?? r.draft })}>Ответить</button>
         <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/threads/replies/${r.id}`, { action: 'skip' })}>Не отвечать</button></div>
     </div>)}</>}
+  </div>
+}
+
+// TikTok-агент (HEAD 04.12): утверждённый ролик в день выхода сам уходит в черновики TikTok; SMM добавляет звук и публикует в телефоне.
+function TikTokAgent() {
+  const [d, setD] = useState(null)
+  const [msg, setMsg] = useState('')
+  useEffect(() => { api('/mkt/tiktok').then(setD, e => setD({ err: e.message })) }, [])
+  if (!d) return null
+  if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
+  const connect = () => api('/mkt/tiktok/connect', { method: 'POST', body: {} }).then(r => { window.location.href = r.url }, e => setMsg(e.message))
+  return <div className="card thrag ttag">
+    <div className="head"><h3>🎵 TikTok-агент</h3>{d.user?.username && <span className="small muted">@{d.user.username}</span>}</div>
+    <p className="small muted">Ролик для TikTok ставится в контент-план (площадка TikTok, рилс) и идёт на «Утверждаю». В день выхода агент сам кладёт его в черновики TikTok и пишет SMM в бот: добавить трендовый звук, вставить подпись, нажать «Опубликовать». Когда вышло — само отметится «Вышло» со ссылкой.</p>
+    {!d.keys && <p className="small why">Ждёт ключей приложения TikTok for Developers на сервере.</p>}
+    {d.keys && !d.connected && (d.head ? <button onClick={connect}>Подключить TikTok</button> : <p className="small why">TikTok ещё не подключён — подключает HEAD.</p>)}
+    {msg && <p className="small why">{msg}</p>}
+    {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
+      <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span></div>
+      <p className="thrtext">{x.title}</p>
+      {x.pub_error && <p className="small why">TikTok не принял: {x.pub_error}</p>}
+      {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
+    </div>)}
   </div>
 }

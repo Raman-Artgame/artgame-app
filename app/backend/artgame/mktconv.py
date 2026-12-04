@@ -92,12 +92,50 @@ def to_plan(oid: int, b: ConvIn, p: dict = Depends(active)):
         if had:
             return {"id": had["id"]}
         day = max((o["done_on"] or date.today()) + timedelta(days=d), date.today() + timedelta(days=1))
+        if b.key == "stories":
+            ids = story_pack(conn, o, day, p["id"])
+            if ids:
+                db.audit(conn, p["id"], "mkt_conv_stories", "mkt_posts", ids[0], {"object_id": oid, "n": len(ids)})
+                return {"id": ids[0], "plan_date": day, "n": len(ids)}
         r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, object_id, author_id, conv_key, pillar)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (f"{t.split(':')[0]} · {o['title']}", ch, kind, day, f"Нужно: {need}. Объект: {o['title']}, {o['city'] or ''}",
                           oid, p["id"], b.key, pl)).fetchone()
         db.audit(conn, p["id"], "mkt_conv_plan", "mkt_posts", r["id"], {"object_id": oid, "key": b.key})
     return {"id": r["id"], "plan_date": day}
+
+
+# Сторис-пакет из объекта (HEAD 04.12): лучшие фото по автометкам — до → процесс → после → детали с призывом.
+# Каждая сторис — черновик с фото-исходником и текстом поверх; SMM открывает в конструкторе сторис, правит и отправляет на «Утверждаю».
+PACK = (("до", 1, "Было. {city} — смотрите, что будет дальше 👇"), ("процесс", 1, "В процессе: день за днём 🎨"),
+        ("после", 2, "Стало ✨"), ("после", 1, "Хотите так же у себя? Напишите нам в директ 💬"))
+
+
+def story_pack(conn, o: dict, day, author: int) -> list[int]:
+    from .mktlib import PROJECT_ONLY
+    got, used = [], set()
+    for stage, n, text in PACK:
+        stages = ("после", "готово") if stage == "после" else (stage,)
+        rows = conn.execute(f"""SELECT f.id FROM files f WHERE f.object_id=%s AND f.status='ready' AND f.mime LIKE 'image/%%'
+                                AND f.kind IN ('media','photo') AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY}
+                                AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'
+                                AND coalesce(f.ai_tags->>'stage', CASE WHEN f.name ~* 'после' THEN 'после'
+                                                                       WHEN f.name ~* '(^|[^а-яё])до([^а-яё]|$)' THEN 'до' END) = ANY(%s)
+                                AND NOT (f.id = ANY(%s))
+                                ORDER BY coalesce((f.ai_tags->>'nice')::int, 2) DESC, f.created_at DESC LIMIT %s""",
+                            (o["id"], list(stages), list(used) or [0], n)).fetchall()
+        for r in rows:
+            used.add(r["id"])
+            got.append((r["id"], text))
+    if len(got) < 2:          # без материала пакет не собираем — обычный черновик «что нужно снять»
+        return []
+    ids = []
+    for i, (fid, text) in enumerate(got, 1):
+        ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, object_id, author_id, conv_key, pillar, src_ids)
+                                   VALUES (%s,'instagram','stories',%s,%s,%s,%s,'stories','Закулисье',%s) RETURNING id""",
+                                (f"Сторис {i}/{len(got)} · {o['title']}", day, text.format(city=o["city"] or o["title"]),
+                                 o["id"], author, [fid])).fetchone()["id"])
+    return ids
 
 
 @router.post("/mkt/conveyor/{oid}/skip")
