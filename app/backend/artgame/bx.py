@@ -686,6 +686,12 @@ TIPS = {
     "chat": "Клиент ждёт — ответьте сейчас, хотя бы коротко: «да, делаем, пришлю расчёт до …». Молчание дольше дня — почти всегда потеря.",
     "call": "Перезвоните. Не дозвонились — напишите в WhatsApp: «пропустили ваш звонок, удобно сейчас?»",
     "kp": "Не пишите «как вам по стоимости?». Предложите шаг: «какой вариант ближе — лёгкий или средний? Сделаем 2 эскиза к …» или замер. На «дорого» — вариант проще: меньше площадь, проще рисунок, печать.",
+    # второе касание (разбор переписок 04.12, «запускаем всё» HEAD): клиент молчит после цены — не «ну что?», а новый повод
+    "touch2": "Второе касание: клиент молчит после цены. Дайте новый повод, а не «ну что, решили?»: эскиз на фото его стены, "
+              "пример похожей работы или вариант дешевле — меньше площадь, проще рисунок, печать. Наличные первым не предлагайте; "
+              "госзаказчикам — только с документами.",
+    "touch_last": "Последнее касание: «Оставить заявку за вами? Если сейчас не время — напишите, когда вернуться». Ответа нет — "
+                  "отложите сделку с датой, не дожимайте.",
     "back": "Вы обещали вернуться — напишите сегодня. Не можете ответить по делу — скажите, когда ответите.",
 }
 
@@ -702,6 +708,7 @@ def _today(p: dict, fresh: bool = False) -> dict:
     new_h = float(vals.get("mop.today.new_hours") or 4)
     kp_d = float(vals.get("mop.today.kp_days") or 2)
     idle_d = float(vals.get("mop.today.idle_days") or 3)
+    last_d = float(vals.get("mop.today.last_touch_days") or 5)   # последнее касание (разбор переписок 04.12)
     with ThreadPoolExecutor(4) as ex:
         f_deals, f_leads = ex.submit(my_deals, p, fresh), ex.submit(my_leads, p, fresh)
         f_calls, f_tasks = ex.submit(calls.missed, fresh), ex.submit(_tasks, p, fresh)
@@ -749,7 +756,10 @@ def _today(p: dict, fresh: bool = False) -> dict:
             q["today"].append(item("deal", d, "новая заявка", action="call"))
         elif sales and code == "PREPARATION" and age >= kp_d:
             out["kp"].append(d)
-            q["today"].append(item("deal", d, f"КП без ответа {int(age)} дн.", action="call", tip=TIPS["kp"]))
+            if age >= last_d:   # 5–7-й день — последнее касание, дальше «Отложить»
+                q["today"].append(item("deal", d, f"КП без ответа {int(age)} дн. · последнее касание", action="call", tip=TIPS["touch_last"]))
+            else:               # 2-й день после цены — второе касание с новым поводом
+                q["today"].append(item("deal", d, f"КП без ответа {int(age)} дн. · второе касание, новый повод", action="call", tip=TIPS["touch2"]))
         elif code != "UC_VCP4VO" and age >= idle_d:
             out["idle"].append(d)
             q["later"].append(item("deal", d, ("дизайн: " if not sales else "") + f"без движения {int(age)} дн." +

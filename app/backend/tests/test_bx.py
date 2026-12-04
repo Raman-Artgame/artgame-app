@@ -326,7 +326,7 @@ def test_write_off_and_on(bxc, monkeypatch, tmp_path):
         conn.execute("DELETE FROM deal_calc WHERE deal_id=1601")
 
 
-def test_full_and_today(bxc):
+def test_full_and_today(bxc, monkeypatch):
     c, ids = bxc
     c.post(f"/api/people/{ids[6000]}", json={"bitrix_user_id": 4565}, headers=hdr(1000))
     d = c.get("/api/bx/deals/1601/full", headers=hdr(6000)).json()
@@ -335,8 +335,16 @@ def test_full_and_today(bxc):
     t = c.get("/api/bx/today", headers=hdr(6000)).json()
     assert t["tasks"] == [{"id": 501, "title": "Перезвонить по КП", "deadline": f"{_date.today()}T10:00:00+03:00", "deal": 1601}]
     assert [x["id"] for x in t["kp"]] == [1601] and t["limits"]["kp_days"] == 2   # сделка на КП с 04.11 — без ответа
+    # разбор переписок 04.12: молчит после цены месяц — «последнее касание»; 2 дня — «второе касание» с новым поводом
+    kp = next(x for x in t["queue"]["today"] if x["id"] == 1601)
+    assert "последнее касание" in kp["why"] and kp["why"].startswith("КП без ответа") and "Оставить заявку за вами" in kp["tip"]
     # сделка бывшей воронки «Дизайн РК» (C13) в «Сегодня» не попадает — воронку HEAD удалил 01.12
     assert [x["id"] for x in t["new"]] == [] and not any(x["id"] == 1647 for q in t["queue"].values() for x in q)
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    two = (_dt.now(_tz.utc) - _td(days=2, hours=1)).isoformat()
+    monkeypatch.setitem(DEALS, "1601", {**DEALS["1601"], "DATE_MODIFY": two, "LAST_ACTIVITY_TIME": two})
+    kp = next(x for x in c.get("/api/bx/today?fresh=1", headers=hdr(6000)).json()["queue"]["today"] if x["id"] == 1601)
+    assert "второе касание" in kp["why"] and "эскиз на фото его стены" in kp["tip"] and "Наличные первым не предлагайте" in kp["tip"]
 
 
 def test_month(bxc):

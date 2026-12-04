@@ -52,9 +52,29 @@ def apply(data: dict, conn) -> dict:
     return data
 
 
+# «от 10 000 за м²» в старом шаблоне МОП ниже любого пола ставки (разбор переписок 04.12, «запускаем всё» HEAD):
+# ориентир за м² в скриптах — только из «Значений» (mural.easy.a, как в калькуляторе), цифру в коде не держим.
+OLD_FLOOR = re.compile(r"от\s*10(?:[\s\u00a0\u202f]?000|\s*тыс\w*\.?)(\s*(?:₸|тг|тенге))?", re.I)
+
+
+def fix_prices(data: dict) -> dict:
+    from . import bx
+    try:
+        lo = float(bx._vals().get("mural.easy.a") or 0)
+    except Exception:  # noqa: BLE001 — нет «Значений»: цифру не подставляем, только убираем «от 10 000»
+        lo = 0
+    to = f"от {int(lo):,} ₸".replace(",", " ") if lo else "по калькулятору"
+    for it in _items(data):
+        ru = it.get("ru") or ""
+        if OLD_FLOOR.search(ru):
+            it["ru"] = OLD_FLOOR.sub(to, ru)
+            it["upd"] = it.get("upd") or "цена из «Значений»"
+    return data
+
+
 def scripts_for(conn) -> dict | None:
     data = raw_scripts()
-    return apply(data, conn) if data is not None else None
+    return fix_prices(apply(data, conn)) if data is not None else None
 
 
 # ---------- перенос старых обращений «Скрипт» ----------
