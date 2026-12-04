@@ -6,6 +6,7 @@ import { cleanTitle, money } from './crm.jsx'
 import { LedgerForm } from './finance.jsx'
 import { ExpenseForm } from './work.jsx'
 import { ProjectSpend } from './shiftmove.jsx'
+import { openContract } from './mopforms.jsx'
 import { Spark, mln } from './charts.jsx'
 import { closeAsks, useClosing } from './closing.jsx'
 import { useWide } from './ui.jsx'
@@ -73,10 +74,16 @@ export function Pulse({ me, pulse, go }) {
     if (action === 'write' && own && !(+own > 0)) return alert('Сумма — только цифрами')
     api(`/head/kp-sum/${x.deal_id}`, { method: 'POST', body: { action, total: action === 'write' && own ? +own : null } })
       .then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
+  // Договоры на утверждение (HEAD 04.12 «падали на пульт… утвердил или отправил обратно»)
+  const cDo = (x, ok) => { const comment = ok ? '' : (prompt('Что поправить? МОП получит в бот.') || '').trim()
+    if (!ok && comment.length < 3) return
+    api(`/head/contracts/${x.id}/${ok ? 'approve' : 'return'}`, { method: 'POST', body: ok ? {} : { comment } })
+      .then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
   const noSubs = (p.folders || []).filter(x => !x.no_folder && x.no_subs)
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
+    p.contracts?.length && { act: 'contracts', t: `Договоры на утверждение: ${p.contracts.length}`, s: 'открыть файл · «Утвердить» — ляжет в сделку, МОП отправит клиенту · «Вернуть» — с комментарием', hot: true },
     p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
     p.no_crew?.length && { list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
@@ -130,8 +137,8 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
-        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' || a.act === 'contracts' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
+        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' || a.act === 'contracts' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
       {a.act === 'objects' && askOpen === a.t && <div className="askact">
@@ -140,6 +147,16 @@ export function Pulse({ me, pulse, go }) {
             setRemind([who && 'Отправлено: ' + who, lost && `не дошло по ${lost} сделкам — МОП нет в приложении или в боте, напишите ему сами`].filter(Boolean).join(' · ') || 'Отправлять некому') },
           e => setRemind('Не отправилось: ' + e.message)) }}>{remind === 'busy' ? 'Отправляю…' : 'Напомнить МОП сейчас'}</button>
         <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
+      {a.act === 'contracts' && askOpen === a.t && <div className="crewasks">{p.contracts.map(x => <div key={x.id} className="crewask contractask">
+        <b className="link" onClick={() => go('deal:' + x.deal_id)}>№ {x.deal_id} · {x.name}</b>
+        <p className="small muted">{x.by}{x.sent_at ? ' · ' + new Date(x.sent_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }) : ''}</p>
+        {x.said && <p className="small said">Условия: «{x.said}»</p>}
+        {x.terms?.done?.length > 0 && <p className="small">Вписано: {x.terms.done.join(' · ')}</p>}
+        <p className={'small ' + (x.gaps?.length ? 'why' : 'okc')}>{x.gaps?.length ? `Не заполнено: ${x.gaps.length} — ` + x.gaps.slice(0, 4).map(g => g.where).join(', ') + (x.gaps.length > 4 ? '…' : '') : '✓ пустых пунктов нет'}</p>
+        {x.checks?.some(c => !c.ok) && <p className="small why">Сверка: {x.checks.filter(c => !c.ok).map(c => c.text).join('; ')}</p>}
+        <div className="seg"><button className="ghost mini" onClick={() => openContract(x.id).catch(e => alert(e.message))}>Открыть файл</button>
+          <button className="mini" onClick={() => cDo(x, true)}>Утвердить</button><button className="ghost mini" onClick={() => cDo(x, false)}>Вернуть</button></div>
+      </div>)}</div>}
       {a.act === 'kpsum' && askOpen === a.t && <div className="crewasks">{p.kp_sums.map(x => <div key={x.deal_id} className="crewask">
         <b className="link" onClick={() => go('deal:' + x.deal_id)}>№ {x.deal_id} · {(x.title || '').replace(/^\d+\s*·\s*/, '')}</b>
         <p className="small">{x.in_work ? <b className="why">уже в работе</b> : 'ещё продажа'} · в сделке 0 ₸ · {x.note}: <b>{money(x.total)}</b></p>

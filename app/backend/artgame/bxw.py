@@ -223,6 +223,12 @@ def doc_saved(p: dict, deal_id: int, name: str, fid: str, f: dict) -> dict:
         fields[F_INV_SUM] = f"{int(round(float(f['invSum'])))}|KZT"
         parts.append("на " + _fmt(float(f["invSum"])))
     comment = f"скачал {KIND_TITLE[kind]} «{name}»" + (": " + ", ".join(parts) if parts else "")
+    if file and kind in ("dogovor", "eskiz"):
+        # HEAD 04.12: договор — сначала HEAD на утверждение; файл и стадия — после «Утвердить» (contracts.api_approve)
+        from . import contracts
+        rv = contracts.hold_from_page(p, deal_id, kind, name, path.read_bytes(), f)
+        out = write(p, deal_id, f"{KIND_TITLE[kind]}: {name} (черновик)", fields, comment + " — черновик, ждёт утверждения HEAD")
+        return {**out, "review": rv["id"], "hold": True}
     out = write(p, deal_id, f"{KIND_TITLE[kind]}: {name}", fields, comment, file, stage_for=kind)
     if file:
         to_drive(deal_id, path, name)

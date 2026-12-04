@@ -19,6 +19,7 @@ def test_sum_from_kp_file_and_agree(bxc, monkeypatch):
             DEALS["1601"].update({k: v for k, v in params["fields"].items() if not isinstance(v, (dict, list))})
         return {"result": True}
     monkeypatch.setattr(bxw, "CALL", fake_call)
+    monkeypatch.setitem(DEALS, "1601", dict(DEALS["1601"]))
     for k, v in {"OPPORTUNITY": "0.00", bxw.F_KP: [{"id": 9}], "ASSIGNED_BY_ID": "4565"}.items():
         monkeypatch.setitem(DEALS["1601"], k, v)
     bx._cache.clear()

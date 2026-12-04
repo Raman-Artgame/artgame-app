@@ -125,7 +125,7 @@ def _rules(text: str) -> dict:
     m = re.search(r"(?:Итого к оплате|Всего к оплате|Итого|Всего|Стоимость[^\n]{0,40}составляет)\D{0,30}" + n, text, re.I)
     if m:
         f["total"] = _num(m.group(1))
-    m = re.search(r"(?:в том числе|в т\.\s?ч\.)\s*НДС\s*(?:\(?\d{1,2}\s*%\)?)?\D{0,20}" + n, text, re.I) or re.search(r"НДС\s*\(?\d{1,2}\s*%\)?\D{0,10}" + n, text, re.I)
+    m = re.search(r"(?:в том числе|в т\.\s?ч\.)\s*НДС\s*(?:\(?\d{1,2}\s*%\)?)?[^\dА-Яа-яA-Za-z\n]{0,20}" + n, text, re.I) or re.search(r"НДС\s*\(?\d{1,2}\s*%\)?\D{0,10}" + n, text, re.I)
     if m:
         f["vat_amount"] = _num(m.group(1))
     m = re.search(r"НДС\D{0,10}(\d{1,2})\s*%", text, re.I)
