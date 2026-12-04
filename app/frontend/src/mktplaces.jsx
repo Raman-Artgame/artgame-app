@@ -102,6 +102,27 @@ function ListingSheet({ x, plats, onClose, onSaved }) {
   </Sheet>
 }
 
+// Подключение Threads (HEAD 04.12): ключи «Threads API» вставляет HEAD здесь (секрет назад не показываем), затем вход кнопкой.
+function ThreadsConnect({ d, onDone }) {
+  const [id, setId] = useState('')
+  const [sec, setSec] = useState('')
+  const [edit, setEdit] = useState(!d.keys)
+  const [msg, setMsg] = useState('')
+  const save = () => api('/mkt/threads/keys', { method: 'POST', body: { app_id: id.trim(), app_secret: sec.trim() } })
+    .then(() => { setEdit(false); setSec(''); onDone() }, () => setMsg('Не похоже на ключи: App ID — только цифры, секрет — 32 знака из цифр и букв a–f.'))
+  const connect = () => api('/mkt/threads/connect', { method: 'POST', body: {} }).then(r => { window.location.href = r.url }, e => setMsg(e.message))
+  return <div className="thrconn">
+    <p className="small why">Публикация ждёт подключения Threads. План и черновики уже работают.</p>
+    {edit ? <>
+      <p className="small muted">Meta-приложение ARTGAME App → Threads API → Настройки: скопируй «Threads App ID» и «Threads App Secret». Адрес для «Redirect Callback URLs»: <code className="sel">{d.redirect}</code></p>
+      <input inputMode="numeric" placeholder="Threads App ID" value={id} onChange={e => setId(e.target.value)} />
+      <input type="password" autoComplete="off" placeholder="Threads App Secret" value={sec} onChange={e => setSec(e.target.value)} />
+      <button disabled={!id || !sec} onClick={save}>Сохранить ключи</button></>
+      : <div className="seg"><button onClick={connect}>Подключить Threads</button><button className="ghost" onClick={() => setEdit(true)}>Другие ключи</button></div>}
+    {msg && <p className="small why">{msg}</p>}
+  </div>
+}
+
 // Threads-агент (HEAD 03.12): план недели → «у HEAD» → выходит сам по «Утверждаю»; комментарии — ответ по кнопке.
 const TST = { pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], published: ['вышло', 'ok'], rejected: ['вернул', 'hot'], draft: ['черновик', ''] }
 function ThreadsAgent() {
@@ -119,7 +140,9 @@ function ThreadsAgent() {
   return <div className="card thrag">
     <div className="head"><h3>🧵 Threads-агент</h3><span className="small muted">ИИ: {d.budget.spent} из {d.budget.budget} $</span></div>
     <p className="small muted">По понедельникам пишет план недели под столпы Книги бренда. Выходит только то, что ты утвердил, — само, в день и время из плана. Комментарии разбирает и предлагает ответ.</p>
-    {!d.token && <p className="small why">Публикация ждёт подключения Threads: нужен вход в Threads и доступ «Threads API» в нашем Meta-приложении. План и черновики уже работают.</p>}
+    {d.token ? d.user?.username && <p className="small muted">Подключён: @{d.user.username}</p>
+      : d.head ? <ThreadsConnect d={d} onDone={() => setTick(t => t + 1)} />
+      : <p className="small why">Публикация ждёт подключения Threads — подключает HEAD. План и черновики уже работают.</p>}
     {d.run && !d.run.ok && <p className="small why">Прошлый запуск: {d.run.error}</p>}
     {msg && <p className="small why">{msg}</p>}
     {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>

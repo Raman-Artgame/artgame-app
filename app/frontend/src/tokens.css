@@ -2263,3 +2263,7 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .wit:hover, .wit:focus-visible { background: var(--surface); filter: brightness(1.2); color: inherit; }
 .calday:hover { background: var(--alt); filter: brightness(1.15); color: inherit; }
 .witt .wcam { color: var(--text, #fff); opacity: .85; }
+/* Подключение Threads (04.12): поля ключей столбиком, адрес выделяется целиком */
+.thrconn { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.thrconn input { width: 100%; box-sizing: border-box; }
+.thrconn code.sel { user-select: all; word-break: break-all; }

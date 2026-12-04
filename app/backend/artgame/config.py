@@ -36,7 +36,9 @@ class Settings(BaseSettings):
     reply_send: bool = True             # ARTGAME_REPLY_SEND=0 — «Ответ клиенту» без кнопки «Отправить» (только «Скопировать»), «да» HEAD 30.11
     tiktok_client_key: str = ""         # ARTGAME_TIKTOK_CLIENT_KEY / _SECRET: приложение TikTok for Developers (Content Posting API, video.upload)
     tiktok_client_secret: str = ""
-    threads_token: str = ""             # ARTGAME_THREADS_TOKEN: долгий токен Threads API (threads_basic, content_publish, manage_replies, read_replies, manage_insights)
+    threads_app_id: str = ""            # ARTGAME_THREADS_APP_ID / _SECRET: «Threads API» в Meta-приложении ARTGAME App — для кнопки «Подключить Threads»
+    threads_app_secret: str = ""
+    threads_token: str = ""             # ARTGAME_THREADS_TOKEN (запасной путь, если вход кнопкой не нужен): долгий токен Threads API (threads_basic, content_publish, manage_replies, read_replies, manage_insights)
     content_key: str = ""               # hex 32 байта: расшифровка рабочих мест (places/*.enc)
 
 
