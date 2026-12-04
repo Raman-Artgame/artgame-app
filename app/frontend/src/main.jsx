@@ -39,6 +39,7 @@ import { NewVersionBar } from './update.jsx'
 import { registerSW } from './offline.js'
 import { NetBar, OfflineBox } from './offlinebox.jsx'
 import { DaysOff, MyMonth, Tabel } from './tabel.jsx'
+import { PartyBanner } from './party.jsx'
 
 // Маркетинг (HEAD 01.12): на плашке — должность в отделе, а не общее «Маркетолог»
 const MKT_TITLE = { lead: 'Руководитель агентства', smm: 'SMM', stories: 'Сторис', target: 'Таргет', video: 'Видеограф' }
@@ -75,7 +76,8 @@ function App() {
     return <Onboard me={me} onDone={load}
       docText={doc => JSON.stringify(doc === 'duties' ? [DUTIES[r], POLICY] : ['safety', PRINT.has(r)])}
       renderDoc={doc => doc === 'duties' ? <Duty d={DUTIES[r]} code={r} me={me} /> : <Safety print={PRINT.has(r)} />} /> }
-  return <><NewVersionBar /><NetBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
+  // праздник команды (HEAD 04.12): красный баннер с таймером — на самом верху, над всем, закрыть нельзя
+  return <><PartyBanner key={me.id} /><NewVersionBar /><NetBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
     <TrialInbox me={me}>{/* пробный день кандидата у оценщика (HEAD 28.11) */}
     <Main me={me} onMe={setMe} web={web} logout={() => { api('/logout', { method: 'POST', noView: true }).catch(() => {}); setWebToken(''); setViewAs(''); setLogin(true) }} /></TrialInbox></>
 }
