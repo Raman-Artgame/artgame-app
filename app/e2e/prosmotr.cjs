@@ -68,6 +68,32 @@ async function check(b, vp, tag) {
   // чужая ссылка (WhatsApp) — как раньше, новой вкладкой
   const np = ctx.waitForEvent('page', { timeout: 5000 })
   await p.click('#wa'); await np
+  // HEAD 04.12: ссылка на другой сайт без target (Битрикс, Диск) — тоже новой вкладкой, приложение остаётся на месте
+  await p.evaluate(() => { const a = document.createElement('a'); a.id = 'bx'; a.href = 'https://artgame.bitrix24.kz/crm/deal/details/1701/'; a.textContent = 'Битрикс'; document.getElementById('ov').prepend(a) })
+  const at = p.url()
+  const np2 = ctx.waitForEvent('page', { timeout: 5000 })
+  await p.click('#bx'); await np2
+  assert.strictEqual(p.url(), at, 'приложение не ушло со страницы')
+  await p.evaluate(() => document.getElementById('ov').remove())
+  // HEAD 04.12: после обновления — тот же раздел, а не Пульт
+  const nav = p.locator('nav')
+  const want = tag === 'pk' ? 'Финансы' : 'Сделки'
+  let mb = nav.getByRole('button', { name: new RegExp('^' + want) })
+  if (!(await mb.count())) { await nav.locator('button').last().click(); mb = p.locator('.sheetbox').getByRole('button', { name: want, exact: true }) }
+  await mb.first().click()
+  const on = async () => (await p.locator('nav button.on').first().textContent()).replace(/\d+$/, '')
+  const before = await on()
+  await p.reload(); await p.locator('nav').waitFor(); await p.waitForTimeout(500)
+  assert.strictEqual(await on(), before, 'после обновления тот же раздел')
+  assert.ok(before !== 'Пульт')
+  // открытая сделка после обновления — снова открыта
+  await p.goto('http://127.0.0.1:4173/?go=deal:731'); await p.locator('nav').waitFor()
+  await p.waitForTimeout(1500)
+  const had = await p.evaluate(() => sessionStorage.getItem('artgame.open.deal'))
+  await p.reload(); await p.locator('nav').waitFor(); await p.waitForTimeout(1500)
+  assert.strictEqual(await p.evaluate(() => sessionStorage.getItem('artgame.open.deal')), had)
+  assert.strictEqual(had, '731', 'карточка сделки запомнена')
+  if (tag === 'pk') await p.screenshot({ path: `${shots}/posle-obnovleniya.png` })
   await ctx.close()
 }
 

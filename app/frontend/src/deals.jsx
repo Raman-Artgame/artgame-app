@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { openCard } from './ui.jsx'
 import { api } from './api.js'
 import { DealCard, DealToolsWin } from './dealcard.jsx'
 import { NewDealSheet } from './mopforms.jsx'
@@ -93,6 +94,8 @@ export function reminders(t) {
 
 export function Deals({ initial, place, tools, openProject }) {
   const [card, setCard] = useState(initial || null)
+  useEffect(() => { openCard('deal', card) }, [card])
+  useEffect(() => () => openCard('deal', null), [])
   const [add, setAdd] = useState(false)             // «+ Сделка» — сразу, без лида (HEAD 30.11)
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')

@@ -108,3 +108,8 @@ export function useWide() {
   return w
 }
 
+
+// Открытая карточка (HEAD 04.12): после обновления страницы откроется снова — main.jsx берёт её при входе
+export const openCard = (k, v) => {
+  try { if (v !== undefined) sessionStorage.setItem('artgame.open.' + k, v ? String(v) : ''); return +sessionStorage.getItem('artgame.open.' + k) || null } catch { return null }
+}

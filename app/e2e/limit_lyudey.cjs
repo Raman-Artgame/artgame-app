@@ -1,6 +1,8 @@
 const { chromium } = require('playwright')
 const { execSync } = require('child_process')
 const assert = require('assert')
+// новый вход: забыть раздел и открытую карточку (после обновления приложение их восстанавливает — HEAD 04.12)
+const fresh = async p => { await p.evaluate(() => Object.keys(sessionStorage).filter(k => /^artgame\.(where|open)\./.test(k)).forEach(k => sessionStorage.removeItem(k))); await p.reload() }
 const BE = __dirname + '/../backend'
 const PY = process.env.PY || `${BE}/.venv/bin/python`
 const sign = id => execSync(`cd ${BE} && ${PY} -c "import sys;sys.path+=['tests'];from conftest import make_init_data;print(make_init_data({'id':${id},'first_name':'Тест'}))"`).toString().trim()
@@ -81,7 +83,7 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   await head.screenshot({ path: `${shots}/limit-3-pult.png` })
   await ask.getByRole('button', { name: 'Одобрить' }).click()
   await row.waitFor({ state: 'detached' })
-  await gip.reload()
+  await fresh(gip)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
   await gip.locator('nav button', { hasText: 'Проекты' }).click()
   await gip.locator('.pcard', { hasText: '1700' }).first().click()
   await gip.locator('.crewlim', { hasText: 'Люди 2 из 3' }).waitFor()
@@ -92,7 +94,7 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   // Перерасход смен (HEAD 01.12): решение прямо на Пульте — спросить куратора ГИП или принять
   sql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status) SELECT gen_random_uuid(), ${ids[7911]}, 1700, 'mural', now() - (g || ' days')::interval, now() - (g || ' days')::interval + interval '10 hours', 'approved' FROM generate_series(1, 7) g`)   // HEAD 01.12: факт по часам — 7 × 10 ч = 7 смен
   head.on('dialog', d => d.accept())
-  await head.reload()
+  await fresh(head)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
   const orow = head.locator('.qrow', { hasText: 'Перерасход смен: 1' })
   await orow.click()
   const oc = head.locator('.crewask', { hasText: 'По норме' })
