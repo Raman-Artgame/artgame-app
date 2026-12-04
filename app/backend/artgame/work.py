@@ -1,6 +1,7 @@
 """Раздел «Смены и расходы». Отправка идемпотентна по client_uid (офлайн-очередь на телефоне)."""
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
+from typing import Literal
 from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -569,6 +570,10 @@ def past_shift(b: PastIn, p: dict = Depends(active)):
 class PhotoIn(BaseModel):
     client_uid: UUID                    # у каждого фото свой — повтор не создаёт дубль
     photo: str = Field(min_length=30, max_length=8_000_000)
+    tag: Literal["before", "after"] | None = None   # HEAD 04.12: доп. фото и в начале смены («до»), и в конце
+
+
+EXTRA_MAX = 10   # HEAD 04.12: «фотографий можно делать и загружать до 10 шт» — доп. фото «до» и столько же «после»
 
 
 @router.post("/shifts/{sid}/photos")
@@ -586,19 +591,23 @@ def add_shift_photo_uid(shift_uid: UUID, b: PhotoIn, p: dict = Depends(active)):
 
 def _add_photo(p: dict, b: PhotoIn, col: str, key) -> dict:
     with db.pool.connection() as conn:
-        s0 = conn.execute(f"SELECT object_id FROM shifts WHERE {col}=%s AND person_id=%s AND status='submitted'", (key, p["id"])).fetchone()
+        s0 = conn.execute(f"SELECT object_id FROM shifts WHERE {col}=%s AND person_id=%s AND status IN ('open', 'submitted')", (key, p["id"])).fetchone()
     pre = _pre(p, s0["object_id"], b.client_uid, "extra", b.photo, "фото смены") if s0 else None
     with db.pool.connection() as conn, conn.transaction():
         s = conn.execute(f"SELECT * FROM shifts WHERE {col}=%s AND person_id=%s", (key, p["id"])).fetchone()
         if not s:
             raise HTTPException(404, "Смена не найдена")
-        if s["status"] != "submitted" or not s["object_id"]:
-            raise HTTPException(400, "Фото добавляются к смене на объекте, пока она на проверке")
+        if s["status"] not in ("open", "submitted") or not s["object_id"]:
+            raise HTTPException(400, "Фото добавляются к смене на объекте, пока она идёт или на проверке")
         if conn.execute("""SELECT 1 FROM shift_photos sp JOIN files f ON f.id=sp.file_id WHERE sp.shift_id=%s AND f.client_uid=%s""",
                         (s["id"], uuid5(b.client_uid, "extra"))).fetchone():
             return {"ok": True, "repeat": True}
+        tag = b.tag or "after"
+        if conn.execute("""SELECT count(*) AS n FROM shift_photos WHERE shift_id=%s AND wall IS NULL AND coalesce(tag, 'after')=%s""",
+                        (s["id"], tag)).fetchone()["n"] >= EXTRA_MAX:
+            raise HTTPException(400, f"Не больше {EXTRA_MAX} доп. фото «{'до' if tag == 'before' else 'после'}»")
         fid = _photo(conn, p, s["object_id"], b.client_uid, "extra", b.photo, "фото смены", pre)
-        conn.execute("INSERT INTO shift_photos (shift_id, file_id) VALUES (%s,%s) ON CONFLICT DO NOTHING", (s["id"], fid))
+        conn.execute("INSERT INTO shift_photos (shift_id, file_id, tag) VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (s["id"], fid, b.tag))
         from . import photocheck   # фото догрузили — проверка фото заново
         photocheck.redo(conn, s["id"])
         n = conn.execute("SELECT count(*) AS n FROM shift_photos WHERE shift_id=%s", (s["id"],)).fetchone()["n"]

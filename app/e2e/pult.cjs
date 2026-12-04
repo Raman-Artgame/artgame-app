@@ -101,7 +101,7 @@ async function tab(p, name) {
   assert.ok(anav.includes('Смена') && !anav.includes('Пульт') && !anav.includes('Финансы'), anav.join(','))
   await h.screenshot({ path: `${shots}/pult-viewas.png` })
   // 3. запись закрыта: смена не уходит ни сейчас, ни потом из очереди
-  await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  await h.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await h.locator('.planin').fill('Тест: грунт')   // план работ в начале смены (HEAD 03.12); видео «до» по желанию
   await h.getByRole('button', { name: 'Начать смену' }).click()
   await h.locator('.viewas-bar').getByText(/Режим просмотра/).waitFor()
@@ -140,7 +140,7 @@ async function tab(p, name) {
   await h.getByRole('button', { name: 'Пройти как сотрудник · тест' }).click()
   await h.locator('.viewas-bar').getByText('Тест · Саппорт').waitFor()
   await h.locator('.viewas-bar').getByText('всё сохраняется по-настоящему').waitFor()
-  await h.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
+  await h.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await h.locator('.snap img').waitFor()
   await h.locator('.planin').fill('Тест: грунт')   // план работ в начале смены (HEAD 03.12); видео «до» по желанию
   await h.getByRole('button', { name: 'Начать смену' }).click()

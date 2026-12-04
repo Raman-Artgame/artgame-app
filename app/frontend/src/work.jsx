@@ -150,13 +150,21 @@ function Snap({ value, set, label }) {
   </div>
 }
 // Несколько фото: камерой по одному или сразу пачкой из галереи (HEAD 16.11)
-export function MultiPick({ pics, setPics, label }) {
-  const add = async files => { for (const f of files) { const x = await shrink(f); setPics(a => [...a, x]) } }
+export const PICS_MAX = 10   // HEAD 04.12: «фотографий можно делать и загружать до 10 шт»
+export function MultiPick({ pics, setPics, label, max = PICS_MAX }) {
+  const [over, setOver] = useState(false)
+  const add = async files => {
+    const fs = [...files], room = Math.max(0, max - pics.length)
+    setOver(fs.length > room)
+    for (const f of fs.slice(0, room)) { const x = await shrink(f); setPics(a => a.length >= max ? a : [...a, x]) }
+  }
   return <>
-    {label && <label className="muted">{label} · {pics.length ? `выбрано ${pics.length}` : 'сколько угодно'}</label>}
-    <div className="pics">{pics.map((x, i) => <span key={i}><img src={x} alt="" /><button className="ghost mini" onClick={() => setPics(a => a.filter((_, j) => j !== i))}>✕</button></span>)}</div>
-    <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={add}>📷 Камера</CamLabel>
+    {label && <label className="muted">{label} · {pics.length ? `выбрано ${pics.length} из ${max}` : `до ${max}`}</label>}
+    <div className="pics">{pics.map((x, i) => <span key={i}><img src={x} alt="" /><button className="ghost mini" onClick={() => { setOver(false); setPics(a => a.filter((_, j) => j !== i)) }}>✕</button></span>)}</div>
+    {pics.length < max ? <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={add}>📷 Камера</CamLabel>
       <label className="btnlike ghost">🖼 Галерея{fileIn(false, true, add)}</label></div>
+      : <p className="small muted">Это {max} фото — больше не нужно. Лишнее можно убрать ✕.</p>}
+    {over && <p className="small why">Взял первые {max} фото — больше {max} не отправить.</p>}
   </>
 }
 
@@ -347,6 +355,7 @@ function StartObject({ d, onStarted, onRoad }) {
   const [walls, setWalls] = useState([{}])
   const photo = walls[0].photo || ''
   const [plan, setPlan] = useState('')   // HEAD 03.12: «в начале смены кратко писали план работ»
+  const [pics, setPics] = useState([])   // HEAD 04.12: ещё фото «до» — до 10, по желанию
   const ready = walls.every(w => wallReady(w, false)) && plan.trim().length >= 5
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
@@ -384,6 +393,7 @@ function StartObject({ d, onStarted, onRoad }) {
         if (w.vid?.data || w.frame === 'kept') enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'before', close_kept: w.frame === 'kept',
           ...(w.vid?.data ? { video: w.vid.data } : { reason: 'видео «до» не снимал' }) }).catch(() => {})
       })
+      for (const x of pics) enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'before' }).catch(() => {})
       onStarted(o)
     } catch (e) {
       setErr(e.status === 403 && looking ? 'Это режим просмотра — смену отсюда не начать.' : `Не получилось начать: ${e.message || e}`)
@@ -411,6 +421,7 @@ function StartObject({ d, onStarted, onRoad }) {
         set={x => setWalls(a => a.map((y, j) => j !== i ? y : typeof x === 'function' ? x(y) : x))}
         onRemove={i ? () => setWalls(a => a.filter((_, j) => j !== i)) : null} />)}
       {walls.length < MAX_WALLS && <button className="ghost addwall" onClick={() => setWalls(a => [...a, {}])}>+ Ещё стена — работаю сегодня на нескольких</button>}
+      <MultiPick pics={pics} setPics={setPics} label="Ещё фото «до» по желанию — детали, подготовка" />
       {looking && <div className="warnbox">Вы смотрите как сотрудник — это только просмотр, смена не начнётся.
         {d.role && <button className="mini" style={{ marginTop: 8 }} onClick={() => startViewAs('test:' + d.role)}>Пройти как сотрудник · тест</button>}</div>}
       <TimePick label="Начал раньше?" value={v.own} set={x => set({ ...v, own: x })} />
@@ -451,7 +462,7 @@ function Running({ o, d, done }) {
         work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
         ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
-      for (const x of pics) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x })   // очередь шлёт по порядку: сначала «Закончить»
+      for (const x of pics) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' })   // очередь шлёт по порядку: сначала «Закончить»
       if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
         if (i) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo })
         rest = await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
@@ -491,8 +502,7 @@ function Running({ o, d, done }) {
         set={x => setWalls(a => a.map((y, j) => j !== i ? y : typeof x === 'function' ? x(y) : x))}
         onRemove={i && !o.walls?.[i] ? () => setWalls(a => a.filter((_, j) => j !== i)) : null} />)}
       {walls.length < MAX_WALLS && <button className="ghost addwall" onClick={() => setWalls(a => [...a, {}])}>+ Ещё стена</button>}
-      <label className="muted">Ещё фото по желанию — детали, процесс</label>
-      <MultiPick pics={pics} setPics={setPics} /></>}
+      <MultiPick pics={pics} setPics={setPics} label="Ещё фото «после» по желанию — детали, процесс" /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />
       <button disabled={!ok || busy} onClick={finish}>{busy ? 'Отправляю…' : 'Закончить и отправить на проверку'}</button>
       {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом и видео «после» по каждой стене и пара слов, что сделано.'}</p>}

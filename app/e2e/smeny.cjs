@@ -75,7 +75,7 @@ async function tab(p, name) {
   {
     const { p: an, ctx: actx } = await page(b, 2000, 'Дана', true)
     await an.getByRole('button', { name: 'Начать смену' }).waitFor()
-    await an.locator('.snapbtns button.btnlike', { hasText: 'Камера' }).click()
+    await an.locator('.snapbtns button.btnlike', { hasText: 'Камера' }).first().click()
     const sh = an.locator('.shooter')
     await sh.locator('video').waitFor()
     await an.waitForFunction(() => document.querySelector('.shooter video')?.videoWidth > 0)
@@ -125,13 +125,22 @@ async function tab(p, name) {
   await w2.locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await w2.locator('.okline').waitFor()
   assert.equal(await w2.getByText('Не могу снять видео').count(), 0, 'видео «до» по желанию — без «Не могу снять»')
+  // HEAD 04.12: «фотографий можно делать и загружать до 10 шт» — ещё фото «до»: из 12 выбранных берётся 10
+  await a.locator('.snapbtns').last().locator('input[type=file]').last().setInputFiles(Array(12).fill(__dirname + '/chek.png'))
+  await a.getByText('выбрано 10 из 10').waitFor()
+  await a.getByText('Взял первые 10 фото').waitFor()
+  assert.equal(await a.locator('.pics img').count(), 10)
+  await a.locator('.pics').last().scrollIntoViewIfNeeded()
+  await a.screenshot({ path: `${shots}/1-foto-10.png` })
+  for (let i = 0; i < 8; i++) await a.locator('.pics span button').first().click()
+  await a.getByText('выбрано 2 из 10').waitFor()
   await a.screenshot({ path: `${shots}/1-smena.png`, fullPage: true })
   await a.getByRole('button', { name: 'Начать смену' }).click()
   await a.getByText('Смена идёт').waitFor()
   for (let i = 0; ; i++) {   // видео «до» ушло очередью следом за «Начать»
     const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_videos v JOIN files f ON f.id=v.file_id WHERE v.tag='before' AND f.mime LIKE 'video/%'"`).toString().trim()
-    const w = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos WHERE wall=2 AND tag='before'"`).toString().trim()
-    if (n === 1 && w === 1) break
+    const w = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos WHERE tag='before'"`).toString().trim()
+    if (n === 1 && w === 3) break   // стена 2 «до» + 2 доп. фото «до»
     if (i > 40) throw new Error('видео «до» не дошло')
     await a.waitForTimeout(250)
   }
@@ -172,7 +181,7 @@ async function tab(p, name) {
   if (stg !== 'prep,transfer') throw new Error('этапы смены в базе: ' + stg)
   for (let i = 0; i < 40; i++) {   // доп. фото ушли очередью после «Закончить»
     const n = +execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "SELECT count(*) FROM shift_photos"`).toString().trim()
-    if (n >= 5) break   // 3 доп. фото + стена 2 «до» и «после»
+    if (n >= 7) break   // 2 доп. «до» + 3 доп. «после» + стена 2 «до» и «после»
     if (i === 39) throw new Error('доп. фото смены не дошли: ' + n)
     await a.waitForTimeout(250)
   }
@@ -207,17 +216,17 @@ async function tab(p, name) {
   await l.locator('.starpick').first().getByRole('button', { name: '5 из 5' }).click()
   await l.locator('.ratebox textarea').first().fill('Чисто, по эскизу')
   await l.screenshot({ path: `${shots}/3-proverka.png`, fullPage: true })
-  // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 7 (с фото стены 2)», стрелки и клавиши
+  // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 9 (с фото стены 2 и доп. «до»)», стрелки и клавиши
   const srow = l.locator('.row', { hasText: 'Загрунтовал стену' }).first()
   await srow.locator('a[href*="/api/files/"] img').first().click()
   const vw = l.locator('.lightbox.viewer')
-  await vw.locator('.vcount', { hasText: '1 из 7' }).waitFor()
+  await vw.locator('.vcount', { hasText: '1 из 9' }).waitFor()
   await vw.locator('.vbox img').waitFor()
   await l.screenshot({ path: `${shots}/3-listat-1.png` })
   await vw.getByRole('button', { name: 'Дальше' }).click()
-  await vw.locator('.vcount', { hasText: '2 из 7' }).waitFor()
+  await vw.locator('.vcount', { hasText: '2 из 9' }).waitFor()
   await l.keyboard.press('ArrowLeft'); await l.keyboard.press('ArrowLeft')
-  await vw.locator('.vcount', { hasText: '7 из 7' }).waitFor()
+  await vw.locator('.vcount', { hasText: '9 из 9' }).waitFor()
   await l.screenshot({ path: `${shots}/3-listat-4.png` })
   // свайп пальцем влево — следующее фото (4 → 1)
   await l.evaluate(() => {
@@ -226,7 +235,7 @@ async function tab(p, name) {
     el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t(300)], changedTouches: [t(300)] }))
     el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [t(120)] }))
   })
-  await vw.locator('.vcount', { hasText: '1 из 7' }).waitFor()
+  await vw.locator('.vcount', { hasText: '1 из 9' }).waitFor()
   await vw.getByRole('button', { name: 'Закрыть' }).click()
   assert.equal(await vw.count(), 0)
   await l.locator('.ratebox').first().getByRole('button', { name: 'Оценить' }).click()

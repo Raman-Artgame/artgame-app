@@ -133,3 +133,22 @@ def test_before_video_optional(client, team, monkeypatch):  # noqa: F811
     _ripe(video=True)
     photocheck.run()
     assert _check(sid)["status"] == "ok", _check(sid)["flags"]
+
+
+def test_extra_photos_before_and_limit(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «фотографий можно делать и загружать до 10 шт» — доп. фото «до» в начале смены и «после» в конце, по 10."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 20)
+    add = (lambda tag, n: client.post(f"/api/shifts/by-uid/{uid}/photos", json={"client_uid": str(uuid.uuid4()), "photo": _jpeg(1000 + n), "tag": tag},
+                                      headers=hdr(5000)))
+    for n in range(10):
+        assert add("before", n).status_code == 200   # смена ещё идёт — «до» принимаются
+    r = add("before", 10)
+    assert r.status_code == 400 and "10" in r.json()["detail"]
+    _finish(client, 5000, uid, 20)
+    for n in range(10):
+        assert add("after", 100 + n).status_code == 200
+    assert add("after", 110).status_code == 400
+    with db.pool.connection() as c:
+        tags = c.execute("SELECT tag, count(*) AS n FROM shift_photos WHERE shift_id=%s GROUP BY tag ORDER BY tag", (sid,)).fetchall()
+    assert [(t["tag"], t["n"]) for t in tags] == [("after", 10), ("before", 10)]
