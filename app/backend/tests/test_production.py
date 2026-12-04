@@ -153,3 +153,46 @@ def test_designer_media_library(client, team):
     r = upload(client, 7000, "reels").json()
     assert r["review"] == "pending"
     assert r["id"] in {x["id"] for x in client.get("/api/media?scope=review", headers=hdr(1000)).json()["items"]}
+
+
+def test_autopick_to_review(client, team):
+    """HEAD 04.12: Claude сам ставит на утверждение лучшее по проекту; в «Продакшн» — только после «Утверждаю»."""
+    def put(n, mt, tags, mime="image/jpeg"):
+        FakeDrive.store["d" + n] = {"parents": ["rep"], "size": "10", "mimeType": mime, "data": b"x"}
+        with db.pool.connection() as c:
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags)
+                                VALUES (gen_random_uuid(), 731, 'media', %s, %s, 10, %s, %s, 'ready', %s, %s) RETURNING id""",
+                             (n, mime, "d" + n, team[3000], mt, Jsonb(tags))).fetchone()["id"]
+    T = lambda st, nice, shot="общий план", ok=True, pr=True: {"stage": st, "nice": nice, "shot": shot, "ok": ok, "project": pr, "desc": n}
+    n = "кадр"
+    a1 = put("a1", "photo", T("после", 5))
+    a2 = put("a2", "photo", T("после", 5))                       # тот же ракурс — после a3
+    a3 = put("a3", "photo", T("готово", 4, "деталь крупно"))
+    put("a4", "photo", T("после", 4))
+    b1 = put("b1", "photo", T("до", 3))
+    v1 = put("v1", "video", T("после", 4), "video/mp4")
+    put("r1", "reels", T("после", 5), "video/mp4")                # рилс не берём (ФОТ)
+    put("x1", "photo", T("после", 5, pr=False))                    # не кадр объекта
+    put("x2", "photo", T("после", 5, ok=False))
+    assert client.post("/api/media/autopick", headers=hdr(2000)).status_code == 403
+    assert client.post("/api/media/autopick", headers=hdr(1000)).json() == {"files": 5, "objects": 1}
+    q = client.get("/api/media?scope=review", headers=hdr(1000)).json()["items"]
+    assert {x["id"] for x in q} == {a1, a3, a2, b1, v1} and all(x["review_note"] == "Предложил Claude" for x in q)
+    assert client.post("/api/media/autopick", headers=hdr(1000)).json() == {"files": 0, "objects": 0}   # повтор — без дублей
+    assert client.post(f"/api/media/{a1}/review", json={"approve": True}, headers=hdr(1000)).status_code == 200
+    with db.pool.connection() as c:
+        f = c.execute("SELECT review, prod_drive_id FROM files WHERE id=%s", (a1,)).fetchone()
+    assert f["review"] == "approved" and f["prod_drive_id"]
+
+
+def test_brand_videos_not_synced(client):
+    """HEAD 04.12: видео «01 Бренд» остаются на Диске, в приложение не заводятся; фото бренда — заводятся."""
+    from artgame import mediasync
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    found = [({"id": "brv1", "name": "Wipe 1.mp4", "mimeType": "video/mp4", "size": "10"}, "01 БРЕНД/Бонусный пак"),
+             ({"id": "brp1", "name": "logo.png", "mimeType": "image/png", "size": "10"}, "01 БРЕНД/Лого"),
+             ({"id": "ctv1", "name": "proc.mp4", "mimeType": "video/mp4", "size": "10"}, "02 КОНТЕНТ/01 Процесс росписи")]
+    with db.pool.connection() as c:
+        mediasync.sync_drive_unit(c, "src", found)
+        got = {r["drive_id"] for r in c.execute("SELECT drive_id FROM files WHERE drive_id IN ('brv1','brp1','ctv1')").fetchall()}
+    assert got == {"brp1", "ctv1"}

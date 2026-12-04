@@ -17,11 +17,12 @@ LIBRARY = {"lead_designer", "marketer", "head"}   # медиатека для м
 
 SQL = """SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city
          FROM files f JOIN people pe ON pe.id=f.uploaded_by JOIN objects o ON o.id=f.object_id
-         WHERE f.kind='media' AND f.status='ready' AND {cond} ORDER BY f.created_at DESC LIMIT 200"""
+         WHERE f.kind='media' AND f.status='ready' AND {cond} ORDER BY {order} LIMIT {limit}"""
 
 
 def _out(f: dict) -> dict:
-    return {**links(f), "object_title": f["object_title"], "object_city": f["object_city"], "reviewed_at": f["reviewed_at"]}
+    return {**links(f), "object_title": f["object_title"], "object_city": f["object_city"], "reviewed_at": f["reviewed_at"],
+            "ai_desc": (f.get("ai_tags") or {}).get("desc"), "ai_stage": (f.get("ai_tags") or {}).get("stage")}
 
 
 @router.get("/media")
@@ -50,7 +51,10 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
     else:
         raise HTTPException(400, "bad scope")
     with db.pool.connection() as conn:
-        rows = conn.execute(SQL.format(cond=cond), args).fetchall()
+        # очередь HEAD — целыми проектами (автоотбор кладёт сотни файлов разом, HEAD 04.12)
+        order, limit = ("f.object_id DESC, f.media_type='video', (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id", 600) if scope == "review" \
+            else ("f.created_at DESC", 200)
+        rows = conn.execute(SQL.format(cond=cond, order=order, limit=limit), args).fetchall()
         v = {}
         if scope == "mine":
             from . import constants as consts
@@ -59,6 +63,65 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
     if scope == "mine":   # своя ставка за рилс — только если человек сам снимает рилс
         out["reels"] = {"rate": v.get("pay.reels"), "max": v.get("pay.reels.max")} if can_prod(p) else None
     return out
+
+
+# ---------- Автоотбор в «Продакшн» (HEAD 04.12: «сам выбери самое топовое, я быстро просмотрю и нажму») ----------
+# Claude только предлагает: лучшие файлы проекта встают в очередь «Утверждение» (review='pending'); в «Продакшн» на Диске
+# копирует по-прежнему только «Утверждаю» HEAD. Урок 14.11: в «Отчётах» бывают чужие кадры — поэтому берём только то,
+# что автометка признала кадром объекта (project=true, ok=true), и HEAD смотрит глазами каждый файл. Рилс не берём:
+# утверждённый рилс идёт автору в ФОТ.
+PICK_TOTAL = 5      # сколько хотим видеть в «Продакшн» на проект
+PICK_AFTER = 3      # лучших «после/готово»
+AUTO_NOTE = "Предложил Claude"
+
+
+def autopick_one(conn, oid: int) -> int:
+    have = conn.execute("""SELECT count(*) FILTER (WHERE review='approved') AS ok, count(*) FILTER (WHERE review='pending') AS wait
+                           FROM files WHERE object_id=%s AND kind='media' AND status='ready'""", (oid,)).fetchone()
+    need = PICK_TOTAL - have["ok"] - have["wait"]
+    if need <= 0:
+        return 0
+    rows = conn.execute("""SELECT id, media_type, ai_tags FROM files
+                           WHERE object_id=%s AND kind='media' AND status='ready' AND review IS NULL AND drive_id IS NOT NULL
+                             AND coalesce(media_type,'photo') IN ('photo','video')
+                             AND (ai_tags->>'project')='true' AND (ai_tags->>'ok')='true' AND coalesce((ai_tags->>'nice')::int,0) >= 3
+                           ORDER BY (ai_tags->>'nice')::int DESC, created_at DESC, id""", (oid,)).fetchall()
+    st = lambda r: (r["ai_tags"] or {}).get("stage")
+    photos = [r for r in rows if (r["media_type"] or "photo") == "photo"]
+    after = [r for r in photos if st(r) in ("после", "готово") and int(r["ai_tags"]["nice"]) >= 4]
+    pick, shots = [], set()
+    for r in after:                      # разные ракурсы: сначала по одному на тип кадра
+        if len(pick) < PICK_AFTER and r["ai_tags"].get("shot") not in shots:
+            pick.append(r); shots.add(r["ai_tags"].get("shot"))
+    pick += [r for r in after if r not in pick][:PICK_AFTER - len(pick)]
+    before = next((r for r in photos if st(r) == "до"), None)
+    if before and pick:                  # пара до/после — только если есть «после»
+        pick.append(before)
+    video = next((r for r in rows if r["media_type"] == "video" and int(r["ai_tags"]["nice"]) >= 4), None)
+    if video:
+        pick.append(video)
+    pick = pick[:need]
+    for r in pick:
+        conn.execute("UPDATE files SET review='pending', review_note=%s WHERE id=%s AND review IS NULL", (AUTO_NOTE, r["id"]))
+    if pick:
+        db.audit(conn, None, "media_autopick", "objects", oid, {"files": [r["id"] for r in pick]})
+    return len(pick)
+
+
+@router.post("/media/autopick")
+def media_autopick(p: dict = Depends(active)):
+    """HEAD: «Подобрать лучшее» — по каждому проекту, где в «Продакшн» меньше PICK_TOTAL, лучшие кадры встают на утверждение."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    n, objs = 0, 0
+    with db.pool.connection() as conn:
+        ids = [r["id"] for r in conn.execute("""SELECT DISTINCT object_id AS id FROM files
+                                                WHERE kind='media' AND status='ready' AND review IS NULL AND object_id > 0""").fetchall()]
+    for oid in ids:
+        with db.pool.connection() as conn, conn.transaction():
+            k = autopick_one(conn, oid)
+        n += k; objs += bool(k)
+    return {"files": n, "objects": objs}
 
 
 class ReviewIn(BaseModel):

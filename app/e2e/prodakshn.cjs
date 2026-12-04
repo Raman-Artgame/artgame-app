@@ -231,6 +231,20 @@ async function tab(p, name) {
   await l.locator('.upq').getByRole('button', { name: 'Смотреть «Моё»' }).click()
   await l.locator('.mitem', { hasText: 'Вход.jpg' }).getByText('HEAD: Тёмное').waitFor()
   await l.screenshot({ path: `${shots}/prod-moe.png`, fullPage: true })
+  // HEAD 04.12: «сам выбери самое топовое» — Claude ставит лучшее на утверждение, в «Продакшн» только после «Утверждаю»
+  psql("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (1731, 'Паркинг e2e', 'Шымкент', 'WON') ON CONFLICT (id) DO NOTHING")
+  for (const [n, st, nice, shot] of [['p1.jpg', 'после', 5, 'общий план'], ['p2.jpg', 'после', 4, 'деталь крупно'], ['p3.jpg', 'готово', 4, 'люди в кадре'],
+    ['p4.jpg', 'после', 4, 'общий план'], ['d1.jpg', 'до', 3, 'общий план'], ['bad.jpg', 'после', 5, 'другое']])
+    psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags) SELECT gen_random_uuid(), 1731, 'media', '${n}', 'image/jpeg', 10, drive_id, uploaded_by, 'ready', 'photo', '{\\"stage\\": \\"${st}\\", \\"nice\\": ${nice}, \\"shot\\": \\"${shot}\\", \\"ok\\": ${n !== 'bad.jpg'}, \\"project\\": true, \\"desc\\": \\"роспись паркинга ${n}\\"}' FROM files WHERE name='Вход.jpg'`)
+  await h.getByRole('button', { name: '✨ Подобрать лучшее в «Продакшн»' }).click()
+  await h.getByText('Подобрал: файлов 4, проектов 1').waitFor()
+  const ag = h.locator('.rvgroup', { hasText: '№1731' }); await ag.waitFor()
+  assert.strictEqual(await ag.locator('.rvtile').count(), 4)
+  await ag.locator('.rvtile', { hasText: '✨ после · роспись паркинга p1.jpg' }).waitFor()
+  await h.screenshot({ path: `${shots}/prod-avtootbor.png`, fullPage: true })
+  await ag.getByRole('button', { name: '✓ Утвердить все 4 по проекту' }).click()
+  await ag.getByRole('button', { name: 'Точно утвердить все 4?' }).click()
+  await h.getByText('Всё утверждено.').waitFor()
   // 6. Командировка в карточке проекта (HEAD 10.11): Главный художник ставит «Да, выезд» → пункты расходов, вносит проживание
   psql("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (1700, 'Школа — Шымкент', 'Шымкент', 'UC_AV00QK') ON CONFLICT (id) DO NOTHING")   // синк сделки «Выполнение проекта»
   await tab(l, 'Проекты')

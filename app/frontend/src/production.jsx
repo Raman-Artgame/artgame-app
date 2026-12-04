@@ -15,7 +15,7 @@ const RV = { pending: ['у HEAD', 'warn'], approved: ['в Продакшн', 'ok
 const money = n => Number(n || 0).toLocaleString('ru-RU') + ' ₸'
 const fsize = b => b >= 1e9 ? (b / 1e9).toFixed(2).replace('.', ',') + ' ГБ' : b >= 1e6 ? (b / 1e6).toFixed(1).replace('.', ',') + ' МБ' : Math.ceil(b / 1e3) + ' КБ'
 const first = n => (n || '').split(' ').slice(-1)[0]
-const WHY = ['Тёмное', 'Смазано', 'Дубль', 'Не тот ракурс', 'Мусор в кадре', 'Не готовый объект']
+const WHY = ['Не для продакшна', 'Не этот объект', 'Тёмное', 'Смазано', 'Дубль', 'Не тот ракурс', 'Мусор в кадре', 'Не готовый объект']
 
 export function Production({ me }) {
   const head = me.role_code === 'head'
@@ -205,10 +205,18 @@ function Review() {
     }
     setBusy('')
   }
+  const pick = async () => {
+    setMsg(''); setBusy('Подбираю лучшее по всем проектам…')
+    try { const r = await api('/media/autopick', { method: 'POST' }); setMsg(r.files ? `Подобрал: файлов ${r.files}, проектов ${r.objects}. Смотри ниже.` : 'Нечего добавить: в проектах уже есть отобранное.'); await load() }
+    catch (e) { setMsg(e.message) }
+    setBusy('')
+  }
   const btns = x => <div className="seg rvbtns"><button disabled={!!busy} onClick={() => decide(x, true)}>✓ Утверждаю</button>
     <button className="ghost" disabled={!!busy} aria-label="Вернуть" onClick={() => setBack({ x, note: '' })}>↩ Вернуть</button></div>
   return <>
     {(msg || busy) && <div className="card"><p className={'small ' + (msg ? 'why' : 'muted')} style={{ margin: 0 }}>{msg || busy}</p></div>}
+    <div className="card"><button className="ghost" disabled={!!busy} onClick={pick}>✨ Подобрать лучшее в «Продакшн»</button>
+      <p className="small muted" style={{ margin: '6px 0 0' }}>Claude возьмёт до 5 лучших на проект: 3 «после» с разных ракурсов, «до» для пары и видео. В «Продакшн» попадёт только то, что ты утвердишь.</p></div>
     {!d.items.length && <div className="card"><p className="muted" style={{ margin: 0 }}>Всё утверждено.</p>
       <p className="small muted">Новый материал появится здесь и цифрой в «Пульте».</p></div>}
     {groups.length > 1 && <div className="chips rvobj"><button className={obj ? '' : 'on'} onClick={() => setObj(0)}>Все<span>{d.items.length}</span></button>
@@ -220,7 +228,7 @@ function Review() {
         <p className="small muted">{l[0].object_city ? l[0].object_city + ' · ' : ''}{cnt} · от: {[...new Set(l.map(x => first(x.by)))].join(', ')}</p>
         <div className="rvgrid">{l.map(x => <div key={x.id} className="rvtile">
           <button className="rvpv" onClick={() => setOpen(x)} aria-label={'Открыть ' + x.name}><Pv x={x} /></button>
-          <div className="small rvname">{x.name}</div>
+          <div className="small rvname">{x.review_note === 'Предложил Claude' ? <>✨ {x.ai_stage ? x.ai_stage + ' · ' : ''}{x.ai_desc || x.name}</> : x.name}</div>
           {btns(x)}
         </div>)}</div>
         {l.length > 1 && <button className={sure === id ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === id ? all(l) : setSure(id)}>
