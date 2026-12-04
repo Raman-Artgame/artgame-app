@@ -26,7 +26,8 @@ MODELS = {
     "threads_hunt": "claude-sonnet-5-5",  # Threads-агент: чужие посты «ищу художника» → наш ли клиент + комментарий (HEAD 04.12)
     "threads_reply": "claude-haiku-5-5",  # Threads-агент: разбор комментариев и черновик ответа
     "tiktok_caption": "claude-haiku-5-5",  # TikTok: подпись и хэштеги к рилс из Instagram (HEAD 04.12)
-    "tiktok_cut": "claude-sonnet-5-5",    # TikTok: по кадрам выбрать кусок для нарезки, крючок, подпись (HEAD 04.12)
+    "tiktok_cut": "claude-sonnet-5-5",    # TikTok: по кадрам собрать монтаж под бит, крючок, подпись (HEAD 04.12)
+    "tiktok_sounds": "claude-sonnet-5-5", # TikTok: раз в неделю — трендовые звуки (поиск в сети) для SMM (HEAD 04.12)
     "mediatag": "claude-haiku-5-5",     # автометки фото/видео в «Медиа» по рубрикам и категориям (HEAD 03.12: «Да, на Haiku»)
 }
 

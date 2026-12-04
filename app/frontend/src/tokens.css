@@ -2330,3 +2330,6 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .ttclips select { width: auto; margin-left: 4px; }
 .ttvid { display: block; width: 100%; max-width: 220px; aspect-ratio: 9 / 16; background: #000; border-radius: 10px; margin: 6px 0; object-fit: cover; }
 .ttcap { white-space: pre-wrap; }
+.ttclips label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.ttclips label input[type=checkbox] { width: auto; margin: 0; }
+.ttclips > button { width: auto; }

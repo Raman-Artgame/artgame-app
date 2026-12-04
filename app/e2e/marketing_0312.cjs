@@ -167,9 +167,12 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   const hid = sql("SELECT id FROM people WHERE tg_id=1000")
   const fid = sql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type) VALUES (gen_random_uuid(), 0, 'pub', 'tiktok_cut.mp4', 'video/mp4', 10, 'drvTT', ${hid}, 'ready', 'reels') RETURNING id`).split('\n')[0]
   const tp = sql(`INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, author_id, file_ids, agent, submitted_at) VALUES ('Нарезка: проход по готовой стене', 'tiktok', 'reels', current_date + 2, E'Смотри до конца\\n\\n#роспись #муралы #artgame', 'pending', ${hid}, ARRAY[${fid}]::bigint[], 'tiktok_cut', now()) RETURNING id`).split('\n')[0]
+  sql(`UPDATE mkt_posts SET sound='энергичный бит ~120 BPM, без слов' WHERE id=${tp}`)
+  sql(`INSERT INTO mkt_settings (key, value) VALUES ('tiktok_sounds', '{\\"day\\": \\"2026-12-04\\", \\"items\\": [{\\"title\\": \\"Трек недели\\", \\"artist\\": \\"Исполнитель\\", \\"mood\\": \\"бит 120\\", \\"why\\": \\"в топе КЗ\\"}]}') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`)
   await mktTab(h, 'Итоги'); await mktTab(h, 'Площадки')
   await h.locator('.ttag .ttclips').waitFor()
-  await h.locator('.ttag .ttpost').filter({ hasText: 'нарезка из архива' }).waitFor()
+  await h.locator('.ttag .ttpost').filter({ hasText: 'нарезка из архива' }).filter({ hasText: 'Звук: энергичный бит' }).waitFor()
+  await h.locator('.ttsounds summary').click(); await h.locator('.ttsounds').getByText('Трек недели').waitFor()
   await h.locator('.ttag').screenshot({ path: `${shots}/mk0412-tiktok-narezki.png` })
   await h.locator('.ttag').getByRole('button', { name: 'Утверждаю' }).click()
   await h.locator('.ttag .ttpost').filter({ hasText: 'утверждено' }).waitFor()

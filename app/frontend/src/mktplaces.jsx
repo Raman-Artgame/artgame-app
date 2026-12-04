@@ -269,7 +269,7 @@ function TikTokAgent() {
   }
   return <div className="card thrag ttag">
     <div className="head"><h3>🎵 TikTok-агент</h3>{d.user?.username && <span className="small muted">@{d.user.username}</span>}</div>
-    <p className="small muted">Рилс, который ты утвердил для Instagram, сам ставится и в TikTok. Ещё агент сам режет ролики из нашего архива видео — с подписью и хэштегами — и ждёт твоего «Утверждаю». В день выхода ролик сам ложится в черновики TikTok, SMM в боте получает подпись: добавить трендовый звук и нажать «Опубликовать». Вышло — отметится само.</p>
+    <p className="small muted">Рилс, который ты утвердил для Instagram, сам ставится и в TikTok. Ещё агент сам монтирует ролики из нашего архива видео под бит трендовых звуков (склейки по 120 BPM) — с подписью, хэштегами и подсказкой звука — и ждёт твоего «Утверждаю». В день выхода ролик сам ложится в черновики TikTok, SMM в боте получает подпись: добавить трендовый звук и нажать «Опубликовать». Вышло — отметится само.</p>
     {!d.keys && (d.head ? <TikTokKeys d={d} onDone={again} /> : <p className="small why">Ждёт ключей приложения TikTok — вставляет HEAD.</p>)}
     {d.keys && !d.connected && (d.head ? <button onClick={connect}>Подключить TikTok</button> : <p className="small why">TikTok ещё не подключён — подключает HEAD.</p>)}
     {d.head && d.keys && <div className="ttclips">
@@ -278,12 +278,16 @@ function TikTokAgent() {
       <button className="ghost" disabled={busy || !c.cuts} onClick={cutNow}>✂ Нарезать сейчас</button>
       {c.last?.at && <span className="small muted"> последний раз {c.last.at}</span>}
     </div>}
+    {c.sounds?.items?.length > 0 && <details className="ttsounds"><summary className="small">🎶 Трендовые звуки недели ({c.sounds.items.length})</summary>
+      {c.sounds.items.map((x, i) => <p key={i} className="small"><b>{x.title}</b> — {x.artist}<br /><span className="muted">{x.mood}. {x.why}</span></p>)}
+    </details>}
     {msg && <p className="small why">{msg}</p>}
     {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost ttpost">
       <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span>{TTSRC[x.agent] && <> · {TTSRC[x.agent]}</>}</div>
       <p className="thrtext">{x.title}</p>
       {x.files?.[0]?.url && <video className="ttvid" src={x.files[0].url} poster={x.files[0].poster || undefined} controls muted playsInline preload="none" />}
       {x.caption && <p className="small ttcap">{x.caption}</p>}
+      {x.sound && <p className="small muted">🎶 Звук: {x.sound}</p>}
       {x.pub_error && <p className="small why">TikTok не принял: {x.pub_error}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
       {d.head && x.status === 'pending' && <div className="seg"><button onClick={() => review(x.id, true)}>Утверждаю</button><button className="ghost" onClick={() => review(x.id, false)}>Вернуть</button></div>}

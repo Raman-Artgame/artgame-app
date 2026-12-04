@@ -59,8 +59,9 @@ def test_cuts(client, monkeypatch, tmp_path):
     def ai(kind, system, content, schema, mt=0):
         seen["frames"] = sum(1 for x in content if x["type"] == "image")
         seen["kind"] = kind
-        return {"usable": True, "why": "", "start": 12, "end": 60, "hook": "Было: серая стена", "title": "Проход по готовой стене",
-                "caption": "Смотри до конца", "hashtags": ["роспись", "муралы"], "_usd": 0.03, "_model": "claude-sonnet-5-5"}
+        return {"usable": True, "why": "", "whole": False, "shots": [2, 5, 8, 11, 14, 17, 20, 23, 26, 39.9],
+                "hook": "Было: серая стена", "title": "Проход по готовой стене", "caption": "Смотри до конца",
+                "hashtags": ["роспись", "муралы"], "sound": "энергичный бит ~120 BPM", "_usd": 0.03, "_model": "claude-sonnet-5-5"}
     monkeypatch.setattr(mktclips, "AI", ai)
     with db.pool.connection() as c:
         c.execute("UPDATE people SET tg_id=1000 WHERE id=%s", (hid,))
@@ -82,9 +83,9 @@ def test_cuts(client, monkeypatch, tmp_path):
         nf = c.execute("SELECT * FROM files WHERE id=%s", (p["file_ids"][0],)).fetchone()
     assert p["status"] == "pending" and p["channel"] == "tiktok" and p["src_ids"] == [good] and p["object_id"] == 931
     assert p["caption"] == "Смотри до конца\n\n#роспись #муралы" and p["title"] == "Нарезка: Проход по готовой стене"
-    assert nf["kind"] == "pub" and nf["drive_id"] == "drvCUT1" and "12–40" in nf["note"]
+    assert nf["kind"] == "pub" and nf["drive_id"] == "drvCUT1" and "10 планов, 12 с" in nf["note"] and p["sound"] == "энергичный бит ~120 BPM"
     m = mktclips._probe(str(tmp_path / nf["name"]))
-    assert (m["w"], m["h"]) == (1080, 1920) and 27 <= m["dur"] <= 29   # 12 → конец ролика (40 с)
+    assert (m["w"], m["h"]) == (1080, 1920) and 11.8 <= m["dur"] <= 12.2      # 2+8×1+2 с: склейки ровно по биту 120 BPM
     assert sent and "ждут «Утверждаю»" in sent[0]
     assert mktclips.cuts() == {"cuts": 0}                       # сегодня уже резали
     # «Утверждаю» HEAD — обычный путь: публикация TikTok утверждена, ляжет в черновики в свой день
@@ -93,6 +94,18 @@ def test_cuts(client, monkeypatch, tmp_path):
     s = client.get("/api/mkt/tiktok", headers=hdr(1000)).json()
     x = next(x for x in s["posts"] if x["id"] == p["id"])
     assert x["status"] == "approved" and x["files"][0]["url"] and s["clips"]["last"]["n"] == 1
+
+
+def test_plan_and_sounds(client, monkeypatch):
+    _head(client)
+    assert mktclips.plan([0, 3, 100], 20) == [(0.0, 2.0), (3.0, 1.0), (18.0, 2.0)]   # за край ролика не выходим
+    calls = []
+    monkeypatch.setattr(mktclips, "SEARCH", lambda s, a: calls.append(1) or {
+        "items": [{"title": "Трек", "artist": "Кто-то", "mood": "бит 120", "why": "в топе КЗ"}], "_usd": 0.1, "_model": "claude-sonnet-5-5"})
+    assert mktclips.sounds()[0]["title"] == "Трек"
+    assert mktclips.sounds() and len(calls) == 1                 # неделю не ищем заново
+    with db.pool.connection() as c:
+        assert mktclips.sound_hint(c) == "Трек — Кто-то"
 
 
 def test_clips_cfg(client):

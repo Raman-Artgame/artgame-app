@@ -155,7 +155,7 @@ def to_drafts(now: datetime | None = None) -> list[int]:
             return []
         pending = conn.execute("""SELECT count(*) AS n FROM mkt_posts WHERE channel='tiktok' AND ext_id IS NOT NULL
                                   AND status='approved' AND updated_at > now() - interval '24 hours'""").fetchone()["n"]
-        due = conn.execute("""SELECT id, title, caption, file_ids, author_id FROM mkt_posts
+        due = conn.execute("""SELECT id, title, caption, file_ids, author_id, sound FROM mkt_posts
                               WHERE channel='tiktok' AND kind = ANY(%s) AND status='approved' AND ext_id IS NULL AND pub_error IS NULL
                                 AND plan_date <= %s ORDER BY plan_date, id LIMIT %s""",
                            (list(KINDS), now.date(), max(0, PENDING_MAX - pending))).fetchall()
@@ -173,10 +173,13 @@ def to_drafts(now: datetime | None = None) -> list[int]:
             with db.pool.connection() as conn:
                 conn.execute("UPDATE mkt_posts SET ext_id=%s, updated_at=now() WHERE id=%s", (d["publish_id"], p["id"]))
                 db.audit(conn, None, "tiktok_draft", "mkt_posts", p["id"], {"publish_id": d["publish_id"]})
+                from . import mktclips
+                hint = mktclips.sound_hint(conn)
+                snd = "\n".join(x for x in (f"Звук: {p['sound']}" if p.get("sound") else "", f"В тренде сейчас: {hint}" if hint else "") if x)
                 for x in _smm(conn, p["author_id"]):
                     notify.SEND(x["tg_id"], f"🎵 TikTok: «{p['title']}» лежит в черновиках TikTok.\n"
-                                f"Открой TikTok → уведомление «Входящие» → добавь трендовый звук → вставь подпись → «Опубликовать».\n\n"
-                                f"Подпись:\n{p['caption'] or p['title']}")
+                                f"Открой TikTok → уведомление «Входящие» → добавь трендовый звук → вставь подпись → «Опубликовать».\n"
+                                + (f"\n{snd}\n" if snd else "") + f"\nПодпись:\n{p['caption'] or p['title']}")
             done.append(p["id"])
         except Exception as e:  # noqa: BLE001
             with db.pool.connection() as conn:
@@ -216,7 +219,7 @@ def run(now: datetime | None = None) -> dict:
         return {"api": "нет ключей приложения TikTok — ролики ждут подключения"}
     from . import mktclips
     out = {}
-    for k, fn in (("mirror", lambda: mktclips.mirror()), ("cuts", lambda: mktclips.cuts()),
+    for k, fn in (("sounds", lambda: len(mktclips.sounds())), ("mirror", lambda: mktclips.mirror()), ("cuts", lambda: mktclips.cuts()),
                   ("drafts", lambda: to_drafts(now)), ("published", check)):
         try:
             out[k] = fn()
@@ -237,13 +240,13 @@ def screen(p: dict = Depends(active)):
     with db.pool.connection() as conn:
         a = _get(conn, "tiktok_auth")
         posts = conn.execute("""SELECT id, title, plan_date, status, url, pub_error, ext_id IS NOT NULL AS in_drafts, agent, caption, file_ids,
-                                       src_post FROM mkt_posts
+                                       src_post, sound FROM mkt_posts
                                 WHERE channel='tiktok' AND status<>'cancelled' AND plan_date >= current_date - 14
                                 ORDER BY plan_date, id LIMIT 60""").fetchall()
         user = _get(conn, "tiktok_user")
         from . import marketing, mktclips
         posts = [{**x, "files": marketing._files(conn, x["file_ids"] or [])} for x in posts]
-        clips = {**mktclips.cfg(conn), "last": _get(conn, "tiktok_clips_run")}
+        clips = {**mktclips.cfg(conn), "last": _get(conn, "tiktok_clips_run"), "sounds": _get(conn, "tiktok_sounds")}
     return {"clips": clips, "keys": bool(_app()[0]), "redirect": _redirect(), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
             "user": user, "posts": posts, "head": p["role_code"] == "head"}
 

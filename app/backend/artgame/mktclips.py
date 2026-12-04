@@ -28,8 +28,11 @@ TZ = notify.TZ
 DEFAULT = {"mirror": True, "cuts": True, "per_week": 4}
 FRESH_DAYS = 3               # рилс Instagram, утверждённые за последние дни (старые не тащим)
 REUSE_DAYS = 120             # видео не было в публикациях 4 месяца
-MIN_LEN, MAX_LEN = 7, 30     # длина нарезки, с
-FRAMES = 12                  # кадров на ролик для выбора куска
+MIN_LEN, MAX_LEN = 7, 30     # готовый вертикальный ролик такой длины берём целиком
+FRAMES = 16                  # кадров на ролик — из них агент собирает монтаж
+BPM = 120                    # сетка склеек: доля 0,5 с; план — 2 доли, первый и последний — 4
+BEAT = 60 / BPM
+SHOTS = (8, 15)
 MAX_SRC = 400 * 1024 * 1024  # больше — не качаем
 PER_RUN = 2                  # монтаж тяжёлый: не больше 2 нарезок за проход
 FONT = next((f for f in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf")
@@ -44,15 +47,20 @@ VOICE = """Ты ведёшь TikTok студии росписи стен ARTGAME
 CAP_SCHEMA = {"type": "object", "properties": {"caption": {"type": "string"}, "hashtags": {"type": "array", "items": {"type": "string"}}},
               "required": ["caption", "hashtags"], "additionalProperties": False}
 CUT_SCHEMA = {"type": "object", "properties": {
-    "usable": {"type": "boolean"}, "why": {"type": "string"}, "start": {"type": "number"}, "end": {"type": "number"},
+    "usable": {"type": "boolean"}, "why": {"type": "string"}, "whole": {"type": "boolean"},
+    "shots": {"type": "array", "items": {"type": "number"}},
     "hook": {"type": "string"}, "title": {"type": "string"}, "caption": {"type": "string"},
-    "hashtags": {"type": "array", "items": {"type": "string"}}},
-    "required": ["usable", "why", "start", "end", "hook", "title", "caption", "hashtags"], "additionalProperties": False}
-CUT_RULES = """По кадрам ролика (у каждого — секунда) выбери ОДИН лучший непрерывный кусок для TikTok длиной 7–30 с.
-Лучше всего: момент «было → стало», руки и кисть крупно, проход камеры по готовой стене, таймлапс. Не годится (usable=false):
-размыто, темно, тряска, экран/документы, разговоры команды, лица клиентов, ничего не происходит.
-hook — текст на экран на первые 3 секунды, до 40 знаков, по-русски, без кавычек и эмодзи (или пусто, если не нужен).
-title — 3–6 слов, что в ролике (для плана). caption и hashtags — по правилам подписи."""
+    "hashtags": {"type": "array", "items": {"type": "string"}}, "sound": {"type": "string"}},
+    "required": ["usable", "why", "whole", "shots", "hook", "title", "caption", "hashtags", "sound"], "additionalProperties": False}
+CUT_RULES = """Это кадры одного нашего видео (у каждого — секунда). Собери из них монтаж для TikTok ПОД БИТ: shots — 8–15 моментов
+(секунды из списка или между ними), в порядке показа. Каждый план идёт 1 с, первый и последний — 2 с, склейки ложатся на бит
+120 BPM, звук SMM поставит трендовый. Порядок — история: цепляющий первый кадр (лучший вид или «было»), процесс (руки, кисть,
+краска крупно), финал — лучший вид готовой стены. Не бери почти одинаковые соседние кадры.
+Не годится (usable=false): размыто, темно, тряска, экран/документы, разговоры команды, лица клиентов, ничего не происходит.
+whole=true — только если ролик уже смонтирован (вертикальный, до 30 с, видно склейки и титры): тогда берём его целиком.
+hook — текст на экран на первые 2 секунды, до 40 знаков, по-русски, без кавычек и эмодзи (или пусто).
+title — 3–6 слов, что в ролике (для плана). caption и hashtags — по правилам подписи.
+sound — какой звук ставить: настроение и темп одной строкой (например «энергичный бит ~120 BPM, без слов»)."""
 
 
 def _get(conn, key, dflt=None):
@@ -150,6 +158,62 @@ def mirror(today: date | None = None) -> list[int]:
     return ids
 
 
+# ---------- 3. Трендовые звуки недели ----------
+
+SOUNDS_SCHEMA = {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {
+    "title": {"type": "string"}, "artist": {"type": "string"}, "mood": {"type": "string"}, "why": {"type": "string"}},
+    "required": ["title", "artist", "mood", "why"], "additionalProperties": False}}}, "required": ["items"], "additionalProperties": False}
+SOUNDS_ASK = """Найди в интернете, какие звуки (треки) сейчас в тренде в TikTok в Казахстане и СНГ — за последние 1–2 недели.
+Нужны такие, что подходят под ролики студии росписи стен (было → стало, процесс, таймлапс) с монтажом под бит ~120 BPM и
+доступны бизнес-аккаунтам (коммерческая музыкальная библиотека TikTok, Creative Center). Верни 5 штук: название, исполнитель,
+настроение и темп одной строкой, почему подходит. Только то, что нашёл в источниках, без выдумок."""
+
+
+def _search(system: str, ask: str) -> dict:
+    """Claude с поиском в сети: ищет, потом отдаёт JSON по схеме."""
+    from . import ai
+    c = ai.client(timeout=300)
+    r = c.messages.create(model=ai.model("tiktok_sounds"), max_tokens=4000, system=system,
+                          tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 5}],
+                          messages=[{"role": "user", "content": ask}])
+    found = "\n".join(b.text for b in r.content if b.type == "text")
+    usd = mktbudget.cost(r.model, r.usage)
+    r2 = c.messages.create(model=ai.model("tiktok_sounds"), max_tokens=1500, output_config={"format": {"type": "json_schema", "schema": SOUNDS_SCHEMA}},
+                           messages=[{"role": "user", "content": "Сведи найденное в список:\n\n" + found}])
+    out = json.loads(next((b.text for b in r2.content if b.type == "text"), "{}"))
+    out["_usd"], out["_model"] = usd + mktbudget.cost(r2.model, r2.usage), r2.model
+    return out
+
+
+SEARCH = _search   # тесты подменяют
+
+
+def sounds(today: date | None = None, force: bool = False) -> list:
+    """Раз в неделю — список трендовых звуков для SMM (в карточке TikTok и в сообщении «ролик в черновиках»)."""
+    today = today or datetime.now(TZ).date()
+    with db.pool.connection() as conn:
+        have = _get(conn, "tiktok_sounds") or {}
+        if not force and have.get("day") and (today - date.fromisoformat(have["day"])).days < 7:
+            return have.get("items") or []
+        if not mktbudget.can(conn, "tiktok_sounds"):
+            return have.get("items") or []
+    try:
+        out = SEARCH(VOICE, SOUNDS_ASK)
+    except Exception as ex:  # noqa: BLE001
+        print("tiktok sounds:", str(ex)[:160])
+        return have.get("items") or []
+    with db.pool.connection() as conn:
+        _rec(conn, "tiktok_sounds", out)
+        items = (out.get("items") or [])[:5]
+        _put(conn, "tiktok_sounds", {"day": str(today), "items": items})
+    return items
+
+
+def sound_hint(conn) -> str:
+    items = (_get(conn, "tiktok_sounds") or {}).get("items") or []
+    return "; ".join(f"{x['title']} — {x['artist']}" for x in items[:3])
+
+
 # ---------- 2. Нарезки из архива ----------
 
 def _probe(path: str) -> dict:
@@ -178,19 +242,46 @@ def _esc(s: str) -> str:
     return s.replace("\\", "\\\\").replace("'", "’").replace(":", "\\:").replace("%", "\\%")
 
 
-def render(src: str, dst: str, start: float, length: float, hook: str = "") -> None:
-    """Вертикаль 1080×1920: вертикальное видео — заполнить кадр; горизонтальное — по центру на размытой копии. Без звука."""
+def _vf(hook: str = "") -> str:
+    """Вертикаль 1080×1920: вертикальное видео — заполнить кадр; горизонтальное — по центру на размытой копии."""
     vf = ("[0:v]split=2[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2[bg];"
           "[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,fps=30")
     if hook and FONT:
         vf += (f",drawtext=fontfile={FONT}:text='{_esc(hook[:40])}':fontsize=64:fontcolor=white:borderw=4:bordercolor=black"
-               f":x=(w-text_w)/2:y=h*0.16:enable='lt(t,3)'")
-    vf += "[v]"
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.2f}", "-t", f"{length:.2f}", "-i", src, "-filter_complex", vf,
-                        "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
-                        "-movflags", "+faststart", dst], capture_output=True, text=True, timeout=600)
+               f":x=(w-text_w)/2:y=h*0.16")
+    return vf + "[v]"
+
+
+def _enc(args: list, dst: str):
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                        "-pix_fmt", "yuv420p", "-r", "30", "-movflags", "+faststart", dst], capture_output=True, text=True, timeout=600)
     if r.returncode != 0 or not os.path.exists(dst):
         raise RuntimeError("ffmpeg: " + (r.stderr or "")[-200:])
+
+
+def plan(shots: list[float], dur: float) -> list[tuple[float, float]]:
+    """Планы монтажа под бит: (с какой секунды, сколько). Первый и последний — 4 доли, остальные — 2 доли."""
+    ts = [max(0.0, min(float(t), dur - 4 * BEAT)) for t in shots][:SHOTS[1]]
+    return [(t, (4 if i in (0, len(ts) - 1) else 2) * BEAT) for i, t in enumerate(ts)]
+
+
+def render(src: str, dst: str, cuts: list[tuple[float, float]], hook: str = "") -> None:
+    """Монтаж под бит: каждый план — отдельный кусок той же вертикали, потом склейка без перекодирования. Без звука."""
+    tmp = os.path.dirname(dst)
+    parts = []
+    for i, (t, ln) in enumerate(cuts):
+        part = os.path.join(tmp, f"p{i:02d}.mp4")
+        # ровно ln×30 кадров — иначе склейки «плывут» на кадр и уходят с бита
+        _enc(["-ss", f"{t:.2f}", "-t", f"{ln + 0.5:.2f}", "-i", src, "-filter_complex", _vf(hook if i == 0 else ""),
+              "-frames:v", str(round(ln * 30))], part)
+        parts.append(part)
+    lst = os.path.join(tmp, "list.txt")
+    with open(lst, "w") as fh:
+        fh.writelines(f"file '{p}'\n" for p in parts)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst, "-c", "copy", "-movflags", "+faststart", dst],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0 or not os.path.exists(dst):
+        raise RuntimeError("ffmpeg concat: " + (r.stderr or "")[-200:])
 
 
 def candidates(conn, n: int) -> list[dict]:
@@ -245,43 +336,39 @@ def cut_one(f: dict, day: date, head: dict) -> int | None:
             return None
         desc = (f["ai_tags"] or {}).get("desc") or f["name"]
         city = f["city"] or ""
-        if m["dur"] <= MAX_LEN and m["h"] >= m["w"]:
-            pick = {"start": 0, "end": m["dur"]}   # готовый вертикальный ролик — целиком
-        else:
-            pick = {}
+        ready = m["dur"] <= MAX_LEN and m["h"] >= m["w"]
         content = [{"type": "text", "text": f"Видео: {desc}. Город: {city or 'не знаю'}. Длина {m['dur']:.0f} с, "
-                                            f"{'вертикальное' if m['h'] >= m['w'] else 'горизонтальное'}."
-                                            + (" Ролик уже нужной длины — бери целиком (start 0, end = длина)." if pick else "")}]
+                                            f"{'вертикальное' if m['h'] >= m['w'] else 'горизонтальное'}."}]
         for t, jpg in _frames(src, m["dur"], tmp):
             content.append({"type": "text", "text": f"{t} с"})
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpg).decode()}})
         with db.pool.connection() as conn:
             out = AI("tiktok_cut", VOICE + "\n\n" + CUT_RULES, content, CUT_SCHEMA)
             _rec(conn, "tiktok_cut", out)
-        if not out.get("usable"):
+        cuts = [(0.0, m["dur"])] if (out.get("whole") and ready) else plan(out.get("shots") or [], m["dur"])
+        if not out.get("usable") or (len(cuts) < SHOTS[0] and not (out.get("whole") and ready)):
             with db.pool.connection() as conn:
-                db.audit(conn, None, "tiktok_cut_skip", "files", f["id"], {"why": out.get("why", "")[:200]})
+                db.audit(conn, None, "tiktok_cut_skip", "files", f["id"], {"why": (out.get("why") or "мало планов")[:200]})
             return None
-        start = max(0.0, min(float(pick.get("start", out["start"])), m["dur"] - MIN_LEN))
-        end = min(float(pick.get("end", out["end"])), m["dur"], start + MAX_LEN)
-        if end - start < MIN_LEN:
-            end = min(m["dur"], start + MIN_LEN)
         dst = os.path.join(tmp, "cut.mp4")
-        RENDER(src, dst, start, end - start, out.get("hook") or "")
+        whole = bool(out.get("whole") and ready)
+        RENDER(src, dst, cuts, "" if whole else (out.get("hook") or ""))
+        length = sum(ln for _, ln in cuts)
         name = f"tiktok_{day.isoformat()}_{f['id']}.mp4"
         drive_id = UPLOAD(name, dst)
         size = os.path.getsize(dst)
         with db.pool.connection() as conn, conn.transaction():
             nf = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, status, uploaded_by, media_type, note)
                                  VALUES (%s, 0, 'pub', %s, 'video/mp4', %s, %s, 'ready', %s, 'reels', %s) RETURNING id""",
-                              (uuid.uuid4(), name, size, drive_id, head["id"], f"нарезка {start:.0f}–{end:.0f} с из файла {f['id']}")).fetchone()
+                              (uuid.uuid4(), name, size, drive_id, head["id"], f"монтаж под бит {BPM} BPM: {len(cuts)} планов, {length:.0f} с, из файла {f['id']}")).fetchone()
             title = (out.get("title") or desc)[:80]
             r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, object_id, agent, status,
                                                        author_id, submitted_at)
                                 VALUES (%s,'tiktok','reels',%s,%s,%s,%s,%s,'tiktok_cut','pending',%s,now()) RETURNING id""",
                              (f"Нарезка: {title}", day, caption_of(out["caption"], out["hashtags"]), [nf["id"]], [f["id"]],
                               f["object_id"] or None, head["id"])).fetchone()
-            db.audit(conn, None, "tiktok_cut", "mkt_posts", r["id"], {"src": f["id"], "start": start, "end": end})
+            conn.execute("UPDATE mkt_posts SET sound=%s WHERE id=%s", (out.get("sound") or f"трендовый, ~{BPM} BPM", r["id"]))
+            db.audit(conn, None, "tiktok_cut", "mkt_posts", r["id"], {"src": f["id"], "shots": len(cuts), "sec": round(length, 1)})
             return r["id"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
