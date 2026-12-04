@@ -156,9 +156,13 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await h.locator('.thrag:not(.ttag)').screenshot({ path: `${shots}/mk0312-pk-8-threads.png` })
   await m.reload(); await m.locator('nav, aside').first().waitFor(); await mktTab(m, 'Площадки'); await m.locator('.thrpost').first().waitFor()
   await noScroll(m); await m.locator('.thrag:not(.ttag)').screenshot({ path: `${shots}/mk0312-11-threads.png` })
-  // 8. TikTok-агент (HEAD 04.12): карточка в «Площадках»; без ключей приложения — «Ждёт ключей»
-  await h.locator('.ttag').getByText('Ждёт ключей приложения TikTok').waitFor()
+  // 8. TikTok-агент (HEAD 04.12): карточка в «Площадках»; без ключей HEAD вставляет их сам → «Подключить TikTok»
+  await h.locator('.ttag input[placeholder="Client key"]').waitFor()
   await h.locator('.ttag').screenshot({ path: `${shots}/mk0412-pk-tiktok.png` })
+  await h.locator('.ttag input[placeholder="Client key"]').fill('awtestkey1234')
+  await h.locator('.ttag input[placeholder="Client secret"]').fill('testsecret-abcdefghij')
+  await h.locator('.ttag').getByRole('button', { name: 'Сохранить ключи' }).click()
+  await h.locator('.ttag').getByRole('button', { name: 'Подключить TikTok' }).waitFor()
   console.log('marketing_0312: ok')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })

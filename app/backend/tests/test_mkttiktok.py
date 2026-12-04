@@ -66,3 +66,17 @@ def test_connect_and_callback(client, monkeypatch):
     st = url.split("state=")[1]
     assert "подключён" in client.get("/api/mkt/tiktok/callback", params={"code": "c1", "state": st}).text
     assert client.get("/api/mkt/tiktok", headers=hdr(1000)).json()["connected"]
+
+
+def test_keys_from_head(client):
+    """HEAD 04.12: ключи TikTok вставляются в «Площадках», а не на сервере."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    head = hdr(1000)
+    r = client.post("/api/mkt/tiktok/keys", json={"client_key": "awabc123def", "client_secret": "s3cr3t-abcdefghijklmn"}, headers=head)
+    assert r.status_code == 200
+    assert mkttiktok._app() == ("awabc123def", "s3cr3t-abcdefghijklmn")
+    assert client.post("/api/mkt/tiktok/keys", json={"client_key": "a b", "client_secret": "x"}, headers=head).status_code == 422
+    s = client.get("/api/mkt/tiktok", headers=head).json()
+    assert s["keys"] and s["redirect"].endswith("/api/mkt/tiktok/callback") and "secret" not in str(s)
+    u = client.post("/api/mkt/tiktok/connect", json={}, headers=head).json()["url"]
+    assert "client_key=awabc123def" in u

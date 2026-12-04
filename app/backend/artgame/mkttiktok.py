@@ -21,6 +21,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from . import db, notify
 from .config import settings
@@ -49,13 +50,25 @@ def _put(conn, key, val):
                  (key, json.dumps(val, ensure_ascii=False, default=str)))
 
 
+def _app() -> tuple[str, str]:
+    """Ключи приложения TikTok for Developers: HEAD вставляет их в «Площадках» (секрет назад не отдаём), иначе — из env."""
+    with db.pool.connection() as conn:
+        a = _get(conn, "tiktok_app") or {}
+    return (a.get("key") or settings.tiktok_client_key, a.get("secret") or settings.tiktok_client_secret)
+
+
+class KeysIn(BaseModel):
+    client_key: str = Field(pattern=r"^[A-Za-z0-9]{8,40}$")
+    client_secret: str = Field(pattern=r"^[A-Za-z0-9_-]{16,80}$")
+
+
 def _redirect() -> str:
     return settings.public_origin.rstrip("/") + "/api/mkt/tiktok/callback"
 
 
 def _token_req(data: dict) -> dict:
-    r = httpx.post(f"{OPEN}/oauth/token/", data={"client_key": settings.tiktok_client_key,
-                                                  "client_secret": settings.tiktok_client_secret, **data}, timeout=30)
+    ck, cs = _app()
+    r = httpx.post(f"{OPEN}/oauth/token/", data={"client_key": ck, "client_secret": cs, **data}, timeout=30)
     j = r.json()
     if r.status_code != 200 or "access_token" not in j:
         raise RuntimeError(f"TikTok token: {j.get('error') or r.status_code} {j.get('error_description', '')}"[:200])
@@ -199,7 +212,7 @@ def check() -> int:
 
 
 def run(now: datetime | None = None) -> dict:
-    if not settings.tiktok_client_key and TOKEN is _token_req:
+    if not _app()[0] and TOKEN is _token_req:
         return {"api": "нет ключей приложения TikTok — ролики ждут подключения"}
     out = {}
     for k, fn in (("drafts", lambda: to_drafts(now)), ("published", check)):
@@ -225,8 +238,18 @@ def screen(p: dict = Depends(active)):
                                 WHERE channel='tiktok' AND status<>'cancelled' AND plan_date >= current_date - 14
                                 ORDER BY plan_date, id LIMIT 60""").fetchall()
         user = _get(conn, "tiktok_user")
-    return {"keys": bool(settings.tiktok_client_key), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
+    return {"keys": bool(_app()[0]), "redirect": _redirect(), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
             "user": user, "posts": posts, "head": p["role_code"] == "head"}
+
+
+@router.post("/mkt/tiktok/keys")
+def keys(b: KeysIn, p: dict = Depends(active)):
+    if p["role_code"] != "head":
+        raise HTTPException(403, "ключи вставляет HEAD")
+    with db.pool.connection() as conn:
+        _put(conn, "tiktok_app", {"key": b.client_key, "secret": b.client_secret})
+        db.audit(conn, p["id"], "tiktok_keys", "mkt_settings", None, {"client_key": b.client_key})
+    return {"ok": True}
 
 
 @router.post("/mkt/tiktok/connect")
@@ -234,12 +257,13 @@ def connect(p: dict = Depends(active)):
     """HEAD: ссылка «Подключить TikTok». Метка state живёт 15 минут и разовая."""
     if p["role_code"] != "head":
         raise HTTPException(403, "подключает HEAD")
-    if not settings.tiktok_client_key:
-        raise HTTPException(409, "нет ключей приложения TikTok на сервере")
+    ck, _ = _app()
+    if not ck:
+        raise HTTPException(409, "нет ключей приложения TikTok — вставьте Client key и Client secret")
     st = secrets.token_urlsafe(24)
     with db.pool.connection() as conn:
         _put(conn, "tiktok_state", {"state": st, "until": time.time() + 900})
-    return {"url": AUTH + "?" + urlencode({"client_key": settings.tiktok_client_key, "scope": SCOPES, "response_type": "code",
+    return {"url": AUTH + "?" + urlencode({"client_key": ck, "scope": SCOPES, "response_type": "code",
                                            "redirect_uri": _redirect(), "state": st})}
 
 
