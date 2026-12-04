@@ -163,3 +163,19 @@ def test_pay_round(client, team, monkeypatch):  # noqa: F811
     assert row()["accrued"] == sup["accrued"] and not [x for x in row()["lines"] if x["kind"] == "round"] or sup["accrued"] % 500
     client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
     assert row()["accrued"] % 500 == 0
+
+
+def test_cancel_owner_only(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «откатить — только лично у меня»: второй HEAD (Дима) выплату внести может, отменить — нет."""
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    pid = client.post("/api/register", json={"full_name": "Дима"}, headers=hdr(1500)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "head"}, headers=hdr(1000))
+    ym = datetime.now(TZ).strftime("%Y-%m")
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    a = client.post(f"/api/fin/payroll/{ym}/pay", headers=hdr(1500), json={"client_uid": str(uuid.uuid4()), "payee_id": sup["id"], "amount": 75000,
+                                                                       "account": "kaspi", "op_date": date.today().isoformat()}).json()
+    assert client.get("/api/fin/dict", headers=hdr(1500)).json()["owner"] is False
+    assert client.get("/api/fin/dict", headers=hdr(1000)).json()["owner"] is True
+    assert client.post(f"/api/fin/ledger/{a['id']}/cancel", headers=hdr(1500)).status_code == 403
+    assert client.post(f"/api/fin/ledger/{a['id']}/cancel", headers=hdr(1000)).json()["ok"]
