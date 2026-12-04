@@ -2311,3 +2311,8 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .pdfview .pdfpages { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pdfview .pdfpg { max-width: 100%; height: auto; border-radius: 6px; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); background: #fff; }
 @media (max-width: 700px) { .offbox { flex-wrap: wrap; } }
+
+/* Подключение Threads (04.12): поля ключей столбиком, адрес выделяется целиком */
+.thrconn { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.thrconn input { width: 100%; box-sizing: border-box; }
+.thrconn code.sel { user-select: all; word-break: break-all; }

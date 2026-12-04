@@ -9,15 +9,21 @@
   • КОММЕНТАРИИ: новые ответы под нашими постами — Haiku разбирает: спасибо/вопрос/заказ/спам и пишет черновик ответа.
     Ответ уходит по кнопке «Ответить» (HEAD или у кого есть площадка Threads). Цена, заказ, сроки — сразу МОП, сами не отвечаем.
   • СТАТИСТИКА: раз в день просмотры, лайки, ответы, репосты по постам 30 дней — в «Площадки» → Threads и в план недели.
-Деньги — отдельный котёл 10 $ в месяц (mktbudget, ai.budget.threads). Токен — ARTGAME_THREADS_TOKEN на сервере.
+Деньги — отдельный котёл 10 $ в месяц (mktbudget, ai.budget.threads). Вход (HEAD 04.12, аккаунт — основной artgame kz): HEAD один раз жмёт «Подключить Threads» → страница Threads → «Разрешить».
+Долгий токен (60 дней) лежит в mkt_settings «threads_auth», агент продлевает его сам раз в неделю. Ключи приложения —
+ARTGAME_THREADS_APP_ID / ARTGAME_THREADS_APP_SECRET на сервере. ARTGAME_THREADS_TOKEN — запасной путь.
+Пост с фото/видео из «Медиа» (file_ids) выходит с картинкой, видео или каруселью (до 20); без файлов — текстом.
 """
 import json
+import secrets
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from . import db, mktbudget, notify
@@ -27,7 +33,11 @@ from .work import active
 
 router = APIRouter(prefix="/api")
 TZ = notify.TZ
-API = "https://graph.threads.com/v1.0"
+GRAPH = "https://graph.threads.com"
+API = GRAPH + "/v1.0"
+AUTH = "https://threads.com/oauth/authorize"
+SCOPES = "threads_basic,threads_content_publish,threads_read_replies,threads_manage_replies,threads_manage_insights"
+REFRESH_AFTER = 7 * 86400      # продлеваем раз в неделю (Threads: токен живёт 60 дней, продлевать можно через сутки)
 MAX = 500                      # предел текста поста Threads
 PLAN_HOUR = 8
 SLOTS = ("12:30", "19:00")
@@ -52,14 +62,44 @@ VOICE = """Ты ведёшь Threads студии ARTGAME. Threads — живо�
 
 
 # ---------- Threads API ----------
-def tapi(method: str, path: str, params: dict | None = None) -> dict:
-    if not settings.threads_token:
-        raise RuntimeError("нет токена Threads (ARTGAME_THREADS_TOKEN)")
-    r = httpx.request(method, f"{API}/{path}", params={**(params or {}), "access_token": settings.threads_token}, timeout=30)
+def _http(method: str, url: str, params: dict) -> dict:
+    r = httpx.request(method, url, params=params, timeout=60)
     j = r.json() if r.content else {}
     if r.status_code >= 300 or "error" in j:
         raise RuntimeError(f"Threads {r.status_code}: {str(j.get('error', j))[:200]}")
     return j
+
+
+HTTP = _http         # тесты подменяют
+
+
+def token() -> str:
+    """Токен Threads: из входа кнопкой (продлевается сам раз в неделю), иначе запасной ARTGAME_THREADS_TOKEN."""
+    with db.pool.connection() as conn:
+        a = _get(conn, "threads_auth", None) or {}
+    now = time.time()
+    if a.get("token") and a.get("until", 0) > now:
+        if now - a.get("at", 0) > REFRESH_AFTER:
+            try:
+                j = HTTP("GET", f"{GRAPH}/refresh_access_token", {"grant_type": "th_refresh_token", "access_token": a["token"]})
+                a = {**a, "token": j["access_token"], "until": now + int(j.get("expires_in") or 60 * 86400), "at": now}
+                with db.pool.connection() as conn:
+                    _put(conn, "threads_auth", a)
+            except Exception:  # noqa: BLE001 — старый ещё живой, попробуем в следующий раз
+                pass
+        return a["token"]
+    return settings.threads_token
+
+
+def has_token() -> bool:
+    return bool(token())
+
+
+def tapi(method: str, path: str, params: dict | None = None) -> dict:
+    t = token()
+    if not t:
+        raise RuntimeError("Threads не подключён: HEAD жмёт «Подключить Threads» в «Площадках»")
+    return HTTP(method, f"{API}/{path}", {**(params or {}), "access_token": t})
 
 
 TAPI = tapi          # тесты подменяют
@@ -203,18 +243,61 @@ def approve_all(week: date, me: dict) -> int:
 
 
 # ---------- публикация ----------
+def _media(ids: list[int]) -> list[dict]:
+    """Фото и видео публикации из «Медиа» — по подписанной ссылке сервера (Threads сам скачивает файл по адресу)."""
+    if not ids:
+        return []
+    from .files import sign
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT id, mime FROM files WHERE id = ANY(%s) AND status='ready'
+                               AND (mime LIKE 'image/%%' OR mime LIKE 'video/%%')""", (ids,)).fetchall()
+    by = {r["id"]: r for r in rows}
+    base = settings.public_origin.rstrip("/")
+    return [{"video": by[i]["mime"].startswith("video/"), "url": base + sign(i, "content")} for i in ids if i in by][:20]
+
+
+def _one(m: dict, extra: dict) -> str:
+    return TAPI("POST", "me/threads", {**extra, **({"media_type": "VIDEO", "video_url": m["url"]} if m["video"]
+                                                    else {"media_type": "IMAGE", "image_url": m["url"]})})["id"]
+
+
+def _container(p: dict) -> str:
+    text = (p["caption"] or "")[:MAX]
+    media = _media(list(p.get("file_ids") or []))
+    if not media:
+        return TAPI("POST", "me/threads", {"media_type": "TEXT", "text": text})["id"]
+    if len(media) == 1:
+        return _one(media[0], {"text": text})
+    kids = [_one(m, {"is_carousel_item": "true"}) for m in media]
+    for k in kids:
+        _ready(k)
+    return TAPI("POST", "me/threads", {"media_type": "CAROUSEL", "children": ",".join(kids), "text": text})["id"]
+
+
+def _ready(cid: str, tries: int = 20):
+    """Видео Threads обрабатывает не сразу: ждём FINISHED (до ~5 минут), ошибка — в pub_error."""
+    for _ in range(tries):
+        st = TAPI("GET", cid, {"fields": "status,error_message"})
+        if st.get("status") in (None, "FINISHED", "PUBLISHED"):
+            return
+        if st.get("status") in ("ERROR", "EXPIRED"):
+            raise RuntimeError(f"Threads не принял файл: {st.get('error_message') or st['status']}")
+        time.sleep(WAIT / 2 if WAIT else 0)
+    raise RuntimeError("Threads долго обрабатывает видео — попробую в следующий раз")
+
+
 def publish(now: datetime | None = None) -> list[int]:
     now = (now or datetime.now(timezone.utc)).astimezone(TZ)
     with db.pool.connection() as conn:
-        due = conn.execute("""SELECT id, caption FROM mkt_posts WHERE channel='threads' AND status='approved' AND ext_id IS NULL AND pub_error IS NULL
+        due = conn.execute("""SELECT id, caption, file_ids FROM mkt_posts WHERE channel='threads' AND status='approved' AND ext_id IS NULL AND pub_error IS NULL
                               AND (plan_date < %s OR (plan_date = %s AND coalesce(at_time, '00:00') <= %s)) ORDER BY plan_date, at_time, id LIMIT 5""",
                            (now.date(), now.date(), now.strftime("%H:%M"))).fetchall()
-    if not due or not settings.threads_token and TAPI is tapi:
+    if not due or TAPI is tapi and not has_token():
         return []
     made, done = [], []
     for p in due:
         try:
-            made.append((p["id"], TAPI("POST", "me/threads", {"media_type": "TEXT", "text": (p["caption"] or "")[:MAX]})["id"]))
+            made.append((p["id"], _container(p)))
         except Exception as e:  # noqa: BLE001
             with db.pool.connection() as conn:
                 conn.execute("UPDATE mkt_posts SET pub_error=%s WHERE id=%s", (str(e)[:300], p["id"]))
@@ -222,6 +305,7 @@ def publish(now: datetime | None = None) -> list[int]:
         time.sleep(WAIT)
     for pid, cid in made:
         try:
+            _ready(cid)
             mid = TAPI("POST", "me/threads_publish", {"creation_id": cid})["id"]
             link = TAPI("GET", mid, {"fields": "permalink"}).get("permalink")
             with db.pool.connection() as conn:
@@ -374,7 +458,7 @@ def run(now: datetime | None = None) -> dict:
     out: dict = {}
     if now.weekday() == 0 and now.hour >= PLAN_HOUR:
         out["plan"] = plan_week(now.date())
-    if not settings.threads_token and TAPI is tapi:
+    if TAPI is tapi and not has_token():
         out["api"] = "нет токена Threads — план пишется, публикация ждёт токен"
         return out
     for k, fn in (("published", lambda: publish(now)), ("replies", lambda: replies(now)), ("sent", send_replies)):
@@ -409,7 +493,7 @@ def screen(p: dict = Depends(active)):
                                 ORDER BY m.plan_date, m.at_time, m.id""", (week, week)).fetchall()
         reps = conn.execute("""SELECT r.*, m.title FROM mkt_threads_replies r LEFT JOIN mkt_posts m ON m.id=r.post_id
                                WHERE r.status IN ('new','mop') AND r.by_id IS NULL ORDER BY r.at DESC NULLS LAST LIMIT 30""").fetchall()
-        return {"posts": posts, "replies": reps, "week": week, "token": bool(settings.threads_token), "head": p["role_code"] == "head",
+        return {"posts": posts, "replies": reps, "week": week, "token": has_token(), "keys": bool(_app()[0]), "redirect": _redirect(), "user": _get(conn, "threads_user", None), "head": p["role_code"] == "head",
                 "run": _get(conn, "threads_run", None), "budget": mktbudget.state(conn, "threads")}
 
 
@@ -448,6 +532,85 @@ def reply_set(rid: str, b: ReplyIn, p: dict = Depends(active)):
             conn.execute("UPDATE mkt_threads_replies SET status='new', draft=%s, by_id=%s WHERE id=%s", (t, p["id"], rid))
         db.audit(conn, p["id"], "threads_reply", data={"id": rid, "action": b.action})
     return {"ok": True}
+
+
+# ---------- вход кнопкой (HEAD 04.12) ----------
+def _app() -> tuple[str, str]:
+    """Ключи «Threads API» приложения ARTGAME App: HEAD вставляет их в «Площадках» (секрет назад не отдаём), иначе — из env."""
+    with db.pool.connection() as conn:
+        a = _get(conn, "threads_app", None) or {}
+    return (a.get("id") or settings.threads_app_id, a.get("secret") or settings.threads_app_secret)
+
+
+class KeysIn(BaseModel):
+    app_id: str = Field(pattern=r"^\d{6,25}$")
+    app_secret: str = Field(pattern=r"^[0-9a-fA-F]{16,64}$")
+
+
+@router.post("/mkt/threads/keys")
+def keys(b: KeysIn, p: dict = Depends(active)):
+    if p["role_code"] != "head":
+        raise HTTPException(403, "ключи вставляет HEAD")
+    with db.pool.connection() as conn:
+        _put(conn, "threads_app", {"id": b.app_id, "secret": b.app_secret})
+        db.audit(conn, p["id"], "threads_keys", "mkt_settings", None, {"app_id": b.app_id})
+    return {"ok": True}
+
+
+def _redirect() -> str:
+    return settings.public_origin.rstrip("/") + "/api/mkt/threads/callback"
+
+
+@router.post("/mkt/threads/connect")
+def connect(p: dict = Depends(active)):
+    """HEAD: ссылка «Подключить Threads». Метка state разовая, живёт 15 минут."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "подключает HEAD")
+    app_id, _ = _app()
+    if not app_id:
+        raise HTTPException(409, "сначала вставь ключи Threads API")
+    st = secrets.token_urlsafe(24)
+    with db.pool.connection() as conn:
+        _put(conn, "threads_state", {"state": st, "until": time.time() + 900})
+    return {"url": AUTH + "?" + urlencode({"client_id": app_id, "redirect_uri": _redirect(), "scope": SCOPES,
+                                           "response_type": "code", "state": st})}
+
+
+def _page(text: str) -> HTMLResponse:
+    return HTMLResponse(f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                        f"<body style='font:16px system-ui;background:#111;color:#eee;padding:24px'><h2>ARTGAME · Threads</h2><p>{text}</p>")
+
+
+@router.get("/mkt/threads/callback", response_class=HTMLResponse)
+def callback(code: str = "", state: str = "", error: str = ""):
+    """Возврат со страницы Threads. Без Telegram: пускаем только по разовой метке state, которую выдал HEAD."""
+    with db.pool.connection() as conn:
+        s = _get(conn, "threads_state", None) or {}
+        _put(conn, "threads_state", {})
+    if error or not code:
+        return _page("Threads не подключён: доступ не разрешили. Вернитесь в приложение и нажмите «Подключить Threads» ещё раз.")
+    if not s.get("state") or not secrets.compare_digest(s["state"].encode(), state.encode()) or s.get("until", 0) < time.time():
+        return _page("Ссылка устарела. Вернитесь в приложение и нажмите «Подключить Threads» ещё раз.")
+    app_id, secret = _app()
+    try:
+        short = HTTP("POST", f"{GRAPH}/oauth/access_token", {"client_id": app_id, "client_secret": secret,
+                                                             "grant_type": "authorization_code", "redirect_uri": _redirect(), "code": code.split("#")[0]})
+        long = HTTP("GET", f"{GRAPH}/access_token", {"grant_type": "th_exchange_token", "client_secret": secret,
+                                                     "access_token": short["access_token"]})
+    except Exception as e:  # noqa: BLE001
+        return _page(f"Threads не выдал доступ: {str(e)[:160]}. Нажмите «Подключить Threads» ещё раз.")
+    now = time.time()
+    a = {"token": long["access_token"], "until": now + int(long.get("expires_in") or 60 * 86400), "at": now, "user_id": short.get("user_id")}
+    user = {}
+    try:
+        user = HTTP("GET", f"{API}/me", {"fields": "id,username", "access_token": a["token"]})
+    except Exception:  # noqa: BLE001
+        pass
+    with db.pool.connection() as conn:
+        _put(conn, "threads_auth", a)
+        _put(conn, "threads_user", {"username": user.get("username")})
+        db.audit(conn, None, "threads_connected", "mkt_settings", None, {"user": user.get("username")})
+    return _page(f"Готово: Threads {('@' + user['username']) if user.get('username') else ''} подключён. Можно закрыть страницу.")
 
 
 if __name__ == "__main__":

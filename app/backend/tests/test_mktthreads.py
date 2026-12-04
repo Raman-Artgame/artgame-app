@@ -66,3 +66,74 @@ def test_agent(client, monkeypatch):
     with db.pool.connection() as c:
         assert c.execute("SELECT views FROM mkt_threads_stats").fetchone()["views"] == 1200
         assert mktbudget.state(c, "threads")["spent"] > 0.4 and mktbudget.state(c)["spent"] == 0      # отдельный котёл
+
+
+def test_connect_and_media(client, monkeypatch):
+    """HEAD 04.12: ключи вставляет HEAD в «Площадках», вход кнопкой, токен продлевается сам; пост с фото/видео — с медиа."""
+    import time
+    from urllib.parse import parse_qs, urlparse
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    k = client.post("/api/register", json={"full_name": "Кристина"}, headers=hdr(2700)).json()["id"]
+    client.post(f"/api/people/{k}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "lead"}, headers=hdr(1000))
+    client.post(f"/api/mkt/places/access/{k}", json={"places": ["threads"]}, headers=hdr(1000))
+    d = client.get("/api/mkt/threads", headers=hdr(1000)).json()
+    assert not d["token"] and not d["keys"] and d["redirect"].endswith("/api/mkt/threads/callback")
+    assert client.post("/api/mkt/threads/connect", headers=hdr(1000)).status_code == 409
+    assert client.post("/api/mkt/threads/keys", json={"app_id": "123456789", "app_secret": "ab" * 16}, headers=hdr(2700)).status_code == 403
+    assert client.post("/api/mkt/threads/keys", json={"app_id": "x", "app_secret": "y"}, headers=hdr(1000)).status_code == 422
+    assert client.post("/api/mkt/threads/keys", json={"app_id": "123456789", "app_secret": "ab" * 16}, headers=hdr(1000)).json()["ok"]
+    url = client.post("/api/mkt/threads/connect", headers=hdr(1000)).json()["url"]
+    q = parse_qs(urlparse(url).query)
+    assert url.startswith("https://threads.com/oauth/authorize") and q["client_id"] == ["123456789"] and "threads_content_publish" in q["scope"][0]
+    http = []
+
+    def fake(method, url, params):
+        http.append((method, url, params))
+        if url.endswith("/oauth/access_token"):
+            assert params["client_secret"] == "ab" * 16 and params["code"] == "C0DE"
+            return {"access_token": "short", "user_id": "u1"}
+        if url.endswith("/access_token"):
+            return {"access_token": "long1", "expires_in": 5184000}
+        if url.endswith("/refresh_access_token"):
+            return {"access_token": "long2", "expires_in": 5184000}
+        if url.endswith("/me"):
+            return {"username": "artgame.kz"}
+        return {"id": "x"}
+    monkeypatch.setattr(mktthreads, "HTTP", fake)
+    assert "устарела" in client.get("/api/mkt/threads/callback", params={"code": "C0DE", "state": "чужой"}).text
+    url = client.post("/api/mkt/threads/connect", headers=hdr(1000)).json()["url"]
+    st = parse_qs(urlparse(url).query)["state"][0]
+    assert "@artgame.kz подключён" in client.get("/api/mkt/threads/callback", params={"code": "C0DE#_", "state": st}).text
+    assert "устарела" in client.get("/api/mkt/threads/callback", params={"code": "C0DE", "state": st}).text      # разовая
+    d = client.get("/api/mkt/threads", headers=hdr(2700)).json()
+    assert d["token"] and d["user"]["username"] == "artgame.kz" and "secret" not in str(d)
+    assert mktthreads.token() == "long1"
+    with db.pool.connection() as c:                                       # неделя прошла — продлит сам
+        a = mktthreads._get(c, "threads_auth", None)
+        mktthreads._put(c, "threads_auth", {**a, "at": time.time() - 8 * 86400})
+    assert mktthreads.token() == "long2" and http[-1][1].endswith("/refresh_access_token")
+    # пост с двумя фото — карусель; ссылки на файлы — полные и подписанные
+    with db.pool.connection() as c:
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, status) VALUES (777, 'Стена', 'Алматы', 'active') ON CONFLICT (id) DO NOTHING")
+        f = [c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status)
+                          VALUES (gen_random_uuid(), 777, 'media', %s, %s, 1, %s, %s, 'ready') RETURNING id""",
+                       (n, m, "drv" + n, hid)).fetchone()["id"] for n, m in (("a.jpg", "image/jpeg"), ("b.mp4", "video/mp4"))]
+        c.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, author_id, file_ids)
+                     VALUES ('Стена', 'threads', 'post', current_date - 1, 'Было — стало', 'approved', %s, %s)""", (hid, f))
+    calls = []
+
+    def tapi(method, path, params=None):
+        calls.append((method, path, params))
+        if path == "me/threads":
+            return {"id": f"c{len(calls)}"}
+        if path == "me/threads_publish":
+            return {"id": "m1"}
+        return {"status": "FINISHED", "permalink": "https://www.threads.com/@artgame.kz/post/y"}
+    monkeypatch.setattr(mktthreads, "TAPI", tapi)
+    monkeypatch.setattr(mktthreads, "WAIT", 0)
+    assert len(mktthreads.publish()) == 1
+    posts = [p for _, path, p in calls if path == "me/threads"]
+    assert posts[0]["media_type"] == "IMAGE" and posts[0]["is_carousel_item"] == "true" and "/api/files/" in posts[0]["image_url"] and "sig=" in posts[0]["image_url"]
+    assert posts[1]["media_type"] == "VIDEO" and posts[1]["video_url"].startswith("http")
+    assert posts[2]["media_type"] == "CAROUSEL" and posts[2]["text"] == "Было — стало" and posts[2]["children"].count(",") == 1
