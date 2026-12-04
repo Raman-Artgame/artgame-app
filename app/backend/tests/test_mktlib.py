@@ -296,7 +296,7 @@ def test_media_everything_nightly(client, team, monkeypatch):
         "fo": [{"id": "w1", "name": "стена.jpg", "mimeType": "image/jpeg", "size": "9"}],
         "ok": [{"id": "sk", "name": "эскиз.jpg", "mimeType": "image/jpeg", "size": "9"}],              # эскизы — не «Медиа»
         BRAND_ID: [{"id": "ft", "name": "Футажи", "mimeType": F}, {"id": "pk", "name": "Пак элементов — новые", "mimeType": F}],
-        "ft": [{"id": "b1", "name": "логотип.mp4", "mimeType": "video/mp4", "size": "9"}],
+        "ft": [{"id": "b1", "name": "логотип.jpg", "mimeType": "image/jpeg", "size": "9"}],
         "pk": [{"id": "b2", "name": "плашка.png", "mimeType": "image/png", "size": "9"}],
     }
     monkeypatch.setattr(mediasync, "_ls", lambda d, parent: tree.get(parent, []))
@@ -314,11 +314,11 @@ def test_media_everything_nightly(client, team, monkeypatch):
     assert (got["b1"]["kind"], got["b1"]["src_folder"]) == ("src", "01 БРЕНД/Футажи")
     lib = lambda s: client.get("/api/mkt/library?" + s, headers=hdr(2000)).json()  # noqa: E731
     names = lambda s: {x["name"] for x in lib(s)["items"]}  # noqa: E731
-    assert names("src=brand&type=video") == {"логотип.mp4"}
-    assert "логотип.mp4" not in names("src=rub&type=video") and "943_IMG_1.MOV" in names("src=proj&type=video")
+    assert names("src=brand&type=video") == set() and names("src=brand") == {"логотип.jpg"}   # видео «Бренда» в приложение не заводим (164)
+    assert "логотип.jpg" not in names("src=rub&type=video") and "943_IMG_1.MOV" in names("src=proj&type=video")
     d = lib("type=video")
     assert d["counts"]["brand"] == 1 and d["counts"]["proj"] >= 4 and d["last_sync"]["added"] == 5
-    assert next(x for x in d["items"] if x["name"] == "логотип.mp4")["drive_url"].endswith("/b1/view")
+    assert next(x for x in lib("src=brand")["items"] if x["name"] == "логотип.jpg")["drive_url"].endswith("/b1/view")
     with db.pool.connection() as c:
         c.execute("UPDATE objects SET media_synced_at=NULL")
     assert mediasync.nightly()["added"] == 0                                                     # повтор ничего не дублирует
