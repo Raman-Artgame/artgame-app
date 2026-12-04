@@ -164,7 +164,11 @@ def test_plan_with_media(client, monkeypatch):
         assert mktthreads.pick_media(c, [901], "video") == [vid]
         assert mktthreads.pick_media(c, [902], "video") == [c902]                     # видео нет — фото
         assert mktthreads.pick_media(c, [902, 901], "carousel") == [c902, after]      # подборка объектов
-        assert mktthreads.pick_media(c, [901], "none") == [] and mktthreads.pick_media(c, [], "photo") == []
+        assert mktthreads.pick_media(c, [901], "none") == [] and mktthreads.pick_media(c, [], "video") == []
+        # без объекта — лучшие кадры архива: по одному с объекта, только nice ≥ 4, без скринов
+        assert set(mktthreads.pick_media(c, [], "carousel")) == {after, c902}
+        assert mktthreads.pick_media(c, [], "photo") in ([after], [c902])
+        assert mktthreads.pick_media(c, [], "carousel", {after}) == [c902]
         assert "№901 Паркинг, Шымкент (фото 3, видео 1)" in mktthreads.context(c, _d(2026, 12, 7))
 
     def write(conn, week):
