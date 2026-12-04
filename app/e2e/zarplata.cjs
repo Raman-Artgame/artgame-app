@@ -60,6 +60,7 @@ async function open(b, id, width = 390) {
   await row2.locator('.paysub').click()
   await row2.getByPlaceholder(/Выплата, ₸/).waitFor()
   await row2.locator('.offtag.on', { hasText: /^официально/ }).waitFor()                     // первая выплата — официально
+  await row2.locator('a.undo').first().waitFor()                                                  // отменить ошибочную выплату можно прямо здесь
   // HEAD 04.12: развёрнутая сводка человека — проекты, смены, месяцы, выплаты
   await row2.getByRole('button', { name: /Подробно: проекты/ }).click()
   const sh = h.locator('.sheetbox .pslip')

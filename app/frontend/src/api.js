@@ -50,7 +50,26 @@ function errText(d) {
 // Сбой связи с Google Диском (12.11, «drive: TransportError» у Владимира): сервер отвечает retry — повторяем сами,
 // с тем же телом (client_uid тот же, дубля не будет). Человек видит ошибку, только если не вышло и с третьего раза.
 const RETRY_WAIT = [3000, 8000]
-export async function api(path, opts = {}, tries = 0) {
+// HEAD 04.12: двойное нажатие «Выплачено» записало выплату дважды (у каждого нажатия свой client_uid). Повтор того же
+// запроса с client_uid (то же тело, кроме client_uid) в течение 5 секунд не уходит на сервер — возвращается первый ответ.
+const RECENT = new Map()
+export function api(path, opts = {}, tries = 0) {
+  const b = opts.body
+  if (tries || (opts.method || 'GET') === 'GET' || !b || typeof b !== 'object' || !b.client_uid) return send(path, opts, tries)
+  const { client_uid: _, ...rest } = b
+  let key
+  try { key = path + '|' + JSON.stringify(rest) } catch { return send(path, opts, tries) }
+  const now = Date.now()
+  for (const [k, v] of RECENT) if (now - v.at > 5000) RECENT.delete(k)
+  const hit = RECENT.get(key)
+  if (hit) return hit.p
+  const pr = send(path, opts, tries)
+  RECENT.set(key, { at: now, p: pr })
+  pr.catch(() => RECENT.delete(key))
+  return pr
+}
+
+async function send(path, opts = {}, tries = 0) {
   const auth = initData() ? { 'X-Telegram-Init-Data': initData() } : webToken() ? { Authorization: `Bearer ${webToken()}` } : {}
   const va = !opts.noView && viewAs() ? { 'X-View-As': viewAs() } : actRole() ? { 'X-Act-Role': actRole() } : {}
   const r = await fetch(`/api${path}`, {
