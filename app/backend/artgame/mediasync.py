@@ -10,6 +10,7 @@
 в «Продакшн» — prod_drive_id) второй раз не заводятся. Дата — съёмки из EXIF, иначе более ранняя из «создан/изменён» на Диске.
 """
 import re
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -22,6 +23,7 @@ from .work import active
 
 router = APIRouter(prefix="/api")
 FRESH = timedelta(hours=12)
+log = logging.getLogger(__name__)
 MAX_PER_OBJECT = 3000
 # (путь внутри «МЕДИА», тип по умолчанию, отметка HEAD)
 PLACES = (("Продакшн/Фото", "photo", "approved"), ("Продакшн/Видео", "video", "approved"),
@@ -158,8 +160,6 @@ def sync_object(conn, obj: dict, found: list) -> int:
     for f, path, t, review in found:
         if f["id"] in known:
             continue
-        if path.startswith("01 БРЕНД") and (f.get("mimeType") or "").startswith("video/"):
-            continue   # HEAD 04.12: видео «Бренда» (старые ролики 2024, переходы, уроки CapCut) остаются на Диске, в приложении не нужны
         known.add(f["id"])
         conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, note, status, uploaded_by,
                                            media_type, review, created_at)
@@ -186,9 +186,12 @@ def run_objects(limit: int = 15) -> dict:
             with db.pool.connection() as conn, conn.transaction():
                 added += sync_object(conn, o, found)
         except Exception as ex:  # noqa: BLE001 — одна сделка с ошибкой Диска не останавливает остальные
+            # 04.12: сделка 705 с ошибкой считалась сверенной на 12 ч и осталась с нулём файлов. Теперь — в журнал с номером,
+            # и повтор через час (не сразу: иначе ночной проход крутит одну и ту же сделку).
             errors.append({"object_id": o["id"], "error": ex.__class__.__name__})
+            log.warning("mediasync: сделка %s — %s: %s", o["id"], ex.__class__.__name__, str(ex)[:200])
             with db.pool.connection() as conn:
-                conn.execute("UPDATE objects SET media_synced_at=now() WHERE id=%s", (o["id"],))
+                conn.execute("UPDATE objects SET media_synced_at = now() - %s + interval '1 hour' WHERE id=%s", (FRESH, o["id"]))
     with db.pool.connection() as conn:
         left = conn.execute("""SELECT count(*) AS n FROM objects WHERE id <> 0 AND drive_folder IS NOT NULL
                                  AND (media_synced_at IS NULL OR media_synced_at < now() - %s)""", (FRESH,)).fetchone()["n"]
@@ -317,7 +320,8 @@ def nightly() -> dict:
     while cur is not None:
         r = run_units(cur, d)
         added += r["added"]; errors += r["errors"]; cur = r["next"]
-    res = {"at": datetime.now(timezone.utc).isoformat(), "added": added, "errors": len(errors)}
+    res = {"at": datetime.now(timezone.utc).isoformat(), "added": added, "errors": len(errors), "failed": errors[:20]}
+    print("mediasync errors:", errors[:20] or "нет", flush=True)
     with db.pool.connection() as conn:
         conn.execute("""INSERT INTO mkt_settings (key, value) VALUES ('media_sync', %s)
                         ON CONFLICT (key) DO UPDATE SET value=excluded.value""", (json.dumps(res),))
