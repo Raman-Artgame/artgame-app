@@ -645,7 +645,7 @@ class PayIn(BaseModel):
 
 
 @router.post("/fin/payroll/{ym}/pay")
-def payroll_pay(ym: str, b: PayIn, p: dict = Depends(require_head)):
+def payroll_pay(ym: str, b: PayIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     """Только HEAD отмечает «выплачено»: строка в журнале денег. Когда месяц человека закрыт — его чеки «выплачено»."""
     bounds(ym)
     with db.pool.connection() as conn, conn.transaction():
@@ -669,7 +669,21 @@ def payroll_pay(ym: str, b: PayIn, p: dict = Depends(require_head)):
                             (SELECT ref::bigint FROM fin_accruals WHERE kind='reimburse' AND payee_id=%s AND period=%s AND status='active')""",
                          (b.payee_id, ym))
         db.audit(conn, p["id"], "fin_pay", "fin_ledger", row["id"], {"payee": b.payee_id, "amount": b.amount, "period": ym})
+        # HEAD 04.12 «Мне нужно выплачивать ребятам деньги»: сотруднику — «выплачено» в бот (после записи)
+        from .payday import paid_note
+        note = paid_note(conn, b.payee_id, ym, b.amount, b.account)
+        if note:
+            bg.add_task(_tell, *note)
         return {**row, "accrued": accrued, "paid": paid, "left": round(accrued - paid, 2)}
+
+
+def _tell(tg_id: int, text: str) -> None:
+    from . import notify
+    from .config import settings
+    try:
+        notify.SEND(tg_id, text, [[{"text": "Мои выплаты", "web_app": {"url": settings.public_origin.rstrip("/") + "/?go=mine"}}]])
+    except Exception as ex:  # noqa: BLE001
+        print(f"payroll paid note: telegram {ex}")
 
 
 class LedgerReceiptIn(BaseModel):

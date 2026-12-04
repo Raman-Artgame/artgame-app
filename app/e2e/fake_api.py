@@ -347,6 +347,9 @@ def _consts(values: dict):
 from artgame import advances  # noqa: E402
 from artgame.finance import TZ as _TZ  # noqa: E402
 advances.today = lambda: datetime.now(_TZ).date().replace(day=16)
+# зарплата за прошлый месяц (HEAD 04.12) — до pay.final_day; в e2e всегда «3-е» текущего месяца
+from artgame import payday as _pd  # noqa: E402
+_pd.today = lambda: datetime.now(_TZ).date().replace(day=3)
 from artgame import db as _db  # noqa: E402
 
 

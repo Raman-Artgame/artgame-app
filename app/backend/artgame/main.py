@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel, Field
 
 from . import constants as consts
-from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday
 from . import shiftvideo
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
@@ -43,6 +43,7 @@ async def slow_log(request, call_next):
     return resp
 app.include_router(weekly.router)
 app.include_router(advances.router)   # авансы с 15 по 20 (HEAD 16.11)
+app.include_router(payday.router)   # зарплата за прошлый месяц до pay.final_day (HEAD 04.12)
 app.include_router(projchat.router)   # чат проекта (HEAD 13.11)
 app.include_router(chatfiles.router)   # вложения чатов (HEAD 24.11)
 app.include_router(sketchai.router)   # ИИ-черновики эскизов по брифу (HEAD 03.12)

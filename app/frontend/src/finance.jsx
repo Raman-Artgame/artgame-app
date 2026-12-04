@@ -309,7 +309,7 @@ function Ledger({ m, d }) {
 // HEAD 24.11: «Блок ФОТ коряво, не понятно, что уже выплачивали, что осталось» — у человека сразу видно «осталось N» или
 // «✓ выплачено», полоска «выплачено из начисленного»; внутри — за что начислено, каждая выплата с датой и чеком, и «Выплатить».
 const dshort = t => new Date(String(t).slice(0, 10) + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
-function PayRow({ r, m, d, reload }) {
+function PayRow({ r, m, d, reload, strict }) {
   const [open, setOpen] = useState(false)
   const left = Math.round(r.left)
   const [v, set] = useState({ amount: '', account: d.accounts[0]?.code, op_date: today(), adj: '', detail: '', receipt: '' })
@@ -329,7 +329,8 @@ function PayRow({ r, m, d, reload }) {
     <div className="segf accs">{d.accounts.map(a => <button key={a.code} className={v.account === a.code ? 'on' : ''} onClick={() => set({ ...v, account: a.code })}>{a.title}</button>)}</div>
     <input type="date" value={v.op_date} onChange={e => set({ ...v, op_date: e.target.value })} />
     <Receipt value={v.receipt} pick={async f => set({ ...v, receipt: await shrink(f) })} />
-    <button disabled={!(+v.amount > 0)} onClick={pay}>Отметить выплату{+v.amount > 0 ? ' ' + money(+v.amount) : ''}</button></>
+    {strict && v.account !== 'cash' && !v.receipt && <p className="small muted">Перевод — только с чеком: прикрепи скрин перевода. Наличные — без чека, сотрудник нажмёт «Получил».</p>}
+    <button disabled={!(+v.amount > 0) || (strict && v.account !== 'cash' && !v.receipt)} onClick={pay}>{strict ? 'Выплачено' : 'Отметить выплату'}{+v.amount > 0 ? ' ' + money(+v.amount) : ''}</button></>
   return <div className={'row payrow' + (left >= 1 ? ' owe' : '')} style={{ flexDirection: 'column', alignItems: 'stretch' }}>
     <div className="head" onClick={flip} style={{ cursor: 'pointer' }}>
       <span className="payname"><b>{r.name}</b><span className="small muted">{r.group}{r.pay_rule === 'weekly' ? ' · еженедельно' : ''}</span></span>
@@ -381,7 +382,7 @@ function Payroll({ m, d }) {
   const tab = f || (owe.length ? 'left' : 'all')
   const shown = tab === 'left' ? owe : tab === 'done' ? done : [...owe, ...rows.filter(r => r.left < 1).sort((a, b) => (b.accrued > 0 || b.paid > 0) - (a.accrued > 0 || a.paid > 0))]
   const pct = p?.accrued > 0 ? Math.max(0, Math.min(100, p.paid / p.accrued * 100)) : 0
-  return <><Monday d={d} onPaid={load} /><Advance d={d} onPaid={load} /><div className="card fot">
+  return <><PayDay d={d} onPaid={load} /><Monday d={d} onPaid={load} /><Advance d={d} onPaid={load} /><div className="card fot">
     <div className="head"><h3>ФОТ за месяц</h3><button className="mini" disabled={busy} onClick={compute}>{busy ? 'Считаю…' : 'Пересчитать'}</button></div>
     {p && <><div className="fotsum">
       <div className="fotbig"><span className="small muted">Осталось выплатить</span><b className={oweSum >= 1 ? 'owe' : 'done'}>{oweSum >= 1 ? money(oweSum) : '✓ всё выплачено'}</b>
@@ -399,6 +400,45 @@ function Payroll({ m, d }) {
       После конца месяца нажми «Пересчитать» — недостающее до минимума начислится.</p>}
     <p className="small muted">«Пересчитать» берёт смены, бонусы печати, оклады, % МОП и возмещение чеков «свои деньги». Ручные начисления не трогает.</p>
   </div></>
+}
+
+// Зарплата за прошлый месяц — с 1-го до срока pay.final_day из «Значений» (HEAD 04.12: «с 1–5 числа должен быть полноценный отдел
+// выплаты зарплат за предыдущий месяц»; «месяц считается до 1 числа, до 5-го только выплата»). Месяц пересчитывается сам.
+// Наличные — сотрудник жмёт «Получил»; перевод — только с чеком (HEAD 04.12). Сотруднику после «Выплачено» — сообщение в бот.
+function PayDay({ d, onPaid }) {
+  const [s, setS] = useState(null)
+  const [e, setE] = useState('')
+  const [f, setF] = useState('left')
+  const load = () => api('/fin/payday').then(setS, err(setE))
+  useEffect(() => { load() }, [])
+  if (e) return <div className="card"><p className="small why">Зарплата за прошлый месяц: {e}</p></div>
+  if (!s?.open) return null
+  const reload = () => { load(); onPaid && onPaid() }
+  const owe = s.rows.filter(r => r.left >= 1).sort((a, b) => b.left - a.left)
+  const done = s.rows.filter(r => r.left < 1)
+  const cash = s.rows.flatMap(r => (r.payments || []).filter(x => x.account_code === 'cash' && !x.ack_at).map(x => ({ ...x, name: r.name })))
+  const pct = s.accrued > 0 ? Math.max(0, Math.min(100, s.paid / s.accrued * 100)) : 0
+  const dl = new Date(s.deadline + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+  return <div className={'card fot payday' + (s.late ? ' late' : '')}>
+    <div className="head"><h3>Зарплата за {MONTH(s.month).replace(/ \d+.*$/, '')}</h3>
+      <span className={'small nowrap ' + (s.late ? 'why' : 'muted')}>{s.late ? `срок был ${dl}` : s.days_left === 0 ? 'срок сегодня' : `до ${dl}`}</span></div>
+    <div className="fotsum">
+      <div className="fotbig"><span className="small muted">Осталось выплатить</span><b className={owe.length ? 'owe' : 'done'}>{owe.length ? money(s.left) : '✓ всё выплачено'}</b>
+        {owe.length > 0 && <span className="small muted">{owe.length} чел.</span>}</div>
+      <div className="bar"><i style={{ width: pct + '%' }} /></div>
+      <div className="fotkv"><span>Начислено <b>{money(s.accrued)}</b></span><span>Выплачено <b>{money(s.paid)}</b></span></div>
+    </div>
+    {s.holds.length > 0 && <div className="dealedit"><div className="paysec">Ещё не в расчёте</div>
+      {s.holds.map(h => <div key={h.what} className="small wline"><span>{h.text}{h.who ? ' · ' + h.who : ''}</span>{h.sum ? <span className="nowrap">{money(h.sum)}</span> : null}</div>)}
+      <p className="small muted">Примешь или откажешь в «Проверке» — сумма здесь пересчитается сама.</p></div>}
+    {(s.warn || []).length > 0 && <p className="small why">{s.warn.join('; ')}</p>}
+    {cash.length > 0 && <p className="small muted">Наличные ждут «Получил»: {cash.map(x => `${x.name} ${money(+x.amount)}`).join(', ')}.</p>}
+    <div className="segf fottabs">{[['left', 'Осталось', owe.length], ['done', 'Выплачено', done.length]].map(([k, n, c]) =>
+      <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{n} · {c}</button>)}</div>
+    {(f === 'left' ? owe : done).map(r => <PayRow key={r.id} r={r} m={s.month} d={d} reload={reload} strict />)}
+    {f === 'left' && !owe.length && <p className="small ok">✓ За {MONTH(s.month).replace(/ \d+.*$/, '')} всем всё выплачено.</p>}
+    <p className="small muted">Нажми на человека: за что начислено, что уже получил (аванс, понедельник), сумма к выплате уже вписана. После «Выплачено» сотруднику придёт сообщение в бот.</p>
+  </div>
 }
 
 // Аванс с 15 по 20 (HEAD 16.11, «без просьб, сам»): кто сколько заработал за месяц на сегодня — HEAD вписывает сумму и платит
