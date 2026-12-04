@@ -2347,3 +2347,34 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .gaps { display: grid; gap: 3px; padding: 8px 12px; border-radius: 10px; background: var(--warnbg); border: 1px solid var(--warn); }
 .gaps .gapw { display: inline-block; min-width: 64px; color: var(--warn); font-weight: 600; }
 .contractask .said { white-space: pre-wrap; }
+
+/* ---- праздник команды (HEAD 04.12): красный баннер с таймером на самом верху, без кнопки «закрыть» ---- */
+.party { position: relative; overflow: hidden; margin: 0 0 12px; padding: 16px 16px 14px; border-radius: var(--r); color: #fff;
+  background: radial-gradient(120% 90% at 100% 0, #FF1F5A 0, rgba(255, 31, 90, 0) 60%), linear-gradient(160deg, #E60041 0, #B10032 100%);
+  box-shadow: 0 14px 34px -18px rgba(230, 0, 65, .9); column-span: all; }
+.party::after { content: ''; position: absolute; right: -30px; top: -30px; width: 140px; height: 140px; border-radius: 50%; border: 18px solid rgba(255, 255, 255, .08); pointer-events: none; }
+.party h2 { margin: 4px 0 10px; font: 800 24px/1.1 Onest, Inter, system-ui; letter-spacing: -.01em; text-transform: uppercase; }
+.partyhead { display: flex; justify-content: space-between; gap: 8px; align-items: center; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.partykick { padding: 3px 9px; border-radius: 99px; background: rgba(0, 0, 0, .22); }
+.partywhen { opacity: .92; text-align: right; }
+.partytimer { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0 0 12px; }
+.partytimer div { display: flex; flex-direction: column; align-items: center; padding: 8px 0 6px; border-radius: 12px; background: rgba(0, 0, 0, .26); }
+.partytimer b { font: 800 26px/1 Onest, Inter, system-ui; font-variant-numeric: tabular-nums; }
+.partytimer span { margin-top: 3px; font-size: 11px; font-weight: 600; opacity: .8; text-transform: uppercase; letter-spacing: .05em; }
+.partynow { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .26); font-weight: 800; }
+.partyrows > div { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, .2); font-size: 14px; }
+.partyrows span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; opacity: .78; padding-top: 2px; }
+.partyrows p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.partyrows a { display: block; margin-top: 2px; color: #fff; text-decoration: underline; font-size: 13px; }
+.party .partyedit { margin-top: 10px; padding: 9px 12px; font-size: 13px; background: rgba(0, 0, 0, .28); }
+.party .partyedit:hover { background: rgba(0, 0, 0, .4); }
+.partybox { margin-top: 10px; padding: 12px; border-radius: var(--r2); background: var(--surface); color: var(--text); }
+.partybox h3 { margin: 14px 0 2px; }
+.partyperson { align-items: flex-start; font-size: 14px; }
+.partywrap { max-width: 480px; margin: 0 auto; padding: 16px 16px 0; }
+.partywrap .party { margin: 0; }
+body.web .partywrap { max-width: 760px; }
+@media (min-width: 1100px) { .partywrap, body.web .partywrap { max-width: none; padding: 24px 40px 0; }
+  .party { display: grid; grid-template-columns: minmax(260px, 1fr) auto minmax(320px, 1.2fr); gap: 4px 28px; align-items: center; }
+  .party .partyhead { grid-column: 1 / -1; } .party h2 { margin: 0; font-size: 30px; } .party .partytimer { margin: 0; min-width: 360px; }
+  .party .partyrows > div:first-child { border-top: 0; } .party .partyedit, .party .partybox { grid-column: 1 / -1; width: auto; justify-self: start; } .party .partybox { justify-self: stretch; } }

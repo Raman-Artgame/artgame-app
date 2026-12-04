@@ -102,6 +102,8 @@ app.include_router(head.router)
 app.include_router(items.router)
 app.include_router(feedback.router)
 app.include_router(dm.router)   # «Диалог с HEAD» (09.11)
+from . import party  # noqa: E402
+app.include_router(party.router)   # праздник команды: красный баннер с таймером наверху (HEAD 04.12)
 from . import hot  # noqa: E402
 app.include_router(hot.router)   # «Горит»: клиент ждёт, кнопки «Беру» (HEAD 03.12)
 app.include_router(tgbot.router)   # бот: ответ на «Старт» (HEAD 08.11)
