@@ -9,11 +9,12 @@ from test_production import VALS, Copying, team  # noqa: F401
 
 def _shift(client, tg, zone, day, role=None):
     uid = str(uuid.uuid4())
-    body = {"client_uid": uid, "object_id": 731, "zone_code": zone, "started_at": f"2026-11-{day:02d}T09:00:00+05:00", "photo_before": JPEG}
+    ymd = day.isoformat() if hasattr(day, "isoformat") else f"2026-11-{day:02d}"   # дата — для проверок «за последние 30 дней»
+    body = {"client_uid": uid, "object_id": 731, "zone_code": zone, "started_at": f"{ymd}T09:00:00+05:00", "photo_before": JPEG}
     if role:
         body["role"] = role
     s = client.post("/api/shifts/start", json=body, headers=hdr(tg)).json()
-    client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": f"2026-11-{day:02d}T19:00:00+05:00", "area_m2": 5, "work_done": "Работа",
+    client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": f"{ymd}T19:00:00+05:00", "area_m2": 5, "work_done": "Работа",
                                             "photo_after": JPEG}, headers=hdr(tg))
     return s
 

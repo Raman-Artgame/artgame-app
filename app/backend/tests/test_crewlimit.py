@@ -50,8 +50,9 @@ def test_crew_limit_and_more(client, team, monkeypatch):  # noqa: F811
     client.post(f"/api/people/{extra}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
     assert put(extra).status_code == 409 and put(extra, 1000).status_code == 200
     # перерасход смен: норма 1, отработано 2 — строка на Пульте, смены не блокируются
-    _shift(client, 5000, "mural", 3)
-    _shift(client, 2000, "mural", 4)
+    from datetime import date, timedelta   # не 3–4 ноября: перерасход смотрит смены за 30 дней (тест упал 04.12)
+    _shift(client, 5000, "mural", date.today() - timedelta(days=3))
+    _shift(client, 2000, "mural", date.today() - timedelta(days=2))
     over = client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"]
     assert [x["id"] for x in over] == [731] and "смен 2 из 1" in over[0]["title"]
     assert client.get("/api/objects/731/crew", headers=hdr(3000)).json()["limit"]["shifts"] == {"norm": 1.0, "done": 2, "hours": 20.0, "per": 10.0, "over": True}
