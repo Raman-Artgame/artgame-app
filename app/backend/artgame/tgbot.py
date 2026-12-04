@@ -65,7 +65,7 @@ async def tg_hook(request: Request, x_telegram_bot_api_secret_token: str = Heade
             from . import staffing
             who, data = int((cq.get("from") or {}).get("id") or 0), cq.get("data") or ""
             from . import marketing, mktnotify, mktplaces, mktreview, mktthreads
-            r = hrbot.on_button(who, data) or staffing.on_button(who, data) or marketing.on_button(who, data) or mktnotify.on_button(who, data) or mktreview.on_button(who, data) or mktplaces.on_button(who, data) or mktthreads.on_button(who, data)   # «Нужны люди» (HEAD 28.11); маркетинг (HEAD 03.12)
+            r = hrbot.on_button(who, data) or staffing.on_button(who, data) or marketing.on_button(who, data) or mktnotify.on_button(who, data) or mktreview.on_button(who, data) or mktplaces.on_button(who, data) or mktthreads.on_button(who, data) or mktthunt.on_button(who, data)   # «Нужны люди»: «Да / Нет» (HEAD 28.11); съёмка: «Буду» (HEAD 03.12)
             if r is None:   # «Горит»: «Беру» / «Через 15 мин» (HEAD 03.12)
                 from . import hot
                 r = hot.on_button(who, data)

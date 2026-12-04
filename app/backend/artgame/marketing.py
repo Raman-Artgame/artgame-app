@@ -154,11 +154,11 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
     norms, pillars = [], None
     with db.pool.connection() as conn:
         if status:
-            rows = conn.execute(SQL + " WHERE m.status=%s ORDER BY m.plan_date NULLS LAST, m.id", (status,)).fetchall()
+            rows = conn.execute(SQL + " WHERE m.status=%s AND coalesce(m.agent, '') <> 'threads_hunt' ORDER BY m.plan_date NULLS LAST, m.id", (status,)).fetchall()
         else:
             y, mo = map(int, (ym or date.today().strftime("%Y-%m")).split("-"))
             t0, t1 = date(y, mo, 1), date(y + mo // 12, mo % 12 + 1, 1)
-            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))
+            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND coalesce(m.agent, '') <> 'threads_hunt' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))
                                           ORDER BY m.plan_date NULLS FIRST, m.id""", (t0, t1)).fetchall()
             norms = _norms(conn, t0, t1)
             pillars = _pillars(conn, t0, t1, sum(n["per_month"] for n in norms if n["kind"] not in ("video", "ig_report", "ad", "stories")))
