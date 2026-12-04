@@ -163,16 +163,25 @@ function SeeFiles({ dealId }) {
 
 // Окно «Нужен дизайн» (HEAD 26.11): ОДИН экран — что делаем, срок, материалы пачкой, лёгкий бриф кнопками и текст.
 // Обязательны только название и срок эскиза; что МОП не знает — пропускает.
+// HEAD 04.12: «нечаянно вылетел — чтобы введённые данные не терялись»: черновик на устройстве по сделке, пишется на каждое изменение,
+// возвращается при повторном открытии, стирается после «Отправить». Материалы и так сразу в папке сделки.
+const EMPTY = { title: '', deadline: '', start_on: '', urgent: false, brief: {}, note: '' }
+const draftKey = id => 'artgame.needdesign.' + id
+const readDraft = id => { try { const x = JSON.parse(localStorage.getItem(draftKey(id)) || 'null'); return x && typeof x === 'object' ? { ...EMPTY, ...x } : null } catch { return null } }
 function NeedSheet({ dealId, onClose, onDone }) {
-  const [v, setV] = useState({ title: '', deadline: '', start_on: '', urgent: false, brief: {}, note: '' })
+  const [saved] = useState(() => readDraft(dealId))
+  const [v, setV0] = useState(saved || EMPTY)
+  const setV = x => { setV0(x); try { localStorage.setItem(draftKey(dealId), JSON.stringify(x)) } catch { /* */ } }
+  const clear = () => { try { localStorage.removeItem(draftKey(dealId)) } catch { /* */ } }
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const ready = v.title.trim().length >= 2 && !!v.deadline
   const send = link => { setErr(''); setBusy(true)
     api(`/bx/deals/${dealId}/design-tasks`, { method: 'POST', body: { title: v.title.trim(), note: v.note.trim() || null, urgent: v.urgent,
       deadline: v.deadline, start_on: v.start_on || null, brief: v.brief } })
-      .then(t => onDone(link ? t : null), e => { setErr(e.message); setBusy(false) }) }
+      .then(t => { clear(); onDone(link ? t : null) }, e => { setErr(e.message); setBusy(false) }) }
   return <Sheet title="Нужен дизайн" onClose={onClose}>
+    {saved && <p className="small muted">Вернул черновик, который ты не отправил. <a onClick={() => { clear(); setV0(EMPTY) }}>Начать заново</a></p>}
     <label>Что делаем</label>
     <input value={v.title} maxLength={120} placeholder="Например: школа, коридоры и столовая" onChange={e => setV({ ...v, title: e.target.value })} />
     <div className="dttwo"><div><label>Эскиз к</label><input type="date" min={today()} value={v.deadline} onChange={e => setV({ ...v, deadline: e.target.value })} /></div>

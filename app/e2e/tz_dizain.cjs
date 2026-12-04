@@ -68,6 +68,13 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await sh.locator('.dtstrip .dtthumb').nth(2).waitFor()
   for (const x of ['Дети', 'Графика', 'Энергия']) await sh.locator('.dtq button', { hasText: x }).click()
   await sh.locator('textarea').fill('Каждый этаж своя тема. Без чёрного. Логотип школы.')
+  // HEAD 04.12 «нечаянно вылетел — чтобы данные не терялись»: окно закрылось — при новом открытии всё на месте
+  await sh.locator('.x').click()
+  await m.locator('.dtdeal').getByRole('button', { name: '+ Нужен дизайн' }).click()
+  await sh.getByText('Вернул черновик').waitFor()
+  assert.strictEqual(await sh.locator('input').first().inputValue(), 'Школа: коридоры и столовая')
+  assert.strictEqual(await sh.locator('textarea').inputValue(), 'Каждый этаж своя тема. Без чёрного. Логотип школы.')
+  assert.strictEqual(await sh.locator('input[type=date]').first().inputValue(), soon)
   await m.waitForTimeout(400)
   await fits(m, 'окно «Нужен дизайн»')
   await m.screenshot({ path: `${shots}/tz-1-mop-nuzhen-dizain.png` })
@@ -78,6 +85,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   await m.locator('.sheetbox .dtlink').waitFor()
   const url = (await m.locator('.sheetbox .dtlink').textContent()).match(/https?:\S+brief=\S+/)[0]
   await m.screenshot({ path: `${shots}/tz-2-mop-ssylka.png` })
+  assert.strictEqual(await m.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('artgame.needdesign.')).length), 0, 'черновик стёрт после отправки')
   await m.locator('.sheetbox .x').click()
   await m.locator('.dtdeal .dtrow', { hasText: 'Школа' }).waitFor()
   assert.strictEqual((await bxCalls()).length, before, 'постановка задачи в Битрикс не пишет')
