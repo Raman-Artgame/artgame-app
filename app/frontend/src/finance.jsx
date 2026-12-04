@@ -312,21 +312,23 @@ const dshort = t => new Date(String(t).slice(0, 10) + 'T12:00').toLocaleDateStri
 function PayRow({ r, m, d, reload, strict }) {
   const [open, setOpen] = useState(false)
   const left = Math.round(r.left)
-  const [v, set] = useState({ amount: '', account: d.accounts[0]?.code, op_date: today(), adj: '', detail: '', receipt: '' })
+  const [v, set] = useState({ amount: '', account: d.accounts[0]?.code, op_date: today(), adj: '', detail: '', receipt: '', official: false })
   const [e, setE] = useState('')
   const [att, setAtt] = useState(null)   // HEAD 29.11: «чтобы чек можно было подкреплять» — id выплаты, к которой крепим чек
   const [busy, setBusy] = useState(false)
   const attach = (id, file) => { setBusy(true); setE(''); shrink(file).then(receipt => api(`/fin/ledger/${id}/receipt`, { method: 'POST', body: { receipt } }))
     .then(() => { setAtt(null); reload() }, err(setE)).finally(() => setBusy(false)) }
   const flip = () => { if (!open) set({ ...v, amount: left > 0 ? String(left) : '' }); setOpen(!open) }
-  const pay = () => api(`/fin/payroll/${m}/pay`, { method: 'POST', body: { client_uid: uuid(), payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date, receipt: v.receipt || null } })
-    .then(() => { setOpen(false); set({ ...v, receipt: '' }); reload() }, err(setE))
+  const pay = () => api(`/fin/payroll/${m}/pay`, { method: 'POST', body: { client_uid: uuid(), payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date, receipt: v.receipt || null, official: v.official } })
+    .then(() => { setOpen(false); set({ ...v, receipt: '', official: false }); reload() }, err(setE))
+  const offi = x => api(`/fin/ledger/${x.id}/official`, { method: 'POST', body: { official: !x.official } }).then(reload, err(setE))
   const adj = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +v.adj, detail: v.detail } }).then(reload, err(setE))
   const drop = id => api(`/fin/accruals/${id}/cancel`, { method: 'POST' }).then(reload, err(setE))
   const pct = r.accrued > 0 ? Math.max(0, Math.min(100, r.paid / r.accrued * 100)) : 0
   const payForm = <>
     <input inputMode="numeric" value={v.amount} onChange={e => set({ ...v, amount: e.target.value.replace(/\D/g, '') })} placeholder={`Выплата, ₸ (осталось ${Math.max(0, left)})`} />
     <div className="segf accs">{d.accounts.map(a => <button key={a.code} className={v.account === a.code ? 'on' : ''} onClick={() => set({ ...v, account: a.code })}>{a.title}</button>)}</div>
+    <div className="segf payoff">{[[false, 'Неофициально'], [true, 'Официально']].map(([k, t]) => <button key={t} className={v.official === k ? 'on' : ''} onClick={() => set({ ...v, official: k })}>{t}</button>)}</div>
     <input type="date" value={v.op_date} onChange={e => set({ ...v, op_date: e.target.value })} />
     <Receipt value={v.receipt} pick={async f => set({ ...v, receipt: await shrink(f) })} />
     {strict && v.account !== 'cash' && !v.receipt && <p className="small muted">Перевод — только с чеком: прикрепи скрин перевода. Наличные — без чека, сотрудник нажмёт «Получил».</p>}
@@ -347,7 +349,9 @@ function PayRow({ r, m, d, reload, strict }) {
       {!r.lines.length && <p className="small muted">Начислений за месяц нет.</p>}
       {r.pending?.map(a => <div key={a.id} className="small wline muted"><span>{a.detail} · после конца месяца</span><span className="nowrap">{money(+a.amount)}</span></div>)}
       <div className="paysec">Что уже выплачено<b>{money(r.paid)}</b></div>
+      {r.paid_official > 0 && <p className="small muted">из них официально {money(r.paid_official)}, неофициально {money(r.paid - r.paid_official)}</p>}
       {(r.payments || []).map(x => <React.Fragment key={x.id}><div className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''}
+        {' · '}<a className={'offtag' + (x.official ? ' on' : '')} title="Нажми, чтобы поменять" onClick={() => offi(x)}>{x.official ? 'официально' : 'неофициально'}</a>
         {x.account_code === 'cash' && (x.ack_at ? ' · получил ' + dshort(x.ack_at) : ' · ждёт «Получил»')}
         {x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : x.account_code !== 'cash' && ' · без чека'}
         {' · '}<a onClick={() => setAtt(att === x.id ? null : x.id)}>{att === x.id ? 'закрыть' : x.receipt_url ? 'заменить чек' : '🧾 прикрепить чек'}</a></span>
@@ -388,7 +392,8 @@ function Payroll({ m, d }) {
       <div className="fotbig"><span className="small muted">Осталось выплатить</span><b className={oweSum >= 1 ? 'owe' : 'done'}>{oweSum >= 1 ? money(oweSum) : '✓ всё выплачено'}</b>
         {owe.length > 0 && <span className="small muted">{owe.length} чел.</span>}</div>
       <div className="bar"><i style={{ width: pct + '%' }} /></div>
-      <div className="fotkv"><span>Начислено <b>{money(p.accrued)}</b></span><span>Выплачено <b>{money(p.paid)}</b></span></div>
+      <div className="fotkv"><span>Начислено <b>{money(p.accrued)}</b></span><span>Выплачено <b>{money(p.paid)}</b></span>
+        {p.paid_official > 0 && <span>Официально <b>{money(p.paid_official)}</b></span>}{p.paid_official > 0 && <span>Неофициально <b>{money(p.paid - p.paid_official)}</b></span>}</div>
       {over.length > 0 && <p className="small why">Переплата у {over.length} чел.: {money(-over.reduce((s, r) => s + r.left, 0))} — видно во вкладке «Выплачено».</p>}
     </div>
     <div className="segf fottabs">{[['left', 'Осталось', owe.length], ['done', 'Выплачено', done.length], ['all', 'Все', rows.length]].map(([k, n, c]) =>

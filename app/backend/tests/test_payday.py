@@ -79,3 +79,25 @@ def test_payday_remind(client, team, monkeypatch):  # noqa: F811
     assert "срок завтра" in sent[0][1]
     assert payday.remind(send, go, datetime(y, m, 6, 11, tzinfo=TZ)) == 1         # после срока
     assert "не выплачена" in sent[-1][1]
+
+
+def test_pay_official(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: часть зарплаты официально, часть нет — метка у выплаты, итог по месяцу, поправить можно."""
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    s = _shift(client, 2000, "mural", 3)
+    client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        st = c.execute("SELECT (started_at AT TIME ZONE 'Asia/Almaty')::date AS d FROM shifts WHERE id=%s", (s["id"],)).fetchone()["d"]
+    ym = f"{st.year}-{st.month:02d}"
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    pay = lambda amt, off: client.post(f"/api/fin/payroll/{ym}/pay", headers=hdr(1000), json={  # noqa: E731
+        "client_uid": str(uuid.uuid4()), "payee_id": sup["id"], "amount": amt, "account": "cash", "op_date": st.isoformat(), "official": off})
+    a = pay(1000, True).json()
+    pay(500, False)
+    p = client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()
+    r = next(x for x in p["rows"] if x["name"] == "P2000")
+    assert a["official"] is True and r["paid_official"] == 1000 and r["paid"] == 1500 and p["paid_official"] == 1000
+    assert client.post(f"/api/fin/ledger/{a['id']}/official", json={"official": False}, headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/fin/ledger/{a['id']}/official", json={"official": False}, headers=hdr(1000)).json()["official"] is False
+    assert client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["paid_official"] == 0

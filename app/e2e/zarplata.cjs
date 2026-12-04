@@ -51,6 +51,7 @@ async function open(b, id, width = 390) {
   await row.getByText('Перевод — только с чеком').waitFor()
   await row.locator('.receipt input').first().setInputFiles(__dirname + '/chek.png')
   await row.locator('.receipt img').waitFor()
+  await row.locator('.segf.payoff').getByRole('button', { name: 'Официально', exact: true }).click()   // HEAD 04.12: часть официально
   await h.screenshot({ path: `${shots}/zarplata-2.png`, fullPage: true })
   await row.getByRole('button', { name: /^Выплачено/ }).click()
   await card.locator('.fotbig').getByText(/50\s000/).waitFor()
@@ -58,6 +59,7 @@ async function open(b, id, width = 390) {
   const row2 = card.locator('.payrow', { hasText: 'Зарплата Айгерим' })
   await row2.locator('.paysub').click()
   await row2.getByPlaceholder(/Выплата, ₸/).waitFor()
+  await row2.locator('.offtag.on', { hasText: /^официально/ }).waitFor()                     // первая выплата — официально
   await row2.getByPlaceholder(/Выплата, ₸/).fill('50000')
   await row2.locator('.segf.accs').getByRole('button', { name: 'Наличные' }).click()
   await row2.getByRole('button', { name: /^Выплачено/ }).click()
@@ -65,6 +67,9 @@ async function open(b, id, width = 390) {
   await card.getByText(/Наличные ждут «Получил»: Зарплата Айгерим/).waitFor()
   assert.ok(await h.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'шире экрана')
   await h.screenshot({ path: `${shots}/zarplata-3.png`, fullPage: true })
+  const fot = await call(1000, '/fin/payday')
+  const fr = await call(1000, '/fin/payroll/' + fot.month)
+  assert.strictEqual(fr.paid_official, 100000, 'официально 100 000, наличными — неофициально')
   const sent = (await call(1000, '/_e2e/sent')).filter(x => x.tg === 7100 && /Зарплата за/.test(x.text || ''))
   assert.strictEqual(sent.length, 2, 'два сообщения сотруднику')
   assert.ok(/Осталось получить/.test(sent[0].text) && /наличными/.test(sent[1].text) && /выплачено всё/.test(sent[1].text))

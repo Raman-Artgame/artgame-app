@@ -584,7 +584,7 @@ def payroll(ym: str, p: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         pays_all = [with_receipt(x) for x in conn.execute(
             """SELECT l.id, l.payee_id, l.op_date, l.amount, l.account_code, a.title AS account, l.ack_at, l.receipt_file_id,
-                      l.note LIKE 'Аванс:%%' AS advance
+                      l.note LIKE 'Аванс:%%' AS advance, l.official
                FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code
                WHERE l.period=%s AND l.article_code='payroll' AND l.status='active' ORDER BY l.op_date, l.id""", (ym,)).fetchall()]
     rows = []
@@ -592,16 +592,17 @@ def payroll(ym: str, p: dict = Depends(require_head)):
         lines = [a for a in accs if a["payee_id"] == f["id"]]
         accrued = sum(_f(a["amount"]) for a in lines)
         got = _f(paid_by.get(f["id"], {}).get("s"))
+        mine = [x for x in pays_all if x["payee_id"] == f["id"]]
         later = [a for a in pend if a["payee_id"] == f["id"]]
         if not lines and not got and f["status"] != "active":
             continue
         rows.append({"id": f["id"], "name": f["name"], "grp": f["grp"], "group": GROUP_TITLE[f["grp"]], "scheme": f["scheme"],
                      "pay_rule": f["pay_rule"], "lines": lines, "accrued": accrued, "paid": got,
-                     "payments": [x for x in pays_all if x["payee_id"] == f["id"]],
+                     "payments": mine, "paid_official": sum(_f(x["amount"]) for x in mine if x["official"]),
                      "pending": later, "pending_sum": sum(_f(a["amount"]) for a in later),
                      "left": round(accrued - got, 2), "last_paid": paid_by.get(f["id"], {}).get("last")})
     return {"month": ym, "rows": rows, "accrued": sum(r["accrued"] for r in rows), "paid": sum(r["paid"] for r in rows),
-            "left": sum(r["left"] for r in rows), "pending": sum(r["pending_sum"] for r in rows)}
+            "paid_official": sum(r["paid_official"] for r in rows), "left": sum(r["left"] for r in rows), "pending": sum(r["pending_sum"] for r in rows)}
 
 
 class ManualIn(BaseModel):
@@ -642,6 +643,7 @@ class PayIn(BaseModel):
     op_date: date
     note: str | None = Field(default=None, max_length=300)
     receipt: str | None = Field(default=None, max_length=8_000_000)   # чек перевода (HEAD 10.11)
+    official: bool = False   # HEAD 04.12: «часть официально, часть не официально»
 
 
 @router.post("/fin/payroll/{ym}/pay")
@@ -660,6 +662,8 @@ def payroll_pay(ym: str, b: PayIn, bg: BackgroundTasks, p: dict = Depends(requir
         row = add_ledger(conn, p, client_uid=b.client_uid, op_date=b.op_date, account=b.account, direction="out", amount=b.amount,
                          article="payroll", period=ym, payee_id=b.payee_id, note=b.note or f"{f['name']} за {ym}", source="app",
                          receipt_file_id=_receipt(conn, p, f"Выплата {b.op_date} {f['name']} {b.amount:.0f}", b.receipt) if b.receipt else None)
+        if b.official:
+            row = conn.execute("UPDATE fin_ledger SET official=true WHERE id=%s RETURNING *", (row["id"],)).fetchone()
         accrued = _f(conn.execute("SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'",
                                   (ym, b.payee_id)).fetchone()["s"])
         paid = _f(conn.execute("""SELECT coalesce(sum(amount),0) AS s FROM fin_ledger WHERE period=%s AND payee_id=%s
@@ -668,7 +672,7 @@ def payroll_pay(ym: str, b: PayIn, bg: BackgroundTasks, p: dict = Depends(requir
             conn.execute("""UPDATE expenses SET payout_status='paid' WHERE payout_status='to_pay' AND id IN
                             (SELECT ref::bigint FROM fin_accruals WHERE kind='reimburse' AND payee_id=%s AND period=%s AND status='active')""",
                          (b.payee_id, ym))
-        db.audit(conn, p["id"], "fin_pay", "fin_ledger", row["id"], {"payee": b.payee_id, "amount": b.amount, "period": ym})
+        db.audit(conn, p["id"], "fin_pay", "fin_ledger", row["id"], {"payee": b.payee_id, "amount": b.amount, "period": ym, "official": b.official})
         # HEAD 04.12 «Мне нужно выплачивать ребятам деньги»: сотруднику — «выплачено» в бот (после записи)
         from .payday import paid_note
         note = paid_note(conn, b.payee_id, ym, b.amount, b.account)
@@ -684,6 +688,22 @@ def _tell(tg_id: int, text: str) -> None:
         notify.SEND(tg_id, text, [[{"text": "Мои выплаты", "web_app": {"url": settings.public_origin.rstrip("/") + "/?go=mine"}}]])
     except Exception as ex:  # noqa: BLE001
         print(f"payroll paid note: telegram {ex}")
+
+
+class OfficialIn(BaseModel):
+    official: bool
+
+
+@router.post("/fin/ledger/{ledger_id}/official")
+def ledger_official(ledger_id: int, b: OfficialIn, p: dict = Depends(require_head)):
+    """HEAD 04.12: поправить метку уже внесённой выплаты ФОТ — официально или нет. В журнал действий."""
+    with db.pool.connection() as conn, conn.transaction():
+        row = conn.execute("""UPDATE fin_ledger SET official=%s WHERE id=%s AND status='active' AND article_code='payroll'
+                              RETURNING id, official""", (b.official, ledger_id)).fetchone()
+        if not row:
+            raise HTTPException(404, "нет такой выплаты ФОТ")
+        db.audit(conn, p["id"], "fin_pay_official", "fin_ledger", ledger_id, {"official": b.official})
+        return row
 
 
 class LedgerReceiptIn(BaseModel):
