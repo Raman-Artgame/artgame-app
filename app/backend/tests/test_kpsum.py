@@ -27,11 +27,23 @@ def test_sum_from_kp_file_and_agree(bxc, monkeypatch):
     monkeypatch.setattr(settings, "anthropic_key", "k")
     monkeypatch.setattr(kpsum.doccheck, "read", lambda data, mime: ({"total": 1310000}, "ai", ""))
     assert 1601 in kpsum.candidates()
-    r = kpsum.fill_one(1601)
-    assert r == {"saved": True, "total": 1310000}, r
+    # робот сам НЕ пишет (HEAD 04.12) — только предложение на Пульт
+    assert kpsum.propose(1601) == {"asked": True, "total": 1310000}
     assert got == ["https://x/kp9"]   # последний файл КП
+    assert not any(m == "crm.deal.update" for m, _ in calls)
+    assert kpsum.propose(1601)["asked"] is False   # тот же файл — второй раз не спрашиваем
+    pulse = c.get("/api/head/pulse", headers=hdr(1000)).json()
+    ask = pulse["kp_sums"][0]
+    assert ask["deal_id"] == 1601 and ask["total"] == 1310000
+    # МОП решать не может
+    assert c.post("/api/head/kp-sum/1601", json={"action": "write"}, headers=hdr(6000)).status_code == 403
+    # HEAD: своя сумма
+    r = c.post("/api/head/kp-sum/1601", json={"action": "write", "total": 1200000}, headers=hdr(1000))
+    assert r.status_code == 200, r.text
     upd = next(p for m, p in calls if m == "crm.deal.update")["fields"]
-    assert upd == {"OPPORTUNITY": 1310000, "IS_MANUAL_OPPORTUNITY": "Y"}
-    assert any(m == "crm.timeline.comment.add" and "сумма сделки из файла КП — 1 310 000 ₸" in p["fields"]["COMMENT"] for m, p in calls)
-    # сумма уже есть — не трогаем
-    assert kpsum.fill_one(1601) == {"saved": False, "why": "сумма в сделке уже есть"}
+    assert upd == {"OPPORTUNITY": 1200000, "IS_MANUAL_OPPORTUNITY": "Y"}
+    assert any(m == "crm.timeline.comment.add" and "утвердил HEAD (в файле КП было 1 310 000 ₸)" in p["fields"]["COMMENT"] for m, p in calls)
+    assert c.get("/api/head/pulse", headers=hdr(1000)).json()["kp_sums"] == []
+    assert c.post("/api/head/kp-sum/1601", json={"action": "skip"}, headers=hdr(1000)).status_code == 404
+    # сумма уже есть — не спрашиваем
+    assert kpsum.propose(1601) == {"asked": False, "why": "сумма в сделке уже есть"}

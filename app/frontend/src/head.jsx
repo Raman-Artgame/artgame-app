@@ -46,6 +46,7 @@ export function Pulse({ me, pulse, go }) {
   const [remind, setRemind] = useState(null)     // «Напомнить МОП» про пустой «Объект» (HEAD 28.11): null | 'busy' | текст итога
   const [hints, setHints] = useState(null)   // подсказки ботов-аналитиков по МОП за сегодня (26.11)
   const [hall, setHall] = useState({})       // «ещё N» раскрыто у менеджера (28.11)
+  const [kpSum, setKpSum] = useState({})   // своя сумма вместо суммы из КП (HEAD 04.12)
   const [hsent, setHsent] = useState({})     // «Отправить менеджеру»: mop_id → 'busy' | текст итога
   const openSpend = () => { setSpent(''); api('/fin/dict').then(setSpend, e => setSpent(e.message)) }
   const toggle = k => {
@@ -67,10 +68,16 @@ export function Pulse({ me, pulse, go }) {
   // Перерасход смен (HEAD 01.12 «что мне с этим делать?»): принять или спросить куратора ГИП
   const overDo = (x, action) => { if (action === 'accept' && !confirm(`Принять перерасход по № ${x.id}? Строка уйдёт с Пульта, смены оплатятся как обычно.`)) return
     api(`/objects/${x.id}/shifts-over`, { method: 'POST', body: { action } }).then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
+  // Сумма из файла КП (HEAD 04.12 «по старым там могли быть другие суммы давай это утвердим»): в сделку — только отсюда
+  const kpDo = (x, action) => { const own = (kpSum[x.deal_id] || '').replace(/\s/g, '')
+    if (action === 'write' && own && !(+own > 0)) return alert('Сумма — только цифрами')
+    api(`/head/kp-sum/${x.deal_id}`, { method: 'POST', body: { action, total: action === 'write' && own ? +own : null } })
+      .then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
   const noSubs = (p.folders || []).filter(x => !x.no_folder && x.no_subs)
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
+    p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
     p.no_crew?.length && { list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
     p.shifts_over?.length && { act: 'over', t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем заложено в КП · нажмите: принять или спросить куратора ГИП', hot: true },
@@ -123,8 +130,8 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
-        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' ? setAskOpen(askOpen === a.t ? null : a.t) : go(a.k)}>
+        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || a.act === 'crew' || a.act === 'over' || a.act === 'trial' || a.act === 'kpsum' ? (askOpen === a.t ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
       {a.act === 'objects' && askOpen === a.t && <div className="askact">
@@ -133,6 +140,14 @@ export function Pulse({ me, pulse, go }) {
             setRemind([who && 'Отправлено: ' + who, lost && `не дошло по ${lost} сделкам — МОП нет в приложении или в боте, напишите ему сами`].filter(Boolean).join(' · ') || 'Отправлять некому') },
           e => setRemind('Не отправилось: ' + e.message)) }}>{remind === 'busy' ? 'Отправляю…' : 'Напомнить МОП сейчас'}</button>
         <span className="small muted">{remind && remind !== 'busy' ? remind : 'Каждому МОП — его сделки с кнопками на карточки. В «Сегодня» у МОП они уже висят задачей.'}</span></div>}
+      {a.act === 'kpsum' && askOpen === a.t && <div className="crewasks">{p.kp_sums.map(x => <div key={x.deal_id} className="crewask">
+        <b className="link" onClick={() => go('deal:' + x.deal_id)}>№ {x.deal_id} · {(x.title || '').replace(/^\d+\s*·\s*/, '')}</b>
+        <p className="small">{x.in_work ? <b className="why">уже в работе</b> : 'ещё продажа'} · в сделке 0 ₸ · {x.note}: <b>{money(x.total)}</b></p>
+        <label className="small muted">Другая итоговая сумма (если договорились иначе)<input inputMode="numeric" placeholder={String(Math.round(x.total))}
+          value={kpSum[x.deal_id] || ''} onChange={e => setKpSum({ ...kpSum, [x.deal_id]: e.target.value })} /></label>
+        <div className="seg"><button className="mini" onClick={() => kpDo(x, 'write')}>{kpSum[x.deal_id] ? 'Записать свою сумму' : `Записать ${money(x.total)}`}</button>
+          <button className="ghost mini" onClick={() => kpDo(x, 'skip')}>Не записывать</button></div>
+      </div>)}</div>}
       {a.act === 'crew' && askOpen === a.t && <div className="crewasks">{p.crew_more.map(x => <div key={x.id} className="crewask">
         <b>№ {x.object_id} · {x.title.replace(/^\d+\s*·\s*/, '')}</b>
         <p className="small">{x.by} просит ещё <b>{x.n} чел.</b> Сейчас {x.used} из {x.limit ?? '—'}{x.shifts?.norm ? ` · смен ${String(x.shifts.done).replace('.', ',')} из ${String(x.shifts.norm).replace('.', ',')}` : ''}</p>
