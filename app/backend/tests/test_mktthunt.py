@@ -86,3 +86,18 @@ def test_channel(client, monkeypatch):
     d = client.get("/api/mkt/threads/hunt", headers=hdr(1000)).json()
     assert d["stats"]["answered"] == 1 and d["code"] == "ТРЕДС"
     assert not [x for x in client.get("/api/mkt/posts", headers=hdr(1000)).json()["items"] if x["id"] == aid]   # в плане не видно
+
+
+def test_manual(client, monkeypatch):
+    """Пока Meta не открыла поиск: SMM вставил найденный пост — агент пишет комментарий, «Отправил» — учтено."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    monkeypatch.setattr(mktthreads, "AI", lambda kind, s, u, sch, mt=0: {"items": [{"n": 0, "kind": "client", "score": 9,
+                        "draft": "Делали такое в Астане — напишите в директ @artgame.kz «ТРЕДС»"}], "_usd": 0.01, "_model": "x"})
+    r = client.post("/api/mkt/threads/hunt/add", json={"text": "Ищу художника на стену в салон, Астана", "url": "https://www.threads.com/@a/post/1",
+                                                       "username": "@salon"}, headers=hdr(1000)).json()
+    assert r["id"].startswith("m") and "ТРЕДС" in r["draft"]
+    assert client.post("/api/mkt/threads/hunt/add", json={"text": "Ищу художника на стену в салон, Астана", "url": "https://www.threads.com/@a/post/1"},
+                       headers=hdr(1000)).status_code == 409
+    assert client.post(f"/api/mkt/threads/hunt/{r['id']}", json={"action": "send"}, headers=hdr(1000)).json()["ok"]
+    d = client.get("/api/mkt/threads/hunt", headers=hdr(1000)).json()
+    assert d["stats"]["sent"] == 1 and d["items"][0]["username"] == "salon"

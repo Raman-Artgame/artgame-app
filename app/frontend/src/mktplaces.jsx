@@ -110,6 +110,11 @@ function ThreadsHunt() {
   const [txt, setTxt] = useState({})
   const [msg, setMsg] = useState('')
   const [edit, setEdit] = useState(null)
+  const [add, setAdd] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const addGo = () => { setBusy(true); setMsg(''); api('/mkt/threads/hunt/add', { method: 'POST', body: add })
+    .then(r => { setAdd(null); setMsg(r.kind === 'other' ? 'Похоже, это не заказ — черновик всё равно ниже, реши сам.' : ''); setTick(t => t + 1) }, e => setMsg(e.message)).finally(() => setBusy(false)) }
+  const copy = t => { try { navigator.clipboard.writeText(t) } catch (e) { /* нет буфера */ } }
   useEffect(() => { api('/mkt/threads/hunt').then(r => { setD(r); setEdit(null) }, e => setD({ err: e.message })) }, [tick])
   if (!d || d.err) return null
   const act = (id, action) => api(`/mkt/threads/hunt/${id}`, { method: 'POST', body: { action, text: txt[id] } }).then(() => setTick(t => t + 1), e => setMsg(e.message))
@@ -122,11 +127,20 @@ function ThreadsHunt() {
     <div className="thstats"><span><b>{s.found}</b> нашёл</span><span><b>{s.sent}</b> ответили</span><span><b>{s.answered}</b> ответили нам</span><span><b>{s.leads}</b> заявок «{d.code}»</span></div>
     {!s.found && <p className="small why">Пока пусто: поиск по чужим постам Threads откроет после проверки приложения Meta. До неё агент находит только наши посты.</p>}
     {msg && <p className="small why">{msg}</p>}
+    {add ? <div className="thrconn">
+      <label className="small muted">Нашёл пост сам — вставь его текст (и ссылку), агент напишет комментарий. Публикуешь в Threads руками, потом «Отправил».</label>
+      <textarea rows={3} placeholder="Текст поста" value={add.text} onChange={e => setAdd({ ...add, text: e.target.value })} />
+      <input placeholder="Ссылка на пост (необязательно)" value={add.url} onChange={e => setAdd({ ...add, url: e.target.value })} />
+      <input placeholder="@ник автора (необязательно)" value={add.username} onChange={e => setAdd({ ...add, username: e.target.value })} />
+      <div className="seg"><button disabled={busy || add.text.trim().length < 10} onClick={addGo}>{busy ? 'Пишу…' : 'Написать комментарий'}</button><button className="ghost" onClick={() => setAdd(null)}>Отмена</button></div>
+    </div> : <button className="mini" onClick={() => setAdd({ text: '', url: '', username: '' })}>+ Нашёл пост сам</button>}
     {ask.length > 0 && <><h4>Ждут решения</h4>{ask.map(x => <div key={x.id} className="thrrep">
       <div className="small muted">@{x.username} · уверенность {x.score}/10 {x.permalink && <a href={x.permalink} target="_blank" rel="noreferrer">пост ↗</a>}</div>
       <p>{x.text}</p>
       <textarea rows={2} value={txt[x.id] ?? x.draft ?? ''} onChange={e => setTxt(t => ({ ...t, [x.id]: e.target.value }))} />
-      <div className="seg"><button className="mini" onClick={() => act(x.id, 'send')}>Ответить</button><button className="ghost mini" onClick={() => act(x.id, 'skip')}>Не надо</button></div>
+      {x.id.startsWith('m') ? <div className="seg"><button className="mini" onClick={() => copy(txt[x.id] ?? x.draft ?? '')}>Скопировать</button>
+          <button className="mini" onClick={() => act(x.id, 'send')}>Отправил</button><button className="ghost mini" onClick={() => act(x.id, 'skip')}>Не надо</button></div>
+        : <div className="seg"><button className="mini" onClick={() => act(x.id, 'send')}>Ответить</button><button className="ghost mini" onClick={() => act(x.id, 'skip')}>Не надо</button></div>}
     </div>)}</>}
     {done.length > 0 && <><h4>Последние отклики</h4>{done.slice(0, 10).map(x => <div key={x.id} className="thrpost">
       <div className="small muted">@{x.username} · {x.auto ? 'ответил сам' : 'по кнопке'}{x.status === 'fail' ? ' · не ушло' : ''} {x.permalink && <a href={x.permalink} target="_blank" rel="noreferrer">пост ↗</a>}</div>
