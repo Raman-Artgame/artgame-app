@@ -361,6 +361,7 @@ function PayRow({ r, m, d, reload, strict }) {
   const [att, setAtt] = useState(null)   // HEAD 29.11: «чтобы чек можно было подкреплять» — id выплаты, к которой крепим чек
   const [busy, setBusy] = useState(false)
   const [card, setCard] = useState(false)
+  const [prem, setPrem] = useState(null)   // HEAD 04.12: «премия от HEAD» — сумма и за что
   const attach = (id, file) => { setBusy(true); setE(''); shrink(file).then(receipt => api(`/fin/ledger/${id}/receipt`, { method: 'POST', body: { receipt } }))
     .then(() => { setAtt(null); reload() }, err(setE)).finally(() => setBusy(false)) }
   const flip = () => { if (!open) set({ ...v, amount: left > 0 ? String(left) : '' }); setOpen(!open) }
@@ -368,6 +369,8 @@ function PayRow({ r, m, d, reload, strict }) {
     .then(() => { setOpen(false); set({ ...v, receipt: '', official: false }); reload() }, err(setE))
   const offi = x => api(`/fin/ledger/${x.id}/official`, { method: 'POST', body: { official: !x.official } }).then(reload, err(setE))
   const adj = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +v.adj, detail: v.detail } }).then(reload, err(setE))
+  const bonus = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +prem.amount, detail: prem.detail, bonus: true } })
+    .then(() => { setPrem(null); reload() }, err(setE))
   const drop = id => api(`/fin/accruals/${id}/cancel`, { method: 'POST' }).then(reload, err(setE))
   const pct = r.accrued > 0 ? Math.max(0, Math.min(100, r.paid / r.accrued * 100)) : 0
   const payForm = <>
@@ -389,7 +392,13 @@ function PayRow({ r, m, d, reload, strict }) {
     <div className="small muted paysub" onClick={flip}>{r.accrued || r.paid ? <>начислено {r.accrued ? money(r.accrued) : '0 ₸'} · отдали {r.paid ? money(r.paid) : '0 ₸'}{r.last_paid ? ' · ' + dshort(r.last_paid) : ''}</> : 'за месяц начислений нет'} {open ? '▴' : '▾'}</div>
     {card && <PayeeCard id={r.id} ym={m} onClose={() => setCard(false)} />}
     {open && <div className="dealedit">
-      <button className="ghost mini pcardbtn" onClick={() => setCard(true)}>📋 Подробно: проекты, смены, все месяцы</button>
+      <div className="pcardbtns"><button className="ghost mini" onClick={() => setCard(true)}>📋 Подробно: проекты, смены, все месяцы</button>
+        <button className="ghost mini" onClick={() => setPrem(prem ? null : { amount: '', detail: '' })}>🎁 Премия от HEAD</button></div>
+      {prem && <div className="premform">
+        <input inputMode="numeric" value={prem.amount} onChange={e => setPrem({ ...prem, amount: e.target.value.replace(/\D/g, '') })} placeholder="Премия, ₸" />
+        <input value={prem.detail} onChange={e => setPrem({ ...prem, detail: e.target.value })} placeholder="За что (увидит сотрудник)" />
+        <button disabled={!(+prem.amount > 0) || prem.detail.trim().length < 2} onClick={bonus}>Начислить премию{+prem.amount > 0 ? ' ' + money(+prem.amount) : ''}</button>
+        <p className="small muted">Ляжет в начисления месяца «{ymTitle(m)}» и в «Осталось выплатить». Сотруднику придёт сообщение в бот.</p></div>}
       <div className="paysec">За что начислено<b>{money(r.accrued)}</b></div>
       {r.lines.map(a => <div key={a.id} className="small wline"><span>{a.detail || a.kind}</span>
         <span className="nowrap">{money(+a.amount)} {a.kind === 'manual' && <a onClick={() => drop(a.id)}>убрать</a>}</span></div>)}

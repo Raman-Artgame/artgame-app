@@ -609,10 +609,11 @@ class ManualIn(BaseModel):
     payee_id: int
     amount: float = Field(ge=-10_000_000, le=10_000_000)   # минус — удержание, ноль нельзя
     detail: str = Field(min_length=2, max_length=200)
+    bonus: bool = False   # HEAD 04.12: «премия от HEAD» — своя кнопка, сотруднику приходит сообщение
 
 
 @router.post("/fin/payroll/{ym}/accrual")
-def payroll_manual(ym: str, b: ManualIn, p: dict = Depends(require_head)):
+def payroll_manual(ym: str, b: ManualIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     """Премия, удержание, командировочные, разовая оплата подрядчику — вручную, с причиной."""
     bounds(ym)
     if not b.amount:
@@ -620,9 +621,18 @@ def payroll_manual(ym: str, b: ManualIn, p: dict = Depends(require_head)):
     with db.pool.connection() as conn, conn.transaction():
         if not conn.execute("SELECT 1 FROM fin_payees WHERE id=%s", (b.payee_id,)).fetchone():
             raise HTTPException(404, "нет такого получателя")
+        if b.bonus and b.amount < 0:
+            raise HTTPException(400, "премия не может быть с минусом — для удержания есть «Доплата или удержание»")
+        detail = f"Премия от HEAD: {b.detail.strip()}" if b.bonus else b.detail
         row = conn.execute("""INSERT INTO fin_accruals (period, payee_id, kind, amount, detail, created_by)
-                              VALUES (%s,%s,'manual',%s,%s,%s) RETURNING *""", (ym, b.payee_id, b.amount, b.detail, p["id"])).fetchone()
-        db.audit(conn, p["id"], "fin_accrual_manual", "fin_accruals", row["id"], b.model_dump())
+                              VALUES (%s,%s,'manual',%s,%s,%s) RETURNING *""", (ym, b.payee_id, b.amount, detail, p["id"])).fetchone()
+        db.audit(conn, p["id"], "fin_bonus_head" if b.bonus else "fin_accrual_manual", "fin_accruals", row["id"], b.model_dump())
+        if b.bonus:
+            from .payday import month_name, rub
+            tg = conn.execute("""SELECT pe.tg_id FROM fin_payees f JOIN people pe ON pe.id=f.person_id
+                                  WHERE f.id=%s AND pe.status='active' AND pe.tg_id IS NOT NULL""", (b.payee_id,)).fetchone()
+            if tg:
+                bg.add_task(_tell, tg["tg_id"], f"🎁 Премия от HEAD: {rub(b.amount)} — {b.detail.strip()}. Начислена в расчёт за {month_name(ym)}.")
         return row
 
 

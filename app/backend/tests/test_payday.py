@@ -126,3 +126,20 @@ def test_payee_card(client, team, monkeypatch):  # noqa: F811
     assert k["accrued"] == sup["accrued"] and len(k["payments"]) == 1
     assert not any(o["kind"] == "diff" for o in k["other"])
     assert k["hours"] > 0 and pr["hours"] == k["hours"] and k["months"][0]["hours"] == k["hours"]   # отработанные часы
+
+
+def test_head_bonus(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «премия от HEAD», только HEAD; сотруднику — сообщение."""
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
+    ym = datetime.now(TZ).strftime("%Y-%m")
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    body = {"payee_id": sup["id"], "amount": 20000, "detail": "лучший объект месяца", "bonus": True}
+    assert client.post(f"/api/fin/payroll/{ym}/accrual", json=body, headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/fin/payroll/{ym}/accrual", json={**body, "amount": -5}, headers=hdr(1000)).status_code == 400
+    a = client.post(f"/api/fin/payroll/{ym}/accrual", json=body, headers=hdr(1000)).json()
+    assert a["detail"] == "Премия от HEAD: лучший объект месяца" and a["kind"] == "manual"
+    assert any(tg == 2000 and "Премия от HEAD" in t and "20 000" in t.replace("\xa0", " ") for tg, t in sent)
+    k = client.get(f"/api/fin/payee/{sup['id']}/card?ym={ym}", headers=hdr(1000)).json()
+    assert any("Премия от HEAD" in (o["detail"] or "") for o in k["other"])
