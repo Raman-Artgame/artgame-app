@@ -13,6 +13,10 @@
 - В приложении — красная полоса «Клиент ждёт» вверху «Сегодня» и Пульта (GET /api/hot).
 HEAD карточки не получает (HEAD 02.12 «только мопам»).
 
+Ответственный за лид = кому линия по очереди отдала диалог (HEAD 04.12 «по очереди просто, без кнопок»). Пока человек
+не ответил клиенту, лид идёт за диалогом; ответили — не трогаем (hot_owner). Только свежие лиды (OWNER_DAYS).
+Повод — лид 6871: робот поставил Анну, линия отдала диалог Ануару.
+
 Горит, если (в рабочее время):
 - client: последним писал клиент и ждёт дольше bot.mop_nudge_min (10) — раньше МОП уже получил «Новый диалог»;
 - bot: последним писал бот (ночью или вместо МОП днём), человек в диалог не заходил — через mop.reply_min от начала дня
@@ -34,6 +38,8 @@ router = APIRouter()
 DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "hot.repeat_min": 10, "hot.snooze_min": 15}
 MOP_ROLES = ("mop", "mop_vip")
 ASSIGN = True          # «Беру» ставит ответственного в Битриксе (HEAD 03.12, вариант «Да, делай»)
+OWNER = True           # ответственный за лид = получатель диалога по очереди (HEAD 04.12)
+OWNER_DAYS = 2         # старые лиды не трогаем
 AUTHOR = re.compile(r"автор:\s*Битрикс24\s*\(([^)]+)\)", re.I)
 
 
@@ -104,6 +110,66 @@ def answered(hist: dict, p: dict, since: datetime) -> tuple[datetime, str] | Non
         who = re.sub(r"\s+", " ", hit.group(1)).strip() if hit else (u.get("name") if not u.get("connector") else "") or "с телефона"
         return m["at"], who
     return None
+
+
+def _human_answered(hist: dict, p: dict) -> bool:
+    """Живой сотрудник уже писал клиенту (бот и автоответ «Телефон» — не в счёт)."""
+    from .chats import _vals
+    raw = {int(m["id"]): m for m in _vals(hist.get("message")) if isinstance(m, dict) and str(m.get("id") or "").isdigit()}
+    users = hist.get("users") if isinstance(hist.get("users"), dict) else {}
+    for m in p["msgs"]:
+        if m["who"] != "out":
+            continue
+        r = raw.get(m["id"]) or {}
+        u = users.get(str(r.get("senderid"))) or {}
+        if AUTHOR.search(str(r.get("text") or "")) or (u and not u.get("connector") and not u.get("bot")):
+            return True
+    return False
+
+
+def own(conn, d: dict, hist: dict, p: dict, now: datetime) -> str:
+    """Ответственный за лид = кому линия по очереди отдала диалог (HEAD 04.12 «по очереди, просто, без кнопок»).
+    Пока никто не ответил клиенту, лид идёт за диалогом; ответили — больше не трогаем. → 'owner' если поменяли."""
+    if not OWNER or d["entity"] != "lead" or not d.get("bx_user"):
+        return ""
+    row = conn.execute("SELECT * FROM hot_owner WHERE session_id=%s", (d["sid"],)).fetchone()
+    if row and row["how"] in ("answer", "take", "none"):
+        return ""
+    if not row:
+        start = next((m["at"] for m in p["msgs"] if m["at"]), None)
+        if not start or now - start > timedelta(days=OWNER_DAYS):
+            _set_owner(conn, d, None, "none", None)    # старые лиды не трогаем
+            return ""
+    changed = ""
+    if not row or row["bx_user"] != d["bx_user"]:
+        from . import bxw
+        if not bxw.enabled():
+            return ""
+        was = _lead_owner(d["eid"])
+        if was is None:
+            return ""   # Битрикс не ответил — на следующем проходе
+        if was != d["bx_user"]:
+            bxw.CALL("crm.lead.update", {"id": d["eid"], "fields": {"ASSIGNED_BY_ID": d["bx_user"]}})
+            changed = "owner"
+        conn.execute("""INSERT INTO hot_owner (session_id, entity, entity_id, bx_user, how, was_bx_user) VALUES (%s,%s,%s,%s,'queue',%s)
+                        ON CONFLICT (session_id) DO UPDATE SET bx_user=EXCLUDED.bx_user, at=now()""",
+                     (d["sid"], d["entity"], d["eid"], d["bx_user"], was))
+    if _human_answered(hist, p):
+        conn.execute("UPDATE hot_owner SET how='answer' WHERE session_id=%s", (d["sid"],))
+    return changed
+
+
+def _lead_owner(lead_id: int) -> int | None:
+    from . import bx
+    j = bx.read("crm.lead.get", {"id": lead_id}, fresh=True)
+    r = (j or {}).get("result") if isinstance(j, dict) else None
+    return int(r.get("ASSIGNED_BY_ID") or 0) if isinstance(r, dict) else None
+
+
+def _set_owner(conn, d: dict, person: dict | None, how: str, was: int | None) -> None:
+    conn.execute("""INSERT INTO hot_owner (session_id, entity, entity_id, person_id, bx_user, how, was_bx_user)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (session_id) DO NOTHING""",
+                 (d["sid"], d["entity"], d["eid"], (person or {}).get("id"), (person or {}).get("bitrix_user_id"), how, was))
 
 
 # ---------- Telegram ----------
@@ -263,7 +329,7 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
 def run(conn, dialogs: list[dict], hists: dict, v: dict, now: datetime) -> dict:
     """Вызывается из salesbot.run на каждом проходе (и при выключенном боте)."""
     from . import salesbot as sb
-    seen, out = set(), {"open": 0, "answered": 0}
+    seen, out = set(), {"open": 0, "answered": 0, "owner": 0}
     for d in dialogs:
         hist = hists.get(d["sid"])
         if not isinstance(hist, dict):
@@ -284,6 +350,8 @@ def run(conn, dialogs: list[dict], hists: dict, v: dict, now: datetime) -> dict:
             r = track(conn, d, hist, p, channel, v, now)
             if r:
                 out[r] += 1
+            if own(conn, d, hist, p, now):
+                out["owner"] += 1
         except Exception as ex:  # noqa: BLE001
             print(f"hot {d['sid']}: {ex}")
     # диалог закрыт в Битриксе (нет среди открытых) — карточка больше не горит
@@ -324,6 +392,8 @@ def take(conn, sid: int, person: dict, now: datetime) -> str:
                  (person["id"], now, sid))
     w = dict(w)
     _bx_assign(w, person)
+    if w["entity"] == "lead":
+        _set_owner(conn, {"sid": sid, "entity": w["entity"], "eid": w["entity_id"]}, person, "take", w.get("bx_user"))
     name = person.get("full_name") or ""
     mine = (card_text(w, now, name), _kb(w, taken=True))
     _close(conn, sid, f"✋ Взял(а) {html.escape(name)} в {_hm(now)} · {html.escape(w['name'] or 'клиент')}", keep={person["id"]: mine})

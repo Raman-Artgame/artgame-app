@@ -23,7 +23,12 @@ def tg(client, monkeypatch):
     monkeypatch.setattr(tgbot, "CALL", fake)
     monkeypatch.setattr(settings, "bitrix_webhook", "https://artgame.bitrix24.kz/rest/1/y")
     monkeypatch.setattr(bxw, "CALL", lambda m, p: bx.append((m, p)) or {"result": True})
+    from artgame import bx as bxr
+    monkeypatch.setattr(bxr, "read", lambda m, p, **k: {"result": {"ID": p["id"], "ASSIGNED_BY_ID": OWNER.get(p["id"], "4565")}})
     return calls, bx
+
+
+OWNER = {}
 
 
 def run(h, now, sid=8313, eid=6809, bx_user=4565):
@@ -41,7 +46,7 @@ def test_client_waits_until_human_answers(tg):
     calls, bx = tg
     base = [("system", WZ, t(30, 12)), ("client", "Сколько стоит картина 100×140?", t(30, 12))]
     h = hist(base)
-    assert run(h, t(30, 12, 5)) == {"open": 0, "answered": 0, "sent": 0}          # ещё 10 минут не прошло
+    assert run(h, t(30, 12, 5)) == {"open": 0, "answered": 0, "owner": 0, "sent": 0}          # ещё 10 минут не прошло
     r = run(h, t(30, 12, 11))
     assert r["open"] == 1 and sends(calls) == [6000]                                # ответственному (Ануар)
     m, kw = [x for x in calls if x[0] == "sendMessage"][-1]
@@ -75,7 +80,7 @@ def test_client_waits_until_human_answers(tg):
     assert run(h2, t(30, 12, 51))["answered"] == 1
     closed = [kw for m, kw in calls[n:] if m == "editMessageText"]
     assert closed and all("Ответил(а) Тарапата Анна через 50 мин" in kw["text"] for kw in closed)
-    assert run(h2, t(30, 13, 30)) == {"open": 0, "answered": 0, "sent": 0}
+    assert run(h2, t(30, 13, 30)) == {"open": 0, "answered": 0, "owner": 0, "sent": 0}
 
 
 def test_bot_led_night_nobody_took(tg):
@@ -113,3 +118,34 @@ def test_api_hot_list(tg, client):
     with db.pool.connection() as c:
         n = c.execute("SELECT count(*) AS n FROM hot_waits WHERE answered_at IS NULL").fetchone()["n"]
     assert n == 1
+
+
+def test_lead_follows_queue_until_answered(tg):
+    """Лид 6871 (03.12): робот поставил Анну, линия по очереди отдала диалог Ануару. Ответственный = получатель диалога."""
+    calls, bx = tg
+    OWNER[6871] = "15"
+    base = [("system", WZ, t(30, 12)), ("client", "3*5 кв м сколько будет для начальной школы", t(30, 12)),
+            ("client", "=== Исходящее сообщение, автор: Телефон ===\nЗдравствуйте! Вас приветствует творческое объединение ARTGAME", t(30, 12))]
+    assert run(hist(base), t(30, 12, 1), sid=8383, eid=6871, bx_user=4565)["owner"] == 1
+    assert bx == [("crm.lead.update", {"id": 6871, "fields": {"ASSIGNED_BY_ID": 4565}})]
+    assert run(hist(base), t(30, 12, 3), sid=8383, eid=6871, bx_user=4565)["owner"] == 0 and len(bx) == 1   # не дёргаем
+    # никто не принял — линия через 10 мин передала Анне: лид за ней
+    OWNER[6871] = "4565"
+    assert run(hist(base), t(30, 12, 11), sid=8383, eid=6871, bx_user=15)["owner"] == 1
+    assert bx[-1] == ("crm.lead.update", {"id": 6871, "fields": {"ASSIGNED_BY_ID": 15}})
+    # Анна ответила из карточки лида — дальше не трогаем, даже если диалог куда-то ушёл
+    h = hist(base + [("client", "=== Исходящее сообщение, автор: Битрикс24 (Тарапата  Анна Сергеевна) ===\nВ каком вы городе?", t(30, 12, 12))])
+    OWNER[6871] = "15"
+    run(h, t(30, 12, 13), sid=8383, eid=6871, bx_user=15)
+    assert run(h, t(30, 12, 25), sid=8383, eid=6871, bx_user=4565)["owner"] == 0 and len(bx) == 2
+
+
+def test_owner_old_leads_and_deals_untouched(tg):
+    calls, bx = tg
+    h = hist([("client", "Здравствуйте", t(26, 12))])
+    assert run(h, t(30, 12, 2), sid=8402, eid=6902)["owner"] == 0                       # лид старше 2 дней
+    from artgame import db
+    with db.pool.connection() as c:
+        assert c.execute("SELECT how FROM hot_owner WHERE session_id=8402").fetchone()["how"] == "none"
+        hot.run(c, [{"sid": 8403, "entity": "deal", "eid": 900, "bx_user": 15}], {8403: hist([("client", "Здравствуйте", t(30, 12))])}, V, t(30, 12, 2))
+    assert bx == []
