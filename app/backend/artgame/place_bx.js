@@ -287,7 +287,8 @@
     BX('doc_saved', { deal: deal, name: n, fid: f.fid, fields: fields }).then(function (r) {
       try { if (window.parent !== window) window.parent.postMessage({ type: 'artgame:doc', deal: deal, name: n, bx: r.bx, stage: r.stage || null, held: r.held || null }, location.origin) } catch (e) {}
       if (!st) return
-      var msg = r.bx === 'ok' ? ' Записано в сделку № ' + deal + (r.stage ? ', стадия обновлена.' : '.')
+      var msg = r.hold ? ' Договор — черновиком у сделки № ' + deal + ': в приложении «Документы» → «Помощник по договору» допишите условия и нажмите «На утверждение HEAD». Клиенту — после «Утвердить».'
+        : r.bx === 'ok' ? ' Записано в сделку № ' + deal + (r.stage ? ', стадия обновлена.' : '.')
         : r.bx === 'off' ? ' В Битрикс не записано: ключ записи ещё не задан.' : r.bx === 'error' ? ' В Битрикс не записалось: ' + (r.error || '') : ''
       st.textContent = (st.textContent || '') + msg
     }, function (e) { if (st) st.textContent = (st.textContent || '') + ' В Битрикс не записалось: ' + e.message })

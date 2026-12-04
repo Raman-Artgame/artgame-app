@@ -129,7 +129,7 @@ async function tab(p, name) {
   await p.locator('.hero .steps > div', { hasText: 'Договор' }).click()
   const up = p.locator('.card.docsbox')
   await up.waitFor()
-  assert.deepStrictEqual(await up.locator('.docrow b').allTextContents(), ['Проверить перед отправкой', 'Договор подписанный', 'Счёт', 'АВР'])
+  assert.deepStrictEqual(await up.locator('.docrow b').allTextContents(), ['Помощник по договору', 'Проверить перед отправкой', 'Договор подписанный', 'Счёт', 'АВР'])
   await noScroll(p)
   await up.scrollIntoViewIfNeeded()
   await p.screenshot({ path: `${shots}/mopvvod-4-dogovor.png` })
