@@ -141,3 +141,26 @@ def test_old_system_notices_moved(client, team):  # noqa: F811
     lst = client.get("/api/dm/list", headers=hdr(2000)).json()
     assert lst["sys"] == 1 and lst["hq"]["last_text"] == "Живой ответ"
     assert client.get("/api/dm/unread", headers=hdr(2000)).json()["n"] == 0   # переписку прочитали; уведомление в счётчик не идёт
+
+
+def test_pm_to_head_notifies_bot(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: МОП написал HEAD лично — HEAD не узнал. Теперь: одно уведомление в боте, новое заменяет старое,
+    прочитал — убрано; сотруднику о личном бот по-прежнему молчит."""
+    monkeypatch.setattr(dm, "_real", lambda tg: bool(tg and tg > 0))
+    sent, bot = [], []
+    monkeypatch.setattr(dm, "PM_SEND", lambda tg, text: sent.append((tg, text)) or 700 + len(sent))
+    monkeypatch.setattr(dm, "BOT", lambda m, **p: bot.append((m, p)))
+    with db.pool.connection() as conn:
+        raman = conn.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+    client.post(f"/api/dm/pm/{raman}", json={"text": "Не получается указать ГИП по Колледжу"}, headers=hdr(2000))
+    assert sent == [(1000, sent[0][1])] and "ГИП по Колледжу" in sent[0][1] and "Личное от" in sent[0][1]
+    client.post(f"/api/dm/pm/{raman}", json={"text": "Как это сделать?"}, headers=hdr(2000))
+    assert len(sent) == 2 and "Как это сделать?" in sent[1][1] and "Непрочитанных личных: 2" in sent[1][1]
+    assert bot == [("deleteMessage", {"chat_id": 1000, "message_id": 701})]          # прежнее уведомление убрано
+    client.post(f"/api/dm/pm/{team[3000]}", json={"text": "Привет"}, headers=hdr(2000))   # сотруднику — бот молчит
+    client.post(f"/api/dm/pm/{team[2000]}", json={"text": "Ок"}, headers=hdr(3000))
+    assert len(sent) == 2
+    client.get(f"/api/dm/pm/{team[2000]}", headers=hdr(1000))                        # HEAD прочитал — уведомление удалено
+    assert bot[-1] == ("deleteMessage", {"chat_id": 1000, "message_id": 702}) and len(sent) == 2
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM dm_notice").fetchone()["n"] == 0

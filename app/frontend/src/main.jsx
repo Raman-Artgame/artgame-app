@@ -160,7 +160,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift|chat)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -246,7 +246,7 @@ function Main({ me, onMe, web, logout }) {
         {guest && <span className="tag guesttag">Гость до {me.guest_until.slice(8, 10)}.{me.guest_until.slice(5, 7)}</span>}
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
-      {unread > 0 && tab !== 'chat' && !isHead && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
+      {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
       {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
         tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
@@ -476,6 +476,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   const main = fold ? tabs.slice(0, MAX - 1) : tabs
   const rest = fold ? tabs.slice(MAX - 1) : []
   const inRest = rest.find(([k]) => k === tab)
+  const restN = rest.reduce((n, [k]) => n + (counts[k] || 0), 0)   // HEAD 04.12: «Чат» у HEAD в «Ещё» — цифра непрочитанного и на «Ещё»
   // лента листается (HEAD 14.11): у края, за которым ещё кнопки, — затемнение со стрелкой (только рисунок, нажатия проходят к кнопкам); точка — если там непрочитанное
   const ref = useRef(null)
   const [edge, setEdge] = useState({ l: false, r: false, dot: false })
@@ -495,7 +496,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   }, [on, tabs.length, tab, JSON.stringify(counts)])
   return <>
     {more && <div className="sheet" onClick={() => setMore(false)}><div className="sheetbox" onClick={e => e.stopPropagation()}>
-      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}</button>)}
+      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
     </div></div>}
     <div className="navspace" aria-hidden="true" />{/* место под панель: она закреплена у нижнего края (HEAD 09.11: «везде прыгает») */}
     {on && edge.l && <div className="navhint l" aria-hidden="true">‹</div>}
@@ -503,7 +504,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
     <nav ref={ref} className={on ? 'scroll' : ''}>
       {main.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}
         ref={el => { if (el && tab === k && scroll) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
-      {rest.length > 0 && <button className={inRest ? 'on' : ''} onClick={() => setMore(true)}><Icon k={inRest ? inRest[0] : 'more'} />{inRest ? inRest[1] : 'Ещё'}</button>}
+      {rest.length > 0 && <button className={inRest ? 'on' : ''} onClick={() => setMore(true)}><Icon k={inRest ? inRest[0] : 'more'} />{inRest ? inRest[1] : 'Ещё'}{restN && !inRest ? <i className="cnt" aria-hidden="true">{restN}</i> : null}</button>}
     </nav>
   </>
 }
