@@ -290,6 +290,16 @@ def prod_nudges(now: datetime | None = None) -> int:
     return prodnudge.open_shifts(SEND, _title, now) + prodnudge.rate_wait(SEND, now)
 
 
+def payday_remind(now: datetime | None = None) -> int:
+    """HEAD 04.12 «с 1–5 числа полноценный отдел выплаты зарплат за предыдущий месяц» (payday). Ночью не пишем."""
+    from . import payday
+    from .prodnudge import _go
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not HOURS[0] <= now.hour < HOURS[1]:
+        return 0
+    return payday.remind(SEND, _go, now)
+
+
 def _dtask(t: dict) -> str:
     return f"{_title({'id': t['deal_id'], 'title': t['deal_title']})} · {t['title']}"
 
@@ -522,6 +532,10 @@ def main():
         print(f"prod_nudges={prod_nudges()}")
     except Exception as ex:  # noqa: BLE001
         print(f"prod_nudges: {ex}")
+    try:   # HEAD 04.12: зарплата за прошлый месяц — 1-го, накануне срока и после срока
+        print(f"payday={payday_remind()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"payday: {ex}")
     try:
         print(f"prod={prod_remind()}")
     except Exception as ex:  # noqa: BLE001
