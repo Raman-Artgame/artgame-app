@@ -368,7 +368,7 @@ function PayRow({ r, m, d, reload, strict }) {
   // HEAD 04.12: двойное нажатие «Выплачено» записало выплату дважды — один client_uid на форму (сервер не продублирует) + кнопка гаснет
   const [uid, setUid] = useState(uuid)
   const [paying, setPaying] = useState(false)
-  const pay = () => !paying && (setPaying(true), api(`/fin/payroll/${m}/pay`, { method: 'POST', body: { client_uid: uid, payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date, receipt: v.receipt || null, official: v.official } })
+  const pay = () => !paying && (setPaying(true), api(`/fin/payroll/${m}/pay`, { method: 'POST', dedupe: true, body: { client_uid: uid, payee_id: r.id, amount: +v.amount, account: v.account, op_date: v.op_date, receipt: v.receipt || null, official: v.official } })
     .then(() => { setOpen(false); set({ ...v, receipt: '', official: false }); setUid(uuid()); reload() }, err(setE)).finally(() => setPaying(false)))
   // HEAD 04.12: «Дима неправильно внёс выплату — чтобы можно было заново»: отмена выплаты прямо здесь (строка остаётся зачёркнутой в «Деньгах»)
   const undo = x => confirm(`Отменить выплату ${money(+x.amount)} от ${dshort(x.op_date)}? Она останется в журнале денег зачёркнутой, сумма вернётся в «Осталось».`) &&

@@ -55,7 +55,7 @@ const RETRY_WAIT = [3000, 8000]
 const RECENT = new Map()
 export function api(path, opts = {}, tries = 0) {
   const b = opts.body
-  if (tries || (opts.method || 'GET') === 'GET' || !b || typeof b !== 'object' || !b.client_uid) return send(path, opts, tries)
+  if (!opts.dedupe || tries || (opts.method || 'GET') === 'GET' || !b || typeof b !== 'object' || !b.client_uid) return send(path, opts, tries)   // только где включено (выплата ФОТ): одинаковые фото смены очередью — не дубли
   const { client_uid: _, ...rest } = b
   let key
   try { key = path + '|' + JSON.stringify(rest) } catch { return send(path, opts, tries) }
