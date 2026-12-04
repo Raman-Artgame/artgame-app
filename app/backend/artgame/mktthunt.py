@@ -273,6 +273,37 @@ def set_cfg(b: HuntIn, p: dict = Depends(active)):
     return {"ok": True}
 
 
+class AddIn(BaseModel):
+    text: str = Field(min_length=10, max_length=2000)
+    url: str = Field("", max_length=300)
+    username: str = Field("", max_length=60)
+
+
+@router.post("/mkt/threads/hunt/add")
+def add(b: AddIn, p: dict = Depends(active)):
+    """Пока Meta не открыла поиск: SMM сам нашёл пост, вставил текст — агент пишет комментарий, SMM публикует руками (HEAD 04.12)."""
+    mt._see(p)
+    import hashlib
+    hid = "m" + hashlib.sha1((b.url or b.text).encode()).hexdigest()[:16]
+    with db.pool.connection() as conn:
+        if conn.execute("SELECT 1 FROM mkt_threads_hunt WHERE id=%s", (hid,)).fetchone():
+            raise HTTPException(409, "этот пост уже разобран")
+        if not mktbudget.can(conn, "threads_hunt"):
+            raise HTTPException(409, "бюджет Threads на месяц исчерпан")
+        last = [r["draft"] for r in conn.execute("SELECT draft FROM mkt_threads_hunt WHERE status='sent' ORDER BY sent_at DESC LIMIT 12")]
+        anchor(conn)
+    prev = ("\n\nПрошлые наши комментарии (не повторяй):\n" + "\n".join(f"- {d}" for d in last)) if last else ""
+    user = (b.username or "").lstrip("@") or "автор"
+    out = mt.AI("threads_hunt", mt.VOICE, TASK + prev + f"\n\n0. @{user}: {b.text[:1500]}", SCHEMA, 2000)
+    x = (out.get("items") or [{}])[0]
+    with db.pool.connection() as conn:
+        mt._rec(conn, "threads_hunt", out)
+        conn.execute("""INSERT INTO mkt_threads_hunt (id, username, text, permalink, query, kind, score, draft, status, by_id)
+                        VALUES (%s,%s,%s,%s,'вручную',%s,%s,%s,'asked',%s)""",
+                     (hid, user, b.text, b.url or None, x.get("kind") or "other", int(x.get("score") or 0), (x.get("draft") or "").strip()[:mt.MAX], p["id"]))
+    return {"id": hid, "kind": x.get("kind"), "score": x.get("score"), "draft": x.get("draft")}
+
+
 @router.post("/mkt/threads/hunt/{hid}")
 def act(hid: str, b: dict, p: dict = Depends(active)):
     mt._see(p)
@@ -282,6 +313,8 @@ def act(hid: str, b: dict, p: dict = Depends(active)):
             raise HTTPException(409, "уже решено")
         go = b.get("action") == "send"
         text = (b.get("text") or "").strip()[:mt.MAX]
-        conn.execute("UPDATE mkt_threads_hunt SET status=%s, by_id=%s, draft=coalesce(nullif(%s,''), draft) WHERE id=%s",
-                     ("go" if go else "skip", p["id"], text, hid))
+        manual = hid.startswith("m")          # найден руками: id поста Threads не знаем — SMM публикует сам и жмёт «Отправил»
+        conn.execute("""UPDATE mkt_threads_hunt SET status=%s, by_id=%s, draft=coalesce(nullif(%s,''), draft),
+                        sent_at=CASE WHEN %s THEN now() END WHERE id=%s""",
+                     ("sent" if go and manual else "go" if go else "skip", p["id"], text, go and manual, hid))
     return {"ok": True}
