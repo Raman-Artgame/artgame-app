@@ -312,6 +312,12 @@ def post_review(post_id: int, b: ReviewIn, p: dict = Depends(active)):
         out["ad_saved"] = save_ad_creatives(post_id)
     if b.approve:
         out["out_saved"] = file_finals(post_id)
+        if out.get("channel") == "instagram" and out.get("kind") == "reels":
+            try:   # HEAD 04.12: утвердил рилс для Instagram — сразу и в TikTok (иначе подхватит таймер TikTok-агента)
+                from . import mktclips
+                mktclips.mirror()
+            except Exception as ex:  # noqa: BLE001
+                print("tiktok mirror:", str(ex)[:120])
     return out
 
 

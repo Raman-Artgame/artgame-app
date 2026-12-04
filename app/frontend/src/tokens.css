@@ -2325,3 +2325,8 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .thstats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0; }
 .thstats span { background: var(--card2, #1c1c22); border-radius: 10px; padding: 8px; text-align: center; font-size: 12px; color: var(--muted, #999); }
 .thstats b { display: block; font-size: 18px; color: var(--text, #eee); }
+/* TikTok-агент: настройки нарезок и ролики с превью (HEAD 04.12) */
+.ttclips { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+.ttclips select { width: auto; margin-left: 4px; }
+.ttvid { display: block; width: 100%; max-width: 220px; aspect-ratio: 9 / 16; background: #000; border-radius: 10px; margin: 6px 0; object-fit: cover; }
+.ttcap { white-space: pre-wrap; }

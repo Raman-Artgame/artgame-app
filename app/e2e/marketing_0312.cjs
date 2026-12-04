@@ -163,6 +163,17 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await h.locator('.ttag input[placeholder="Client secret"]').fill('testsecret-abcdefghij')
   await h.locator('.ttag').getByRole('button', { name: 'Сохранить ключи' }).click()
   await h.locator('.ttag').getByRole('button', { name: 'Подключить TikTok' }).waitFor()
+  // 9. TikTok сам (HEAD 04.12): галочки «рилс из Instagram» и «нарезки», нарезка из архива ждёт «Утверждаю» прямо в карточке
+  const hid = sql("SELECT id FROM people WHERE tg_id=1000")
+  const fid = sql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type) VALUES (gen_random_uuid(), 0, 'pub', 'tiktok_cut.mp4', 'video/mp4', 10, 'drvTT', ${hid}, 'ready', 'reels') RETURNING id`).split('\n')[0]
+  const tp = sql(`INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, author_id, file_ids, agent, submitted_at) VALUES ('Нарезка: проход по готовой стене', 'tiktok', 'reels', current_date + 2, E'Смотри до конца\\n\\n#роспись #муралы #artgame', 'pending', ${hid}, ARRAY[${fid}]::bigint[], 'tiktok_cut', now()) RETURNING id`).split('\n')[0]
+  await mktTab(h, 'Итоги'); await mktTab(h, 'Площадки')
+  await h.locator('.ttag .ttclips').waitFor()
+  await h.locator('.ttag .ttpost').filter({ hasText: 'нарезка из архива' }).waitFor()
+  await h.locator('.ttag').screenshot({ path: `${shots}/mk0412-tiktok-narezki.png` })
+  await h.locator('.ttag').getByRole('button', { name: 'Утверждаю' }).click()
+  await h.locator('.ttag .ttpost').filter({ hasText: 'утверждено' }).waitFor()
+  if (sql(`SELECT status FROM mkt_posts WHERE id=${tp}`) !== 'approved') throw new Error('нарезка не утверждена')
   console.log('marketing_0312: ok')
   await b.close()
 })().catch(e => { console.error(e); process.exit(1) })

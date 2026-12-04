@@ -214,8 +214,10 @@ def check() -> int:
 def run(now: datetime | None = None) -> dict:
     if not _app()[0] and TOKEN is _token_req:
         return {"api": "нет ключей приложения TikTok — ролики ждут подключения"}
+    from . import mktclips
     out = {}
-    for k, fn in (("drafts", lambda: to_drafts(now)), ("published", check)):
+    for k, fn in (("mirror", lambda: mktclips.mirror()), ("cuts", lambda: mktclips.cuts()),
+                  ("drafts", lambda: to_drafts(now)), ("published", check)):
         try:
             out[k] = fn()
         except Exception as e:  # noqa: BLE001
@@ -234,12 +236,42 @@ def screen(p: dict = Depends(active)):
     _see(p)
     with db.pool.connection() as conn:
         a = _get(conn, "tiktok_auth")
-        posts = conn.execute("""SELECT id, title, plan_date, status, url, pub_error, ext_id IS NOT NULL AS in_drafts FROM mkt_posts
+        posts = conn.execute("""SELECT id, title, plan_date, status, url, pub_error, ext_id IS NOT NULL AS in_drafts, agent, caption, file_ids,
+                                       src_post FROM mkt_posts
                                 WHERE channel='tiktok' AND status<>'cancelled' AND plan_date >= current_date - 14
                                 ORDER BY plan_date, id LIMIT 60""").fetchall()
         user = _get(conn, "tiktok_user")
-    return {"keys": bool(_app()[0]), "redirect": _redirect(), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
+        from . import marketing, mktclips
+        posts = [{**x, "files": marketing._files(conn, x["file_ids"] or [])} for x in posts]
+        clips = {**mktclips.cfg(conn), "last": _get(conn, "tiktok_clips_run")}
+    return {"clips": clips, "keys": bool(_app()[0]), "redirect": _redirect(), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
             "user": user, "posts": posts, "head": p["role_code"] == "head"}
+
+
+class ClipsIn(BaseModel):
+    mirror: bool
+    cuts: bool
+    per_week: int = Field(ge=0, le=14)
+
+
+@router.post("/mkt/tiktok/clips")
+def clips_cfg(b: ClipsIn, p: dict = Depends(active)):
+    """HEAD: рилс Instagram → TikTok сам; нарезки из архива — вкл/выкл и сколько в неделю."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "настраивает HEAD")
+    with db.pool.connection() as conn:
+        _put(conn, "tiktok_clips", b.model_dump())
+        db.audit(conn, p["id"], "tiktok_clips", "mkt_settings", None, b.model_dump())
+    return {"ok": True}
+
+
+@router.post("/mkt/tiktok/clips/run")
+def clips_run(p: dict = Depends(active)):
+    """HEAD: «Нарезать сейчас» — не ждать утреннего прохода."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "запускает HEAD")
+    from . import mktclips
+    return {**mktclips.cuts(force=True), "mirror": len(mktclips.mirror())}
 
 
 @router.post("/mkt/tiktok/keys")
