@@ -323,12 +323,13 @@ function PayeeCard({ id, ym, onClose }) {
     {!k ? !e && <p className="small muted">Собираю…</p> : <div className="pslip">
       <p className="small muted">{k.payee.group} · последние месяцы — нажми, чтобы открыть</p>
       <div className="pmonths">{k.months.map(x => <button key={x.ym} className={x.ym === k.month ? 'on' : ''} onClick={() => setM(x.ym)}>
-        <span>{ymTitle(x.ym)}</span><b>{money(x.accrued)}</b>{x.left >= 1 ? <i className="owe">осталось {money(x.left)}</i> : x.accrued ? <i>✓</i> : null}</button>)}</div>
+        <span>{ymTitle(x.ym)}</span><b>{money(x.accrued)}</b>{x.hours > 0 && <i>{x.hours} ч</i>}{x.left >= 1 ? <i className="owe">осталось {money(x.left)}</i> : x.accrued ? <i>✓</i> : null}</button>)}</div>
       <div className="fotkv"><span>Начислено <b>{money(k.accrued)}</b></span><span>Выплачено <b>{money(k.paid)}</b></span>
-        {k.official > 0 && <span>Официально <b>{money(k.official)}</b></span>}<span>Осталось <b>{money(Math.max(0, k.left))}</b></span></div>
-      {k.projects.length > 0 && <><div className="paysec">По проектам{k.shifts ? ' · ' + nSm(k.shifts) : ''}</div>
+        {k.official > 0 && <span>Официально <b>{money(k.official)}</b></span>}<span>Осталось <b>{money(Math.max(0, k.left))}</b></span>
+        {k.hours > 0 && <span>Отработано <b>{k.hours} ч</b></span>}</div>
+      {k.projects.length > 0 && <><div className="paysec">По проектам{k.shifts ? ' · ' + nSm(k.shifts) : ''}{k.hours > 0 ? ` · ${k.hours} ч` : ''}</div>
         {k.projects.map(pr => <details key={pr.id || 0} className="pproj"><summary>
-          <span><b>{pr.id ? `№ ${pr.id} · ` : ''}{pr.title}</b><span className="small muted">{pr.city}{pr.shifts.length ? ' · ' + nSm(pr.shifts.length) : ''}{pr.checks.length ? ` · чеков ${pr.checks.length}` : ''}</span></span>
+          <span><b>{pr.id ? `№ ${pr.id} · ` : ''}{pr.title}</b><span className="small muted">{pr.city}{pr.shifts.length ? ' · ' + nSm(pr.shifts.length) : ''}{pr.hours > 0 ? ` · ${pr.hours} ч` : ''}{pr.checks.length ? ` · чеков ${pr.checks.length}` : ''}</span></span>
           <span className="nowrap">{money(pr.sum)}{pr.held > 0 && <span className="small muted"> + заморожено {money(pr.held)}</span>}</span></summary>
           {pr.shifts.map(x => <div key={x.id} className="small wline"><span>{dshort(x.day)} · {x.role}{x.hours ? ` · ${x.hours} ч` : ''}{KINDS[x.kind] ? ' · ' + KINDS[x.kind] : ''}{x.trip ? ' · командировка' : ''}{x.late ? ' · по обращению' : ''}{x.held ? ' · заморожено до продакшна' : ''}</span>
             <span className="nowrap">{money(x.pay)}{x.bonus ? ` + бонус ${money(x.bonus)}` : ''}</span></div>)}

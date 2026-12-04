@@ -125,3 +125,4 @@ def test_payee_card(client, team, monkeypatch):  # noqa: F811
     assert len(pr["shifts"]) == 2 and pr["title"] and pr["sum"] == 2 * VALS["pay.support.shift"]
     assert k["accrued"] == sup["accrued"] and len(k["payments"]) == 1
     assert not any(o["kind"] == "diff" for o in k["other"])
+    assert k["hours"] > 0 and pr["hours"] == k["hours"] and k["months"][0]["hours"] == k["hours"]   # отработанные часы

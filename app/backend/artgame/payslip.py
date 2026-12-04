@@ -55,8 +55,13 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
                           WHERE payee_id=%s AND article_code='payroll' AND status='active' AND period IS NOT NULL GROUP BY period)
                SELECT coalesce(a.period, l.period) AS ym, coalesce(acc,0) AS accrued, coalesce(paid,0) AS paid, coalesce(off,0) AS official
                FROM a FULL JOIN l ON l.period=a.period ORDER BY 1 DESC LIMIT 12""", (pid, pid)).fetchall()
+        # HEAD 04.12: «чтобы отработанные часы были видны» — часы принятых смен по месяцу оплаты (как считает ФОТ)
+        hrs = {r["ym"]: _f(r["h"]) for r in conn.execute(
+            """SELECT coalesce(pay_ym, to_char(started_at AT TIME ZONE 'Asia/Almaty', 'YYYY-MM')) AS ym,
+                      sum(extract(epoch FROM ended_at - started_at) / 3600) AS h
+               FROM shifts WHERE person_id=%s AND status='approved' AND ended_at IS NOT NULL GROUP BY 1""", (f["person_id"],)).fetchall()} if f["person_id"] else {}
         months = [{"ym": r["ym"], "accrued": _f(r["accrued"]), "paid": _f(r["paid"]), "official": _f(r["official"]),
-                   "left": round(_f(r["accrued"]) - _f(r["paid"]), 2)} for r in months]
+                   "left": round(_f(r["accrued"]) - _f(r["paid"]), 2), "hours": round(hrs.get(r["ym"], 0), 1)} for r in months]
         ym = ym or (months[0]["ym"] if months else datetime.now(TZ).strftime("%Y-%m"))
         bounds(ym)
         accs = conn.execute("""SELECT id, kind, amount, detail, ref, status FROM fin_accruals WHERE payee_id=%s AND period=%s
@@ -66,7 +71,7 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
 
         def proj(oid, title, city):
             return projects.setdefault(oid or 0, {"id": oid, "title": title or "без объекта", "city": city or "", "shifts": [],
-                                                  "checks": [], "sum": 0.0, "held": 0.0})
+                                                  "checks": [], "sum": 0.0, "held": 0.0, "hours": 0.0})
         held_ids = set(_ids(a["ref"] for a in accs if a["kind"] == "prod_hold"))
         ids = _ids(a["ref"] for a in accs if a["kind"] in ("piece", "prod_hold"))
         shifts = conn.execute("""SELECT s.id, s.started_at, s.ended_at, s.kind, s.trip, s.role_code, s.bonus, s.pay_ym, s.object_id,
@@ -79,6 +84,7 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
             hours = round((s["ended_at"] - s["started_at"]).total_seconds() / 3600, 1) if s["ended_at"] else None
             hold = s["id"] in held_ids
             pr = proj(s["object_id"], s["title"], s["city"])
+            pr["hours"] += hours or 0
             pr["shifts"].append({"id": s["id"], "day": s["started_at"].astimezone(TZ).date().isoformat(), "role": titles.setdefault(role, role_title(conn, role) if role else ""), "kind": s["kind"],
                                  "trip": bool(s["trip"]), "hours": hours, "pay": round(pay, 2), "bonus": _f(s["bonus"]), "held": hold,
                                  "late": bool(s["pay_ym"]) and s["started_at"].astimezone(TZ).strftime("%Y-%m") != ym})
@@ -110,8 +116,8 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
     paid = sum(_f(x["amount"]) for x in pays)
     plist = sorted(projects.values(), key=lambda x: -(x["sum"] + x["held"]))
     for x in plist:
-        x["sum"], x["held"] = round(x["sum"], 2), round(x["held"], 2)
+        x["sum"], x["held"], x["hours"] = round(x["sum"], 2), round(x["held"], 2), round(x["hours"], 1)
     return {"payee": {"id": f["id"], "name": f["name"], "group": GROUP_TITLE[f["grp"]], "scheme": f["scheme"]},
             "months": months, "month": ym, "accrued": accrued, "paid": paid, "official": sum(_f(x["amount"]) for x in pays if x["official"]),
-            "left": round(accrued - paid, 2), "projects": plist, "shifts": len(shifts), "other": other, "deals": deals,
+            "left": round(accrued - paid, 2), "projects": plist, "shifts": len(shifts), "hours": round(sum(x["hours"] for x in plist), 1), "other": other, "deals": deals,
             "payments": pays, "warn": warn}
