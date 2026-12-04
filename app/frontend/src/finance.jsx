@@ -527,7 +527,7 @@ function Advance({ d, onPaid }) {
   const pick = id => { setWho(id); setV({ amount: '', cash: false, receipt: '' }); setE(''); setOk('') }
   const pay = () => {
     setBusy(true); setE('')
-    api('/fin/advances/pay', { method: 'POST', body: { client_uid: uuid(), payee_id: r.payee_id, amount: +v.amount, account: v.cash ? 'cash' : acc, receipt: v.cash ? null : v.receipt || null } })
+    api('/fin/advances/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), payee_id: r.payee_id, amount: +v.amount, account: v.cash ? 'cash' : acc, receipt: v.cash ? null : v.receipt || null } })
       .then(() => { setOk(`${r.name}: аванс ${money(+v.amount)} записан`); setWho(''); setV({ amount: '', cash: false, receipt: '' }); load(); onPaid && onPaid() }, err(setE))
       .finally(() => setBusy(false))
   }
@@ -568,7 +568,7 @@ function Monday({ d, onPaid }) {
   const [rc, setRc] = useState(null)   // {payee_id, receipt} — чек перевода перед «Выплачено» (HEAD 10.11)
   const pay = r => {
     setBusy(r.payee_id); setE('')
-    api('/fin/weekly/pay', { method: 'POST', body: { client_uid: uuid(), payee_id: r.payee_id, account: rc?.cash ? 'cash' : acc, op_date: today(), amount: r.total,
+    api('/fin/weekly/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), payee_id: r.payee_id, account: rc?.cash ? 'cash' : acc, op_date: today(), amount: r.total,
       receipt: rc?.payee_id === r.payee_id ? rc.receipt || null : null } })
       .then(() => { setRc(null); load(); onPaid && onPaid() }, err(setE)).finally(() => setBusy(0))
   }
@@ -610,7 +610,7 @@ function Earlier({ r, d, done }) {
   const bank = d.accounts.filter(a => a.code !== 'cash')
   if (!v) return <a className="small" onClick={() => setV({ amount: '', op_date: lastMonday(), cash: false, receipt: '', acc: (bank[0] || d.accounts[0])?.code })}>Уже платил раньше?</a>
   const go = () => { setBusy(true); setE('')
-    api('/fin/weekly/pay', { method: 'POST', body: { client_uid: uuid(), payee_id: r.payee_id, account: v.cash ? 'cash' : v.acc, op_date: v.op_date, amount: +v.amount,
+    api('/fin/weekly/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), payee_id: r.payee_id, account: v.cash ? 'cash' : v.acc, op_date: v.op_date, amount: +v.amount,
       earlier: true, receipt: v.cash ? null : v.receipt || null } }).then(() => { setV(null); done() }, err(setE)).finally(() => setBusy(false)) }
   const rest = Math.max(0, Math.round(r.total - (+v.amount || 0)))
   return <div className="dealedit earlier">
