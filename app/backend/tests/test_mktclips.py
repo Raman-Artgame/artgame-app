@@ -114,3 +114,19 @@ def test_clips_cfg(client):
     assert client.get("/api/mkt/tiktok", headers=hdr(1000)).json()["clips"]["per_week"] == 3
     assert client.post("/api/mkt/tiktok/clips/run", json={}, headers=hdr(1000)).json()["cuts"] in (0, "нет ffmpeg на сервере")
     assert client.post("/api/mkt/tiktok/clips", json={"mirror": True, "cuts": True, "per_week": 99}, headers=hdr(1000)).status_code == 422
+
+
+def test_candidates_marketing_folder(client):
+    """HEAD 04.12: «не наблюдаю контента из папки маркетинг» — в нарезки идут и 02 КОНТЕНТ / 03 ВЫШЛО, но не бренд-паки и не свои нарезки."""
+    hid = _head(client)
+    with db.pool.connection() as c:
+        def put(kind, n, folder):
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, src_folder)
+                                VALUES (gen_random_uuid(), 0, %s, %s, 'video/mp4', 1000, %s, %s, 'ready', %s) RETURNING id""",
+                             (kind, n, "d" + n, hid, folder)).fetchone()["id"]
+        src = put("src", "kontent.mp4", "02 КОНТЕНТ/Процесс")
+        pub = put("pub", "vyshlo.mp4", "03 ВЫШЛО")
+        put("src", "brand.mp4", "01 БРЕНД/Футажи")
+        put("pub", "tiktok_cut.mp4", None)
+        ids = {r["id"] for r in mktclips.candidates(c, 10)}
+    assert ids == {src, pub}
