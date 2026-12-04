@@ -143,3 +143,23 @@ def test_head_bonus(client, team, monkeypatch):  # noqa: F811
     assert any(tg == 2000 and "Премия от HEAD" in t and "20 000" in t.replace("\xa0", " ") for tg, t in sent)
     k = client.get(f"/api/fin/payee/{sup['id']}/card?ym={ym}", headers=hdr(1000)).json()
     assert any("Премия от HEAD" in (o["detail"] or "") for o in k["other"])
+
+
+def test_pay_round(client, team, monkeypatch):  # noqa: F811
+    """HEAD 04.12: «в расчётах округление 500 или 1000» — строка «округление», шаг из «Значений», пересчёт после премии/отмены."""
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)",
+                  ("t3", Jsonb({k: {"value": str(v), "status": "Утверждено", "who": "head"} for k, v in {**VALS, "pay.round": 500}.items()})))
+    ym = datetime.now(TZ).strftime("%Y-%m")
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    a = client.post(f"/api/fin/payroll/{ym}/accrual", headers=hdr(1000), json={"payee_id": sup["id"], "amount": 1230, "detail": "премия", "bonus": True}).json()
+    row = lambda: next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")  # noqa: E731
+    r = row()
+    assert r["accrued"] % 500 == 0 and r["accrued"] - sup["accrued"] == 1500
+    assert [x["amount"] for x in r["lines"] if x["kind"] == "round"] == [270]
+    client.post(f"/api/fin/accruals/{a['id']}/cancel", headers=hdr(1000))
+    assert row()["accrued"] == sup["accrued"] and not [x for x in row()["lines"] if x["kind"] == "round"] or sup["accrued"] % 500
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    assert row()["accrued"] % 500 == 0

@@ -428,6 +428,26 @@ def mop_revenue(y: int, m: int) -> tuple[dict | None, str]:
     return {k: bx.deals_net(ds, vat) for k, ds in by.items()}, w
 
 
+def reround(conn, ym: str, payee_id: int, by_id=None, v: dict | None = None) -> None:
+    """HEAD 04.12: «в расчётах округление 500 или 1000». Итог месяца человека (активные начисления) округляется строкой «округление»:
+    всегда вверх (сотрудник не теряет) до шага pay.round из «Значений». Ключа нет — не округляем.
+    Старая строка «округление» отменяется (не удаляется) и считается заново — после пересчёта, премии, удержания."""
+    v = v if v is not None else vals(conn)
+    conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE period=%s AND payee_id=%s AND kind='round' AND status='active'", (ym, payee_id))
+    step = v.get("pay.round") or 0
+    if step <= 0:
+        return
+    total = _f(conn.execute("SELECT coalesce(sum(amount),0) AS s FROM fin_accruals WHERE period=%s AND payee_id=%s AND status='active'",
+                            (ym, payee_id)).fetchone()["s"])
+    if total <= 0:
+        return
+    import math
+    to = math.ceil(total / step - 1e-9) * step
+    if abs(to - total) >= 0.01:
+        conn.execute("""INSERT INTO fin_accruals (period, payee_id, kind, amount, detail, created_by) VALUES (%s,%s,'round',%s,%s,%s)""",
+                     (ym, payee_id, round(to - total, 2), f"округление вверх до {step:,.0f} ₸".replace(",", " "), by_id))
+
+
 def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
     """Пересчёт начислений месяца. Старые автоначисления помечаются «отменено», ручные остаются. Ничего не удаляется.
     only_person — пересчёт одного человека (онлайн-«Мои выплаты» в откатываемой транзакции, my_pay)."""
@@ -553,6 +573,8 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
                 what = "смены" if a["kind"].startswith("shift") else "чека"
                 acc(f["id"], "appeal", _f(a["pay_delta"]), f"{'доначисление' if _f(a['pay_delta']) > 0 else 'удержание'}: исправление {what} "
                     f"{a['day']:%d.%m} по обращению № {a['id']}", str(a["id"]))
+    for f in payees_:
+        reround(conn, ym, f["id"], by["id"], v)
     if only_person is None:
         db.audit(conn, by["id"], "fin_payroll_compute", "fin_accruals", ym, {"warn": warn})
     return {"warn": warn}
@@ -627,6 +649,7 @@ def payroll_manual(ym: str, b: ManualIn, bg: BackgroundTasks, p: dict = Depends(
         row = conn.execute("""INSERT INTO fin_accruals (period, payee_id, kind, amount, detail, created_by)
                               VALUES (%s,%s,'manual',%s,%s,%s) RETURNING *""", (ym, b.payee_id, b.amount, detail, p["id"])).fetchone()
         db.audit(conn, p["id"], "fin_bonus_head" if b.bonus else "fin_accrual_manual", "fin_accruals", row["id"], b.model_dump())
+        reround(conn, ym, b.payee_id, p["id"])
         if b.bonus:
             from .payday import month_name, rub
             tg = conn.execute("""SELECT pe.tg_id FROM fin_payees f JOIN people pe ON pe.id=f.person_id
@@ -639,9 +662,11 @@ def payroll_manual(ym: str, b: ManualIn, bg: BackgroundTasks, p: dict = Depends(
 @router.post("/fin/accruals/{acc_id}/cancel")
 def accrual_cancel(acc_id: int, p: dict = Depends(require_head)):
     with db.pool.connection() as conn, conn.transaction():
-        if not conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE id=%s AND kind='manual' AND status='active' RETURNING id", (acc_id,)).fetchone():
+        a = conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE id=%s AND kind='manual' AND status='active' RETURNING id, period, payee_id", (acc_id,)).fetchone()
+        if not a:
             raise HTTPException(409, "отменить можно только ручное начисление")
         db.audit(conn, p["id"], "fin_accrual_cancel", "fin_accruals", acc_id)
+        reround(conn, a["period"], a["payee_id"], p["id"])
     return {"ok": True}
 
 
