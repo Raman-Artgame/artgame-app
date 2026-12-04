@@ -158,6 +158,8 @@ def sync_object(conn, obj: dict, found: list) -> int:
     for f, path, t, review in found:
         if f["id"] in known:
             continue
+        if path.startswith("01 БРЕНД") and (f.get("mimeType") or "").startswith("video/"):
+            continue   # HEAD 04.12: видео «Бренда» (старые ролики 2024, переходы, уроки CapCut) остаются на Диске, в приложении не нужны
         known.add(f["id"])
         conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, note, status, uploaded_by,
                                            media_type, review, created_at)
@@ -258,6 +260,8 @@ def sync_drive_unit(conn, kind: str, found: list) -> int:
     for f, path in found:
         if f["id"] in known:
             continue
+        if path.startswith("01 БРЕНД") and (f.get("mimeType") or "").startswith("video/"):
+            continue   # HEAD 04.12: видео «Бренда» (старые ролики 2024, переходы, уроки CapCut) остаются на Диске, в приложении не нужны
         known.add(f["id"])
         segs = path.split("/")[1:]
         rub = next((r["id"] for s in segs for r in rubs if same_rubric(r["title"], s)), None)
