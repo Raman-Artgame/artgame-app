@@ -149,11 +149,15 @@ function ThreadsAgent() {
     {d.run && !d.run.ok && <p className="small why">Прошлый запуск: {d.run.error}</p>}
     {msg && <p className="small why">{msg}</p>}
     {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
-      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}</div>}
+      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
+      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
     {!d.posts.length ? <p className="small muted">Постов пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
       <div className="small muted">{dm(x.plan_date)} {x.at_time || ''} · {x.pillar || '—'} <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{(TST[x.status] || [x.status])[0]}</span>
         {x.views != null && <span> · 👁 {x.views} · ♥ {x.likes ?? 0} · 💬 {x.replies ?? 0}</span>}</div>
       <p className="thrtext">{x.caption}</p>
+      {x.files?.length > 0 && <div className="thrmedia">{x.files.map(f => <span key={f.id} className="thrm">
+        {f.thumb || f.poster ? <img src={f.thumb || f.poster} alt="" loading="lazy" /> : null}{(f.mime || '').startsWith('video/') && <i>▶</i>}</span>)}
+        {x.files.length > 1 && <span className="small muted">карусель · {x.files.length}</span>}</div>}
       {x.pub_error && <p className="small why">Threads не принял: {x.pub_error}</p>}
       {x.review_note && x.status === 'rejected' && <p className="small why">Вернул: {x.review_note}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}

@@ -137,3 +137,47 @@ def test_connect_and_media(client, monkeypatch):
     assert posts[0]["media_type"] == "IMAGE" and posts[0]["is_carousel_item"] == "true" and "/api/files/" in posts[0]["image_url"] and "sig=" in posts[0]["image_url"]
     assert posts[1]["media_type"] == "VIDEO" and posts[1]["video_url"].startswith("http")
     assert posts[2]["media_type"] == "CAROUSEL" and posts[2]["text"] == "Было — стало" and posts[2]["children"].count(",") == 1
+
+
+def test_plan_with_media(client, monkeypatch):
+    """HEAD 04.12: посты Threads с фото — агент выбирает объект и формат, фото подбираются по автометкам; «Собрать заново»."""
+    import json as _j
+    from datetime import date as _d
+    monkeypatch.setattr(notify, "SEND", lambda *a, **k: None)
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, status, done_on) VALUES (901, 'Паркинг', 'Шымкент', 'active', current_date - 5), "
+                  "(902, 'Колледж', 'Астана', 'active', current_date - 9) ON CONFLICT (id) DO NOTHING")
+        def put(o, n, mime, tags):
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags)
+                                VALUES (gen_random_uuid(), %s, 'media', %s, %s, 1, %s, %s, 'ready', %s) RETURNING id""",
+                             (o, n, mime, "d" + n, hid, _j.dumps(tags) if tags else None)).fetchone()["id"]
+        after = put(901, "a.jpg", "image/jpeg", {"project": True, "nice": 5, "stage": "после"})
+        proc = put(901, "p.jpg", "image/jpeg", {"project": True, "nice": 3, "stage": "процесс"})
+        before = put(901, "b.jpg", "image/jpeg", {"project": True, "nice": 2, "stage": "до"})
+        put(901, "taxi.png", "image/png", {"project": False, "shot": "экран или документ"})
+        vid = put(901, "r.mp4", "video/mp4", {"project": True, "nice": 4})
+        c902 = put(902, "c.jpg", "image/jpeg", {"project": True, "nice": 4, "stage": "после"})
+        assert mktthreads.pick_media(c, [901], "carousel") == [before, proc, after]
+        assert mktthreads.pick_media(c, [901], "photo") == [after]
+        assert mktthreads.pick_media(c, [901], "video") == [vid]
+        assert mktthreads.pick_media(c, [902], "video") == [c902]                     # видео нет — фото
+        assert mktthreads.pick_media(c, [902, 901], "carousel") == [c902, after]      # подборка объектов
+        assert mktthreads.pick_media(c, [901], "none") == [] and mktthreads.pick_media(c, [], "photo") == []
+        assert "№901 Паркинг, Шымкент (фото 3, видео 1)" in mktthreads.context(c, _d(2026, 12, 7))
+
+    def write(conn, week):
+        return [{"day": 2, "slot": 0, "pillar": "Работы", "topic": "Паркинг", "angle": "", "objects": [901], "media": "carousel", "text": "Было — стало"},
+                {"day": 3, "slot": 1, "pillar": "Вовлечение", "topic": "Вопрос", "angle": "", "objects": [], "media": "none", "text": "Какую стену?"}]
+    monkeypatch.setattr(mktthreads, "WRITE", write)
+    assert mktthreads.plan_week(_d(2026, 12, 7))["n"] == 2
+    d = client.get("/api/mkt/threads", headers=hdr(1000)).json()
+    car = next(x for x in d["posts"] if x["caption"] == "Было — стало")
+    assert [f["id"] for f in car["files"]] == [before, proc, after] and car["files"][0]["thumb"]
+    with db.pool.connection() as c:
+        assert c.execute("SELECT kind, object_id FROM mkt_posts WHERE caption='Было — стало'").fetchone() == {"kind": "carousel", "object_id": 901}
+    assert mktthreads.plan_week(_d(2026, 12, 7))["skip"]
+    assert mktthreads.plan_week(_d(2026, 12, 7), redo=True)["n"] == 2                   # пересобрал: старые — «отменено», не удалены
+    with db.pool.connection() as c:
+        assert c.execute("SELECT count(*) AS n FROM mkt_posts WHERE agent='threads' AND status='cancelled'").fetchone()["n"] == 2
