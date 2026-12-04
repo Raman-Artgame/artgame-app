@@ -285,9 +285,11 @@ def render(src: str, dst: str, cuts: list[tuple[float, float]], hook: str = "") 
 
 
 def candidates(conn, n: int) -> list[dict]:
-    rows = conn.execute("""SELECT f.id, f.drive_id, f.name, f.mime, f.size, f.object_id, f.ai_tags, o.title AS obj, o.city
+    rows = conn.execute("""SELECT f.id, f.drive_id, f.name, f.mime, f.size, f.object_id, f.ai_tags, f.src_folder, o.title AS obj, o.city
                            FROM files f LEFT JOIN objects o ON o.id = f.object_id
-                           WHERE f.kind='media' AND f.status='ready' AND f.mime LIKE 'video/%%' AND f.drive_id IS NOT NULL
+                           WHERE (f.kind='media' OR (f.kind IN ('src','pub') AND f.src_folder IS NOT NULL   -- папка «Маркетинг»: 02 КОНТЕНТ и 03 ВЫШЛО (HEAD 04.12)
+                                  AND f.src_folder NOT LIKE '01 БРЕНД%%'))                -- свои нарезки (без src_folder) и бренд-паки не режем
+                             AND f.status='ready' AND f.mime LIKE 'video/%%' AND f.drive_id IS NOT NULL
                              AND coalesce(f.size, 0) BETWEEN 1 AND %s
                              AND coalesce((f.ai_tags->>'nice')::int, 3) >= 3 AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'
                              AND o.publish_ok IS DISTINCT FROM false
@@ -335,6 +337,8 @@ def cut_one(f: dict, day: date, head: dict) -> int | None:
         if m["dur"] < MIN_LEN:
             return None
         desc = (f["ai_tags"] or {}).get("desc") or f["name"]
+        if f.get("src_folder"):
+            desc += f" (папка маркетинга: {f['src_folder']})"
         city = f["city"] or ""
         ready = m["dur"] <= MAX_LEN and m["h"] >= m["w"]
         content = [{"type": "text", "text": f"Видео: {desc}. Город: {city or 'не знаю'}. Длина {m['dur']:.0f} с, "
