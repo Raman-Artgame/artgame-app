@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import shiftvideo
-from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpassist
+from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, load_person, require_head, tg_user
@@ -50,6 +50,8 @@ app.include_router(relay.router)    # эстафета сделки: «В про
 app.include_router(mopcrm.router)
 app.include_router(kpassist.router)   # помощник КП: правки словами (HEAD 04.12)
 app.include_router(requisites.router)   # реквизиты из файла/фото/текста, проверка БИН по реестру (HEAD 03.12)
+app.include_router(contracts.router)   # помощник по договору + утверждение HEAD (04.12)
+app.include_router(kpsum.router)       # сумма из файла КП — на Пульт HEAD, пишет только HEAD (04.12)
 app.include_router(doccheck.router)     # проверка КП/договора/счёта перед отправкой клиенту (HEAD 03.12)   # МОП: заявка по звонку, клиент и реквизиты, подписанный договор (HEAD 25.11)
 app.include_router(recurring.router)   # график постоянных оплат (HEAD 12.11)
 app.include_router(trips.router)

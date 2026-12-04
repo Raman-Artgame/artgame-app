@@ -276,11 +276,75 @@ function DocCheck({ d }) {
   </div>
 }
 
+// Скачать версию договора (docx) — МОП и HEAD
+export async function openContract(id) {
+  const f = await api(`/contracts/${id}/file`)
+  const bin = Uint8Array.from(atob(f.data), c => c.charCodeAt(0))
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bin], { type: f.mime })); a.download = f.name
+  document.body.appendChild(a); a.click(); a.remove()
+}
+
+const C_STATUS = { draft: 'черновик', sent: 'у HEAD на утверждении', approved: '✓ утвердил HEAD — можно отправлять клиенту', returned: '↩ HEAD вернул' }
+
+// Помощник по договору (HEAD 04.12): условия словами → договор собран, пустое — жёлтым, дальше — HEAD на утверждение
+function ContractHelper({ d }) {
+  const inp = useRef(null)
+  const [list, setList] = useState(null)
+  const [said, setSaid] = useState('')
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const load = () => api(`/bx/deals/${d.id}/contract`).then(r => setList(r.items), e => setErr(e.message))
+  useEffect(() => { load() }, [d.id])
+  useEffect(() => { if (list?.[0]?.said && !said) setSaid(list[0].said) }, [list])   // условия — целиком, правим прошлые
+  const build = async file => {
+    setBusy('build'); setErr('')
+    try {
+      const body = { said }
+      if (file) { body.name = file.name; body.data = await readFile(file) }
+      await api(`/bx/deals/${d.id}/contract`, { method: 'POST', body }); await load()
+    } catch (e) { setErr(e.message) } finally { setBusy(''); if (inp.current) inp.current.value = '' }
+  }
+  const send = id => { setBusy('send'); setErr(''); api(`/contracts/${id}/send`, { method: 'POST' }).then(load, e => setErr(e.message)).finally(() => setBusy('')) }
+  const v = list?.[0]
+  const t = v?.terms || {}
+  return <div className="contracthelp">
+    <div className="docrow">
+      <i aria-hidden="true">✍️</i>
+      <div><b>Помощник по договору</b><span className="small muted">Напишите условия словами — договор соберётся сам, пустые пункты подсвечу. Потом — HEAD на утверждение.</span></div>
+    </div>
+    {list && !v && <p className="small muted">Сначала скачайте договор ниже («Договор» в генераторе) — он придёт сюда черновиком. Или загрузите свой .docx.</p>}
+    {v && <div className={'cstatus s-' + v.status}><b>{C_STATUS[v.status]}</b>{v.status === 'returned' && v.comment && <div className="small">«{v.comment}»</div>}
+      <div className="small muted">{v.name} · {new Date(v.created_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })}{v.by ? ' · ' + v.by : ''}</div></div>}
+    <textarea rows={3} value={said} onChange={e => setSaid(e.target.value)} placeholder="Например: 500 000 бартером (ужины в ресторане), остальное 50/50, срок 10 дней, гарантия 12 месяцев" />
+    <div className="seg">
+      <button disabled={!!busy || (!v && !said)} onClick={() => build()}>{busy === 'build' ? 'Собираю…' : 'Собрать договор'}</button>
+      <input ref={inp} type="file" hidden accept=".docx" onChange={e => e.target.files[0] && build(e.target.files[0])} />
+      <button className="ghost" disabled={!!busy} onClick={() => inp.current?.click()}>Свой .docx</button>
+    </div>
+    {err && <p className="small why">{err}</p>}
+    {v && <>
+      {t.done?.length > 0 && <p className="small okc">✓ Вписал: {t.done.join(' · ')}</p>}
+      {t.unclear?.length > 0 && <p className="small why">Уточните: {t.unclear.join('; ')}</p>}
+      {v.gaps?.length > 0 ? <div className="gaps"><b className="small">Не заполнено: {v.gaps.length} (в файле — жёлтым)</b>
+        {v.gaps.slice(0, 12).map((g, i) => <div key={i} className="small"><span className="gapw">{g.where}</span> {g.what}</div>)}
+        {v.gaps.length > 12 && <div className="small muted">и ещё {v.gaps.length - 12}</div>}</div>
+        : <p className="small okc">✓ Пустых пунктов нет</p>}
+      {v.checks?.some(x => !x.ok) && <div className="checkres bad">{v.checks.filter(x => !x.ok).map((x, i) => <div key={i} className="small">✗ {x.text}</div>)}</div>}
+      <div className="seg">
+        <button className="ghost" onClick={() => openContract(v.id).catch(e => setErr(e.message))}>Скачать</button>
+        {(v.status === 'draft' || v.status === 'returned') && <button disabled={!!busy} onClick={() => send(v.id)}>{busy === 'send' ? 'Отправляю…' : 'На утверждение HEAD'}</button>}
+      </div>
+      {v.status !== 'approved' && <p className="small muted">Клиенту — только после «Утвердить» HEAD. Тогда файл сам ляжет в сделку.</p>}
+    </>}
+  </div>
+}
+
 export function DocsBox({ d, onDone }) {
   return <div className="card docsbox" id="docsbox">
     <h3>Документы</h3>
     {d.no_docs ? <p className="small muted">Сделка «Без ИП, без документов»: договор, счёт и АВР не нужны. Закрытие — оплата с чеком и фото.</p>
       : <><p className="small muted">Каждый файл — в своё место: договор, счёт и акт не смешиваем. Ляжет в сделку в Битриксе и в папку «ДОКУМЕНТЫ».</p>
+        <ContractHelper d={d} />
         <DocCheck d={d} />
         {DOCS.map(([kind, title, field, hint]) => <DocRow key={kind} d={d} kind={kind} title={title} field={field} hint={hint} onDone={onDone} />)}</>}
   </div>
