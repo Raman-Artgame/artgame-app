@@ -15,7 +15,7 @@ POTS = {"marketing": ("ai.budget.marketing", 15.0), "threads": ("ai.budget.threa
 # цены Anthropic, $ за 1 млн токенов: вход, выход (чтение кэша — 1/10 входа, запись — 1,25 входа)
 PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 EST = {"scenario": 0.10, "trend": 1.00, "mediatag": 0.002, "story": 0.005,
-       "threads_plan": 0.60, "threads_post": 0.10, "threads_reply": 0.005}
+       "threads_plan": 0.60, "threads_post": 0.35, "threads_reply": 0.005}
 
 
 def pot(kind: str) -> str:

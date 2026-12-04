@@ -2267,3 +2267,8 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .thrconn { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .thrconn input { width: 100%; box-sizing: border-box; }
 .thrconn code.sel { user-select: all; word-break: break-all; }
+/* Threads: фото и видео поста (HEAD 04.12) — лента миниатюр, листается пальцем */
+.thrmedia { display: flex; gap: 6px; overflow-x: auto; align-items: center; margin: 6px 0; }
+.thrm { position: relative; flex: 0 0 auto; width: 84px; height: 84px; border-radius: 10px; overflow: hidden; background: var(--card2, #222); }
+.thrm img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thrm i { position: absolute; inset: 0; display: grid; place-items: center; font-style: normal; color: #fff; text-shadow: 0 1px 4px #000; }

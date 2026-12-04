@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from . import db, mktbudget, notify
 from .config import settings
 from .mktgen import BRAND
+from .mktlib import PROJECT_ONLY
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -45,7 +46,9 @@ PILLARS = ["Работы", "Экспертность", "Закулисье", "П
 
 PLAN_SCHEMA = {"type": "object", "properties": {"posts": {"type": "array", "items": {"type": "object", "properties": {
     "day": {"type": "integer"}, "slot": {"type": "integer"}, "pillar": {"type": "string", "enum": PILLARS},
-    "topic": {"type": "string"}, "angle": {"type": "string"}}, "required": ["day", "slot", "pillar", "topic", "angle"], "additionalProperties": False}},
+    "topic": {"type": "string"}, "angle": {"type": "string"},
+    "objects": {"type": "array", "items": {"type": "integer"}}, "media": {"type": "string", "enum": ["photo", "carousel", "video", "none"]}},
+    "required": ["day", "slot", "pillar", "topic", "angle", "objects", "media"], "additionalProperties": False}},
     "why": {"type": "string"}}, "required": ["posts", "why"], "additionalProperties": False}
 TEXT_SCHEMA = {"type": "object", "properties": {"texts": {"type": "array", "items": {"type": "object", "properties": {
     "n": {"type": "integer"}, "text": {"type": "string"}}, "required": ["n", "text"], "additionalProperties": False}}},
@@ -53,9 +56,27 @@ TEXT_SCHEMA = {"type": "object", "properties": {"texts": {"type": "array", "item
 REPLY_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["thanks", "question", "order", "spam", "other"]},
     "draft": {"type": "string"}}, "required": ["kind", "draft"], "additionalProperties": False}
 
-VOICE = """Ты ведёшь Threads студии ARTGAME. Threads — живой разговор: коротко, от первого лица команды, мысль, наблюдение,
-вопрос к аудитории, история с объекта. Не реклама и не пресс-релиз. Без хэштегов-простыней, максимум один эмодзи на пост.
-Никаких цен, скидок и сроков; цифры — только из контекста, иначе без цифр. Фразы нейрослопа запрещены.
+VOICE = """Ты ведёшь Threads студии ARTGAME (роспись стен, Казахстан). Пишешь как живой человек из команды, который
+только что вернулся с объекта и рассказывает другу в курилке. Не как маркетолог и не как нейросеть.
+
+КАК ЗВУЧИТ (HEAD 04.12: «живо и классно, не нейро»):
+- Одна мысль на пост. Конкретика вместо общих слов: что видели, что сказал заказчик, что пошло не так, запах краски, мороз −20 на лесах.
+- Коротко. Часто 1–3 предложения хватает. Разговорные обороты, можно начать с «короче», «вчера», «честно».
+- Можно с юмором, самоиронией, лёгким спором. Можно закончить без вывода — просто оборвать мысль или задать настоящий вопрос.
+- Пиши от «мы» или от конкретного человека команды, если он есть в контексте.
+- Один пост — один язык: русский; казахский — только целиком казахский пост (рубрика Куаныша), без перевода в скобках.
+
+ЗАПРЕЩЕНО (так пишет нейросеть, это сразу видно):
+- Конструкции «не X, а Y», «X — это не про Y, это про Z», «не просто X, а…», «а не безликая…».
+- Перечисления по три («быстро, красиво, надёжно»), списки городов/объектов подряд.
+- Пафос и итоговые выводы в конце («Вот это и есть искусство», «Стена, которая помогает»).
+- Рекламные призывы («Хотите так же? Пишите!», «Обсудим ваш проект»). Призыв — максимум раз в неделю и по-человечески.
+- Слова: уникальный, атмосфера, пространство оживает, история, вдохновение, трансформация, идеально, магия.
+- Двоеточие-интрига («Результат: …»), риторические вопросы подряд, эмодзи в начале.
+- Номера объектов («№1347») и внутренние названия — пиши как человек: «ТЦ в Караганде».
+Без хэштегов, максимум один эмодзи, и то редко. Никаких цен, скидок и сроков; цифры — только из контекста.
+
+Перед ответом перечитай каждый текст и выкинь всё, что звучит как реклама или как сгенерированное.
 
 КНИГА БРЕНДА (выжимка):
 """ + BRAND
@@ -156,12 +177,15 @@ def context(conn, week: date) -> str:
                           ORDER BY coalesce(s.views,0) DESC LIMIT 12""").fetchall()
     nope = [f"{r['title']} — {r['review_note']}" for r in conn.execute(
         """SELECT title, review_note FROM mkt_posts WHERE channel='threads' AND status='rejected' ORDER BY updated_at DESC LIMIT 6""")]
-    objs = [f"№{r['id']} {r['title']}, {r['city'] or ''}" for r in conn.execute(
-        """SELECT id, title, city FROM objects WHERE done_on >= current_date - 30 AND publish_ok IS DISTINCT FROM false ORDER BY done_on DESC LIMIT 6""")]
+    objs = [f"№{r['id']} {r['title']}, {r['city'] or ''} (фото {r['ph']}, видео {r['vi']})" for r in conn.execute(
+        f"""SELECT o.id, o.title, o.city,
+                   (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'image/%%' AND f.kind IN ('media','photo') AND {PROJECT_ONLY}) AS ph,
+                   (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'video/%%' AND f.kind='media') AS vi
+            FROM objects o WHERE o.done_on >= current_date - 60 AND o.publish_ok IS DISTINCT FROM false ORDER BY o.done_on DESC LIMIT 10""")]
     out = [f"Неделя с {week:%d.%m.%Y}. Слоты: 0 — {SLOTS[0]}, 1 — {SLOTS[1]}; дни 0–6 (пн–вс).",
            "Доли столпов за месяц: " + ", ".join(sh), "Рубрики команды: " + ", ".join(rub)]
     if objs:
-        out.append("Сданные объекты (можно показывать): " + "; ".join(objs))
+        out.append("Сданные объекты (можно показывать; в скобках — сколько материала в «Медиа»): " + "; ".join(objs))
     if top:
         out.append("Прошлые посты Threads (просмотры/лайки/ответы): " + "; ".join(
             f"«{r['title']}» [{r['pillar'] or '-'}] {r['views'] or 0}/{r['likes'] or 0}/{r['replies'] or 0}" for r in top))
@@ -174,7 +198,11 @@ def write(conn, week: date) -> list[dict]:
     """Opus — план, Sonnet — тексты. Возвращает [{day, slot, pillar, topic, text}]."""
     ctx = context(conn, week)
     plan = AI("threads_plan", VOICE, ctx + "\nСоставь план на неделю: 10–14 постов, баланс столпов, разные форматы (мысль, история "
-              "с объекта, вопрос к аудитории, разбор ошибки клиента, закулисье). topic — до 60 знаков, angle — чем зацепит.", PLAN_SCHEMA)
+              "с объекта, вопрос к аудитории, разбор ошибки клиента, закулисье). topic — до 60 знаков, angle — чем зацепит.\n"
+              "Threads — визуальная лента: у большинства постов должна быть картинка. objects — номера объектов из списка, чьи фото/видео "
+              "показать (пусто — без объекта); media: photo — одно лучшее фото, carousel — до–процесс–после или подборка объектов, "
+              "video — готовый ролик объекта (только если видео > 0), none — чистый текст (мысль, вопрос; не больше трети постов). "
+              "Не выбирай объект без фото.", PLAN_SCHEMA)
     _rec(conn, "threads_plan", plan)
     posts = plan["posts"][:14]
     lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}" for i, p in enumerate(posts))
@@ -187,10 +215,47 @@ def write(conn, week: date) -> list[dict]:
 WRITE = write
 
 
-def plan_week(today: date | None = None, by: int | None = None) -> dict:
+def pick_media(conn, oids: list[int], media: str) -> list[int]:
+    """Фото/видео к посту из «Медиа» (HEAD 04.12: «полноценно, с фотографиями»): лучшие по автометкам, только сам объект."""
+    from .mktlib import cover_sql
+    oids = [int(o) for o in oids or [] if o][:5]
+    if not oids or media == "none":
+        return []
+    base = f"""FROM files f WHERE f.object_id = ANY(%s) AND f.status='ready' AND f.kind IN ('media','photo')
+               AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY} AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'"""
+    nice = "coalesce((f.ai_tags->>'nice')::int, 2) DESC, f.created_at DESC"
+    if media == "video":
+        r = conn.execute(f"SELECT f.id {base} AND f.mime LIKE 'video/%%' AND f.kind='media' ORDER BY {nice} LIMIT 1", (oids,)).fetchone()
+        if r:
+            return [r["id"]]
+        media = "carousel"
+    if media == "carousel" and len(oids) > 1:          # подборка: по лучшему фото с каждого объекта
+        ids = [r["c"] for r in conn.execute(f"SELECT {cover_sql('o.id')} AS c FROM unnest(%s::bigint[]) WITH ORDINALITY AS o(id, n) ORDER BY n", (oids,))]
+        return [i for i in ids if i][:10]
+    if media == "carousel":                             # один объект: до → процесс → после → детали
+        rows = conn.execute(f"""SELECT f.id, coalesce(f.ai_tags->>'stage', '') AS st {base} AND f.mime LIKE 'image/%%' ORDER BY {nice} LIMIT 40""",
+                            (oids,)).fetchall()
+        order = {"до": 0, "процесс": 1, "после": 2, "готово": 2}
+        got, seen = [], {}
+        for r in rows:                                   # не больше двух кадров одной стадии
+            if seen.get(r["st"], 0) < 2:
+                seen[r["st"]] = seen.get(r["st"], 0) + 1
+                got.append(r)
+        got = sorted(got[:5], key=lambda r: order.get(r["st"], 3))
+        if len(got) > 1:
+            return [r["id"] for r in got]
+    r = conn.execute(f"SELECT {cover_sql('%s')} AS c", (oids[0],)).fetchone()
+    return [r["c"]] if r and r["c"] else []
+
+
+def plan_week(today: date | None = None, by: int | None = None, redo: bool = False) -> dict:
     today = today or datetime.now(TZ).date()
     week = _monday(today)
     with db.pool.connection() as conn:
+        if redo:                                         # «Собрать заново»: неутверждённые черновики недели — в «отменено» (не удаляем)
+            conn.execute("""UPDATE mkt_posts SET status='cancelled', review_note='пересобрано', updated_at=now()
+                            WHERE agent='threads' AND status IN ('pending','draft','rejected') AND plan_date >= %s AND plan_date < %s""",
+                         (week, week + timedelta(days=7)))
         if conn.execute("SELECT 1 FROM mkt_posts WHERE agent='threads' AND plan_date >= %s AND plan_date < %s AND status<>'cancelled' LIMIT 1",
                         (week, week + timedelta(days=7))).fetchone():
             return {"ok": True, "skip": "план недели уже есть"}
@@ -208,11 +273,17 @@ def plan_week(today: date | None = None, by: int | None = None) -> dict:
         with conn.transaction():
             for p in posts:
                 d = week + timedelta(days=max(0, min(6, p["day"])))
-                if d < today:
+                at = SLOTS[1 if p["slot"] else 0]
+                if d < today or (d == today and at <= datetime.now(TZ).strftime("%H:%M")):
                     continue
-                ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, pillar, agent, status, submitted_at, author_id)
-                                           VALUES (%s,'threads','post',%s,%s,%s,%s,'threads','pending',now(),%s) RETURNING id""",
-                                        (p["topic"][:200], d, SLOTS[1 if p["slot"] else 0], p["text"], p["pillar"], head["id"])).fetchone()["id"])
+                fids = pick_media(conn, p.get("objects") or [], p.get("media") or "none")
+                oid = (p.get("objects") or [None])[0]
+                oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
+                ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, pillar, agent, status, submitted_at, author_id,
+                                                                  file_ids, object_id)
+                                           VALUES (%s,'threads',%s,%s,%s,%s,%s,'threads','pending',now(),%s,%s,%s) RETURNING id""",
+                                        (p["topic"][:200], "carousel" if len(fids) > 1 else "post", d, at, p["text"], p["pillar"], head["id"],
+                                         fids, oid)).fetchone()["id"])
             db.audit(conn, by, "threads_plan", data={"week": str(week), "n": len(ids)})
             _put(conn, "threads_run", {"at": datetime.now(timezone.utc), "ok": True, "week": week, "n": len(ids)})
         heads = conn.execute("SELECT tg_id FROM people WHERE role_code='head' AND status='active' AND tg_id IS NOT NULL").fetchall()
@@ -486,22 +557,28 @@ def screen(p: dict = Depends(active)):
     _see(p)
     week = _monday(datetime.now(TZ).date())
     with db.pool.connection() as conn:
-        posts = conn.execute("""SELECT m.id, m.title, m.caption, m.plan_date, m.at_time, m.status, m.pillar, m.url, m.pub_error, m.review_note,
+        posts = conn.execute("""SELECT m.id, m.title, m.caption, m.plan_date, m.at_time, m.status, m.pillar, m.url, m.pub_error, m.review_note, m.file_ids,
                                        s.views, s.likes, s.replies, s.reposts
                                 FROM mkt_posts m LEFT JOIN mkt_threads_stats s ON s.post_id=m.id
                                 WHERE m.channel='threads' AND m.status<>'cancelled' AND m.plan_date >= %s - 7 AND m.plan_date < %s + 14
                                 ORDER BY m.plan_date, m.at_time, m.id""", (week, week)).fetchall()
         reps = conn.execute("""SELECT r.*, m.title FROM mkt_threads_replies r LEFT JOIN mkt_posts m ON m.id=r.post_id
                                WHERE r.status IN ('new','mop') AND r.by_id IS NULL ORDER BY r.at DESC NULLS LAST LIMIT 30""").fetchall()
+        from .marketing import _files
+        posts = [{**{k: v for k, v in x.items() if k != "file_ids"}, "files": _files(conn, list(x["file_ids"] or []))} for x in posts]
         return {"posts": posts, "replies": reps, "week": week, "token": has_token(), "keys": bool(_app()[0]), "redirect": _redirect(), "user": _get(conn, "threads_user", None), "head": p["role_code"] == "head",
                 "run": _get(conn, "threads_run", None), "budget": mktbudget.state(conn, "threads")}
 
 
+class RunIn(BaseModel):
+    redo: bool = False
+
+
 @router.post("/mkt/threads/run")
-def run_now(p: dict = Depends(active)):
+def run_now(b: RunIn | None = None, p: dict = Depends(active)):
     if p["role_code"] != "head":
         raise HTTPException(403, "собирает неделю HEAD")
-    return plan_week(by=p["id"])
+    return plan_week(by=p["id"], redo=bool(b and b.redo))
 
 
 @router.post("/mkt/threads/approve")
