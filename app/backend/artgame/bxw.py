@@ -29,7 +29,7 @@ F_INV_SUM, F_INV_PURPOSE, F_REASON = "UF_CRM_ARTGAME_INVOICE_AMOUNT", "UF_CRM_AR
 F_START, F_END = "UF_CRM_ARTGAME_PROJECT_START_ACTUAL", "UF_CRM_ARTGAME_PROJECT_END_PLAN"
 F_CONTRACT_NO = "UF_CRM_1753292354197"   # «Номер договора»
 F_END_FACT = "UF_CRM_ARTGAME_PROJECT_END_ACTUAL"   # «Окончание факт»: пишет приложение при закрытии сделки HEAD (12.11)
-WRITABLE = {"OPPORTUNITY", "STAGE_ID", F_START, F_END, F_END_FACT, bx.AREA, bx.SERVICE, bx.ADDR, bx.CITY, F_ADV, F_DAYS, F_WARR, F_INV_SUM, F_INV_PURPOSE, F_REASON,
+WRITABLE = {"OPPORTUNITY", "IS_MANUAL_OPPORTUNITY", "STAGE_ID", F_START, F_END, F_END_FACT, bx.AREA, bx.SERVICE, bx.ADDR, bx.CITY, F_ADV, F_DAYS, F_WARR, F_INV_SUM, F_INV_PURPOSE, F_REASON,
             F_KP, F_CONTRACT, F_INVOICES, F_ACTS, F_OTHER, bx.F_LEVEL, bx.F_SHIFTS, bx.F_CREW, bx.F_TERM, "TITLE", bx.OBJECT, "MYCOMPANY_ID", "ASSIGNED_BY_ID", *bx.PROJECT}
 KEEP_EMPTY = {k for k, (_, kind) in bx.PROJECT.items() if kind in ("bool", "users")}   # «нет» и пустой список — тоже значение
 MULTI_FILE = {F_KP, F_CONTRACT, F_INVOICES, F_ACTS, F_OTHER}
@@ -102,6 +102,8 @@ def write(p: dict, deal_id: int, what: str, fields: dict | None = None, comment:
     """Одна запись: поля + файл + комментарий в ленту. Проверка прав по текущей сделке из Битрикса."""
     d = bx._deal(p, deal_id, fresh=True)
     fields = {k: v for k, v in (fields or {}).items() if k in WRITABLE and (k in KEEP_EMPTY and v is not None or v not in (None, "", 0, "0"))}
+    if fields.get("OPPORTUNITY"):   # HEAD 04.12: сумму закрепляем — иначе Битрикс пересчитает её по (пустым) товарам в 0
+        fields["IS_MANUAL_OPPORTUNITY"] = "Y"
     held = []
     if stage_for and stage_for in STAGE_FLOW:
         to, allowed = STAGE_FLOW[stage_for]
@@ -136,7 +138,7 @@ def write(p: dict, deal_id: int, what: str, fields: dict | None = None, comment:
                                                          "COMMENT": f"{p['full_name']} (приложение): {comment}"}})
         # сверка: перечитываем и сравниваем простые поля
         after = bx._deal(p, deal_id, fresh=True)
-        bad = [k for k, v in fields.items() if k not in MULTI_FILE and not isinstance(v, dict) and not _same(after.get(k), v)]
+        bad = [k for k, v in fields.items() if k not in MULTI_FILE and k != "IS_MANUAL_OPPORTUNITY" and not isinstance(v, dict) and not _same(after.get(k), v)]
         log["bx"] = "ok" if not bad else "error"
         if bad:
             log["error"] = f"не записалось: {', '.join(bad)}"

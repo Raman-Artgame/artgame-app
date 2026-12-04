@@ -29,6 +29,7 @@ def test_kp_agreed_locks_price(bxc, monkeypatch):
         a = c.post("/api/bx/deals/1601/kp-agreed", headers=hdr(6000)).json()
         assert a["total"] == 1310000 and a["by"] == "P6000"
         assert "клиент согласовал КП на 1 310 000 ₸" in calls[-1][1]["fields"]["COMMENT"]
+        assert float(DEALS["1601"]["OPPORTUNITY"]) == 1310000 and DEALS["1601"].get("IS_MANUAL_OPPORTUNITY") == "Y"   # HEAD 04.12: сумма — в сделку, закреплена
         assert c.post("/api/bx/deals/1601/kp-agreed", headers=hdr(6000)).status_code == 400   # второй раз — нет
         assert c.get("/api/bx/deals/1601/full", headers=hdr(6000)).json()["kp_agreed"]["total"] == 1310000
         # канбан: ✓ факт; ориентир поверх расчёта и согласованной цены не ставится

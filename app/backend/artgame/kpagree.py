@@ -54,7 +54,10 @@ def agree(deal_id: int, p: dict = Depends(active)):
         conn.execute("INSERT INTO kp_agreed (deal_id, total, data, agreed_by) VALUES (%s,%s,%s,%s)",
                      (deal_id, total, Jsonb(data), p["id"]))
         db.audit(conn, p["id"], "kp_agreed", "deal", deal_id, {"total": total, **data})
-    bxw.write(p, deal_id, "КП согласовано", None, f"клиент согласовал КП на {bxw._fmt(total)} — сумма и нормы закреплены")
+    # HEAD 04.12 «почему сумма автоматически не пишется в карточку сделки?» — согласованная сумма сразу в сделку Битрикса
+    same = round(bx._money(d.get("OPPORTUNITY"))) == round(total)
+    bxw.write(p, deal_id, "КП согласовано", None if same else {"OPPORTUNITY": int(round(total))},
+              f"клиент согласовал КП на {bxw._fmt(total)} — сумма и нормы закреплены" + ("" if same else ", сумма записана в сделку"))
     return get(deal_id)
 
 
