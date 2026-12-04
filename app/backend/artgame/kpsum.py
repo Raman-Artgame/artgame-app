@@ -138,10 +138,7 @@ def candidates() -> list[int]:
 
 
 def main():
-    if not bxw.enabled():
-        print("kpsum: запись в Битрикс выключена")
-        return
-    db.open_pool()
+    db.open_pool()   # только читает и кладёт предложения на Пульт — работает и при выключенной записи в Битрикс
     for deal_id in candidates():
         try:
             print("kpsum", deal_id, propose(deal_id))
