@@ -206,6 +206,8 @@ function ThreadsAgent() {
     {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
+    {d.head && <label className="small thauto"><input type="checkbox" checked={!!d.auto} disabled={busy} onChange={e => go('/mkt/threads/auto', { on: e.target.checked })} />
+      {' '}Полная автоматика — агент пишет и выкладывает сам, без «Утверждаю». Пост можно снять до выхода.</label>}
     {!d.posts.length ? <p className="small muted">Постов пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">
       <div className="small muted">{dm(x.plan_date)} {x.at_time || ''} · {x.pillar || '—'} <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{(TST[x.status] || [x.status])[0]}</span>
         {x.views != null && <span> · 👁 {x.views} · ♥ {x.likes ?? 0} · 💬 {x.replies ?? 0}</span>}</div>
@@ -216,6 +218,7 @@ function ThreadsAgent() {
       {x.pub_error && <p className="small why">Threads не принял: {x.pub_error}</p>}
       {x.review_note && x.status === 'rejected' && <p className="small why">Вернул: {x.review_note}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
+      {!x.url && ['approved', 'pending'].includes(x.status) && <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/threads/posts/${x.id}/hold`)}>Снять</button>}
     </div>)}
     {d.replies.length > 0 && <><h4>Комментарии ждут ответа</h4>{d.replies.map(r => <div key={r.id} className={'thrrep' + (r.kind === 'order' ? ' order' : '')}>
       <div className="small muted">@{r.username} под «{r.title}»{r.kind === 'order' ? ' · про заказ — МОП в курсе' : ''}</div>
