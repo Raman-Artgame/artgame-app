@@ -200,9 +200,10 @@ def write(conn, week: date) -> list[dict]:
     plan = AI("threads_plan", VOICE, ctx + "\nСоставь план на неделю: 10–14 постов, баланс столпов, разные форматы (мысль, история "
               "с объекта, вопрос к аудитории, разбор ошибки клиента, закулисье). topic — до 60 знаков, angle — чем зацепит.\n"
               "Threads — визуальная лента: у большинства постов должна быть картинка. objects — номера объектов из списка, чьи фото/видео "
-              "показать (пусто — без объекта); media: photo — одно лучшее фото, carousel — до–процесс–после или подборка объектов, "
-              "video — готовый ролик объекта (только если видео > 0), none — чистый текст (мысль, вопрос; не больше трети постов). "
-              "Не выбирай объект без фото.", PLAN_SCHEMA)
+              "показать; media: photo — одно фото, carousel — 3–5 фото, video — готовый ролик объекта (только если видео > 0), "
+              "none — чистый текст (не больше трети постов). HEAD 04.12: к конкретному нашему объекту привязывай НЕ БОЛЬШЕ ОДНОГО поста "
+              "из шести; остальные — про ремесло, команду, мысли, вопросы: objects пусто, а media photo/carousel — тогда приложение "
+              "само возьмёт лучшие кадры из всего архива «Медиа» (объект в тексте не называй). Не выбирай объект без фото.", PLAN_SCHEMA)
     _rec(conn, "threads_plan", plan)
     posts = plan["posts"][:14]
     lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}" for i, p in enumerate(posts))
@@ -215,12 +216,37 @@ def write(conn, week: date) -> list[dict]:
 WRITE = write
 
 
-def pick_media(conn, oids: list[int], media: str) -> list[int]:
-    """Фото/видео к посту из «Медиа» (HEAD 04.12: «полноценно, с фотографиями»): лучшие по автометкам, только сам объект."""
+ARCHIVE_NICE = 4     # кадры из архива — только красивые по автометкам (из 5)
+REUSE_DAYS = 120     # кадр из архива не повторяем в Threads 4 месяца
+
+
+def pick_archive(conn, n: int, skip: set[int]) -> list[int]:
+    """HEAD 04.12: «у нас огромная куча фото с объектов» — лучшие кадры всего архива «Медиа», не только свежих объектов.
+    Разные объекты, без повторов за 4 месяца; объект против показа — нет."""
+    rows = conn.execute(f"""SELECT DISTINCT ON (f.object_id) f.id FROM files f JOIN objects o ON o.id=f.object_id
+                            WHERE f.kind='media' AND f.status='ready' AND f.mime LIKE 'image/%%' AND {PROJECT_ONLY}
+                              AND f.review IS DISTINCT FROM 'rejected' AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'
+                              AND coalesce((f.ai_tags->>'nice')::int, 0) >= %s AND o.publish_ok IS DISTINCT FROM false
+                              AND NOT (f.id = ANY(%s))
+                              AND NOT EXISTS (SELECT 1 FROM mkt_posts m WHERE m.channel='threads' AND m.status<>'cancelled'
+                                              AND f.id = ANY(m.file_ids) AND m.plan_date >= current_date - %s)
+                            ORDER BY f.object_id, (f.ai_tags->>'nice')::int DESC, random()""",
+                         (ARCHIVE_NICE, list(skip) or [0], REUSE_DAYS)).fetchall()
+    ids = [r["id"] for r in rows]
+    import random
+    random.shuffle(ids)
+    return ids[:n]
+
+
+def pick_media(conn, oids: list[int], media: str, skip: set[int] | None = None) -> list[int]:
+    """Фото/видео к посту из «Медиа» (HEAD 04.12: «полноценно, с фотографиями»): по автометкам. Объект указан — его кадры;
+    не указан — лучшие кадры всего архива."""
     from .mktlib import cover_sql
     oids = [int(o) for o in oids or [] if o][:5]
-    if not oids or media == "none":
+    if media == "none":
         return []
+    if not oids:
+        return pick_archive(conn, 1 if media == "photo" else 4, skip or set()) if media in ("photo", "carousel") else []
     base = f"""FROM files f WHERE f.object_id = ANY(%s) AND f.status='ready' AND f.kind IN ('media','photo')
                AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY} AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'"""
     nice = "coalesce((f.ai_tags->>'nice')::int, 2) DESC, f.created_at DESC"
@@ -271,12 +297,14 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
             return {"ok": False, "error": type(e).__name__}
         ids = []
         with conn.transaction():
+            used: set[int] = set()
             for p in posts:
                 d = week + timedelta(days=max(0, min(6, p["day"])))
                 at = SLOTS[1 if p["slot"] else 0]
                 if d < today or (d == today and at <= datetime.now(TZ).strftime("%H:%M")):
                     continue
-                fids = pick_media(conn, p.get("objects") or [], p.get("media") or "none")
+                fids = pick_media(conn, p.get("objects") or [], p.get("media") or "none", used)
+                used.update(fids)
                 oid = (p.get("objects") or [None])[0]
                 oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
                 ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, pillar, agent, status, submitted_at, author_id,
