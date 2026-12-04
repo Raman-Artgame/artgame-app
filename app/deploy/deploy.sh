@@ -14,6 +14,11 @@ if ! grep -q '^BACKUP_DRIVE_FOLDER=.' "/etc/artgame-app/$ENV.env"; then
   echo "BACKUP_DRIVE_FOLDER=$BACKUP_FOLDER_ID" >> "/etc/artgame-app/$ENV.env"
 fi
 
+# Нарезки для TikTok (mktclips, 04.12): ffmpeg/ffprobe и шрифт для текста-крючка. Ставим один раз; не вышло — выкладка идёт дальше
+command -v ffmpeg >/dev/null && test -d /usr/share/fonts/truetype/dejavu || \
+  DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y -q ffmpeg fonts-dejavu-core >/dev/null 2>&1 || \
+  echo "ffmpeg не поставился — нарезки TikTok будут ждать (mktclips: «нет ffmpeg на сервере»)" >&2
+
 # Экран: сборка во временной папке, чтобы не мусорить в репозитории
 BUILD=$(mktemp -d)
 trap 'rm -rf "$BUILD"' EXIT
@@ -52,7 +57,7 @@ chmod 755 /srv/artgame-app "$DST"; chmod -R a+rX "$DST/web"   # Caddy читае
 
 install -m 644 "$SRC"/deploy/artgame-*.service "$SRC"/deploy/artgame-*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-mediasync@$ENV.timer" "artgame-trends@$ENV.timer" "artgame-mediatag@$ENV.timer" "artgame-threads@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer"
+systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-mediasync@$ENV.timer" "artgame-trends@$ENV.timer" "artgame-mediatag@$ENV.timer" "artgame-threads@$ENV.timer" "artgame-tiktok@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer"
 systemctl restart "artgame-api@$ENV"
 # голосовые: что с движком и последними расшифровками — видно в логе выкладки (на сервер без кнопки не заглянуть)
 sudo -u artgame-app bash -c "set -a; . /etc/artgame-app/$ENV.env; set +a; cd $DST/backend && ../venv/bin/python -m artgame.voice" 2>&1 | tail -8 || true

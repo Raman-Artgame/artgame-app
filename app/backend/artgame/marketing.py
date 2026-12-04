@@ -52,7 +52,7 @@ def _files(conn, ids: list[int]) -> list[dict]:
     if not ids:
         return []
     rows = conn.execute("""SELECT f.*, pe.full_name AS by FROM files f JOIN people pe ON pe.id=f.uploaded_by
-                           WHERE f.id = ANY(%s) AND f.kind IN ('media','pub','src')""", (ids,)).fetchall()
+                           WHERE f.id = ANY(%s) AND f.kind IN ('media','photo','pub','src')""", (ids,)).fetchall()
     by = {r["id"]: r for r in rows}
     return [links(by[i]) for i in ids if i in by]
 
@@ -154,11 +154,11 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
     norms, pillars = [], None
     with db.pool.connection() as conn:
         if status:
-            rows = conn.execute(SQL + " WHERE m.status=%s ORDER BY m.plan_date NULLS LAST, m.id", (status,)).fetchall()
+            rows = conn.execute(SQL + " WHERE m.status=%s AND coalesce(m.agent, '') <> 'threads_hunt' ORDER BY m.plan_date NULLS LAST, m.id", (status,)).fetchall()
         else:
             y, mo = map(int, (ym or date.today().strftime("%Y-%m")).split("-"))
             t0, t1 = date(y, mo, 1), date(y + mo // 12, mo % 12 + 1, 1)
-            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))
+            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND coalesce(m.agent, '') <> 'threads_hunt' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))
                                           ORDER BY m.plan_date NULLS FIRST, m.id""", (t0, t1)).fetchall()
             norms = _norms(conn, t0, t1)
             pillars = _pillars(conn, t0, t1, sum(n["per_month"] for n in norms if n["kind"] not in ("video", "ig_report", "ad", "stories")))
@@ -312,6 +312,12 @@ def post_review(post_id: int, b: ReviewIn, p: dict = Depends(active)):
         out["ad_saved"] = save_ad_creatives(post_id)
     if b.approve:
         out["out_saved"] = file_finals(post_id)
+        if out.get("channel") == "instagram" and out.get("kind") == "reels":
+            try:   # HEAD 04.12: утвердил рилс для Instagram — сразу и в TikTok (иначе подхватит таймер TikTok-агента)
+                from . import mktclips
+                mktclips.mirror()
+            except Exception as ex:  # noqa: BLE001
+                print("tiktok mirror:", str(ex)[:120])
     return out
 
 

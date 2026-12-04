@@ -180,7 +180,17 @@
     var a = e.target.closest && e.target.closest('a[href]')
     if (!a) return
     var mm = a.getAttribute('href').match(/claude\.ai\/artifact\/([A-Za-z0-9]+)(#.*)?/)
-    if (!mm) return
+    if (!mm) {
+      // HEAD 04.12: ссылка на другой сайт (Битрикс, Диск…) — новой вкладкой, а не внутри места: иначе приложение уходит и надо перезаходить
+      var u; try { u = new URL(a.getAttribute('href'), location.href) } catch (x) { return }
+      if (!/^https?:$/.test(u.protocol) || u.origin === location.origin || a.hasAttribute('download') || e.button > 0 || e.ctrlKey || e.metaKey || e.shiftKey) return
+      e.preventDefault()
+      var tg = null
+      try { tg = window.parent && window.parent.Telegram && window.parent.Telegram.WebApp } catch (x) {}
+      if (tg && tg.openLink && tg.initData) { try { tg.openLink(u.href); return } catch (x) {} }
+      window.open(u.href, '_blank', 'noopener')
+      return
+    }
     var code = (P.artifacts || {})[mm[1]]
     e.preventDefault()
     if (code && window.parent !== window) window.parent.postMessage({ type: 'artgame:place', code: code, hash: mm[2] || '' }, location.origin)

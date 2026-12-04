@@ -13,6 +13,7 @@ const call = async (id, path, body) => (await fetch(API + path, { method: body ?
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
 const shots = process.env.SHOTS || '/var/tmp'
 const IMG = process.env.IMG || '/mnt/project-files/design-kit/client-docs/assets'
+const fresh = async p => { await p.evaluate(() => Object.keys(sessionStorage).filter(k => /^artgame\.(where|open)\./.test(k)).forEach(k => sessionStorage.removeItem(k))); await p.reload() }   // как новый вход (HEAD 04.12: после обновления — тот же раздел)
 const psql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qc "${q}"`)
 const shot = async (p, n) => { await p.waitForTimeout(450); return p.screenshot({ path: `${shots}/${n}.png`, fullPage: !n.match(/new|pick|sent|review/) }) }   // лист снизу — по экрану, после анимации
 
@@ -132,7 +133,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await shot(h, 'mkt-7d-head-empty')
 
   // 5. Маркетолог: «Вышло» со ссылкой → в плане «вышло»
-  await m.reload(); await m.locator('nav').waitFor()
+  await fresh(m); await m.locator('nav').waitFor()
   await m.getByText('Рилс «Кафе Алма — до и после»').click()
   await m.locator('.sheetbox').getByRole('button', { name: /Для TikTok/ }).waitFor()
   await shot(m, 'mkt-7e-tiktok-sent')
@@ -190,7 +191,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await hi.locator('.sheetbox').getByRole('button', { name: 'Утверждаю' }).click()
   await hi.locator('.mktidea', { hasText: 'Как мы считаем цену' }).locator('.badge', { hasText: 'утверждено' }).waitFor()
   await hi.close()
-  await m.reload()
+  await fresh(m)
   await m.locator('.segf').getByRole('button', { name: 'Идеи' }).click()
   await m.locator('.mktidea', { hasText: 'Как мы считаем цену' }).click()
   await m.locator('.sheetbox').getByRole('button', { name: 'В съёмку' }).click()
@@ -208,7 +209,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
     ids[tg] = (await call(tg, '/register', { full_name: name })).id
     await call(1000, `/people/${ids[tg]}`, { role_code: 'marketer', zones: ['marketing'], mkt_job: job })
   }
-  await h.reload(); await h.locator('nav').waitFor(); await tab(h, 'Команда')
+  await fresh(h); await h.locator('nav').waitFor(); await tab(h, 'Команда')
   await h.locator('.dept', { hasText: 'Маркетинг' }).locator('.head').click()
   await h.locator('.prow', { hasText: 'Кристина Ханцо' }).click()
   await h.getByText('Задача в отделе маркетинга').waitFor()
@@ -294,7 +295,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   psql(`INSERT INTO mkt_ig_day (day, followers, reach, views, profile_views) VALUES ('${ymd(0)}', 3600, NULL, NULL, NULL), ('${ymd(1)}', NULL, 2100, 7400, 180), ('${ymd(8)}', 3570, 1900, 6100, 150)`)
   psql(`INSERT INTO mkt_ig_media (id, kind, permalink, caption, posted_at, views) VALUES ('m1', 'REELS', 'https://instagram.com/reel/1', 'Роспись кафе за три дня', now() - interval '3 days', 12400), ('m2', 'FEED', 'https://instagram.com/p/2', 'Печать на стене в офисе', now() - interval '6 days', 3100)`)
   psql(`INSERT INTO mkt_settings (key, value) VALUES ('meta_last', json_build_object('at', now(), 'ok', true, 'errors', json_build_array())::text)`)
-  await t.reload()
+  await fresh(t)
   const mb = t.locator('.metabox')
   await mb.getByText('48 200 ₸').waitFor()
   await mb.getByText('подписчики (+30 за 7 дн.)').waitFor()
@@ -305,7 +306,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
     psql(`INSERT INTO mkt_meta_ad_day (ad_id, day, account, ad_name, adset_name, campaign_id, campaign_name, spend, currency, impressions, clicks, messages) VALUES ('${ad}', '${ymd(1)}', 'act_1', '${name}', 'Ж 25-45 Астана', 'c1', 'Роспись Астана', ${spend}, 'KZT', ${impr}, ${clicks}, ${msg})`)
   psql(`INSERT INTO mkt_meta_ad7 (ad_id, frequency) VALUES ('a1', 3.6)`)
   psql(`INSERT INTO mkt_ad_hints (rule, obj_id, title, text, advice) VALUES ('nolead', 'a1', 'Рилс кафе', 'Кампания «Роспись Астана», объявление «Рилс кафе»: за 7 дней потрачено 27 000 ₸ и ни одного обращения. Плановая цена заявки 5 000 ₸.', 'Остановить объявление или поменять креатив.')`)
-  await t.reload()
+  await fresh(t)
   await t.locator('.adhints').getByText('Тратит без обращений').waitFor()
   await t.locator('.adhints').getByText('Часть подсказок молчит').or(t.locator('.adhints').getByText('Подсказки пока молчат')).waitFor()
   await t.locator('.adtabs').getByRole('button', { name: 'Кампании' }).click()
@@ -356,7 +357,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   // 10. «Пак элементов» и редактор сторис: скачать элемент, собрать сторис в рамке, отправить в публикацию
   await e.unroute('https://upload.example/**')
   await e.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'drvBIG00000093' }) }))
-  await e.reload()
+  await fresh(e)
   await e.locator('.mktnav').getByRole('button', { name: 'Сторис' }).click()   // редактор — отдельной вкладкой
   await e.locator('.kittile.tall').nth(11).waitFor()
   await e.waitForFunction(() => [...document.querySelectorAll('.kittile img')].every(i => i.complete && i.naturalWidth))

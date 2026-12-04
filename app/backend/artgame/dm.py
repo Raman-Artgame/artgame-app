@@ -6,6 +6,9 @@
   ВСЕ HEAD (подпись — кто ответил); другие сотрудники чужие вопросы не видят. В dm: broadcast_id или head_id IS NULL.
 - Личные чаты: любой ↔ любой (сотрудник ↔ сотрудник, HEAD ↔ сотрудник), видят только двое — таблица pm.
 - Бот (HEAD 10–11.11): в Telegram уходят ТОЛЬКО объявления; о личном и вопросах бот молчит. Текст сотрудника боту → «HEAD».
+- HEAD 04.12 («почему мне сообщение в чат не пришло?» — МОП писал лично, HEAD не узнал): личное сообщение HEAD — одно
+  уведомление в боте «Личное от …» с кнопкой «Открыть чат»; новое сообщение заменяет прежнее, прочитал/ответил — бот его удаляет.
+  Сотрудникам о личном бот по-прежнему молчит.
 Ничего не удаляется (личные чаты с HEAD до 11.11 из dm скопированы в pm, миграция 045).
 """
 import sys
@@ -56,6 +59,55 @@ def ping(ids: list[int]) -> None:
                 BOT("deleteMessage", chat_id=cur["tg_id"], message_id=cur["msg_id"])
         except Exception as e:  # noqa: BLE001 — человек сам удалил или прошло 48 ч
             print("dm notice delete:", e, file=sys.stderr)
+
+
+def pm_notice(rid: int, fresh: bool = True) -> None:
+    """HEAD 04.12: личное сообщение HEAD — одно уведомление в боте (кто написал, последнее сообщение, сколько непрочитанных).
+    Прежнее уведомление удаляется, новое приходит со звуком. Только получателю с ролью HEAD; сотрудникам — нет.
+    fresh=False (HEAD прочитал/ответил): уведомление убираем, только когда непрочитанных личных не осталось."""
+    try:
+        with db.pool.connection() as conn:
+            h = conn.execute("SELECT tg_id FROM people WHERE id=%s AND role_code='head' AND status='active'", (rid,)).fetchone()
+            if not h or not _real(h["tg_id"]):
+                return
+            rows = conn.execute("""SELECT pe.full_name, count(*) AS n, max(m.created_at) AS at,
+                                          (array_agg(CASE WHEN m.text='' THEN '📎 файл' ELSE m.text END ORDER BY m.created_at DESC))[1] AS last
+                                   FROM pm m JOIN people pe ON pe.id=m.sender_id
+                                   WHERE m.recipient_id=%s AND m.read_at IS NULL GROUP BY pe.full_name ORDER BY at DESC""", (rid,)).fetchall()
+            if not fresh and rows:
+                return
+            old = conn.execute("DELETE FROM dm_notice WHERE person_id=%s RETURNING tg_id, msg_id", (rid,)).fetchone()
+        if old:
+            try:
+                BOT("deleteMessage", chat_id=old["tg_id"], message_id=old["msg_id"])
+            except Exception as e:  # noqa: BLE001 — уже удалено или прошло 48 ч
+                print("pm notice delete:", e, file=sys.stderr)
+        if not rows:
+            return
+        n = sum(r["n"] for r in rows)
+        last = rows[0]["last"] or ""
+        last = last if len(last) <= 300 else last[:300] + "…"
+        text = f"✉️ Личное от {rows[0]['full_name']}:\n{last}"
+        if len(rows) > 1 or n > 1:
+            text += f"\n\nНепрочитанных личных: {n} — от " + ", ".join(r["full_name"] for r in rows)
+        mid = PM_SEND(h["tg_id"], text)
+        if mid:
+            with db.pool.connection() as conn:
+                conn.execute("""INSERT INTO dm_notice (person_id, tg_id, msg_id, n) VALUES (%s,%s,%s,%s)
+                                ON CONFLICT (person_id) DO UPDATE SET tg_id=EXCLUDED.tg_id, msg_id=EXCLUDED.msg_id, n=EXCLUDED.n, updated_at=now()""",
+                             (rid, h["tg_id"], mid, n))
+    except Exception as e:  # noqa: BLE001 — бот не должен ломать сам чат
+        print("pm notice:", e, file=sys.stderr)
+
+
+def pm_send(tg_id: int, text: str) -> int | None:
+    from . import tgbot
+    r = tgbot.CALL("sendMessage", chat_id=tg_id, text=text, reply_markup={"inline_keyboard": [[
+        {"text": "Открыть чат", "web_app": {"url": tgbot.app_url() + "?go=chat"}}]]})
+    return (r or {}).get("message_id")
+
+
+PM_SEND = pm_send   # тесты подменяют
 
 
 def _real(tg) -> bool:
@@ -237,7 +289,7 @@ def _peer(conn, pid: int, me: int) -> dict:
 
 
 @router.get("/pm/{pid}")
-def pm_dialog(pid: int, p: dict = Depends(active)):
+def pm_dialog(pid: int, bg: BackgroundTasks, p: dict = Depends(active)):
     """Личный чат двоих. Видят только эти двое (HEAD «смотрит как» — видит глазами сотрудника, прочтение не отмечается)."""
     me = p["id"]
     with db.pool.connection() as conn:
@@ -245,13 +297,13 @@ def pm_dialog(pid: int, p: dict = Depends(active)):
         items = conn.execute(f"""SELECT m.id, m.sender_id = %(me)s AS mine, m.text, m.via, m.read_at, m.created_at, {COLS}
                                 FROM pm m LEFT JOIN chat_files cf ON cf.id=m.att_id WHERE (m.sender_id=%(me)s AND m.recipient_id=%(o)s) OR (m.sender_id=%(o)s AND m.recipient_id=%(me)s)
                                 ORDER BY m.created_at, m.id""", {"me": me, "o": pid}).fetchall()
-        if not ctx():
-            conn.execute("UPDATE pm SET read_at=now() WHERE sender_id=%s AND recipient_id=%s AND read_at IS NULL", (pid, me))
+        if not ctx() and conn.execute("UPDATE pm SET read_at=now() WHERE sender_id=%s AND recipient_id=%s AND read_at IS NULL", (pid, me)).rowcount:
+            bg.add_task(pm_notice, me, False)   # прочитал — уведомление в боте убрать (или оставить про других)
     return {"person": {k: who[k] for k in ("id", "full_name", "role_title", "status")}, "items": [pack(r) for r in items]}
 
 
 @router.post("/pm/{pid}")
-def pm_write(pid: int, b: MsgIn, p: dict = Depends(active)):
+def pm_write(pid: int, b: MsgIn, bg: BackgroundTasks, p: dict = Depends(active)):
     me = p["id"]
     with db.pool.connection() as conn, conn.transaction():
         who = _peer(conn, pid, me)
@@ -261,8 +313,12 @@ def pm_write(pid: int, b: MsgIn, p: dict = Depends(active)):
         if dup:
             return conn.execute("SELECT * FROM pm WHERE att_id=%s", (att,)).fetchone() or {}
         row = conn.execute("INSERT INTO pm (sender_id, recipient_id, text, att_id) VALUES (%s,%s,%s,%s) RETURNING *", (me, pid, text, att)).fetchone()
-        conn.execute("UPDATE pm SET read_at=now() WHERE sender_id=%s AND recipient_id=%s AND read_at IS NULL", (pid, me))   # ответил — прочитал
+        answered = conn.execute("UPDATE pm SET read_at=now() WHERE sender_id=%s AND recipient_id=%s AND read_at IS NULL", (pid, me)).rowcount   # ответил — прочитал
         db.audit(conn, me, "pm_add", "pm", row["id"], {"to": pid})
+    if who["role_code"] == "head" and not ctx():
+        bg.add_task(pm_notice, pid)   # HEAD 04.12: личное HEAD — уведомление в бот
+    if answered:
+        bg.add_task(pm_notice, me, False)
     return row
 
 

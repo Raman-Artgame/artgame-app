@@ -261,6 +261,7 @@ export async function stopViewAs() {
   const t = viewAs()
   if (t.startsWith('test:')) await flush().catch(() => {})   // тест: отправить своё неотправленное от тестового сотрудника
   setViewAs('')
+  try { Object.keys(sessionStorage).filter(k => /^artgame\.(where|open)\./.test(k)).forEach(k => sessionStorage.removeItem(k)) } catch { /* */ }   // «Вернуться к себе» — снова Пульт (не восстанавливаем раздел, 04.12)
   return api('/view-as/stop', { method: 'POST', body: { target: t || '-' }, noView: true }).catch(() => {}).finally(() => location.reload())
 }
 

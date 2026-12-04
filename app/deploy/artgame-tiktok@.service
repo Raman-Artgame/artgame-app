@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: TikTok-агент: утверждённые ролики в черновики TikTok, «Вышло» по статусу (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.mkttiktok

@@ -242,6 +242,22 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
 }
 
 // Любая ссылка на файл приложения (/api/files/…/content) открывается здесь же, а не в браузере (HEAD 09.11)
+// HEAD 04.12: «не открываются отдельные ссылки, всё внутри приложения… приходится перезаходить» —
+// любая ссылка на другой сайт (Битрикс, Диск, Meta, WhatsApp…) — только новой вкладкой (в Telegram — его браузером), приложение остаётся открытым
+export function openOutside(href) {
+  const t = window.Telegram?.WebApp
+  if (t?.openLink && t.initData) { try { t.openLink(href); return } catch { /* ниже */ } }
+  window.open(href, '_blank', 'noopener')
+}
+function outside(e) {
+  if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey || e.shiftKey) return false
+  const a = e.target.closest?.('a[href]')
+  if (!a || a.hasAttribute('download')) return false
+  let u; try { u = new URL(a.getAttribute('href'), location.href) } catch { return false }
+  if (!/^https?:$/.test(u.protocol) || u.origin === location.origin) return false
+  e.preventDefault(); openOutside(u.href); return true
+}
+
 export function FileLinks() {
   const [f, setF] = useState(null)
   const [list, setList] = useState(null)
@@ -251,6 +267,7 @@ export function FileLinks() {
     const isFile = a => { const h = a.getAttribute('href') || ''; return /\/(content|thumb|hrthumb)\b/.test(h) && !/[?&]dl=1/.test(h) && !a.hasAttribute('download') }
     const item = a => ({ url: a.getAttribute('href'), name: a.getAttribute('title') || a.textContent.trim() || '' })
     const on = e => {
+      if (outside(e)) return
       const a = e.target.closest?.('a[href*="/api/files/"], a[href*="/api/hr/files/"]')
       if (!a || !isFile(a) || e.defaultPrevented) return
       e.preventDefault()

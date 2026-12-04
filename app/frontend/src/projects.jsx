@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { DealPath } from './relay.jsx'
-import { Receipt, StatusMark } from './ui.jsx'
+import { Receipt, StatusMark, openCard } from './ui.jsx'
 import { api, uuid } from './api.js'
 import { Skeleton, cleanTitle, money } from './crm.jsx'
 import { Gallery, ProdTips, uploadBig } from './objects.jsx'
@@ -30,6 +30,8 @@ export function Projects({ openDeal, me, focus, onFocus }) {
   const [busy, setBusy] = useState(false)
   const [seg, setSeg] = useState('work')
   const [open, setOpen] = useState(null)
+  useEffect(() => { openCard('proj', open?.id) }, [open])
+  useEffect(() => () => openCard('proj', null), [])
   const [co, setCo] = useState(false), [coOk, setCoOk] = useState(false)   // «Подрядчики» для кураторов, Главных, Про, МОП (HEAD 28.11)
   useEffect(() => { if (me && me.role_code !== 'head') api('/hr/base/co/meta').then(x => setCoOk(x.ok), () => {}) }, [])
   const load = fresh => { setBusy(true); setErr(''); return api(`/bx/projects${fresh ? '?fresh=1' : ''}`).then(setD, e => setErr(e.message)).finally(() => setBusy(false)) }

@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel, Field
 
 from . import constants as consts
-from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
+from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances
 from . import shiftvideo
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
@@ -58,6 +58,8 @@ app.include_router(adrules.router)     # кампании и объявлени�
 app.include_router(adreports.router)    # отчёт таргетолога: файл на Диск + сверка с Meta и Битриксом, «Принято» HEAD (HEAD 26.11)
 app.include_router(mktlib.router)      # рубрики и поиск «Медиа», исходники в рубрику, сценарий → съёмка (HEAD 24.11)
 app.include_router(mktstats.router)    # «Итоги»: что залетело по рубрикам и форматам, недельный вывод агентства (HEAD 26.11)
+app.include_router(mktthunt.router)   # Threads: поиск «ищу художника» и комментарии (HEAD 04.12)
+app.include_router(mkttiktok.router)   # TikTok-агент: утверждённые ролики — в черновики TikTok (HEAD 04.12)
 app.include_router(mktthreads.router)   # Threads-агент: план недели, публикация по «Утверждаю», комментарии (HEAD 03.12)
 app.include_router(mktplaces.router)    # «Площадки»: OLX, 2ГИС, карты, Threads, доступы, час площадок (HEAD 03.12)
 app.include_router(mktsrc.router)       # «Откуда заявки»: кодовые слова публикаций (HEAD 03.12)

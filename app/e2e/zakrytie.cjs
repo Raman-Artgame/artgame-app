@@ -10,6 +10,8 @@ const { chromium } = require('playwright')
 const { execSync } = require('child_process')
 const crypto = require('crypto')
 const assert = require('assert')
+// новый вход: забыть раздел и открытую карточку (после обновления приложение их восстанавливает — HEAD 04.12)
+const fresh = async p => { await p.evaluate(() => Object.keys(sessionStorage).filter(k => /^artgame\.(where|open)\./.test(k)).forEach(k => sessionStorage.removeItem(k))); await p.reload() }
 const BE = __dirname + '/../backend'
 const PY = process.env.PY || `${BE}/.venv/bin/python`
 const SIG = {}
@@ -128,7 +130,7 @@ async function closeStep(p) {
   const vid = psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, review)
                     SELECT gen_random_uuid(), 1710, 'media', 'Процесс школа.mp4', 'video/mp4', 9000000, drive_id, ${people[3000]}, 'ready', 'video', 'pending'
                     FROM files WHERE object_id=1710 AND kind='photo' ORDER BY id LIMIT 1 RETURNING id`)
-  await g.reload(); await tab(g, 'Проекты'); await g.locator('.pcard', { hasText: '№ 1710' }).click(); await box.waitFor()
+  await g.reload(); await box.waitFor()   // HEAD 04.12: после обновления открыт тот же проект
   await box.getByText('Продакшн: видео 1 · ждут HEAD: 1').waitFor()
   await box.locator('input[type=date]').fill(day(-1))
   await box.getByRole('button', { name: 'Работы сданы' }).click()
@@ -298,7 +300,7 @@ async function closeStep(p) {
   assert.strictEqual((await call(6000, '/bx/deals/1710/close')).stage, 'UC_BMKDS4', '«На закрытие» сам перевёл в «Оплата+закрывающие»')
 
   // HEAD «Закрыть»: «Оплата получена» и «Окончание факт» в Битрикс, без денег в ленте; паспорт снимком, PDF в «ДОКУМЕНТЫ»
-  await h.reload()
+  await fresh(h)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
   await h.locator('.qrow', { hasText: 'Ждут закрытия: 1' }).click()
   await h.locator('.card', { hasText: 'Ждут решения · 1' }).locator('.qrow', { hasText: '№ 1710' }).getByRole('button', { name: 'Закрыть', exact: true }).click()
   await h.locator('.toast', { hasText: '№ 1710 закрыта: «Оплата получена», паспорт сохранён' }).waitFor()

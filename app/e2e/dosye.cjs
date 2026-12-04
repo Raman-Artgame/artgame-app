@@ -3,6 +3,8 @@ const { chromium } = require('playwright')
 const { execSync } = require('child_process')
 const fs = require('fs')
 const assert = require('assert')
+// новый вход: забыть раздел и открытую карточку (после обновления приложение их восстанавливает — HEAD 04.12)
+const fresh = async p => { await p.evaluate(() => Object.keys(sessionStorage).filter(k => /^artgame\.(where|open)\./.test(k)).forEach(k => sessionStorage.removeItem(k))); await p.reload() }
 const BE = __dirname + '/../backend'
 const PY = process.env.PY || `${BE}/.venv/bin/python`
 const sign = id => execSync(`cd ${BE} && ${PY} -c "import sys;sys.path+=['tests'];from conftest import make_init_data;print(make_init_data({'id':${id},'first_name':'Тест'}))"`).toString().trim()
@@ -88,7 +90,7 @@ async function tab(p, name) {
   assert.ok(t.toLowerCase().includes('надёжность') && t.includes('опоздал') && t.includes('пришёл на пробную'))
   // 1в. База: Данияр — «ненадёжный» и почему
   await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'base'))
-  await h.reload()
+  await fresh(h)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
   await tab(h, 'Команда')
   const dan = h.locator('.tbrow', { hasText: 'Данияр' })
   await dan.waitFor()

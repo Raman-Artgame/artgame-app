@@ -21,7 +21,7 @@ import { TeamPath, countOf, markLabel, markOf, useMarks } from './grow.jsx'
 import { Feedback } from './feedback.jsx'
 import { Chat, useUnread } from './dm.jsx'
 import { Pulse, ViewAsBar, ViewAsCard, usePulse } from './head.jsx'
-import { useWide } from './ui.jsx'
+import { openCard, useWide } from './ui.jsx'
 import { Study } from './study.jsx'
 import { ScriptBook } from './steplines.jsx'
 import './tokens.css'
@@ -130,13 +130,17 @@ function Main({ me, onMe, web, logout }) {
   const mkt = role === 'marketer'   // рабочее место маркетинга (HEAD 14.11)
   // «Мои объекты» (HEAD 01.12): у тех, кто бывает куратором ГИП, — первая вкладка, приложение открывается с неё
   const gipRole = GIP_ROLES.has(role) && !me.guest_until
-  const [tab, setTab] = useState(isHead ? 'home' : me.guest_until ? 'shift' : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : gipRole ? 'gip' : 'shift')
-  const [dealId, setDealId] = useState(null)
-  const [leadId, setLeadId] = useState(null)
+  // HEAD 04.12: «после обновления оставаться на том же блоке и странице, а не перекидывать на пульт» —
+  // раздел и открытая карточка (сделка, лид, проект) живут в sessionStorage этой вкладки браузера; новая вкладка/вход — как раньше
+  const whereKey = 'artgame.where.' + me.id + '.' + role + '.' + (viewAs() || '')
+  const [was] = useState(() => { try { return JSON.parse(sessionStorage.getItem(whereKey) || 'null') || {} } catch { return {} } })
+  const [tab, setTab] = useState(was.tab ? was.tab : isHead ? 'home' : me.guest_until ? 'shift' : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : gipRole ? 'gip' : 'shift')
+  const [dealId, setDealId] = useState(() => was.tab === 'deals' && openCard('deal') || null)
+  const [leadId, setLeadId] = useState(was.tab === 'leads' && was.lead || null)
   const [reviewView, setReviewView] = useState(null)   // HEAD 28.11: строка Пульта открывает свой раздел «Проверки»
   const [dealTools, setDealTools] = useState(null)   // «Расчёт» из меню со сделкой (HEAD 28.11): карточка откроется сразу с окном расчёта
   const openDeal = id => { setDealId(id); setDealTools(null); setTab('deals') }
-  const [projId, setProjId] = useState(null)   // «Открыть проект» из блока «Проект» карточки сделки (HEAD 30.11)
+  const [projId, setProjId] = useState(() => was.tab === 'projects' && openCard('proj') || null)   // «Открыть проект» из блока «Проект» карточки сделки (HEAD 30.11)
   const openProject = id => { setProjId(id); setTab('projects') }
   const openLead = id => { setLeadId(id); setTab('leads') }
   const openMonth = () => setTab(['mop', 'mop_vip'].includes(me.role_code) ? 'mine' : 'month')   // МОП: деньги месяца — в «Кабинете» (HEAD 28.11)
@@ -153,9 +157,10 @@ function Main({ me, onMe, web, logout }) {
     if (t.startsWith('cand:')) { try { sessionStorage.setItem('artgame.team.v', 'hr'); sessionStorage.setItem('artgame.cand.open', t.slice(5)) } catch { /* */ } setTab('people'); return }   // Пульт → карточка кандидата (HEAD 01.12)
     if (t === 'people:hr' || t === 'people:co') { try { sessionStorage.setItem('artgame.team.v', t.slice(7)) } catch { /* */ } setTab('people'); return }
     if (t === 'fin:cash') { setFinView('cash'); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
+  useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift|chat)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -241,7 +246,7 @@ function Main({ me, onMe, web, logout }) {
         {guest && <span className="tag guesttag">Гость до {me.guest_until.slice(8, 10)}.{me.guest_until.slice(5, 7)}</span>}
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
-      {unread > 0 && tab !== 'chat' && !isHead && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
+      {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
       {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
         tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
@@ -471,6 +476,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   const main = fold ? tabs.slice(0, MAX - 1) : tabs
   const rest = fold ? tabs.slice(MAX - 1) : []
   const inRest = rest.find(([k]) => k === tab)
+  const restN = rest.reduce((n, [k]) => n + (counts[k] || 0), 0)   // HEAD 04.12: «Чат» у HEAD в «Ещё» — цифра непрочитанного и на «Ещё»
   // лента листается (HEAD 14.11): у края, за которым ещё кнопки, — затемнение со стрелкой (только рисунок, нажатия проходят к кнопкам); точка — если там непрочитанное
   const ref = useRef(null)
   const [edge, setEdge] = useState({ l: false, r: false, dot: false })
@@ -490,7 +496,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   }, [on, tabs.length, tab, JSON.stringify(counts)])
   return <>
     {more && <div className="sheet" onClick={() => setMore(false)}><div className="sheetbox" onClick={e => e.stopPropagation()}>
-      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}</button>)}
+      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
     </div></div>}
     <div className="navspace" aria-hidden="true" />{/* место под панель: она закреплена у нижнего края (HEAD 09.11: «везде прыгает») */}
     {on && edge.l && <div className="navhint l" aria-hidden="true">‹</div>}
@@ -498,7 +504,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
     <nav ref={ref} className={on ? 'scroll' : ''}>
       {main.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}
         ref={el => { if (el && tab === k && scroll) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
-      {rest.length > 0 && <button className={inRest ? 'on' : ''} onClick={() => setMore(true)}><Icon k={inRest ? inRest[0] : 'more'} />{inRest ? inRest[1] : 'Ещё'}</button>}
+      {rest.length > 0 && <button className={inRest ? 'on' : ''} onClick={() => setMore(true)}><Icon k={inRest ? inRest[0] : 'more'} />{inRest ? inRest[1] : 'Ещё'}{restN && !inRest ? <i className="cnt" aria-hidden="true">{restN}</i> : null}</button>}
     </nav>
   </>
 }
