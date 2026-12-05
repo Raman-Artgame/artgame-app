@@ -2410,3 +2410,8 @@ body.web .partywrap { max-width: 760px; }
 .pslip .pproj summary { display: flex; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
 .pslip .pproj summary > span:first-child { display: flex; flex-direction: column; min-width: 0; }
 .pslip .pproj[open] summary { margin-bottom: 6px; }
+/* «Как тебе платят» (HEAD 05.12) */
+.card.duty.payrules { border-left: 4px solid var(--ok, var(--accent)); }
+.card.duty.payrules .payex { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.card.duty.payrules .payex div { margin: 3px 0; }
+.card.duty.payrules .payex-total { display: flex; justify-content: space-between; margin-top: 8px !important; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.12); }

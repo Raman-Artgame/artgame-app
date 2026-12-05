@@ -11,7 +11,7 @@ const DZ_ROLES = new Set(['lead_designer', 'designer_asst'])
 const BX_ROLES = new Set(['mop', 'mop_vip', 'head', ...DZ_ROLES])   // head — Алина ведёт сделки (HEAD 01.12)
 
 // Только HEAD: назначить роль и зоны, закрыть вход ушедшему (история остаётся).
-export function People({ ROLE, ZONE, openViewAs }) {
+export function People({ ROLE, ZONE, openViewAs, rulesOf }) {
   const [list, setList] = useState(null)
   const [bx, setBx] = useState(null)
   const [err, setErr] = useState('')
@@ -31,7 +31,7 @@ export function People({ ROLE, ZONE, openViewAs }) {
   // кто раскрыт — помним здесь: после смены роли человек переезжает в другой отдел и остаётся раскрытым
   const isOpen = p => opened.has(p.id) || (p.status === 'pending' && !opened.has(-p.id))
   const flip = p => setOpened(o => { const n = new Set(o); if (isOpen(p)) { n.delete(p.id); n.add(-p.id) } else { n.add(p.id); n.delete(-p.id) } return n })
-  const one = p => <PersonRow key={p.id} p={p} open={isOpen(p)} flip={() => flip(p)} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} />
+  const one = p => <PersonRow key={p.id} p={p} open={isOpen(p)} flip={() => flip(p)} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} />
   const dOpen = (t, l) => depts.has(t) || l.some(isOpen)
   const dFlip = (t, l) => { if (dOpen(t, l)) { setDepts(d => { const n = new Set(d); n.delete(t); return n }); setOpened(o => { const n = new Set(o); l.forEach(p => { n.delete(p.id); n.add(-p.id) }); return n }) }
     else setDepts(d => new Set([...d, t])) }
@@ -70,7 +70,8 @@ function NameEdit({ p, save }) {
   </div>
 }
 
-function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole }) {
+function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
+  const [rules, setRules] = useState(false)
   return <div className="person">
     <div className="prow" onClick={flip}><div><b>{p.full_name}</b>{p.nickname && <span className="nick"> · {p.nickname}</span>} {p.status === 'pending' && <span className="tag st-rejected">ждёт роли</span>}
       {/* HEAD 03.12: в «Команде» видно гостей и новичков */}
@@ -83,6 +84,10 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole }) {
     {open && <div className="pedit">
       <NameEdit key={`${p.full_name}|${p.nickname || ""}`} p={p} save={save} />
       {p.role_code !== 'head' && <div><DossierBtn q={{ person: p.id }} label="Досье: анкета, смены, оценки" /></div>}
+      {/* HEAD 05.12: «зашёл к Глебу и не увидел правила» — правила игры и оплата каждой роли человека прямо здесь */}
+      {rulesOf && p.role_code && p.role_code !== 'head' && <div><button className="ghost mini" onClick={() => setRules(!rules)}>{rules ? 'Скрыть правила игры' : 'Правила игры и оплата'}</button></div>}
+      {rules && <div className="dutybody">{[...new Set([p.acting_role, p.role_code, ...(p.extra_roles || [])].filter(Boolean))]
+        .map(r => <React.Fragment key={r}>{rulesOf(r, p.id) || <p className="small muted">Для роли «{ROLE[r] || r}» правил игры ещё нет.</p>}</React.Fragment>)}</div>}
 
       <div>{p.tg_username && <span className="muted small">@{p.tg_username} </span>}
         {p.profile_at ? <div className="small muted">{[[p.last_name, p.first_name, p.middle_name].filter(Boolean).join(' '),
