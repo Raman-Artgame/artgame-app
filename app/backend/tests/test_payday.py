@@ -179,3 +179,20 @@ def test_cancel_owner_only(client, team, monkeypatch):  # noqa: F811
     assert client.get("/api/fin/dict", headers=hdr(1000)).json()["owner"] is True
     assert client.post(f"/api/fin/ledger/{a['id']}/cancel", headers=hdr(1500)).status_code == 403
     assert client.post(f"/api/fin/ledger/{a['id']}/cancel", headers=hdr(1000)).json()["ok"]
+
+
+def test_pay_note(client, team, monkeypatch):  # noqa: F811
+    """HEAD 05.12: отметка сотруднику к расчёту месяца — ставит только HEAD, сотрудник видит в «Мои выплаты», новая заменяет старую."""
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    ym = datetime.now(TZ).strftime("%Y-%m")
+    client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000))
+    sup = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    body = {"payee_id": sup["id"], "text": "Переплата командировочных, осталось отработать 5 814 ₸"}
+    assert client.post(f"/api/fin/payroll/{ym}/note", json=body, headers=hdr(2000)).status_code == 403
+    assert client.post(f"/api/fin/payroll/{ym}/note", json=body, headers=hdr(1000)).json()["ok"]
+    assert client.post(f"/api/fin/payroll/{ym}/note", json={**body, "text": "вторая"}, headers=hdr(1000)).status_code == 200
+    row = next(r for r in client.get(f"/api/fin/payroll/{ym}", headers=hdr(1000)).json()["rows"] if r["name"] == "P2000")
+    assert row["note"] == "вторая"
+    assert client.get(f"/api/fin/my?ym={ym}", headers=hdr(2000)).json()["note"] == "вторая"
+    client.post(f"/api/fin/payroll/{ym}/note", json={**body, "text": " "}, headers=hdr(1000))
+    assert client.get(f"/api/fin/my?ym={ym}", headers=hdr(2000)).json()["note"] is None

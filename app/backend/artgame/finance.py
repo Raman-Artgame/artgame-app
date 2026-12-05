@@ -615,6 +615,8 @@ def payroll(ym: str, p: dict = Depends(require_head)):
         pend = conn.execute("SELECT * FROM fin_accruals WHERE period=%s AND status='pending' ORDER BY id", (ym,)).fetchall()
         paid = conn.execute("""SELECT payee_id, coalesce(sum(amount),0) AS s, max(op_date) AS last FROM fin_ledger
                                WHERE period=%s AND article_code='payroll' AND status='active' GROUP BY payee_id""", (ym,)).fetchall()
+        notes = {r["payee_id"]: r["text"] for r in conn.execute(
+            "SELECT payee_id, text FROM fin_pay_notes WHERE period=%s AND status='active'", (ym,)).fetchall()}
     paid_by = {r["payee_id"]: r for r in paid}
     with db.pool.connection() as conn:
         chk = checks_by(conn, ym)
@@ -641,9 +643,29 @@ def payroll(ym: str, p: dict = Depends(require_head)):
                      "payments": mine, "paid_official": sum(_f(x["amount"]) for x in mine if x["official"]),
                      "checks": [a for a in mine_acc if a["kind"] == "reimburse"], "checks_total": ck["total"], "checks_paid": ck["paid"], "checks_due": ck["due"],
                      "pending": later, "pending_sum": sum(_f(a["amount"]) for a in later),
-                     "left": round(accrued - got, 2), "last_paid": paid_by.get(f["id"], {}).get("last")})
+                     "left": round(accrued - got, 2), "last_paid": paid_by.get(f["id"], {}).get("last"), "note": notes.get(f["id"])})
     return {"month": ym, "rows": rows, "accrued": sum(r["accrued"] for r in rows), "paid": sum(r["paid"] for r in rows),
             "paid_official": sum(r["paid_official"] for r in rows), "checks_due": sum(r["checks_due"] for r in rows), "left": sum(r["left"] for r in rows), "pending": sum(r["pending_sum"] for r in rows)}
+
+
+class NoteIn(BaseModel):
+    payee_id: int
+    text: str = Field(max_length=600)   # пусто — убрать отметку
+
+
+@router.post("/fin/payroll/{ym}/note")
+def payroll_note(ym: str, b: NoteIn, p: dict = Depends(require_head)):
+    """HEAD 05.12: отметка сотруднику к расчёту месяца (переплата, что отработать и т. п.) — видна ему в «Мои выплаты»."""
+    bounds(ym)
+    text = b.text.strip()
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM fin_payees WHERE id=%s", (b.payee_id,)).fetchone():
+            raise HTTPException(404, "нет такого получателя")
+        conn.execute("UPDATE fin_pay_notes SET status='cancelled' WHERE period=%s AND payee_id=%s AND status='active'", (ym, b.payee_id))
+        if text:
+            conn.execute("INSERT INTO fin_pay_notes (period, payee_id, text, created_by) VALUES (%s,%s,%s,%s)", (ym, b.payee_id, text, p["id"]))
+        db.audit(conn, p["id"], "fin_pay_note", "fin_payees", b.payee_id, {"period": ym, "text": text})
+    return {"ok": True, "note": text or None}
 
 
 class ManualIn(BaseModel):
@@ -825,8 +847,10 @@ def my_pay(ym: str | None = None, p: dict = Depends(active)):
                                l.note LIKE 'Аванс:%%' AS advance
                                FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code WHERE l.period=%s AND l.payee_id=%s
                                AND l.article_code='payroll' AND l.status='active' ORDER BY l.op_date""", (ym, f["id"])).fetchall()]
+        note = conn.execute("SELECT text FROM fin_pay_notes WHERE period=%s AND payee_id=%s AND status='active'", (ym, f["id"])).fetchone()
     accrued, paid = sum(_f(x["amount"]) for x in lines), sum(_f(x["amount"]) for x in pays)
-    return {"month": ym, "lines": lines, "pending": pending, "payments": pays, "accrued": accrued, "paid": paid, "left": round(accrued - paid, 2), "rate": rate, "live": live}
+    return {"month": ym, "lines": lines, "pending": pending, "payments": pays, "accrued": accrued, "paid": paid, "left": round(accrued - paid, 2), "rate": rate, "live": live,
+            "note": note["text"] if note else None}
 
 
 @router.post("/fin/my/ack/{ledger_id}")

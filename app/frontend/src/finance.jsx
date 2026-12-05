@@ -377,6 +377,9 @@ function PayRow({ r, m, d, reload, strict }) {
   const adj = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +v.adj, detail: v.detail } }).then(reload, err(setE))
   const bonus = () => api(`/fin/payroll/${m}/accrual`, { method: 'POST', body: { payee_id: r.id, amount: +prem.amount, detail: prem.detail, bonus: true } })
     .then(() => { setPrem(null); reload() }, err(setE))
+  // HEAD 05.12: отметка сотруднику к расчёту месяца — видна ему в «Мои выплаты»
+  const [note, setNote] = useState(null)
+  const saveNote = () => api(`/fin/payroll/${m}/note`, { method: 'POST', body: { payee_id: r.id, text: note } }).then(() => { setNote(null); reload() }, err(setE))
   const drop = id => api(`/fin/accruals/${id}/cancel`, { method: 'POST' }).then(reload, err(setE))
   const pct = r.accrued > 0 ? Math.max(0, Math.min(100, r.paid / r.accrued * 100)) : 0
   const payForm = <>
@@ -399,7 +402,13 @@ function PayRow({ r, m, d, reload, strict }) {
     {card && <PayeeCard id={r.id} ym={m} onClose={() => setCard(false)} />}
     {open && <div className="dealedit">
       <div className="pcardbtns"><button className="ghost mini" onClick={() => setCard(true)}>📋 Подробно: проекты, смены, все месяцы</button>
-        <button className="ghost mini" onClick={() => setPrem(prem ? null : { amount: '', detail: '' })}>🎁 Премия от HEAD</button></div>
+        <button className="ghost mini" onClick={() => setPrem(prem ? null : { amount: '', detail: '' })}>🎁 Премия от HEAD</button>
+        <button className="ghost mini" onClick={() => setNote(note === null ? (r.note || '') : null)}>📝 Отметка сотруднику</button></div>
+      {r.note && note === null && <p className="small paynote">📝 {r.note}</p>}
+      {note !== null && <div className="premform">
+        <textarea rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="Например: переплата командировочных, осталось отработать…" />
+        <button onClick={saveNote}>{note.trim() ? 'Сохранить отметку' : 'Убрать отметку'}</button>
+        <p className="small muted">Сотрудник увидит её в «Мои выплаты» за «{ymTitle(m)}». Деньги не меняет.</p></div>}
       {prem && <div className="premform">
         <input inputMode="numeric" value={prem.amount} onChange={e => setPrem({ ...prem, amount: e.target.value.replace(/\D/g, '') })} placeholder="Премия, ₸" />
         <input value={prem.detail} onChange={e => setPrem({ ...prem, detail: e.target.value })} placeholder="За что (увидит сотрудник)" />
@@ -935,14 +944,16 @@ export function StockSpend() {
 // ---------- мои выплаты: каждый видит только своё ----------
 
 const LINE = { piece: 'Смены', bonus: 'Бонус', topup: 'Доплата до минимума', salary: 'Оклад', mop_pct: '% от выручки', mop_bonus: 'Бонус за план',
-  reimburse: 'Возмещение чеков', manual: 'Начисление HEAD', design_units: 'Единицы дизайна сверх нормы', catalog: 'Каталог референсов', reels: 'Рилс (утверждены HEAD)', trip_food: 'Суточные в командировке', prod_hold: 'Заморожено до продакшна' }
+  reimburse: 'Возмещение чеков', manual: 'Начисление HEAD', design_units: 'Единицы дизайна сверх нормы', catalog: 'Каталог референсов', reels: 'Рилс (утверждены HEAD)', trip_food: 'Командировочные', prod_hold: 'Заморожено до продакшна' }
 export function MyPay() {
   const [m, setM] = useState(ym())
   const [p, setP] = useState(null)
   useEffect(() => { setP(null); api('/fin/my?ym=' + m).then(setP, () => setP({ lines: [], accrued: 0, paid: 0, left: 0 })) }, [m])
   return <div className="card"><h3>Мои выплаты</h3><MonthBar m={m} setM={setM} />
     {p && <><div className="kv"><div><span className="muted small">Начислено</span><b>{money(p.accrued)}</b></div>
-      <div><span className="muted small">Выплачено</span><b>{money(p.paid)}</b></div><div><span className="muted small">Осталось</span><b>{money(p.left)}</b></div></div>
+      <div><span className="muted small">Выплачено</span><b>{money(p.paid)}</b></div>{p.left <= -1 ? <div><span className="muted small">Переплата</span><b>{money(-p.left)}</b></div>
+        : <div><span className="muted small">Осталось</span><b>{money(p.left)}</b></div>}</div>
+      {p.note && <p className="small paynote">📝 {p.note}</p>}
       {p.lines.map((a, i) => <div key={i} className="row small"><span>{a.detail || LINE[a.kind]}</span><b>{money(+a.amount)}</b></div>)}
       {p.pending?.map((a, i) => <div key={'p' + i} className="row small muted"><span>{a.detail || LINE[a.kind]}</span><span>{money(+a.amount)}</span></div>)}
       {!p.lines.length && <p className="small muted">{p.live ? 'Принятых смен за этот месяц пока нет. Как только смену примут — сумма появится здесь сразу.' : 'За этот месяц начислений пока нет.'}</p>}

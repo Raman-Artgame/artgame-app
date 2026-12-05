@@ -2399,6 +2399,7 @@ body.web .partywrap { max-width: 760px; }
 /* Сводка зарплаты сотрудника (HEAD 04.12) */
 .pcardbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .premform { display: flex; flex-direction: column; gap: 8px; padding: 10px; margin-bottom: 8px; border-radius: 12px; background: var(--card2, rgba(255,255,255,.04)); }
+.paynote { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255, 196, 0, .08); border-left: 3px solid rgba(255, 196, 0, .6); white-space: pre-wrap; }
 .pslip .pmonths { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 10px; }
 .pslip .pmonths button { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; min-width: 96px; background: var(--card2, rgba(255,255,255,.04)); border: 1px solid var(--line, rgba(255,255,255,.08)); border-radius: 12px; color: var(--text); font-size: 13px; }
 .pslip .pmonths button.on { border-color: var(--accent, #e30b2c); }
