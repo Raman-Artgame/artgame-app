@@ -87,18 +87,51 @@ function Person({ x, team }) {
   </div>
 }
 
-// HEAD: «Команда» → «КПД»
+// HEAD: «Команда» → «КПД»: вся команда (табель, смены, сделки МОП) и дизайн подробно (отчёт дня)
+const pct = x => x == null ? '—' : Math.round(x * 100) + '%'
+const money = x => Math.round(+x).toLocaleString('ru-RU') + ' ₸'
+
+function Team({ t }) {
+  const by = {}
+  for (const r of t.rows) (by[r.group] = by[r.group] || []).push(r)
+  return <>
+    {Object.entries(by).map(([g, rs]) => <div key={g} className="card tkpd">
+      <h3>{t.groups[g] || g}</h3>
+      {rs.filter(r => r.days || r.absent).sort((a, b) => b.hours - a.hours).map(r => <div key={r.id} className="tkrow">
+        <div className="row"><b>{r.name}</b><span className="small muted">{r.role_title}</span></div>
+        <div className="tkstats small">
+          <span><b>{r.days}</b> из {r.avail} дн.</span><span>загрузка <b>{pct(r.load)}</b></span><span><b>{h1(r.shifts)}</b> смен</span>
+          {r.m2 > 0 && <span><b>{h1(r.m2)}</b> м²</span>}{r.kpd != null && <span>КПД <b>{pct(r.kpd)}</b></span>}
+          {r.stars != null && <span>★ <b>{h1(r.stars)}</b></span>}{r.over > 0 && <span>сверх {t.shift_hours} ч: <b>{h1(r.over)}</b> ч</span>}
+          {r.off > 0 && <span className="muted">выходных {r.off}</span>}
+        </div>
+        {r.notes.length > 0 && <div className="small why">⚠ {r.notes.join(' · ')}</div>}
+      </div>)}
+      {rs.some(r => !r.days && !r.absent) && <p className="small muted">Не выходили: {rs.filter(r => !r.days && !r.absent).map(r => r.name).join(', ')}</p>}
+    </div>)}
+    {t.mop.length > 0 && <div className="card tkpd"><h3>Продажи</h3>
+      {t.mop.map(x => <div key={x.id} className="tkrow"><div className="row"><b>{x.name}</b>
+        <span className="small">{x.deals == null ? 'нет данных Битрикса' : x.linked === false ? 'не связан с Битриксом' : <>сдано <b>{x.deals}</b> · {money(x.net)} без НДС</>}</span></div></div>)}
+      {t.warn && <p className="small why">{t.warn}</p>}</div>}
+  </>
+}
+
 export function DesignKpd() {
   const [ym, setYm] = useState(() => new Date().toISOString().slice(0, 7))
+  const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.kpd.v') || 'team' } catch { return 'team' } })
   const [m, setM] = useState(null)
-  useEffect(() => { setM(null); api('/designday/kpd?ym=' + ym).then(setM, e => setM({ err: e.message })) }, [ym])
+  const pick = x => { setV(x); try { sessionStorage.setItem('artgame.kpd.v', x) } catch { /* */ } }
+  useEffect(() => { setM(null); api((v === 'team' ? '/teamkpd?ym=' : '/designday/kpd?ym=') + ym).then(setM, e => setM({ err: e.message })) }, [ym, v])
   const shift = n => { const [y, mo] = ym.split('-').map(Number); const d = new Date(y, mo - 1 + n, 15); setYm(d.toISOString().slice(0, 7)) }
   return <>
     <div className="card">
-      <div className="row"><h2>КПД дизайна</h2>
+      <div className="row"><h2>КПД и загрузка</h2>
         <div className="segf"><button onClick={() => shift(-1)}>‹</button><button className="on">{new Date(ym + '-15').toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '')}</button><button onClick={() => shift(1)}>›</button></div></div>
-      <p className="small muted">Из рабочих дней и отчётов в конце дня: куда ушли часы, сколько часов на задачу, в срок ли. {m?.note || ''} Сводка приходит в бот 1-го числа.</p>
+      <div className="segf">{[['team', 'Вся команда'], ['design', 'Дизайн']].map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+      <p className="small muted">{v === 'team' ? 'Из табеля, смен и сделок — людям ничего нового. Загрузка — вышел из доступных дней (без отмеченных выходных). ⚠ — на что посмотреть, на деньги не влияет.'
+        : <>Из рабочих дней и отчётов в конце дня: куда ушли часы, сколько часов на задачу, в срок ли. {m?.note || ''}</>} Сводка приходит в бот 1-го числа.</p>
     </div>
-    {!m ? <div className="card muted">Загрузка…</div> : m.err ? <div className="card why">{m.err}</div> : m.people.map(x => <Person key={x.person_id} x={x} team={m.team_per_task} />)}
+    {!m ? <div className="card muted">Загрузка…</div> : m.err ? <div className="card why">{m.err}</div>
+      : v === 'team' ? (m.rows ? <Team t={m} /> : null) : (m.people || []).map(x => <Person key={x.person_id} x={x} team={m.team_per_task} />)}
   </>
 }
