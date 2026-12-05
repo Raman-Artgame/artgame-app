@@ -1,0 +1,148 @@
+/* Табель месяца и выходные (HEAD 01.12) — тёмный стиль приложения */
+.tztop { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tztop h2, .tztop h3 { margin: 0; }
+.tzmonth { display: flex; align-items: center; gap: 8px; }
+.tzmonth b { min-width: 120px; text-align: center; text-transform: capitalize; font-size: 14px; }
+.tzmonth button { width: auto; padding: 6px 12px; }
+.tzbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.tzbar .chips { margin: 0; }
+.tzbar select { width: auto; min-width: 180px; margin: 0; padding: 8px 12px; font-size: 14px; }
+.tzbar .tzcsv { width: auto; margin-left: auto; }
+.tzscroll { overflow-x: auto; margin: 0 -18px; padding: 0 18px 6px; -webkit-overflow-scrolling: touch; }
+.tzgrid { border-collapse: separate; border-spacing: 2px; font-size: 12px; }
+.tzgrid th { color: var(--muted); font-weight: 600; font-size: 11px; padding: 2px 0; min-width: 26px; }
+.tzgrid th i { display: block; font-style: normal; font-weight: 400; font-size: 9.5px; opacity: .7; }
+.tzgrid th.we { color: var(--hot); }
+.tzgrid .nm { position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; padding: 2px 10px 2px 0; min-width: 132px; max-width: 170px; }
+.tzgrid td.nm b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tzgrid td.nm span { display: block; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tzgrid tr.grp td.nm { color: var(--warn); font-weight: 700; font-size: 12px; padding-top: 10px; }
+.tzgrid .sep { min-width: 6px; }
+.tzgrid td.tt { background: var(--alt); border-radius: 5px; padding: 0 6px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 34px; }
+.tzgrid th.tt { padding: 0 4px; white-space: nowrap; }
+.tzgrid td.tt.b { font-weight: 700; }
+.tc { height: 28px; min-width: 26px; border-radius: 5px; text-align: center; font-weight: 700; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; }
+td.tc { cursor: default; }
+td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
+.tc.hi { background: #1F6E43; } .tc.mid { background: #2C4A6B; } .tc.lo { background: #7A4A14; } .tc.nk { background: #3A3542; }
+.tc.night { box-shadow: inset 0 -3px 0 #A78BFA; }
+.tc.pend { background: transparent !important; border: 1px dashed #6B6375; color: var(--muted); }
+.tc.road { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(255, 255, 255, .08) 4px 8px); }
+.tc.off { background: #2A2730; color: var(--muted); font-weight: 600; }
+.tc.off.late { box-shadow: inset 0 0 0 1px var(--warn); }
+.tc.abs { background: var(--hotbg); color: var(--hot); }
+.tc.none, .tc.fut { background: #17151B; }
+.khi { color: var(--ok); } .kmid { color: #8AB4F8; } .klo { color: var(--warn); } .knk { color: var(--muted); } .kabs { color: var(--hot); }
+.tzlegend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
+.tzlegend span { display: inline-flex; align-items: center; gap: 6px; }
+.tzlegend i.tc { display: inline-flex; align-items: center; justify-content: center; width: 16px; min-width: 16px; height: 16px; font-size: 9px; font-style: normal; }
+.tzlegend i.tc.night { background: #17151B; }
+.tzlb { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 8px; }
+.tzlbc { background: var(--alt); border: 1px solid var(--line); border-radius: var(--r2); padding: 10px 12px; }
+.tzlbc > b { display: block; color: var(--warn); font-size: 13px; margin-bottom: 4px; }
+.tzlbc .row { padding: 3px 0; border: 0; }
+.tzday { border: 1px solid var(--line); border-radius: var(--r2); padding: 6px 12px; margin-bottom: 10px; }
+.tzkv { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line2); font-size: 14px; }
+.tzkv:last-child { border: 0; }
+.tzkv span { color: var(--muted); flex: none; }
+.tzkv b { text-align: right; font-weight: 600; }
+.tzph { display: flex; gap: 10px; padding: 8px 0; }
+.tzph a { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.tzph img { width: 120px; height: 90px; object-fit: cover; border-radius: 8px; }
+/* «Мой месяц» — календарь */
+.tzcal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 10px 0; text-align: center; }
+.tzcal button.tcal { width: auto; height: auto; min-width: 0; padding: 4px 0 5px; display: flex; flex-direction: column; align-items: center; border-radius: 8px; }
+.tzcal button.tcal em { font-style: normal; font-size: 10px; font-weight: 500; opacity: .75; }
+.tzcal button.tcal b { font-size: 13px; min-height: 16px; }
+.tzcal button.tcal:disabled { opacity: 1; cursor: default; }
+.tzkvs { grid-template-columns: repeat(3, 1fr); }
+/* выходные */
+.tzoffw { margin: 10px 0 4px; }
+.tzoffd { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 6px 0 8px; }
+.tzoffd button { width: auto; padding: 6px 0; display: flex; flex-direction: column; align-items: center; background: var(--alt); color: var(--text); border: 1px solid var(--line); }
+.tzoffd button em { font-style: normal; font-size: 11px; color: var(--muted); }
+.tzoffd button b { font-size: 16px; }
+.tzoffd button i { font-style: normal; font-size: 8.5px; letter-spacing: -.02em; min-height: 12px; color: var(--muted); }
+.tzoffd button.on { background: #2A2730; border-color: var(--warn); }
+.tzoffd button.on i { color: var(--warn); }
+.tzoffd button.wk i { color: var(--ok); }
+.tzoffd button:disabled { opacity: .45; }
+.crewoff { color: var(--warn); }
+@media (min-width: 1100px) { .tzscroll { margin: 0 -24px; padding: 0 24px 6px; } .tzgrid .nm { min-width: 160px; } }
+/* ползунки смены (HEAD 01.12) */
+.tzsliders { margin: 8px 0; }
+.tzrange { margin: 4px 0 8px; }
+.tzrange .row { border: 0; padding: 2px 0; }
+.tzrange input[type=range] { width: 100%; margin: 2px 0; padding: 0; accent-color: var(--accent); background: transparent; border: 0; }
+.tzprog { margin: 4px 0; }
+.tzsliders .chips button.on { background: var(--warnbg); border-color: var(--warn); color: var(--warn); }
+.tzm2 { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; }
+.tzm2 input { width: 80px; margin: 0; padding: 6px 10px; font-size: 14px; text-align: right; }
+/* HEAD 03.12: смена диаграммой (кольцо), мягкая палитра — не спорит с красными кнопками */
+.shchart { margin: 8px 0; padding: 12px; background: linear-gradient(160deg, var(--alt), var(--surface)); border: 1px solid var(--line2); border-radius: 18px; display: grid; gap: 10px; }
+.shchart > .fixlink { margin: 0; justify-self: start; font-size: 13px; }
+.shtop { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: center; }
+.shring { width: 112px; height: 112px; display: block; }
+.shring-n { text-anchor: middle; font-size: 26px; font-weight: 800; fill: var(--text); font-variant-numeric: tabular-nums; }
+.shring-u { text-anchor: middle; font-size: 10px; fill: var(--muted); }
+.shleg { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.shleg li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; line-height: 1.2; }
+.shleg li > i { width: 8px; height: 8px; border-radius: 50%; }
+.shleg li span { min-width: 0; }
+.shleg li span em { display: block; font-style: normal; font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+.shleg b { font-variant-numeric: tabular-nums; font-size: 14px; }
+.shworks { margin: 0; font-size: 12.5px; color: var(--text); }
+.shworks span { color: var(--muted); }
+.shready { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+.shready > div { grid-column: 1 / -1; height: 6px; border-radius: 99px; background: var(--line2); overflow: hidden; }
+.shready > div i { display: block; height: 100%; background: linear-gradient(90deg, #2FB57D, var(--ok)); border-radius: 99px; }
+.shready b { color: var(--text); font-variant-numeric: tabular-nums; }
+/* в «Проверке» справа только ✓ ✕ сверху — карточку смены тянем на всю ширину строки, под ними */
+.row:has(> .seg) > div:first-child .shchart { margin-right: -104px; }
+/* HEAD 03.12: видео «до/после» смены — подсказки, кнопка, запись с таймером, «до» просвечивает при «после» */
+.vtips { list-style: none; margin: 6px 0 10px; padding: 10px 12px; display: grid; gap: 7px; background: var(--alt); border: 1px solid var(--line2); border-radius: 14px; }
+.vtips li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.vtips li i { font-style: normal; font-size: 16px; line-height: 1.1; }
+.vtips li b { color: var(--text); font-weight: 600; }
+.vsnap { display: grid; gap: 6px; margin: 8px 0; }
+.vsnap .vbtn { width: 100%; }
+.vsnap .vskip { justify-self: start; color: var(--muted) !important; }
+.vsnap .vgal { justify-self: start; }
+.qstat { display: grid; gap: 4px; }
+.qstat.ok { color: var(--ok, #3ecf8e); }
+.vsnap.done video { width: 100%; max-height: 220px; border-radius: 12px; background: #000; }
+.vsnap.done .row { border: 0; padding: 0; }
+.vsnap.skip { color: var(--warn); }
+.vwhy { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.vsame { display: flex; align-items: center; gap: 8px; }
+.vsame img { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; }
+.vrec .vghost { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .28; pointer-events: none; }
+.vrec-top { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; text-align: center; font-size: 14px; color: #fff;
+  text-shadow: 0 1px 3px #000; }
+.vrec-dot { color: #fff; background: rgba(230, 0, 65, .85); padding: 4px 12px; border-radius: 99px; font-weight: 700; }
+.vrec-bar { position: absolute; left: 16px; right: 16px; bottom: 110px; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, .25); }
+.vrec-bar i { display: block; height: 100%; border-radius: 99px; background: #fff; transition: width 1s linear; }
+.vrec .shutter { background: #E60041 !important; }
+.vrec .shutter.on { border-radius: 12px; transform: scale(.7); }
+.svids { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
+.svid { display: grid; gap: 3px; min-width: 0; }
+.svid video { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 10px; background: #000; }
+.svid.none { align-self: center; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; text-align: center; }
+.svid .fixlink { margin: 0; }
+.svid .okc { color: var(--ok); }
+/* HEAD 03.12: несколько стен и «общий план» */
+.wallshot { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line2); }
+.wallshot:first-of-type { border-top: 0; }
+.wallhd { display: flex; justify-content: space-between; align-items: baseline; }
+.wallhd b { font-size: 15px; }
+.wallhd a { color: var(--muted) !important; }
+.closebox { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--hotbg); border: 1px solid var(--hot); font-size: 13.5px; }
+.closebox b { color: var(--hot); }
+.closebox .seg { display: flex; align-items: center; gap: 12px; margin: 0; }
+.closebox .seg a { color: var(--muted) !important; }
+.okline { color: var(--ok); margin: 0; }
+.addwall { width: 100%; margin: 6px 0 10px; border-style: dashed !important; }
+.vrec-bar i.ok { background: var(--ok); }
+.vrec .shutter.on:disabled { opacity: .45; }
+.swall { margin: 6px 0; }
+.latevid { display: grid; gap: 6px; margin-top: 6px; }

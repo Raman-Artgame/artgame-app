@@ -1,0 +1,110 @@
+"""HR «Воронка» (HEAD 03.12 «чтобы я всё видел, кто где и как из кандидатов… дыры и всё починить»):
+строка воронки (что сейчас, кто ведёт, застрял), история карточки, «позвали — анкету не заполнили», сигналы HEAD, метки в «Команде»."""
+from datetime import date, datetime, timedelta, timezone
+
+from psycopg.types.json import Jsonb
+
+from artgame import db, drive, hrbot, hrpipe, hr_sheets, tgbot
+from conftest import hdr
+
+ANS = {"full_name": "Бекова Дана", "phone": "8 777 000 11 22", "city": "Алматы"}
+
+
+class FakeDrive:
+    def child(self, parent, name):
+        return f"{parent}/{name}"
+
+    def upload(self, parent, name, data, mime):
+        return "drv"
+
+
+def _setup(client, monkeypatch):
+    monkeypatch.setattr(drive, "Drive", FakeDrive)
+    monkeypatch.setattr(hr_sheets, "find_prior", lambda ph: None)
+    monkeypatch.setattr(hr_sheets, "base_upsert", lambda *a, **k: 5)
+    monkeypatch.setattr(hr_sheets, "staff_append", lambda *a, **k: None)
+    sent = []
+    monkeypatch.setattr(tgbot, "CALL", lambda m, **kw: sent.append((kw.get("chat_id"), kw.get("text"))))
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    return sent
+
+
+def test_pipe_history_and_lead(client, monkeypatch):
+    _setup(client, monkeypatch)
+    # бот продаж позвал двоих соискателей; один заполнил анкету по ссылке с &lead=
+    with db.pool.connection() as conn:
+        for sid, lead, name in ((1, 501, "Ержан"), (2, 502, "Мира")):
+            conn.execute("""INSERT INTO salesbot_dialogs (session_id, entity, entity_id, channel, facts) VALUES (%s,'lead',%s,'whatsapp',%s)""",
+                         (sid, lead, Jsonb({"job": "art", "job_name": name, "city": "Алматы"})))
+    r = client.post("/api/hr/apply", json={"dir": "art", "answers": ANS, "src": "wa", "lead": "501"}).json()
+    tok = r["token"]
+    b = client.get("/api/hr/candidates", headers=hdr(1000)).json()
+    assert [x["name"] for x in b["invited"]] == ["Мира"]        # Ержан заполнил — из списка ушёл
+    c = b["items"][0]
+    assert c["lead_id"] == 501 and c["pipe"]["wait"] == "cand" and "Готово" in c["pipe"]["now"]
+    assert client.post(f"/api/hr/c/{tok}/done").json()["ok"]
+    cid = c["id"]
+    c = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]
+    assert c["pipe"] == {"now": "Новая анкета — свяжись", "who": "HEAD", "wait": "head", "hot": False, "days": 0}
+    # собеседование вчера, итога нет — горит и в воронке, и на Пульте, и HEAD в Telegram один раз
+    client.post(f"/api/hr/candidates/{cid}", json={"stage": "interview", "meet_on": str(date.today() - timedelta(days=1))}, headers=hdr(1000))
+    c = client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"][0]
+    assert c["pipe"]["hot"] and "итог" in c["pipe"]["now"]
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["interview_late"] == 1
+    sent = []
+    monkeypatch.setattr(hrbot, "to_staff", lambda tg, text: sent.append((tg, text)))
+    with db.pool.connection() as conn:
+        noon = datetime.now(hrbot.ALMATY).replace(hour=12)
+        assert hrpipe.tick(conn, noon) == {"interview_late": 1}
+        assert hrpipe.tick(conn, noon) == {}
+    assert sent and "Бекова Дана" in sent[0][1]
+    # история карточки — по шагам, кто нажал
+    h = client.get(f"/api/hr/candidates/{cid}/history", headers=hdr(1000)).json()["items"]
+    assert h[0]["text"].startswith("Заполнил анкету") and h[0]["who"] is None
+    assert "Этап: Собеседование" in h[-1]["text"] and h[-1]["who"] == "HEAD"
+    assert client.get(f"/api/hr/candidates/{cid}/history", headers=hdr(2002)).status_code == 403
+
+
+def test_noapp_signal_and_team_marks(client, monkeypatch):
+    _setup(client, monkeypatch)
+    head_id = client.get("/api/me", headers=hdr(1000)).json()["id"]
+    role = client.get("/api/hr/candidates", headers=hdr(1000)).json()["levels"]["art"][0][0]
+    g = client.post("/api/hr/invite", json={"full_name": "Гость Тест", "phone": "87010001122", "dir": "art", "role": role, "guest": True,
+                                            "trial_by": head_id}, headers=hdr(1000)).json()
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert c["pipe"]["now"] == "Гость ещё не вошёл в приложение" and not c["pipe"]["hot"]
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE candidates SET hired_at=now() - interval '30 hours' WHERE id=%s", (g["id"],))
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert c["pipe"]["hot"]
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["hr"]["noapp"] == 1
+    sent = []
+    monkeypatch.setattr(hrbot, "to_staff", lambda tg, text: sent.append(text))
+    with db.pool.connection() as conn:
+        assert hrpipe.tick(conn)["noapp"] == 1 and not hrpipe.tick(conn)
+    assert "сутки не входит" in sent[0]
+    # вошёл — роль гостя, в «Команде» метки гость и новичок
+    client.post("/api/register", json={"full_name": "Гость Тест", "phone": "+7 701 000 11 22"}, headers=hdr(3003))
+    me = client.get("/api/me", headers=hdr(3003)).json()
+    if me.get("role_code") is None:   # регистрация с телефоном отдельным шагом
+        with db.pool.connection() as conn:
+            from artgame import hr
+            conn.execute("UPDATE people SET phone='87010001122' WHERE tg_id=3003")
+            hr.on_register(conn, me["id"], "87010001122")
+    row = next(x for x in client.get("/api/people", headers=hdr(1000)).json() if x["full_name"] == "Гость Тест")
+    assert row["guest_until"] and row["newbie"] and row["onboard_left"] >= 1
+
+
+def test_state_text():
+    now = datetime.now(timezone.utc)
+    base = {"stage_at": now, "submitted_at": now, "meet_on": None, "trial_by": None, "by_name": None, "trial_on": None,
+            "trial_reviewed_at": None, "trial_review": None, "trial_verdict": None, "tg_id": None, "person_id": None, "hired_at": None,
+            "trial_time": None, "reason": None}
+    s = hrpipe.state({**base, "stage": "trial"})
+    assert s["now"].startswith("Пробная без куратора") and s["who"] == "куратор не назначен" and s["wait"] == "head"
+    s = hrpipe.state({**base, "stage": "trial", "trial_by": 5, "by_name": "Алина", "trial_state": "wait", "trial_on": date.today(),
+                      "trial_wait_at": now - timedelta(hours=13)})
+    assert s["who"] == "Алина" and s["wait"] == "curator" and s["hot"]
+    s = hrpipe.state({**base, "stage": "trial", "trial_by": 5, "by_name": "Алина", "trial_reviewed_at": now, "trial_verdict": "take"})
+    assert s == {"now": "Пробная оценена: брать — реши", "who": "Алина", "wait": "head", "hot": True, "days": 0}
+    assert hrpipe.state({**base, "stage": "reserve", "reason": "уехал"})["now"] == "В резерве: уехал"

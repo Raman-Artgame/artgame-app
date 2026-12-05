@@ -1,0 +1,13 @@
+[Unit]
+Description=ARTGAME: бот продаж WhatsApp/Instagram — ответы вне рабочего времени, подсказки МОП, вакансии (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.salesbot
+TimeoutStartSec=600
+# голосовые расшифровываются здесь (модель ~500 МБ): не мешаем API и базе
+Nice=10
+MemoryMax=1500M

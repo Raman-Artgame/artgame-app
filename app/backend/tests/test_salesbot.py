@@ -1,0 +1,376 @@
+"""Бот продаж (HEAD 30.11): ночью отвечает клиенту по скрипту, днём подсказывает МОП, вакансии — сам и в колонку «Вакансии»."""
+from datetime import datetime
+
+import pytest
+
+from artgame import salesbot as sb
+
+TZ = sb.TZ
+V = {**sb.DEF, "mural.easy.a": 17000, "mural.hard.a": 27000, "min_order": 120000}
+WZ = "[URL]https://app.wazzup24.com/1726-7112/chat/whatsapp/77001112233/1e44e80f-3d38-4212-95b9-68b76524b525[/URL]"
+
+
+def t(d, h, m=0):
+    return datetime(2026, 11, d, h, m, tzinfo=TZ)
+
+
+def hist(msgs, line="3"):
+    """msgs: [(кто, текст, время, файлы)] — client | mop | system."""
+    m = {}
+    for i, (who, text, at, *rest) in enumerate(msgs, 1):
+        m[str(i)] = {"id": str(i), "senderid": {"client": "1717", "mop": "4565", "system": "0"}[who], "date": at.isoformat(),
+                     "text": text, "params": {"fileId": rest[0]} if rest else []}
+    return {"chatId": 2411, "message": m,
+            "users": {"1717": {"id": "1717", "name": "Аскар", "connector": True, "type": "extranet"},
+                      "4565": {"id": "4565", "name": "Ануар", "connector": False, "type": "employee"}},
+            "files": {"9": {"id": 9, "type": "image"}},
+            "chat": {"2411": {"entityId": f"wz_whatsapp_x|{line}|84ce|1717"}}}
+
+
+def test_work_time_and_next_open():
+    assert sb.work_time(V, t(30, 13))                 # понедельник 13:00
+    assert not sb.work_time(V, t(30, 21))
+    assert not sb.work_time(V, t(29, 13))             # воскресенье
+    assert sb.next_open(V, t(30, 21)) == "завтра в 10:00"
+    assert sb.next_open(V, t(30, 7)) == "сегодня в 10:00"
+    assert sb.next_open(V, t(28, 20)) == "в понедельник в 10:00"   # суббота вечер → пн
+
+
+def test_parse_facts_and_price():
+    h = hist([("system", "Переданы данные: " + WZ, t(30, 21)),
+              ("client", "Здравствуйте, роспись в детской 3 на 2,5 м, Астана, к 20.12", t(30, 21, 1)),
+              ("client", "", t(30, 21, 2), [9])])
+    p = sb.parse(h)
+    assert p["wz"] == {"chatType": "whatsapp", "chatId": "77001112233", "channelId": "1e44e80f-3d38-4212-95b9-68b76524b525"}
+    f = sb.facts(p["msgs"])
+    assert f["city"] == "Астана" and f["service"] == "mural" and f["area"] == 7.5 and f["photos"] == 1 and f["deadline"]
+    ph = sb.price_phrase(f, V)
+    assert "от 17 до 27 тысяч за м²" in ph and "120 000 ₸" in ph and "На 7.5 м²" in ph
+    assert "от 20 до 30 тысяч" in sb.price_phrase(f, {**V, "mural.easy.a": 20000, "mural.hard.a": 30000})   # цены — из «Значений»
+
+
+def test_rules_reply_follows_script():
+    now = t(30, 22)
+    p = sb.parse(hist([("client", "Здравствуйте, сколько стоит роспись?", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, True)
+    assert txt.startswith("Здравствуйте! Это ARTGAME") and "В каком городе" in txt and not hand
+    p = sb.parse(hist([("client", "Хочу скидку и договор", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, False)
+    assert hand and "завтра в 10:00" in txt
+    p = sb.parse(hist([("client", "Роспись фасада 1500 м2 в Шымкенте", t(30, 21, 50))]))
+    txt, hand = sb.step_reply(p, sb.facts(p["msgs"]), V, "whatsapp", now, False)
+    assert hand and "руководитель" in txt
+
+
+@pytest.fixture
+def env(client, monkeypatch):
+    from artgame import db, notify
+    from artgame.config import settings
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status) VALUES (1000, 'HEAD', 'head', 'active') ON CONFLICT (tg_id) DO NOTHING")
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status, bitrix_user_id) VALUES (6000, 'Ануар', 'mop', 'active', 4565)")
+    tgs, sent = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: tgs.append((tg, text)))
+    monkeypatch.setattr(sb, "SEND_CLIENT", lambda wz, text: sent.append((wz["chatId"], text)))
+    monkeypatch.setattr(settings, "wazzup_key", "k")
+    monkeypatch.setattr(settings, "anthropic_key", "")
+    monkeypatch.setattr(sb, "HISTORY", lambda chat_id: [])
+    return tgs, sent
+
+
+def go(h, now, sid=8265, eid=6773, v=None):
+    from artgame import db
+    with db.pool.connection() as c:
+        by_bx, heads = sb._people(c)
+        return sb.handle({"sid": sid, "entity": "lead", "eid": eid, "bx_user": 4565}, h, v or V, now, c, by_bx, heads)
+
+
+def test_night_bot_answers_once(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте! Сколько стоит роспись?", t(30, 21, 40))])
+    assert go(h, t(30, 21, 40, )) == []                      # клиент ещё печатает
+    assert go(h, t(30, 21, 42)) == ["sent"]
+    assert sent[-1][0] == "77001112233" and "В каком городе" in sent[-1][1]
+    assert go(h, t(30, 21, 44)) == []                        # второй раз на то же сообщение не отвечает
+    old = hist([("system", WZ, t(30, 18)), ("client", "Добрый вечер", t(30, 19, 30))])
+    assert go(old, t(30, 21, 44), sid=1) == []               # старое неотвеченное — не бот, а МОП утром
+    assert not tgs
+
+
+def test_night_waits_while_mop_still_talking(env):
+    h = hist([("system", WZ, t(30, 18)), ("client", "Роспись в кафе", t(30, 18, 50)), ("mop", "Здравствуйте! Какой город?", t(30, 19, 5)),
+              ("client", "Астана", t(30, 19, 10))])
+    assert go(h, t(30, 19, 12)) == []                        # МОП писал 7 минут назад — не перебиваем
+    assert go(h, t(30, 19, 40)) == []                        # с клиентом говорил человек — бот не пишет совсем (HEAD 03.12)
+
+
+def test_day_hints_to_mop(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["hint:n"]                 # новый диалог — сразу расклад и черновик
+    assert tgs[-1][0] == 6000 and "Новый диалог" in tgs[-1][1] and "Ответ по скрипту" in tgs[-1][1]
+    assert go(h, t(30, 12, 4)) == []
+    off = {**V, "bot.day_reply_min": 0, "bot.lead_head_min": 0}                      # лестница подсказок без дневного ответа бота
+    assert go(h, t(30, 12, 31), v=off) == []                 # 30 мин и 2 ч — «горит» с кнопками из hot.py (HEAD 03.12)
+    assert go(h, t(30, 14, 1), v=off) == []
+    assert {x[0] for x in tgs} == {6000} and not sent        # клиенту днём бот не пишет
+
+
+def test_vacancy_any_time_to_column(env, monkeypatch):
+    from artgame import bxw, leads
+    from artgame.config import settings
+    tgs, sent = env
+    calls = []
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/y")
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: calls.append((m, p)) or {"result": True})
+    monkeypatch.setattr(leads, "statuses", lambda: {"UC_YHM21B": {"name": "Вакансии Астана", "semantic": "process", "sort": 40},
+                                                   "UC_F2Y3S1": {"name": "Вакансии", "semantic": "failure", "sort": 170},
+                                                   "NEW": {"name": "Ждем фото|размеры", "semantic": "process", "sort": 30}})
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, ищу работу художником в Астане", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["vacancy"]                # днём тоже сам
+    assert "?job=art&src=wa" in sent[-1][1]
+    upd = next(p for m, p in calls if m == "crm.lead.update")
+    assert upd["fields"] == {"STATUS_ID": "UC_YHM21B", "TITLE": "Вакансия — Аскар — Астана — Художник"}
+    assert go(h, t(30, 12, 10)) == [] and not tgs            # второй раз не шлёт, МОП не дёргает
+
+
+def test_triage_hot_and_doubt():
+    """HEAD 01.12: «3 корпуса школы, на много миллионов» — бот не спрашивает площадь, а срочно зовёт МОП и HEAD."""
+    p = sb.parse(hist([("client", "На много миллионов могу сказать, 3 корпуса школы", t(30, 22, 8))]))
+    assert sb.triage(p, sb.facts(p["msgs"]))[0] == "hot"
+    p = sb.parse(hist([("client", "Роспись детской 15 м2", t(30, 22, 8)), ("client", "Какие материалы используете?", t(30, 22, 9))]))
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("doubt", "вопрос вне скрипта")
+    h = hist([("client", "Хочу роспись", t(30, 22)), ("mop", "Какая примерно площадь? Можно на глаз: ширина × высота.", t(30, 22, 1)),
+              ("client", "Большая стена в зале", t(30, 22, 3))])
+    p = sb.parse(h)
+    sb.tag_bot(p["msgs"], ["Какая примерно площадь? Можно на глаз: ширина × высота."])
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("doubt", "бот не понял ответ клиента")
+    p = sb.parse(hist([("mop", "В каком городе объект?", t(30, 22)), ("client", "Кентау", t(30, 22, 1))]))
+    assert sb.facts(p["msgs"])["city"] == "Кентау"
+    p = sb.parse(hist([("client", "Роспись в детской, Астана", t(30, 22))]))
+    assert sb.triage(p, sb.facts(p["msgs"])) == ("", "")
+
+
+def test_hot_night_hands_over_and_alerts(env, monkeypatch):
+    from artgame import bxw
+    from artgame.config import settings
+    tgs, sent = env
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://artgame.bitrix24.kz/rest/1/y")
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: {"result": True})
+    h = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8))])
+    assert go(h, t(30, 22, 10)) == ["hot:sent"]
+    assert "передаю руководителю" in sent[-1][1] and "завтра в 10:00" in sent[-1][1]
+    assert {x[0] for x in tgs} == {6000} and "Крупный клиент" in tgs[-1][1]   # только МОП (HEAD 02.12)
+    h2 = hist([("system", WZ, t(30, 21)), ("client", "Здравствуйте, нужна роспись, 3 корпуса школы, Шымкент", t(30, 22, 8)),
+               ("client", "Ау?", t(30, 22, 20))])
+    assert go(h2, t(30, 22, 22)) == [] and len(sent) == 1      # после передачи бот молчит
+
+
+def test_hot_day_alert_immediately(env):
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 12)), ("client", "Добрый день, роспись в ТЦ, 300 м2", t(30, 12))])
+    assert go(h, t(30, 12, 2)) == ["hot"]
+    assert {x[0] for x in tgs} == {6000} and not sent
+
+
+def test_head_responsible_goes_to_mop(env):
+    """Ответственный в Битриксе — HEAD (17): подсказка уходит дежурному МОП, не HEAD (HEAD 02.12 «только мопам»)."""
+    from artgame import db
+    tgs, sent = env
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET bitrix_user_id=17 WHERE tg_id=1000")
+        by_bx, heads = sb._people(c)
+        h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, роспись в детской, Астана", t(30, 12))])
+        assert sb.handle({"sid": 77, "entity": "lead", "eid": 1, "bx_user": 17}, h, V, t(30, 12, 2), c, by_bx, heads) == ["hint:n"]
+    assert {x[0] for x in tgs} == {6000}
+
+
+
+def test_day_bot_replies_when_mop_silent(env):
+    """02.12, Instagram 17:28: днём никто не ответил. HEAD 03.12: новый клиент ждёт 5 мин → бот отвечает сам."""
+    from artgame import db
+    tgs, sent = env
+    v = V
+    h = hist([("system", WZ, t(30, 17)), ("client", "Здравствуйте, настенная печать интересует, г Астана", t(30, 17, 28))])
+    d = {"sid": 8349, "entity": "lead", "eid": 6841, "bx_user": 4565}
+    with db.pool.connection() as c:
+        by_bx, heads = sb._people(c)
+        assert sb.handle(d, h, v, t(30, 17, 30), c, by_bx, heads) == ["hint:n"]   # сначала — МОП
+        assert sb.handle(d, h, v, t(30, 17, 32), c, by_bx, heads) == [] and not sent
+        assert sb.handle(d, h, v, t(30, 17, 33), c, by_bx, heads) == ["day:sent"]  # 5 мин тишины — бот сам
+        assert len(sent) == 1 and "бот ответил сам" in tgs[-1][1]
+        assert sb.handle(d, h, v, t(30, 18, 0), c, by_bx, heads) == [] and len(sent) == 1   # и без «горит» вдогонку
+        h2 = hist([("system", WZ, t(30, 12)), ("client", "Роспись в кафе", t(30, 12)), ("mop", "Какой город?", t(30, 12, 5)),
+                   ("client", "Астана", t(30, 12, 6))])
+        assert "day:sent" not in sb.handle({**d, "sid": 2}, h2, v, t(30, 12, 12), c, by_bx, heads)   # МОП писал 7 мин назад
+        assert sb.handle({**d, "sid": 3}, h, {**V, "bot.day_reply_min": 0}, t(30, 17, 59), c, by_bx, heads) != ["day:sent"]  # 0 = выкл.
+
+
+def test_off_by_default(client, monkeypatch):
+    """HEAD 03.12: бот выключен — клиентам и МОП бот не пишет; «горит» (hot.py) работает и при выключенном боте."""
+    from artgame import bx, hot
+    from artgame.config import settings
+    assert settings.salesbot_on is False
+    monkeypatch.setattr(sb, "_dialogs", lambda: [])
+    monkeypatch.setattr(bx, "read_many", lambda *a, **k: ({}, ""))
+    monkeypatch.setattr(sb, "handle", lambda *a, **k: (_ for _ in ()).throw(AssertionError("бот выключен")))
+    monkeypatch.setattr(hot, "run", lambda conn, ds, hists, v, now: {"hot": "ok"})
+    from artgame import db
+    if db.pool is None:
+        import pytest
+        pytest.skip("нужна база")
+    r = sb.run()
+    assert r["off"] is True and r["hot"] == {"hot": "ok"}
+
+
+def test_hints_reuse_one_ai_answer(env, monkeypatch):
+    """HEAD 03.12 «не сильно затратно»: подсказки 10/30/120 мин берут готовый ответ, пока клиент не написал новое."""
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    calls = []
+
+    def fake_ai(p, f, v, channel, now, mop=""):
+        calls.append(now)
+        return {"reply": f"Ответ {len(calls)}", "handover": False, "reason": "", "job": False, "summary": "", "next": "",
+                "facts": {"city": "", "service": "", "room": "", "area": 0, "deadline": "", "budget": "", "height": False, "design": ""}}
+    monkeypatch.setattr(sb, "ai_reply", fake_ai)
+    tgs, sent = env
+    off = {**V, "bot.day_reply_min": 0}
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12))])
+    assert go(h, t(30, 12, 2), v=off) == ["hint:n"]
+    assert len(calls) == 1 and "Ответ 1" in tgs[-1][1]
+    assert go(h, t(30, 12, 31), v=off) == [] and len(calls) == 1   # «горит» — в hot.py, Claude заново не спрашиваем
+    h2 = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте, печать на стене 20 м2 Астана", t(30, 12)),
+               ("mop", "Сейчас посчитаю", t(30, 12, 40)), ("client", "Ау?", t(30, 13))])
+    go(h2, t(30, 13, 11), v=off)
+    assert len(calls) == 2                                   # клиент написал новое — новый ответ
+
+
+def test_ai_reply_models_and_cache(monkeypatch):
+    """Клиенту отвечает модель из ai.model.reply (по умолчанию Sonnet); правила и опыт — первым блоком, в кеше."""
+    from artgame import ai
+    seen = {}
+
+    class Msgs:
+        def create(self, **kw):
+            seen.update(kw)
+
+            class R:
+                stop_reason = "end_turn"
+                content = [type("B", (), {"type": "text", "text": '{"reply": "ok"}'})()]
+            return R()
+    monkeypatch.setattr(ai, "client", lambda timeout=60: type("C", (), {"messages": Msgs()})())
+    monkeypatch.setattr(ai, "model", lambda kind: ai.MODELS[kind])
+    p = sb.parse(hist([("client", "Роспись в кафе, Астана", t(30, 21, 50))]))
+    assert sb.ai_reply(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 22))["reply"] == "ok"
+    assert seen["model"] == "claude-sonnet-5-5"
+    stable, now_part = seen["system"]
+    assert stable["cache_control"] == {"type": "ephemeral"} and "шпаргалка для бота продаж" in stable["text"]
+    assert "завтра в 10:00" in now_part["text"]   # меняющееся — после кеша
+    assert "{when}" not in stable["text"] and "{price}" not in stable["text"]
+
+
+def test_ai_model_from_values(client):
+    from artgame import ai, db
+    from psycopg.types.json import Jsonb
+    assert ai.model("reply") == "claude-sonnet-5-5" and ai.model("fill") == "claude-haiku-5-5"
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)", ("t", Jsonb({
+            "ai.model.fill": {"value": "claude-sonnet-5-5", "status": "Утверждено"},
+            "ai.model.reply": {"value": "мусор", "status": "Утверждено"}}),))
+    assert ai.model("fill") == "claude-sonnet-5-5" and ai.model("reply") == "claude-sonnet-5-5"
+
+
+def test_ai_reply_reads_scripts(client, monkeypatch, tmp_path):
+    """HEAD 03.12 «реально чётко и по делу»: бот читает свод скриптов МОП с принятыми правками."""
+    import json
+    from artgame import ai, places
+    from artgame.config import settings
+    key = "11" * 32
+    monkeypatch.setattr(settings, "content_key", key)
+    monkeypatch.setattr(places, "ROOT", tmp_path)
+    (tmp_path / "mop").mkdir()
+    data = {"scr": {"p1": [["Цена", [{"c": "С6", "s": "Ориентир цены", "ru": "Ориентир назову сразу"}]]], "p2": []}, "algo": {"steps": []}}
+    (tmp_path / "mop" / "scripts.json.enc").write_bytes(places.encrypt(json.dumps(data).encode(), "mop/scripts.json", key))
+    from artgame import db
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status) VALUES (1000, 'HEAD', 'head', 'active') ON CONFLICT (tg_id) DO NOTHING")
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO script_overrides (code, ru, updated_by) VALUES ('С6', 'Принятая правка HEAD', %s)", (hid,))
+    seen = {}
+
+    class Msgs:
+        def create(self, **kw):
+            seen.update(kw)
+            return type("R", (), {"stop_reason": "end_turn", "content": [type("B", (), {"type": "text", "text": "{}"})()]})()
+    monkeypatch.setattr(ai, "client", lambda timeout=60: type("C", (), {"messages": Msgs()})())
+    p = sb.parse(hist([("client", "Сколько стоит?", t(30, 21, 50))]))
+    sb.ai_reply(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 22))
+    stable = seen["system"][0]["text"]
+    assert "[С6] Ориентир цены: Принятая правка HEAD" in stable and "СКРИПТЫ ОТДЕЛА ПРОДАЖ" in stable
+    # HEAD 04.12 «запускаем всё»: раздел 6 разбора 139 сделок, нерабочее время, ссылка на работы из «Значений»
+    assert "ДЛЯ АГЕНТА-ОТВЕТЧИКА" in stable and "не больше двух вопросов" in stable and "наличные" in stable
+    now = seen["system"][1]["text"]
+    assert "ВРЕМЯ: нерабочее" in now and "РАБОТЫ" in now
+    sb.ai_reply(p, sb.facts(p["msgs"]), {**V, "contact.site": "artgame.kz", "contact.instagram": "@artgame.kz"}, "instagram", t(30, 12))
+    now = seen["system"][1]["text"]
+    assert "ВРЕМЯ: рабочее" in now and "Instagram @artgame.kz и artgame.kz" in now
+
+
+def test_ai_sees_earlier_dialogs(env, monkeypatch):
+    """Клиент писал неделю назад (другой диалог Битрикса) — ИИ видит и ту переписку, вопросы не повторяет."""
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    old = [{"id": 99, "at": t(23, 12), "who": "client", "text": "Роспись в кафе, Шымкент", "files": []}]
+    monkeypatch.setattr(sb, "HISTORY", lambda chat_id: old)
+    seen = []
+    monkeypatch.setattr(sb, "ai_reply", lambda p, *a, **k: seen.append(p) or {"reply": "ок", "handover": False, "facts": {}})
+    p = sb.parse(hist([("client", "Здравствуйте, снова я", t(30, 21, 50))]))
+    sb.compose(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 22))
+    assert [m["text"] for m in seen[0]["msgs"]] == ["Роспись в кафе, Шымкент", "Здравствуйте, снова я"]
+
+
+def test_night_dialog_nobody_took(env):
+    """03.12, лид 6783: ночью вёл бот, последним писал бот, днём диалог никто не взял → «горит» МОП, через 2 ч — всем МОП."""
+    from artgame import db
+    tgs, sent = env
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status, bitrix_user_id) VALUES (6001, 'Анна', 'mop', 'active', 15)")
+    base = [("system", WZ, t(30, 6, 35)), ("client", "Помогите подобрать идеи для росписи", t(30, 6, 35))]
+    assert go(hist(base), t(30, 6, 37)) == ["sent"]
+    h = hist(base + [("mop", sent[-1][1], t(30, 6, 37))])     # ответ бота вернулся в Битрикс исходящим от Ваззапа
+    assert go(h, t(30, 10, 5)) == ["morning"]
+    assert go(h, t(30, 10, 31)) == [] and go(h, t(30, 12, 1)) == []   # «горит» по ночному диалогу — в hot.py (test_hot)
+    assert sb.HOT.search("образовательный центр")
+
+
+def test_day_bot_silent_when_staff_talks(env, monkeypatch):
+    """HEAD 03.12: дизайнер прислал эскиз, клиент ответил голосовым, через 11 минут бот влез «не могу прослушать»."""
+    tgs, sent = env
+    h = hist([("system", WZ, t(30, 13)), ("mop", "Вот эскиз", t(30, 14, 7)), ("client", "", t(30, 14, 13), [9])])
+    go(h, t(30, 14, 30))
+    assert sent == []
+    h = hist([("system", WZ, t(30, 13)), ("client", "Роспись в кафе", t(30, 14, 13))])
+    monkeypatch.setattr(sb, "HISTORY", lambda chat_id: [{"id": 1, "at": t(28, 12), "who": "out", "text": "Добрый день", "files": []}])
+    go(h, t(30, 14, 30))
+    assert sent == []                                        # человек писал в чате 2 дня назад — тоже молчим
+
+
+def test_hold_and_lead_to_head(env):
+    """Вариант 3 (HEAD 03.12): клиент сотрудника ждёт час — один раз «ответим до …»; лид без человека 2 ч — сигнал HEAD."""
+    tgs, sent = env
+    on = {**V, "bot.hold_min": 60, "bot.lead_head_min": 120, "bot.day_reply_min": 0}
+    h = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", "Орла сделайте темнее", t(30, 12, 5))])
+    assert go(h, t(30, 12, 40), v=on) == [] or sent == []
+    assert sent == []                                                        # 35 мин — ещё ждём человека
+    assert "hold:sent" in go(h, t(30, 13, 10), v=on)
+    assert sent[-1][1] == "Спасибо, сообщение получили. Менеджер ответит сегодня до 19:00."
+    go(h, t(30, 13, 30), v=on)
+    assert len(sent) == 1                                                    # один раз на сообщение клиента
+    off = {**on, "bot.hold_min": 0, "bot.lead_head_min": 0}
+    h2 = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", "Ещё вопрос", t(30, 12, 5))])
+    go(h2, t(30, 13, 10), sid=9002, v=off)
+    assert len(sent) == 1                                                    # 0 в «Значениях» — выключено
+    h = hist([("system", WZ, t(30, 11)), ("client", "Роспись в офис, Астана", t(30, 11, 5))])
+    r = go(h, t(30, 13, 10), sid=9001, v=on)
+    assert "lead:head" in r and any(tg == 1000 and "без ответа человека" in text for tg, text in tgs)
