@@ -199,7 +199,7 @@ async function tab(p, name) {
   await a.screenshot({ path: `${shots}/rashod-chek.png`, fullPage: true })
   await ctx.setOffline(true)
   await a.getByRole('button', { name: 'Отправить расход' }).click()
-  await a.getByText('Сохранено на телефоне').waitFor()
+  await a.locator('.toast', { hasText: 'Сохранено на телефоне' }).waitFor()
   await ctx.setOffline(false)
   await a.evaluate(() => window.dispatchEvent(new Event('online')))
   await a.waitForTimeout(800)

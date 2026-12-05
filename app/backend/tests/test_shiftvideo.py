@@ -152,3 +152,32 @@ def test_extra_photos_before_and_limit(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         tags = c.execute("SELECT tag, count(*) AS n FROM shift_photos WHERE shift_id=%s GROUP BY tag ORDER BY tag", (sid,)).fetchall()
     assert [(t["tag"], t["n"]) for t in tags] == [("after", 10), ("before", 10)]
+
+
+def test_offline_video_wait_and_late(client, team, monkeypatch):  # noqa: F811
+    """HEAD 05.12: без сети видео «после» в очереди телефона — «грузится», а не «нет видео»; дойдёт и к проверенной смене;
+    из «Моих смен» видно, чего нет (дослать)."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 6)
+    r = client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": "2026-11-06T19:00:00+05:00", "area_m2": 5,
+                                                "work_done": "Фон", "photo_after": _jpeg(56), "video_wait": 1}, headers=hdr(5000))
+    assert r.status_code == 200, r.text
+    _ripe(video=True)
+    photocheck.run()
+    assert [f["code"] for f in _check(sid)["flags"]] == ["video_wait"], _check(sid)["flags"]
+    rv = {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}
+    assert rv[sid]["video_wait"] == 1
+    my = {x["id"]: x for x in client.get("/api/my", headers=hdr(5000)).json()["shifts"]}
+    assert my[sid]["video_wait"] == 1 and my[sid]["videos"] == []
+    # HEAD успел принять смену, видео пришло позже — всё равно ложится к смене
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET status='approved' WHERE id=%s", (sid,))
+    r = client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", "video": VID}, headers=hdr(5000))
+    assert r.status_code == 200 and r.json()["file_id"], r.text
+    my = {x["id"]: x for x in client.get("/api/my", headers=hdr(5000)).json()["shifts"]}
+    assert my[sid]["video_wait"] == 0 and my[sid]["videos"][0]["url"]
+    # отменённой — нет
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET status='cancelled' WHERE id=%s", (sid,))
+    assert client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", "wall": 2, "video": VID},
+                       headers=hdr(5000)).status_code == 400

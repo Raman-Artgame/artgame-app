@@ -2,12 +2,12 @@ import { ProgressFix, ShiftSliders, STAGES, partsBody, partsM2 } from './tabel.j
 import React, { useEffect, useRef, useState } from 'react'
 import { StatusMark, Receipt } from './ui.jsx'
 import { api, testAs, uuid, viewAs } from './api.js'
-import { clearFailed, enqueue, failed, flush, pending, unsaved } from './queue.js'
+import { clearFailed, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
-import { MAX_WALLS, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
+import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
 import { FbFiles } from './feedback.jsx'
 
@@ -177,7 +177,8 @@ export function ShiftForm({ done }) {
   const [checked, setChecked] = useState(false)
   useEffect(() => {
     api('/shifts/open').then(r => {
-      if (r.shift) { const o = { client_uid: r.shift.client_uid, object_id: r.shift.object_id, object_title: r.shift.object_title,
+      if (r.shift && queued('/shifts/finish', r.shift.client_uid)) { saveOpen(null); setOpen(null) }   // «Закончить» ещё в очереди телефона — смену заново не открываем
+      else if (r.shift) { const o = { client_uid: r.shift.client_uid, object_id: r.shift.object_id, object_title: r.shift.object_title,
         zone_code: r.shift.zone_code, role: r.shift.role_code, started_at: r.shift.started_at, before: r.shift.photo_before_url,
         workshop: r.shift.kind === 'workshop' ? (r.shift.task || 'Мастерская') : null }; saveOpen(o); setOpen(o) }
       else if (!pending()) { saveOpen(null); setOpen(null) }   // закрыта на сервере, а в очереди ничего нет
@@ -185,9 +186,9 @@ export function ShiftForm({ done }) {
   }, [])
   if (!d) return <div className="card muted">Загрузка…</div>
   // HEAD 11.11: «Прошлая смена» — и когда текущая идёт (Ажар не могла внести прошлый день); пересекаться по времени сервер не даст
-  if (open) return <><Running o={open} d={d} done={t => { saveOpen(null); setOpen(null); done(t) }} />
+  if (open) return <><QueueStatus /><Running o={open} d={d} done={t => { saveOpen(null); setOpen(null); done(t) }} />
     {d.backfill?.open && <PastShift d={d} done={done} />}</>
-  return <><StartShift d={d} checked={checked} onStarted={o => { saveOpen(o); setOpen(o) }} onRoad={done} />
+  return <><QueueStatus /><StartShift d={d} checked={checked} onStarted={o => { saveOpen(o); setOpen(o) }} onRoad={done} />
     {d.backfill?.open && <PastShift d={d} done={done} />}</>
 }
 
@@ -320,7 +321,7 @@ function Workshop({ d, onStarted, back }) {
       const pressed = new Date().toISOString()
       const o = { client_uid: uuid(), object_id: 0, object_title: task === t ? t : t + ' · ' + task, zone_code: zone, started_at: own ? pickAt(own).toISOString() : pressed, workshop: task }
       const was = failed().length
-      await enqueue('/shifts/start', { client_uid: o.client_uid, object_id: 0, zone_code: zone, started_at: o.started_at, pressed_at: pressed, workshop: task })
+      await soon(enqueue('/shifts/start', { client_uid: o.client_uid, object_id: 0, zone_code: zone, started_at: o.started_at, pressed_at: pressed, workshop: task }))
       const f = failed()
       if (f.length > was && f[0].path === '/shifts/start') { setErr(`Сервер не принял: ${f[0].error}`); return }
       onStarted(o)
@@ -388,8 +389,8 @@ function StartObject({ d, onStarted, onRoad }) {
       const o = { client_uid: uuid(), object_id: obj.id, object_title: obj.title, zone_code: v.zone_code, started_at: v.own ? pickAt(v.own).toISOString() : pressed, before: photo, role,
         walls: await Promise.all(walls.map(w => tiny(w.photo))) }
       const was = failed().length
-      await enqueue('/shifts/start', { client_uid: o.client_uid, object_id: o.object_id, zone_code: o.zone_code, started_at: o.started_at, pressed_at: pressed, photo_before: photo, plan: plan.trim(),
-        geo_lat: geo?.latitude ?? null, geo_lon: geo?.longitude ?? null, ...(roles.length > 1 ? { role } : {}) })
+      await soon(enqueue('/shifts/start', { client_uid: o.client_uid, object_id: o.object_id, zone_code: o.zone_code, started_at: o.started_at, pressed_at: pressed, photo_before: photo, plan: plan.trim(),
+        geo_lat: geo?.latitude ?? null, geo_lon: geo?.longitude ?? null, ...(roles.length > 1 ? { role } : {}) }))
       const f = failed()
       if (f.length > was && f[0].path === '/shifts/start') { setErr(`Сервер не принял: ${f[0].error}`); return }   // 4xx — не делаем вид, что смена идёт
       // HEAD 03.12: видео «до» — следом в очередь (уйдёт после «Начать», без сети — когда появится); смену не держит
@@ -467,18 +468,21 @@ function Running({ o, d, done }) {
     setBusy(true)
     try {
       const pressed = new Date().toISOString()
-      let left = await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: area,
+      // HEAD 05.12: без сети / на слабой сети — всё ложится в очередь телефона и не держит кнопку; догрузится само, когда будет сеть.
+      // Очередь шлёт по порядку: сначала «Закончить», потом фото и видео (video_wait — сколько видео «после» идёт следом).
+      const q = { wait: false }
+      await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: area,
         work_done: workDone, ...(dz ? reportBody(rep) : {}), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
-        ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
-      let rest = 0
-      for (const x of pics) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' })   // очередь шлёт по порядку: сначала «Закончить»
+        ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}), ...(shop ? {} : { video_wait: walls.length }) }, q)
+      for (const x of pics) await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' }, q)
       if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
-        if (i) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo })
-        rest = await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
-          ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) })
+        if (i) await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo }, q)
+        await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
+          ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) }, q)
       }
-      if (rest > left) left = rest
-      done(left ? 'Сохранено на телефоне, отправится, когда будет сеть.' : 'Смена закончена и ушла на проверку.')
+      // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
+      const left = await Promise.race([flush(), new Promise(ok => setTimeout(() => ok(pending()), 8000))])
+      done(left ? 'Смена закрыта. Фото и видео сохранены на телефоне и догрузятся сами, когда будет интернет. Статус — в «Кабинете».' : 'Смена закончена и ушла на проверку.')
     } catch { setBusy(false) }
   }
   const cancel = () => { if (confirm('Отменить смену? Она не уйдёт на проверку.')) api('/shifts/open').then(r => r.shift && api(`/shift/${r.shift.id}/cancel`, { method: 'POST' })).finally(() => done('Смена отменена.')) }
@@ -586,6 +590,58 @@ function AddPics({ id, done }) {
   return <div className="small addpics"><CamLabel multi className="linkbtn" onFiles={up}><a>📷 Снять ещё</a></CamLabel> · <label><a>🖼 Добавить из галереи</a>{fileIn(false, true, up)}</label>{msg && <span className="muted"> {msg}</span>}</div>
 }
 
+// HEAD 05.12: на слабой сети не держим кнопку дольше 10 с — запись уже на телефоне и уйдёт сама (раньше «Начать» ждал всю очередь,
+// включая вчерашние видео)
+const soon = p => Promise.race([p, new Promise(ok => setTimeout(() => ok(pending()), 10000))])
+
+// Что ещё не ушло с телефона (HEAD 05.12: «без интернета — сохранить, появится — догрузить всё», с видимым статусом)
+const plural = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c}`
+export function QueueStatus() {
+  const [q, setQ] = useState(queueInfo)
+  const [was, setWas] = useState(0)   // было что-то в очереди — показать «✓ Всё догружено»
+  useEffect(() => {
+    const on = () => setQ(cur => { const n = queueInfo(); if (cur.total && !n.total) setWas(Date.now()); return n })
+    window.addEventListener('artgame:queue', on); window.addEventListener('online', on); window.addEventListener('offline', on)
+    const t = setInterval(on, 5000)
+    return () => { window.removeEventListener('artgame:queue', on); window.removeEventListener('online', on); window.removeEventListener('offline', on); clearInterval(t) }
+  }, [])
+  if (!q.total) return was && Date.now() - was < 60000 ? <div className="card qstat ok">✓ Всё догружено — фото и видео смены на сервере.</div> : null
+  const parts = [q.video && plural(q.video, 'видео', 'видео', 'видео'), q.photo && plural(q.photo, 'фото', 'фото', 'фото'), q.other && plural(q.other, 'запись', 'записи', 'записей')].filter(Boolean)
+  const off = typeof navigator !== 'undefined' && navigator.onLine === false
+  return <div className="card qstat">
+    <b>⏳ Ждут загрузки: {parts.join(', ')}</b>
+    <span className="small muted">{off ? 'Нет интернета. Всё сохранено на телефоне и догрузится само, когда появится сеть.'
+      : q.busy ? 'Отправляю… На слабой сети видео идёт несколько минут.' : 'Сеть слабая — пробую снова каждые 15 секунд.'}</span>
+    <span className="small muted">Закрыл приложение — просто открой его, когда будет интернет, догрузка продолжится.</span>
+    {unsaved() && <b className="small why">Не закрывай приложение, пока не уйдёт: память телефона заполнена.</b>}
+    {!off && !q.busy && <button className="ghost mini" onClick={() => flush()}>Отправить сейчас</button>}
+  </div>
+}
+
+// HEAD 05.12 («Не могу прикрепить»): видео «после» не ушло со смены — дослать позже, из галереи или снять; без сети — в очередь
+function LateVideo({ s }) {
+  const [open, setOpen] = useState(null)   // номер стены
+  const [vid, setVid] = useState(null)
+  const [sent, setSent] = useState([])
+  if (!s.video_req || s.kind !== 'work' || s.status === 'cancelled' || !s.client_uid) return null
+  const vs = s.videos || []
+  const walls = [...new Set([1, ...vs.map(v => v.wall), ...(s.wall_photos || []).map(w => w.wall)])].sort()
+  const miss = walls.filter(n => !vs.some(v => v.wall === n && v.tag === 'after' && v.url) && !sent.includes(n))
+  if (!miss.length || s.video_wait) return null
+  const many = walls.length > 1
+  const send = async () => {
+    await enqueue(`/shifts/by-uid/${s.client_uid}/video`, { client_uid: uuid(), wall: open, tag: 'after', video: vid.data }, { wait: false })
+    URL.revokeObjectURL(vid.url); setSent(a => [...a, open]); setOpen(null); setVid(null)
+  }
+  if (open) return <div className="latevid">
+    <b className="small">Видео «после»{many ? ` · стена ${open}` : ''}</b>
+    <VideoSnap value={vid} set={setVid} tag="after" optional title={`Снять видео «после» · от 8 с`} />
+    <div className="seg">{vid?.data && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
+  </div>
+  return <div className="small">{miss.map(n => <a key={n} className="linkbtn" onClick={() => setOpen(n)}>🎬 Дослать видео «после»{many ? ` · стена ${n}` : ''} </a>)}
+    {sent.length > 0 && <span className="muted"> · видео в очереди, догрузится само</span>}</div>
+}
+
 export function Mine() {
   const [m, setM] = useState(null)
   const [re, setRe] = useState(0)        // обращение подано — обновить список обращений
@@ -597,10 +653,10 @@ export function Mine() {
     window.addEventListener('artgame:queue', load)
     return () => window.removeEventListener('artgame:queue', load)
   }, [])
-  if (!m) return <div className="card muted">{err ? <>Мои смены и расходы не загрузились: {err} <button className="ghost mini" onClick={load}>Повторить</button></> : 'Загрузка…'}</div>
+  if (!m) return <><QueueStatus /><div className="card muted">{err ? <>Мои смены и расходы не загрузились: {err} <button className="ghost mini" onClick={load}>Повторить</button></> : 'Загрузка…'}</div></>
   const cancel = (k, id) => api(`/${k}/${id}/cancel`, { method: 'POST' }).then(load)
   return <>
-    {pending() > 0 && <div className="card">Ждут сети: {pending()}{unsaved() && <><br /><b>Не закрывай приложение, пока не уйдёт: память телефона заполнена.</b></>}</div>}
+    <QueueStatus />
     {failed().length > 0 && <div className="card"><h3>Не принято сервером</h3>
       {failed().map((x, i) => <div key={i} className="row"><div><b>{x.amount ? money(x.amount) : x.path}</b>{x.note ? ` · ${x.note}` : ''}
         <div className="small why">{x.error}</div></div></div>)}
@@ -616,6 +672,7 @@ export function Mine() {
           {(s.photo_before_url || s.photo_after_url) && <div className="pair">{s.photo_before_url && <img src={s.photo_before_url} alt="до" />}{s.photo_after_url && <img src={s.photo_after_url} alt="после" />}</div>}
           <More x={s} />
           {s.backfill && s.status === 'submitted' && s.object_id ? <AddPics id={s.id} done={load} /> : null}
+          <LateVideo s={s} />
           {s.reason && <div className="small">Причина: {s.reason}</div>}
           <CurMark x={s} />
           {['submitted', 'approved', 'rejected'].includes(s.status) && <FixAppeal k="shift" x={s} roles={m.roles} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
@@ -869,7 +926,7 @@ function ShiftVideos({ x, head, reload }) {
   const vid = (n, tag) => {
     const v = vs.find(y => (y.wall || 1) === n && y.tag === tag)
     const t = tag === 'after' ? 'после' : 'до'
-    if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">🎬 видео «{t}» ещё не пришло</div> : null
+    if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» грузится с телефона — сотрудник снял, дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
     if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
     return <div key={tag} className="svid"><video src={v.url} controls playsInline preload="metadata" />
       <div className="small"><span className="muted">видео «{t}»</span>{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>

@@ -11,9 +11,11 @@ const canRecord = () => typeof window !== 'undefined' && !!window.MediaRecorder 
 const pickMime = () => ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
   .find(m => { try { return MediaRecorder.isTypeSupported(m) } catch { return false } }) || ''
 
+// у файла из галереи тип бывает пустым (Android) — сервер принимает только video/…: ставим по расширению
+const vtype = f => /^video\//.test(f.type || '') ? f.type : /\.(mov|qt)$/i.test(f.name || '') ? 'video/quicktime' : 'video/mp4'
 const toData = blob => new Promise((ok, no) => {
   const r = new FileReader()
-  r.onload = () => ok(String(r.result).replace(/^data:([^;,]+)[^,]*,/, 'data:$1;base64,'))   // «;codecs=…» серверу не нужен
+  r.onload = () => ok(String(r.result).replace(/^data:([^;,]*)[^,]*,/, `data:${vtype(blob)};base64,`))   // «;codecs=…» серверу не нужен
   r.onerror = () => no(r.error)
   r.readAsDataURL(blob)
 })
@@ -35,15 +37,15 @@ const duration = url => new Promise(ok => {
   setTimeout(() => ok(null), 5000)
 })
 
-export function VideoSnap({ value, set, tag, ghost, optional }) {
+export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
   const [err, setErr] = useState('')
-  const label = (tag === 'after' ? 'Снять видео «после»' : 'Снять видео «до»') + (optional ? ' · по желанию' : ` · от ${VIDEO_SEC} с`)
+  const label = title || (tag === 'after' ? 'Снять видео «после»' : 'Снять видео «до»') + (optional ? ' · по желанию' : ` · от ${VIDEO_SEC} с`)
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
-    if (f.size > MAX_FILE) return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ) — сними короче, ${VIDEO_SEC} секунд.`)
+    if (f.size > MAX_FILE) return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ). Обрежь до 10–15 секунд (в галерее «Изменить») или сними здесь, в приложении.`)
     const url = URL.createObjectURL(f), sec = await duration(url)
     if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return setErr(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
     setErr(''); set({ data: await toData(f), url })
@@ -56,6 +58,8 @@ export function VideoSnap({ value, set, tag, ghost, optional }) {
   return <div className="vsnap">
     {canRecord() ? <button type="button" className={'vbtn' + (optional ? ' ghost' : '')} onClick={() => setOpen(true)}>🎬 {label}</button>
       : <label className={'btnlike vbtn' + (optional ? ' ghost' : '')}>🎬 {label}<input type="file" accept="video/*" capture="environment" hidden onChange={fromFile} /></label>}
+    {/* HEAD 05.12: «Не могу прикрепить» — снял обычной камерой телефона, а прикрепить было некуда: теперь можно из галереи */}
+    <label className="small vgal"><a>🖼 Или выбрать готовое видео из галереи</a><input type="file" accept="video/*" hidden onChange={fromFile} /></label>
     {err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy"><input autoFocus value={why} onChange={e => setWhy(e.target.value)} placeholder="Почему? Например: камера не открывается" />

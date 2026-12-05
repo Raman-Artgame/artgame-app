@@ -72,11 +72,14 @@ export function api(path, opts = {}, tries = 0) {
 async function send(path, opts = {}, tries = 0) {
   const auth = initData() ? { 'X-Telegram-Init-Data': initData() } : webToken() ? { Authorization: `Bearer ${webToken()}` } : {}
   const va = !opts.noView && viewAs() ? { 'X-View-As': viewAs() } : actRole() ? { 'X-Act-Role': actRole() } : {}
+  const { timeout, ...rest } = opts
+  const ctl = timeout && typeof AbortController !== 'undefined' ? new AbortController() : null
+  const tm = ctl && setTimeout(() => ctl.abort(), timeout)   // офлайн-очередь: висящий запрос на слабой сети обрываем
   const r = await fetch(`/api${path}`, {
-    ...opts,
+    ...rest, ...(ctl ? { signal: ctl.signal } : {}),
     headers: { 'Content-Type': 'application/json', ...auth, ...va, ...(opts.headers || {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
-  })
+  }).finally(() => tm && clearTimeout(tm))
   const data = await r.json().catch(() => ({}))
   if (r.status === 401 && !initData() && webToken()) { setWebToken(''); window.dispatchEvent(new Event('artgame:logout')) }
   if (r.status === 403 && data.view_as) readOnlyHit(data.detail)

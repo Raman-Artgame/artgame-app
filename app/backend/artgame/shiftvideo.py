@@ -51,8 +51,8 @@ def add_video(shift_uid: UUID, b: VideoIn, p: dict = Depends(active)):
         s = conn.execute("SELECT * FROM shifts WHERE client_uid=%s AND person_id=%s", (shift_uid, p["id"])).fetchone()
         if not s:
             raise HTTPException(404, "Смена не найдена")
-        if s["status"] not in ("open", "submitted") or not s["object_id"] or s["kind"] != "work":
-            raise HTTPException(400, "Видео добавляется к смене на объекте, пока она не проверена")
+        if s["status"] == "cancelled" or not s["object_id"] or s["kind"] != "work":   # HEAD 05.12: без сети видео догружается позже — и к проверенной
+            raise HTTPException(400, "Видео добавляется к смене на объекте")
         old = conn.execute("SELECT * FROM shift_videos WHERE shift_id=%s AND wall=%s AND tag=%s", (s["id"], b.wall, b.tag)).fetchone()
         if old and old["file_id"]:
             return {"ok": True, "repeat": True}
@@ -107,7 +107,13 @@ def attach(conn, rows: list[dict]) -> None:
             walls.setdefault(w["shift_id"], []).append({"wall": w["wall"], "tag": w["tag"], "url": sign(w["file_id"], "thumb"), "full": sign(w["file_id"], "content")})
     for r in rows:
         r["videos"] = by.get(r["id"], [])
+        r["video_wait"] = waiting(r, r["videos"])
         r["wall_photos"] = walls.get(r["id"], []) if ids else []
+
+
+def waiting(s: dict, videos: list[dict]) -> int:
+    """Сколько видео «после» телефон ещё не догрузил (HEAD 05.12: без сети — в очереди телефона, дойдут сами)."""
+    return max(0, (s.get("video_wait") or 0) - sum(1 for v in videos if v["tag"] == "after"))
 
 
 def flags(conn, s: dict) -> list[dict]:
@@ -119,6 +125,7 @@ def flags(conn, s: dict) -> list[dict]:
     walls = {1} | {w for w, _ in have} | {r["wall"] for r in conn.execute(   # стены, где что-то сняли «до» или «после»
         "SELECT DISTINCT wall FROM shift_photos WHERE shift_id=%s AND wall IS NOT NULL", (s["id"],)).fetchall()}
     many = len(walls) > 1
+    wait = waiting(s, [{"tag": t} for _, t in have]) > 0
     out = []
     for n in sorted(walls):
         for tag in ("before", "after"):
@@ -129,6 +136,9 @@ def flags(conn, s: dict) -> list[dict]:
                 continue
             if tag == "before":
                 continue   # HEAD 03.12: видео «до» — по желанию, обязательно только «после»
+            if not v and wait:
+                out.append({"code": "video_wait", "text": f"Видео {_wall(n, tag, many)} ещё грузится с телефона — дойдёт, когда будет сеть"})
+                continue
             out.append({"code": "video", "text": f"Нет видео {_wall(n, tag, many)}" + (f": {v['reason']}" if v and v["reason"] else "")})
     return out
 
@@ -167,15 +177,15 @@ def wall_photo(shift_uid: UUID, b: WallPhotoIn, p: dict = Depends(active)):
     """Фото «до»/«после» ещё одной стены смены (HEAD 03.12: «работа может вестись сразу на нескольких стенах»)."""
     from .work import _photo, _pre
     with db.pool.connection() as conn:
-        s0 = conn.execute("SELECT object_id FROM shifts WHERE client_uid=%s AND person_id=%s AND status IN ('open','submitted')",
+        s0 = conn.execute("SELECT object_id FROM shifts WHERE client_uid=%s AND person_id=%s AND status <> 'cancelled'",
                           (shift_uid, p["id"])).fetchone()
     pre = _pre(p, s0["object_id"], b.client_uid, "wall", b.photo, f"стена {b.wall} {TAG_RU[b.tag]}") if s0 else None
     with db.pool.connection() as conn, conn.transaction():
         s = conn.execute("SELECT * FROM shifts WHERE client_uid=%s AND person_id=%s", (shift_uid, p["id"])).fetchone()
         if not s:
             raise HTTPException(404, "Смена не найдена")
-        if s["status"] not in ("open", "submitted") or not s["object_id"] or s["kind"] != "work":
-            raise HTTPException(400, "Фото стены добавляется к смене на объекте, пока она не проверена")
+        if s["status"] == "cancelled" or not s["object_id"] or s["kind"] != "work":
+            raise HTTPException(400, "Фото стены добавляется к смене на объекте")
         if conn.execute("""SELECT 1 FROM shift_photos sp JOIN files f ON f.id=sp.file_id WHERE sp.shift_id=%s AND f.client_uid=%s""",
                         (s["id"], uuid5(b.client_uid, "wall"))).fetchone():
             return {"ok": True, "repeat": True}
