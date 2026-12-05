@@ -556,6 +556,7 @@ export function ExpenseForm({ done, obj, cancel, head }) {
       <button className={v.paid_by === 'own' ? '' : 'ghost'} onClick={() => set({ ...v, paid_by: 'own' })}>Свои деньги</button>
       <button className={v.paid_by === 'company' ? '' : 'ghost'} onClick={() => set({ ...v, paid_by: 'company' })}>Компании</button>
     </div>
+    <TaxiLimit t={d.taxi} v={v} past={past} />
     <p className="small muted">{v.paid_by === 'own' ? 'Свои деньги: после одобрения чек «к выплате», возвращаем в понедельник вместе с выплатами.' : 'Деньги компании: платили картой или наличными компании, тебе возвращать нечего.'}</p>
     <label className="muted">На что потрачено</label>
     <input placeholder="Например: краска белая, 2 ведра" value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
@@ -851,6 +852,21 @@ export function Appeals({ reload }) {
 
 const STAGE = { rated: 'Оценил куратор', direct: 'Смены кураторов и без куратора', late: 'Без оценки: куратор не успел за 24 ч', wait: 'Ждут оценки куратора' }
 // HEAD 03.12: проверка фото-отчёта (повторы + Claude). Ничего не блокирует — подсказка куратору и HEAD
+// HEAD 05.12: лимит такси в день (taxi.day_max в «Значениях»): сколько осталось на сегодня; сверх — только с «да» HEAD
+function TaxiLimit({ t, v, past }) {
+  if (!t || past || v.category !== 'transport' || v.paid_by !== 'own') return null
+  const over = +v.amount > t.left
+  return <p className={'small ' + (over ? 'why' : 'muted')}>Лимит такси {money(t.limit)} в день · сегодня уже {money(t.spent)}.
+    {over ? ' Эта поездка — сверх лимита: оплатят, только если HEAD одобрит.' : ` Осталось ${money(t.left)}.`}</p>
+}
+
+// HEAD 05.12: проверка чека — не чек, сумма/дата не совпали, повтор, лимит такси
+export function ReceiptCheck({ c }) {
+  if (!c) return null
+  if (c.status === 'ok') return <div className="small muted">✓ Чек проверен</div>
+  return <div className="small why photowarn">⚠ Чек: {c.flags.join(' · ')}</div>
+}
+
 function PhotoCheck({ c }) {
   if (!c) return null
   if (c.status === 'ok') return <div className="small muted">✓ Фото проверены</div>
@@ -934,6 +950,7 @@ export function Review({ focus }) {
       <More x={x} />
       {k === 'shift' && <ShiftVideos x={x} head={!cur} reload={load} />}
       {k === 'shift' && <PhotoCheck c={x.photo_check} />}
+      {k === 'expense' && <ReceiptCheck c={x.receipt_check} />}
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}
       {k === 'shift' && <ProgressFix x={x} done={load} />}
