@@ -122,7 +122,7 @@ async function seed() {
   await api(8302, '/shifts/start', { client_uid: uid, object_id: 1587, zone_code: 'mural', started_at: new Date(Date.now() - 8 * 36e5).toISOString(), photo_before: JPG })
   ;({ p, ctx } = await page(b, 8302, { width: 390, height: 844 }, scale))
   await tab(p, 'Смена')
-  await p.getByText('Готовность рисунка на объекте').waitFor()
+  await p.getByText('Готовность рисунка', { exact: true }).first().waitFor()
   const rs = p.locator('.tzsliders input[type=range]')   // перенос, заливка, контур, детализация, готовность
   await rs.nth(1).fill('60'); await rs.nth(3).fill('25'); await rs.nth(4).fill('40')
   const m2 = p.locator('.tzsliders .tzm2 input')
@@ -140,9 +140,10 @@ async function seed() {
   assert.equal(f.status, 'submitted')
   ;({ p, ctx } = await page(b, 8301, { width: 390, height: 844 }, scale))
   await tab(p, 'Проверка')
-  await p.getByText('заливка 60%').first().waitFor()
-  const mine = p.locator('.row', { hasText: 'Маликов' }).filter({ hasText: 'заливка 60%' }).first()
-  await mine.locator('.tzprog').getByText('✎ Поправить').click()
+  // с 03.12 смена — кольцо с легендой (ShiftChart): «Заливка … 60%»
+  const mine = p.locator('.row', { hasText: 'Маликов' }).filter({ has: p.locator('.shchart li', { hasText: '60%' }) }).first()
+  await mine.waitFor()
+  await mine.locator('.shchart').getByText('✎ Поправить').click()
   await p.locator('.fixbox .tzsliders').first().waitFor()
   await p.locator('.fixbox:has(.tzsliders)').first().evaluate(e => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 260))
   await p.screenshot({ path: shots + '/polzunki-kurator.png' })
