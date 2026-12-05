@@ -652,7 +652,8 @@ function WeeklyDetail({ id }) {
         {m.shifts.map(s => <div key={s.id} className="wline small"><span>{dmy(s.started_at)} · {s.object_title || 'без объекта'}{s.kind === 'road' ? ' · дорога' : ''}{s.hours ? ` · ${s.hours} ч` : ''}</span><b>{money(s.pay)}</b></div>)}</>}
       {m.checks.length > 0 && <><div className="small muted">Чеки «свои деньги» · {m.checks.length} · {money(m.checks_sum)}</div>
         {m.checks.map(c => <div key={c.id} className="wline small"><span>{dmy(c.created_at)} · {c.category}{c.object_title ? ` · ${c.object_title}` : ''}{c.note ? ` · ${c.note}` : ''}
-          {c.receipt_url ? <> · <a href={c.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</span><b>{money(c.amount)}</b></div>)}</>}
+          {c.receipt_url ? <> · <a href={c.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}
+          {c.receipt_check?.status === 'warn' && <span className="why"> · ⚠ {c.receipt_check.flags.join(' · ')}</span>}</span><b>{money(c.amount)}</b></div>)}</>}
       {m.paid_before > 0 && <div className="wline small muted"><span>Уже выплачено за месяц</span><b>−{money(m.paid_before)}</b></div>}
       {Math.abs(m.shifts_sum + m.checks_sum - m.paid_before - m.due) >= 1 && <div className="wline small muted"><span>Прочее по ФОТ (бонусы, командировочные, доплаты)</span>
         <b>{money(m.due - m.shifts_sum - m.checks_sum + m.paid_before)}</b></div>}

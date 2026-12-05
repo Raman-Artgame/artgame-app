@@ -118,6 +118,8 @@ def weekly_detail(payee_id: int, p: dict = Depends(require_head)):
                        FROM expenses e LEFT JOIN expense_categories c ON c.code=e.category LEFT JOIN objects o ON o.id=e.object_id
                        WHERE e.id = ANY(%s) ORDER BY e.created_at""", (x["expense_ids"],)).fetchall()]
                 m["checks_sum"] = round(sum(e["amount"] for e in m["checks"]), 2)
+                from . import receiptcheck   # HEAD 05.12: ⚠ у чека прямо в расшифровке выплаты
+                receiptcheck.attach(conn, m["checks"])
                 if r["weekly"]:
                     y, mo = map(int, x["ym"].split("-"))
                     t0 = datetime(y, mo, 1, tzinfo=TZ)

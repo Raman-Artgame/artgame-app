@@ -158,6 +158,7 @@ def work_dict(p: dict = Depends(active)):
                                        ORDER BY (c.person_id IS NOT NULL OR %(me)s IN (COALESCE(o.gip_person_id, 0), COALESCE(o.gip2_person_id, 0))) DESC, o.id DESC""",
                                        {"me": p["id"], "st": sync_objects.WORK, "only": only_support(p)}).fetchall()],
             "categories": cats_for(conn, p["role_code"]),
+            "taxi": __import__("artgame.receiptcheck", fromlist=["taxi_left"]).taxi_left(conn, p["id"]),   # лимит такси на сегодня (HEAD 05.12)
             "zones": p["zones"],
             "printer": consts.latest(conn).get("print.tech.printer"),
             "role": p["role_code"],
@@ -877,6 +878,8 @@ def expense_receipt(expense_id: int, body: ReceiptIn, p: dict = Depends(active))
         row = conn.execute("""UPDATE expenses SET receipt_file_id=%s, status='submitted', reason=NULL, checked_by=NULL, checked_at=NULL, cur_by=NULL, cur_at=NULL, submitted_at=now(),
                                 note=CASE WHEN %s <> '' THEN coalesce(note || ' · ', '') || %s ELSE note END
                               WHERE id=%s AND person_id=%s RETURNING *""", (f["id"], note, note, expense_id, p["id"])).fetchone()
+        from . import receiptcheck   # новый чек — проверка заново
+        receiptcheck.redo(conn, expense_id)
         db.audit(conn, p["id"], "expense_receipt", "expenses", expense_id,
                  {"was": e["status"], "reason": e["reason"], "note": note or None})
         return with_receipt(row)
@@ -1031,6 +1034,8 @@ def review_list(p: dict = Depends(active)):
         photocheck.attach(conn, out["shifts"])
         from . import shiftvideo
         shiftvideo.attach(conn, out["shifts"])
+        from . import receiptcheck   # HEAD 05.12: ⚠ у траты — чек не тот, сумма/дата не совпали, сверх лимита такси
+        receiptcheck.attach(conn, out["expenses"])
         from .appeals import review_appeals
         out["appeals"] = review_appeals(conn, p)
         out["curator"] = p["role_code"] != "head"   # куратор оценивает, HEAD утверждает (HEAD 11.11)

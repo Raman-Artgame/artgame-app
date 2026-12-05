@@ -520,6 +520,11 @@ def main():
         print(f"photo_check={photocheck.run()}")
     except Exception as ex:  # noqa: BLE001
         print(f"photo_check: {ex}")
+    try:   # HEAD 05.12: проверка чеков расходов (сумма, дата, не чек, повтор, лимит такси) — ⚠ в «Проверке» и «К выплате»
+        from . import receiptcheck
+        print(f"receipt_check={receiptcheck.run()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"receipt_check: {ex}")
     try:   # маркетинг (HEAD 03.12): что сегодня выходит, сданные объекты для конвейера, бюджет ИИ 80 %
         from . import mktnotify
         print(f"mkt_daily={mktnotify.daily()}")
