@@ -1,3 +1,4 @@
+import { HeadXTasks } from './xtasks.jsx'
 import React, { useEffect, useState } from 'react'
 import { FeedbackInbox } from './feedback.jsx'
 import { api, setViewAs, viewAs } from './api.js'
@@ -275,7 +276,7 @@ export function Pulse({ me, pulse, go }) {
       </details> })}
     </div>
   // «Отдел продаж» (HEAD 28.11): свёрнутая рубрика сразу после «Ждёт вашего решения»
-  const deskC = <SalesDesk go={go} />
+  const deskC = <><SalesDesk go={go} /><HeadXTasks /></>   // доп. задания (HEAD 05.12)
   const hotC = <HotStrip canTake={false} />   // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»)
   if (wide) return <>{heroC}{hotC}
     <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>

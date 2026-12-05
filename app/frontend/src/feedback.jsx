@@ -13,7 +13,7 @@ const MAX_FILES = 5
 const MAX_SIZE = 20 * 1024 * 1024
 const readUrl = f => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(new Error('Файл не прочитался, выбери его ещё раз')); r.readAsDataURL(f) })
 const ext = n => { const m = /\.([A-Za-zА-Яа-я0-9]{1,5})$/.exec(n || ''); return m ? m[1].toUpperCase() : 'ФАЙЛ' }
-async function toAtt(f) {
+export async function toAtt(f) {
   if (/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type)) {
     const data = await shrink(f).catch(() => null)
     if (data) return { name: f.name.replace(/\.[^.]+$/, '') + '.jpg', data, img: true }

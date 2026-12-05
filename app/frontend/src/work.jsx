@@ -304,7 +304,7 @@ function TimePick({ label, value, set, after }) {
 
 // «Мастерская» без проекта (HEAD 09.11): печать — ТО принтера, ремонт, тест печати, обучение. Без фото, оплата по часам.
 // «Без объекта» у всех художников (HEAD 11.11): подготовка, картины, эскизы, сбор, обучение.
-const shopLabel = d => d.workshop_zone === 'mural' ? 'Без объекта' : 'Мастерская · без проекта'
+const shopLabel = d => d.workshop_zone === 'mural' ? 'Без объекта' : d.workshop_zone === 'design' ? 'Рабочий день' : 'Мастерская · без проекта'
 function Workshop({ d, onStarted, back }) {
   const [task, setTask] = useState(d.workshop[0])
   const [own, setOwn] = useState(null)
@@ -316,7 +316,7 @@ function Workshop({ d, onStarted, back }) {
     setBusy(true); setErr('')
     try {
       const pressed = new Date().toISOString()
-      const o = { client_uid: uuid(), object_id: 0, object_title: t + ' · ' + task, zone_code: zone, started_at: own ? pickAt(own).toISOString() : pressed, workshop: task }
+      const o = { client_uid: uuid(), object_id: 0, object_title: task === t ? t : t + ' · ' + task, zone_code: zone, started_at: own ? pickAt(own).toISOString() : pressed, workshop: task }
       const was = failed().length
       await enqueue('/shifts/start', { client_uid: o.client_uid, object_id: 0, zone_code: zone, started_at: o.started_at, pressed_at: pressed, workshop: task })
       const f = failed()
@@ -326,12 +326,13 @@ function Workshop({ d, onStarted, back }) {
   }
   return <div className="card workshop">
     <div className="steps"><span className="on">1 Начало</span><span>2 Работа</span><span>3 Конец смены</span></div>
-    <h2>{zone === 'print' ? 'Смена в мастерской' : 'Смена без объекта'}</h2>
-    <p className="small muted">Без проекта: оплачивается как смена по часам, без плана и бонуса. {zone === 'print' ? 'Оценивает Мастер печати' : 'Оценивает Главный художник'}, утверждает HEAD.</p>
+    <h2>{zone === 'print' ? 'Смена в мастерской' : zone === 'design' ? 'Рабочий день' : 'Смена без объекта'}</h2>
+    <p className="small muted">{zone === 'design' ? 'Отметь начало и конец дня. Оклад — за рабочий день, часы сверх него — сверхурочные (условия — в «Кабинете» → «Правила игры»). Утверждает HEAD.'
+      : <>Без проекта: оплачивается как смена по часам, без плана и бонуса. {zone === 'print' ? 'Оценивает Мастер печати' : 'Оценивает Главный художник'}, утверждает HEAD.</>}</p>
     <label className="muted">Что делаешь</label>
     <div className="chips">{d.workshop.map(t => <button key={t} className={task === t ? 'on' : ''} onClick={() => setTask(t)}>{t}</button>)}</div>
     <TimePick label="Начал раньше?" value={own} set={setOwn} />
-    <button disabled={busy} onClick={start}>{busy ? 'Начинаю…' : zone === 'print' ? 'Начать смену в мастерской' : 'Начать смену без объекта'}</button>
+    <button disabled={busy} onClick={start}>{busy ? 'Начинаю…' : zone === 'print' ? 'Начать смену в мастерской' : zone === 'design' ? 'Начать рабочий день' : 'Начать смену без объекта'}</button>
     {err && <p className="small why">{err}</p>}
     {back && <p className="small"><a onClick={back}>← на объект</a></p>}
   </div>
@@ -341,6 +342,7 @@ function StartShift(props) {
   const { d } = props
   const [mode, setMode] = useState('obj')
   if (!d.workshop) return <StartObject {...props} />
+  if (d.workshop_zone === 'design') return <Workshop d={d} onStarted={props.onStarted} />   // Главный дизайнер (HEAD 05.12): только «Рабочий день»
   return <>
     <div className="segf"><button className={mode === 'obj' ? 'on' : ''} onClick={() => setMode('obj')}>На объекте</button>
       <button className={mode === 'shop' ? 'on' : ''} onClick={() => setMode('shop')}>{shopLabel(d)}</button></div>
@@ -488,7 +490,7 @@ function Running({ o, d, done }) {
       {print && <><label className="muted">Напечатано, м²</label>
       <input inputMode="decimal" value={v.area_m2} onChange={e => set({ ...v, area_m2: e.target.value.replace(',', '.') })} placeholder="например, 4,5" /></>}
       <label className="muted">Что сделал за смену</label>
-      <textarea rows="3" value={v.work_done} onChange={e => set({ ...v, work_done: e.target.value })} placeholder={shop ? 'Например: прочистка головы, замена демпферов, тест-печать' : print ? 'Например: напечатал левую стену, переставил принтер к входу' : 'Например: загрунтовал стену, перенёс эскиз, прописал фон слева'} />
+      <textarea rows="3" value={v.work_done} onChange={e => set({ ...v, work_done: e.target.value })} placeholder={shop && o.zone_code === 'design' ? 'Например: эскиз по сделке 1765, файлы в печать для 1723, замер в ТРЦ' : shop ? 'Например: прочистка головы, замена демпферов, тест-печать' : print ? 'Например: напечатал левую стену, переставил принтер к входу' : 'Например: загрунтовал стену, перенёс эскиз, прописал фон слева'} />
       {sliders && <ShiftSliders zone={o.zone_code} v={v} set={set} last={lastReady} />}
       {print && <><label className="muted">Принтер</label><input value={v.printer} onChange={e => set({ ...v, printer: e.target.value })} placeholder="Название принтера" /></>}
       <input placeholder="Комментарий (по желанию)" value={v.note} onChange={e => set({ ...v, note: e.target.value })} />

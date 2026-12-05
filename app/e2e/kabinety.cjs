@@ -133,7 +133,8 @@ async function tab(p, name) {
 
   // 4. Главный дизайнер: кабинет без старой воронки «Дизайн РК»
   const dz = await open(b, 7000)
-  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Каталоги', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Чат'])
+  // HEAD 05.12: Главный дизайнер отмечает «Рабочий день» — вкладка «Смена»
+  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Смена', 'Каталоги', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Чат'])
   // HEAD 28.11: воронка «Дизайн РК» закрыта — вкладки «Сделки» нет, кабинет открывается на «Задачах»
   await dz.locator('.segf button', { hasText: 'Задачи' }).first().waitFor()
   assert.strictEqual(await dz.locator('.segf button', { hasText: 'Сделки' }).count(), 0, 'вкладку «Сделки» убрали (HEAD 28.11)')

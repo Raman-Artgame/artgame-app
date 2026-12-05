@@ -71,3 +71,22 @@ def test_api_own_role_head_any(client):
     client.post(f"/api/people/{pid}", json={"hour_rate": 1500}, headers=hdr(1000))
     h = client.get(f"/api/payrules?role=lead_designer&person_id={pid}", headers=hdr(1000)).json()
     assert "1 500" in nb(h["personal"])
+
+
+def test_lead_designer_overtime_scheme():
+    """HEAD 05.12: при ключе сверхурочных — оклад + часы сверх дня, единицы не в примере."""
+    v = {**V, "pay.design.lead.day_hours": 9, "pay.design.lead.overtime_hour": 1500}
+    r = payrules.build("lead_designer", v)
+    assert nb(r["example"]["total"]) == "324 000 ₸"   # 8 дней × 2 ч × 1 500 + 300 000
+    assert not any("сверх нормы" in s for s in r["scheme"])
+
+
+def test_overtime_hours_by_day():
+    from datetime import datetime, timedelta
+    from artgame.finance import TZ, overtime_hours
+    d = datetime(2026, 12, 1, 10, tzinfo=TZ)
+    rows = [{"started_at": d, "ended_at": d + timedelta(hours=11)},                       # 11 ч → 2 сверх
+            {"started_at": d + timedelta(days=1), "ended_at": d + timedelta(days=1, hours=8)},   # 8 ч → 0
+            {"started_at": d + timedelta(days=2), "ended_at": d + timedelta(days=2, hours=5)},   # день из двух кусков: 5 + 5 = 10 → 1
+            {"started_at": d + timedelta(days=2, hours=6), "ended_at": d + timedelta(days=2, hours=11)}]
+    assert overtime_hours(rows, 9) == (3.0, 2)

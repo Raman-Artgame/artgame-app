@@ -46,6 +46,17 @@ def rate_role(role: str | None, exam_on, started_at) -> str | None:
 SALARY_ROLE = {"carpenter": "pay.carpenter.month", "designer_asst": "pay.design_assistant.month",
                "lead_designer": "pay.design.lead.month"}
 MINIMUM = {"lead_artist": "pay.chief.min_month", "artist_pro": "pay.pro.min_month"}
+OVERTIME = ("pay.design.lead.day_hours", "pay.design.lead.overtime_hour")   # Главный дизайнер: длина дня и сверхурочный час (HEAD 05.12)
+
+
+def overtime_hours(rows: list[dict], day_h: float) -> tuple[float, int]:
+    """Сверхурочные часы: по каждому дню (Алматы) — сумма часов смен минус рабочий день, если больше. (часы, дней со сверхурочными)."""
+    by_day: dict = {}
+    for r in rows:
+        d = r["started_at"].astimezone(TZ).date()
+        by_day[d] = by_day.get(d, 0.0) + (r["ended_at"] - r["started_at"]).total_seconds() / 3600
+    extra = [h - day_h for h in by_day.values() if h > day_h]
+    return round(sum(extra), 2), len(extra)
 GROUP = {"support": "support", "artist": "core", "artist_pro": "core", "lead_artist": "core", "print_operator": "print",
          "print_master": "print", "mop": "sales", "mop_vip": "sales", "carpenter": "workshop",
          "lead_designer": "core", "designer_asst": "core", "marketer": "marketing"}
@@ -495,7 +506,8 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
     from . import design
     units_by, cat_by, dwarn = design.accruals(conn, v, t0, t1)
     warn += dwarn
-    from . import media
+    from . import media, xtasks
+    xt_by = xtasks.accruals(conn, ym)
     reels_by, rwarn = media.reels_accruals(conn, v, t0, t1)
     warn += rwarn
     for f in payees_:
@@ -565,12 +577,28 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
                     acc(f["id"], "mop_pct", r["bonus"], (f"ступень {r['step']}, {r['pct']:g}%" if r["step"] else "ступень не взята")
                         + f", свои сделки без НДС {r['net']:,.0f} ₸".replace(",", " "))
                     acc(f["id"], "mop_bonus", r["plan_bonus"], "бонус за план")
-        if role == "lead_designer" and f["person_id"] and units_by.get(f["person_id"]):
+        # HEAD 05.12 (Глеб): оклад + сверхурочные за часы сверх рабочего дня; единицы при этой схеме не начисляем.
+        # Схема включается ключом pay.design.lead.overtime_hour в «Значениях»; без него — как раньше (единицы сверх нормы).
+        overtime = role == "lead_designer" and v.get(OVERTIME[1]) is not None
+        if overtime and f["person_id"]:
+            day_h, rate = v.get(OVERTIME[0]), v.get(OVERTIME[1]) or 0
+            if not day_h:
+                warn.append(f"{f['name']}: нет {OVERTIME[0]} в «Значениях» — сверхурочные не начислены")
+            else:
+                rows = conn.execute("""SELECT id, started_at, ended_at FROM shifts WHERE person_id=%s AND status='approved' AND ended_at IS NOT NULL
+                                       AND ((pay_ym IS NULL AND started_at >= %s AND started_at < %s) OR pay_ym=%s) ORDER BY started_at""",
+                                    (f["person_id"], t0, t1, ym)).fetchall()
+                over, days = overtime_hours(rows, day_h)
+                acc(f["id"], "overtime", over * rate, f"сверхурочные {over:g} ч за {days} дн. (сверх {day_h:g} ч в день) × {rate:,.0f} ₸".replace(",", " "),
+                    ",".join(str(r["id"]) for r in rows))
+        if role == "lead_designer" and not overtime and f["person_id"] and units_by.get(f["person_id"]):
             u, norm, rate = units_by[f["person_id"]], v.get("pay.design.norm_units"), v.get("pay.design.unit_over") or 0
             if norm is None:
                 warn.append(f"{f['name']}: {u:g} ед. дизайна — норма pay.design.norm_units ждёт решения, сверх нормы не начислено")
             elif u > norm and rate:
                 acc(f["id"], "design_units", (u - norm) * rate, f"{u - norm:g} ед. сверх нормы {norm:g} × {rate:,.0f} ₸".replace(",", " "))
+        for amount, detail, ref in xt_by.get(f["person_id"], []) if f["person_id"] else []:   # доп. задания от HEAD (05.12)
+            acc(f["id"], "extra_task", amount, detail, ref)
         for amount, detail, ref in cat_by.get(f["person_id"], []) if f["person_id"] else []:
             acc(f["id"], "catalog", amount, detail, ref)
         if f["person_id"] in reels_by:   # рилс, утверждённые HEAD («Продакшн»)
@@ -891,7 +919,10 @@ def my_rate(v: dict, role: str | None, f: dict | None) -> list[dict]:
             out.append({"label": "Суточные в командировке, за день", "amount": v["pay.trip_food"]})
     if role in WORKSHOP_RATE and v.get(WORKSHOP_RATE[role]):
         out.append({"label": "Мастерская без проекта, в час", "amount": v[WORKSHOP_RATE[role]]})
-    if role == "lead_designer":
+    if role == "lead_designer" and v.get(OVERTIME[1]) is not None:
+        if v.get(OVERTIME[1]):
+            out.append({"label": f"Сверхурочный час (сверх {v.get(OVERTIME[0]) or '?'} ч в день)", "amount": v[OVERTIME[1]]})
+    elif role == "lead_designer":
         if v.get("pay.design.unit_over"):
             out.append({"label": "Единица дизайна сверх нормы", "amount": v["pay.design.unit_over"]})
     if role in ("lead_artist", "artist_pro", "print_master") and v.get("pay.reels"):

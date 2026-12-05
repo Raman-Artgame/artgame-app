@@ -319,17 +319,20 @@ SHIFT_ROLES = {"support", "artist", "artist_pro", "lead_artist", *PRINT_ROLES}  
 MURAL_ROLES = ("support", "artist", "artist_pro", "lead_artist")
 # «Мастерская» без проекта (HEAD 09.11) у печати; «Без объекта» у всех художников (HEAD 11.11)
 WORKSHOP_ROLES = PRINT_ROLES + MURAL_ROLES
-WORKSHOP_ZONES = ("print", "mural")
+DESIGN_DAY_ROLES = ("lead_designer",)   # HEAD 05.12: Главный дизайнер отмечает рабочий день — сверх дня сверхурочные
+WORKSHOP_ZONES = ("print", "mural", "design")
 WORKSHOP_TASKS = ["ТО принтера", "Ремонт и запчасти", "Тест печати", "Подготовка к объекту", "Обучение", "Другое"]
 WORKSHOP_TASKS_BY = {"print": WORKSHOP_TASKS,
-                     "mural": ["Подготовка к объекту", "Картины и холсты", "Эскиз и пробы", "Сбор и инвентарь", "Обучение", "Другое"]}
-WORKSHOP_TITLE = {"print": "Мастерская", "mural": "Без объекта"}
+                     "mural": ["Подготовка к объекту", "Картины и холсты", "Эскиз и пробы", "Сбор и инвентарь", "Обучение", "Другое"],
+                     "design": ["Рабочий день", "Выезд на замеры", "Встреча с заказчиком"]}
+WORKSHOP_TITLE = {"print": "Мастерская", "mural": "Без объекта", "design": "Рабочий день"}
+ZONE_ROLES = {"print": PRINT_ROLES, "mural": MURAL_ROLES, "design": DESIGN_DAY_ROLES}
 
 
 def workshop_zone(p: dict) -> str | None:
     """Зона смены без объекта: печать — если есть роль печати, иначе роспись. None — такой смены у человека нет."""
     roles = set(p.get("roles") or [p["role_code"]])
-    for z, rs in (("print", PRINT_ROLES), ("mural", MURAL_ROLES)):
+    for z, rs in ZONE_ROLES.items():
         if roles & set(rs) and z in (p.get("zones") or []):
             return z
     return None
@@ -337,8 +340,8 @@ def workshop_zone(p: dict) -> str | None:
 
 def check_workshop(p: dict, zone: str) -> None:
     roles = set(p.get("roles") or [p["role_code"]])
-    if zone not in WORKSHOP_ZONES or not roles & set(PRINT_ROLES if zone == "print" else MURAL_ROLES):
-        raise HTTPException(400, "Смена без объекта — у печати и художников")
+    if zone not in WORKSHOP_ZONES or not roles & set(ZONE_ROLES[zone]):
+        raise HTTPException(400, "Смена без объекта — у печати, художников и Главного дизайнера")
 
 
 def shift_role(p: dict, zone: str, want: str | None = None) -> str:
@@ -912,7 +915,7 @@ def shop_title(s: dict) -> dict:
     """Смена без объекта: вместо «Офис / без объекта» — «Мастерская · ТО принтера» (печать) или «Без объекта · Эскиз и пробы» (роспись)."""
     if s.get("kind") == "workshop" or (s.get("object_id") == 0 and s.get("object_title") in WORKSHOP_TITLE.values()):
         t = WORKSHOP_TITLE.get(s.get("zone_code"), SHOP)
-        s["object_title"] = t + (f" · {s['task']}" if s.get("task") else "")
+        s["object_title"] = t + (f" · {s['task']}" if s.get("task") and s["task"] != t else "")   # «Рабочий день», не «Рабочий день · Рабочий день»
     return s
 
 

@@ -19,7 +19,7 @@ from .finance import GROUP_TITLE, TZ, _f, bounds, checks_by, one_shift_pay, rate
 router = APIRouter(prefix="/api")
 KIND = {"piece": "смены", "bonus": "бонус печати", "salary": "оклад", "topup": "доплата до минимума", "mop_pct": "% МОП",
         "mop_bonus": "бонус МОП за план", "reimburse": "чеки «свои деньги»", "manual": "вручную", "trip_food": "командировочные",
-        "design_units": "единицы дизайна", "catalog": "каталог", "reels": "рилс", "appeal": "по обращению", "prod_hold": "заморожено", "round": "округление"}
+        "design_units": "единицы дизайна", "catalog": "каталог", "reels": "рилс", "appeal": "по обращению", "prod_hold": "заморожено", "round": "округление", "overtime": "сверхурочные", "extra_task": "доп. задание"}
 
 
 def _ids(refs) -> list[int]:

@@ -2415,3 +2415,8 @@ body.web .partywrap { max-width: 760px; }
 .card.duty.payrules .payex { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.04); }
 .card.duty.payrules .payex div { margin: 3px 0; }
 .card.duty.payrules .payex-total { display: flex; justify-content: space-between; margin-top: 8px !important; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.12); }
+/* «Доп. задания от HEAD» (05.12) */
+.xtasks .xtask { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.xtasks .xtask:first-of-type { border-top: 0; }
+.xtasks .xtask .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.xtasks .xform { display: grid; gap: 8px; margin: 8px 0; }

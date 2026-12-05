@@ -177,7 +177,33 @@ def _mop(r: Rules):
     r.total = r["pay.mop.salary"] + bonus
 
 
+def _lead_overtime(r: Rules):
+    """HEAD 05.12: оклад + сверхурочные за часы сверх рабочего дня; единицы не начисляются."""
+    if r.has("pay.design.lead.month"):
+        r.scheme.append(f"Оклад — {money(r['pay.design.lead.month'])} в месяц.")
+    ok = r.has("pay.design.lead.day_hours", "pay.design.lead.overtime_hour")
+    if ok:
+        r.scheme.append(f"Рабочий день — {num(r['pay.design.lead.day_hours'])} ч. Начало и конец дня отмечаешь в «Смене» → «Рабочий день».")
+        r.scheme.append(f"Всё, что сверх {num(r['pay.design.lead.day_hours'])} ч за день, — сверхурочные: {money(r['pay.design.lead.overtime_hour'])} за час. "
+                        "Считаются только утверждённые HEAD дни.")
+    r.scheme.append("Единицы дизайна учитываются как выработка, отдельно не оплачиваются.")
+    _catalog(r)
+    if r.has("pay.design.ext_pct", "pay.design.ext_own_pct"):
+        r.also.append(f"Внешний заказ по заявке компании — {num(r['pay.design.ext_pct'])}% от оплаты клиента; "
+                      f"свой клиент («Свой клиент» в Битриксе) — {num(r['pay.design.ext_own_pct'])}%.")
+    if not (ok and r.v.get("pay.design.lead.month")):
+        return
+    day, rate = r["pay.design.lead.day_hours"], r["pay.design.lead.overtime_hour"]
+    long_days, extra = 8, 2
+    r.lines.append(f"{long_days} дней задержался на {num(extra)} ч сверх {num(day)} ч → {num(long_days * extra)} ч")
+    r.lines.append(f"{num(long_days * extra)} ч × {money(rate)} = {money(long_days * extra * rate)}")
+    r.lines.append(f"Оклад {money(r['pay.design.lead.month'])} + {money(long_days * extra * rate)}")
+    r.total = r["pay.design.lead.month"] + long_days * extra * rate
+
+
 def _lead_designer(r: Rules):
+    if r.v.get("pay.design.lead.overtime_hour") is not None:
+        return _lead_overtime(r)
     has_norm = r.has("pay.design.lead.month", "pay.design.norm_units")
     if has_norm:
         r.scheme.append(f"Оклад — {money(r['pay.design.lead.month'])} в месяц. В него входит норма {num(r['pay.design.norm_units'])} единиц дизайна.")

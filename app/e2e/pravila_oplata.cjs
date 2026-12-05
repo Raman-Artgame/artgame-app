@@ -39,6 +39,13 @@ async function tab(p, name) {
   await p.locator('.sheetbox').getByRole('button', { name, exact: true }).click()
 }
 
+async function openDept(p, name) {   // плашка отдела: нижнее меню может закрыть её — сначала прокрутить к середине
+  const d = p.locator('.dept', { hasText: name }).last()
+  await d.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await d.locator('.head').first().click()
+  await d.locator('.person').first().waitFor()
+}
+
 ;(async () => {
   const vals = Object.fromEntries(Object.entries(V).map(([k, v]) => [k, { value: String(v), status: 'Утверждено', who: 'head', changed: k.startsWith('pay.design') ? '' : '03.11.2026' }]))
   psql(`INSERT INTO constants_versions (checksum, values) VALUES (md5(random()::text), '${JSON.stringify(vals)}');`)
@@ -50,16 +57,16 @@ async function tab(p, name) {
   // HEAD: «Команда» → Дизайн → Глеб → «Правила игры и оплата»
   const h = await open(b, 1000)
   await tab(h, 'Команда')
-  await h.locator('.dept', { hasText: 'Дизайн' }).locator('.head').first().click()
-  await h.locator('.person', { hasText: 'Глеб' }).locator('.prow').click()
+  await openDept(h, 'Дизайн')
+  await h.locator('.person', { hasText: 'Глеб Фокин' }).locator('.prow').click()
   await h.getByRole('button', { name: 'Правила игры и оплата' }).click()
-  const pay = h.locator('.person', { hasText: 'Глеб' }).locator('.card.duty.payrules')
+  const pay = h.locator('.person', { hasText: 'Глеб Фокин' }).locator('.card.duty.payrules')
   await pay.locator('.payex-total').waitFor()
   const t = (await pay.innerText()).replace(/ /g, ' ')
   assert.ok(t.includes('Как тебе платят') && t.includes('300 000 ₸') && t.includes('340 000 ₸') && /По константам от \d\d\.\d\d\.2026/.test(t), t)
-  assert.ok((await h.locator('.person', { hasText: 'Глеб' }).innerText()).includes('Правила игры · Главный дизайнер'), 'правила роли видны HEAD')
+  assert.ok((await h.locator('.person', { hasText: 'Глеб Фокин' }).innerText()).includes('Правила игры · Главный дизайнер'), 'правила роли видны HEAD')
   await fits(h, 'HEAD, карточка Глеба')
-  await h.locator('.person', { hasText: 'Глеб' }).locator('.card.duty').first().screenshot({ path: `${shots}/1-head-gleb-pravila.png` })
+  await h.locator('.person', { hasText: 'Глеб Фокин' }).locator('.card.duty').first().screenshot({ path: `${shots}/1-head-gleb-pravila.png` })
   await pay.screenshot({ path: `${shots}/2-head-gleb-oplata.png` })
 
   // Глеб у себя: «Кабинет» → «Правила игры» → «Как тебе платят»
@@ -77,12 +84,12 @@ async function tab(p, name) {
   // компьютер
   const pc = await open(b, 1000, 1440)
   await tab(pc, 'Команда')
-  await pc.locator('.dept', { hasText: 'Дизайн' }).locator('.head').first().click()
-  await pc.locator('.person', { hasText: 'Глеб' }).locator('.prow').click()
+  await openDept(pc, 'Дизайн')
+  await pc.locator('.person', { hasText: 'Глеб Фокин' }).locator('.prow').click()
   await pc.getByRole('button', { name: 'Правила игры и оплата' }).click()
   await pc.locator('.card.duty.payrules .payex-total').waitFor()
   await fits(pc, 'HEAD на компьютере')
-  await pc.locator('.person', { hasText: 'Глеб' }).screenshot({ path: `${shots}/4-pk-head-gleb.png` })
+  await pc.locator('.person', { hasText: 'Глеб Фокин' }).screenshot({ path: `${shots}/4-pk-head-gleb.png` })
   await b.close()
   console.log('pravila_oplata ok')
 })().catch(e => { console.error(e); process.exit(1) })
