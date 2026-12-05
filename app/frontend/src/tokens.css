@@ -2420,3 +2420,27 @@ body.web .partywrap { max-width: 760px; }
 .xtasks .xtask:first-of-type { border-top: 0; }
 .xtasks .xtask .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .xtasks .xform { display: grid; gap: 8px; margin: 8px 0; }
+/* КПД дизайна (HEAD 05.12): отчёт дня и сводка HEAD */
+.dzrep { display: grid; gap: 8px; margin: 10px 0; }
+.dzrep .dzrow { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.dzrep .dzrowtop { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.dzrep .dzrowtop select { flex: 1 1 120px; min-width: 0; }
+.dzrep .dzh { width: 56px; } .dzrep .dzref { width: 72px; }
+.dzkpd .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.dzstats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 8px 0; }
+.dzstats div { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); }
+.dzstats b { font-size: 20px; } .dzstats span { font-size: 12px; color: var(--muted); }
+.dzbar { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: rgba(255,255,255,.06); margin: 6px 0; }
+.dzbar i, .dzlegend i { display: inline-block; }
+.dzlegend { display: flex; flex-wrap: wrap; gap: 4px 12px; } .dzlegend i { width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.k-deal { background: #4c8dff; } .k-xtask { background: #a26bff; } .k-head { background: var(--accent, #e30b2c); } .k-other { background: #8a8f98; }
+.dzdeal, .dzdayrow { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.dzdayrow { cursor: pointer; display: grid; grid-template-columns: 1.4fr 1.2fr .7fr .9fr; }
+.dzday { border-top: 1px solid rgba(255,255,255,.06); padding: 4px 0; }
+.dzdayrep { padding: 4px 0 6px 8px; display: grid; gap: 3px; }
+.dzrep .fbfiles, .dzdayrep .fbfiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.dzrep .fbfiles a, .dzrep .fbatt, .dzdayrep .fbfiles a { position: relative; display: block; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--alt); }
+.dzrep .fbfiles img, .dzdayrep .fbfiles img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dzrep .fbatt button { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; font-size: 12px; background: rgba(0, 0, 0, .6); color: #fff; border: 0; }
+.dzrep .dzrowtop select { flex: 1 1 0; max-width: 100%; }
+.dzrep .dzrowtop select:first-child { flex: 1 1 100%; }

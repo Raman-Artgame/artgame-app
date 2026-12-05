@@ -5,6 +5,7 @@ import { DossierBtn, Radar } from './dossier.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
+import { DesignKpd } from './designday.jsx'
 
 // «Команда → Кандидаты» (HEAD 26.11 «отдел HR»): анкеты по ссылке-вакансии, шаги до «Принять», подсказка уровня по ответам.
 // Видит только HEAD. Строка в «Базе кандидатов» и «Сотрудниках» пишется сервером сама (hr_sheets.py).
@@ -73,12 +74,12 @@ export function TeamTabs({ children }) {
   useEffect(() => { api('/hr/candidates').then(b => setN(b.new), () => {}) }, [])
   const pick = x => { setV(x); try { sessionStorage.setItem('artgame.team.v', x) } catch { /* */ } }
   // HEAD 28.11 «полноценный отдел HR»: команда, кандидаты, база людей, подрядчики, цифры найма
-  const TABS = [['team', 'Команда'], ['hr', 'Кандидаты'], ['base', 'База'], ['co', 'Подрядчики'], ['stats', 'Цифры']]
+  const TABS = [['team', 'Команда'], ['hr', 'Кандидаты'], ['base', 'База'], ['co', 'Подрядчики'], ['stats', 'Цифры'], ['kpd', 'КПД']]
   return <>
     <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>
       {t}{k === 'hr' && n ? <b className="hrn">{n}</b> : null}</button>)}</div>
     {v === 'hr' ? <Candidates onCount={setN} /> : v === 'base' ? <TalentBase key="p" kind="person" Invite={Invite} /> : v === 'co' ? <TalentBase key="c" kind="contractor" /> :
-      v === 'stats' ? <HireStats /> : children}
+      v === 'stats' ? <HireStats /> : v === 'kpd' ? <DesignKpd /> : children}
   </>
 }
 

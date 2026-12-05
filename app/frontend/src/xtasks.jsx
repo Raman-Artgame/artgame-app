@@ -9,7 +9,7 @@ const money = x => Math.round(+x).toLocaleString('ru-RU') + ' ₸'
 const dm = s => s ? new Date(s.length === 10 ? s + 'T12:00' : s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
 const TONE = { proposed: 'st-submitted', work: '', done: 'st-submitted', accepted: 'st-approved', rejected: 'st-rejected' }
 
-function Files({ att, setAtt, label }) {
+export function Files({ att, setAtt, label }) {
   const inp = useRef(null)
   const [err, setErr] = useState('')
   const pick = async list => {

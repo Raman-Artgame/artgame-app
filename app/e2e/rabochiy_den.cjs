@@ -44,6 +44,7 @@ async function tab(p, name) {
   psql(`INSERT INTO constants_versions (checksum, values) VALUES (md5(random()::text), '${JSON.stringify(vals)}');`)
   await call(1000, '/register', { full_name: 'HEAD' })
   const g = await call(7302, '/register', { full_name: 'Глеб Тестов' })
+  psql(`UPDATE shifts SET status='cancelled' WHERE status='open' AND person_id=${g.id};`)   // повторный прогон
   await call(1000, `/people/${g.id}`, { role_code: 'lead_designer', zones: ['design'] })
   const b = await chromium.launch()
   const me = await open(b, 7302)
@@ -95,7 +96,7 @@ async function tab(p, name) {
   await hx.screenshot({ path: `${shots}/6-head-priemka.png` })
   await hx.getByRole('button', { name: /Принять/ }).click()
   await me.reload(); await tab(me, 'Кабинет')
-  await xt.getByText('принято').waitFor()
+  await xt.getByText('принято').first().waitFor()
   assert.ok((await xt.innerText()).replace(/\u00a0/g, ' ').includes('30 000 ₸'))
   await xt.screenshot({ path: `${shots}/7-gleb-prinyato.png` })
   await b.close()

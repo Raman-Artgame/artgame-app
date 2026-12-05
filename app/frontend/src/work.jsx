@@ -8,6 +8,8 @@ import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
 import { MAX_WALLS, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
+import { DesignReport, reportBody, reportOk } from './designday.jsx'
+import { FbFiles } from './feedback.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
@@ -327,7 +329,8 @@ function Workshop({ d, onStarted, back }) {
   return <div className="card workshop">
     <div className="steps"><span className="on">1 Начало</span><span>2 Работа</span><span>3 Конец смены</span></div>
     <h2>{zone === 'print' ? 'Смена в мастерской' : zone === 'design' ? 'Рабочий день' : 'Смена без объекта'}</h2>
-    <p className="small muted">{zone === 'design' ? 'Отметь начало и конец дня. Оклад — за рабочий день, часы сверх него — сверхурочные (условия — в «Кабинете» → «Правила игры»). Утверждает HEAD.'
+    <p className="small muted">{zone === 'design' ? (d.role === 'lead_designer' ? 'Отметь начало и конец дня. Оклад — за рабочий день, часы сверх него — сверхурочные (условия — в «Кабинете» → «Правила игры»). ' : 'Отметь начало и конец дня. ')
+        + 'В конце дня — короткий отчёт: на что ушли часы, и скрин работы. Утверждает HEAD.'
       : <>Без проекта: оплачивается как смена по часам, без плана и бонуса. {zone === 'print' ? 'Оценивает Мастер печати' : 'Оценивает Главный художник'}, утверждает HEAD.</>}</p>
     <label className="muted">Что делаешь</label>
     <div className="chips">{d.workshop.map(t => <button key={t} className={task === t ? 'on' : ''} onClick={() => setTask(t)}>{t}</button>)}</div>
@@ -446,22 +449,26 @@ function Running({ o, d, done }) {
   const photo = walls[0].photo || ''
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
+  const [rep, setRep] = useState({ rows: [], shots: [] })   // дизайн (HEAD 05.12): отчёт дня строками + скрины
   const stages = d.stages || []
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t) }, [])
   const print = o.zone_code === 'print'
   const shop = !!o.workshop
+  const dz = shop && o.zone_code === 'design'
   const mural = o.zone_code === 'mural' && !shop
   const sliders = !shop && !!STAGES[o.zone_code]   // этапы ползунками — роспись и печать (HEAD 01.12)
   useEffect(() => { if (sliders) api(`/shift-progress/last?object_id=${o.object_id}&zone=${o.zone_code}`).then(r => setLastReady(r.ready_pct), () => {}) }, [o.object_id])
   const area = mural ? partsM2(v.parts) : v.area_m2 === '' ? null : +v.area_m2   // роспись: м² = сумма ≈ м² по этапам
   const endAt = v.own ? pickAt(v.own, o.started_at) : null
-  const ok = (shop || walls.every(w => wallReady(w))) && v.work_done.trim().length >= 3 && (!v.own || endAt)
+  const dayH = ((endAt ? endAt.getTime() : now) - new Date(o.started_at).getTime()) / 3600000
+  const workDone = dz ? rep.rows.map(r => `${r.title || (r.ref ? '№' + r.ref : '')} ${r.note}`.trim()).join('; ').slice(0, 2000) : v.work_done.trim()
+  const ok = (shop || walls.every(w => wallReady(w))) && workDone.length >= 3 && (!v.own || endAt) && (!dz || reportOk(rep, dayH))
   const finish = async () => {
     setBusy(true)
     try {
       const pressed = new Date().toISOString()
       let left = await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: area,
-        work_done: v.work_done.trim(), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
+        work_done: workDone, ...(dz ? reportBody(rep) : {}), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
         ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}) })
       let rest = 0
       for (const x of pics) rest = await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' })   // очередь шлёт по порядку: сначала «Закончить»
@@ -489,8 +496,8 @@ function Running({ o, d, done }) {
       <h2>Закончить смену</h2>
       {print && <><label className="muted">Напечатано, м²</label>
       <input inputMode="decimal" value={v.area_m2} onChange={e => set({ ...v, area_m2: e.target.value.replace(',', '.') })} placeholder="например, 4,5" /></>}
-      <label className="muted">Что сделал за смену</label>
-      <textarea rows="3" value={v.work_done} onChange={e => set({ ...v, work_done: e.target.value })} placeholder={shop && o.zone_code === 'design' ? 'Например: эскиз по сделке 1765, файлы в печать для 1723, замер в ТРЦ' : shop ? 'Например: прочистка головы, замена демпферов, тест-печать' : print ? 'Например: напечатал левую стену, переставил принтер к входу' : 'Например: загрунтовал стену, перенёс эскиз, прописал фон слева'} />
+      {dz ? <DesignReport total={dayH} value={rep} onChange={setRep} /> : <><label className="muted">Что сделал за смену</label>
+      <textarea rows="3" value={v.work_done} onChange={e => set({ ...v, work_done: e.target.value })} placeholder={shop && o.zone_code === 'design' ? 'Например: эскиз по сделке 1765, файлы в печать для 1723, замер в ТРЦ' : shop ? 'Например: прочистка головы, замена демпферов, тест-печать' : print ? 'Например: напечатал левую стену, переставил принтер к входу' : 'Например: загрунтовал стену, перенёс эскиз, прописал фон слева'} /></>}
       {sliders && <ShiftSliders zone={o.zone_code} v={v} set={set} last={lastReady} />}
       {print && <><label className="muted">Принтер</label><input value={v.printer} onChange={e => set({ ...v, printer: e.target.value })} placeholder="Название принтера" /></>}
       <input placeholder="Комментарий (по желанию)" value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
@@ -507,7 +514,7 @@ function Running({ o, d, done }) {
       <MultiPick pics={pics} setPics={setPics} label="Ещё фото «после» по желанию — детали, процесс" /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />
       <button disabled={!ok || busy} onClick={finish}>{busy ? 'Отправляю…' : 'Закончить и отправить на проверку'}</button>
-      {!ok && <p className="small muted">{shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом и видео «после» по каждой стене и пара слов, что сделано.'}</p>}
+      {!ok && <p className="small muted">{dz ? 'Распиши все часы дня (с подписью к каждой строке) и добавь хотя бы один скрин.' : shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом и видео «после» по каждой стене и пара слов, что сделано.'}</p>}
       <p className="small"><a onClick={cancel}>Отменить смену</a></p>
     </div>
   </>
@@ -878,6 +885,7 @@ function ShiftVideos({ x, head, reload }) {
   })}</>
 }
 
+const RKIND = { deal: 'Сделка', xtask: 'Доп. задание', head: 'Задача HEAD', other: 'Прочее' }   // отчёт дня дизайнера (05.12)
 export function Review({ focus }) {
   const [sec, setSec] = useState(focus || 'all')   // HEAD 28.11: с Пульта открывается сразу свой раздел
   const [r, setR] = useState(null)
@@ -919,7 +927,8 @@ export function Review({ focus }) {
     <div><b>{x.person_name}</b>{x.person_guest && <span className="tag guesttag">Гость</span>} · {x.object_title}{x.backfill && <span className="tag draft">задним числом</span>}{x.time_edited && <span className="tag draft">время поправлено</span>}<br /><span className="muted small">{children}</span>
       {x.time_note && <div className="small why">{x.time_note}</div>}
       {x.plan && <div className="small muted">План: {x.plan}</div>}
-      {x.work_done && <div className="small">Сделал: {x.work_done}</div>}
+      {x.report?.length ? <div className="dzdayrep">{x.report.map((r, j) => <div key={j} className="small"><b>{r.hours} ч</b> · {RKIND[r.kind]}{r.title ? ` · ${r.title}` : r.ref ? ` №${r.ref}` : ''} — {r.note}</div>)}<FbFiles files={x.report_files} /></div>
+        : x.work_done && <div className="small">Сделал: {x.work_done}</div>}
       {(x.photo_before_url || x.photo_after_url) && <div className="pair">{x.photo_before_url && <a href={x.photo_before_full} target="_blank" rel="noreferrer"><img src={x.photo_before_url} alt="до" /></a>}
         {x.photo_after_url && <a href={x.photo_after_full} target="_blank" rel="noreferrer"><img src={x.photo_after_url} alt="после" /></a>}</div>}
       <More x={x} />

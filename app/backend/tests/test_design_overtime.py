@@ -4,6 +4,7 @@ import uuid
 from artgame import db
 from conftest import hdr
 from test_production import VALS, Copying, team  # noqa: F401
+from test_xtasks import PNG
 
 
 def _consts(**kv):
@@ -25,7 +26,10 @@ def test_design_day_and_overtime(client, team):  # noqa: F811
                                                    "started_at": f"{day}T10:00:00+05:00", "workshop": "Рабочий день"}, headers=hdr(7300))
         assert s.status_code == 200, s.text
         assert s.json()["kind"] == "workshop"
-        f = client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": f"{day}T{end}:00+05:00", "work_done": "Эскизы по брифам"}, headers=hdr(7300))
+        h = 11 if end == "21:00" else 8
+        f = client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": f"{day}T{end}:00+05:00", "work_done": "Эскизы по брифам",
+                                                    "report": [{"kind": "other", "hours": h, "note": "Эскизы по брифам"}],
+                                                    "report_files": [{"name": "s.png", "data": PNG}]}, headers=hdr(7300))
         assert f.status_code == 200, f.text
     # художник не может «Рабочий день» дизайнера
     assert client.post("/api/shifts/start", json={"client_uid": str(uuid.uuid4()), "object_id": 0, "zone_code": "design",

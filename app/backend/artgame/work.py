@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 import math
 
@@ -319,7 +319,7 @@ SHIFT_ROLES = {"support", "artist", "artist_pro", "lead_artist", *PRINT_ROLES}  
 MURAL_ROLES = ("support", "artist", "artist_pro", "lead_artist")
 # «Мастерская» без проекта (HEAD 09.11) у печати; «Без объекта» у всех художников (HEAD 11.11)
 WORKSHOP_ROLES = PRINT_ROLES + MURAL_ROLES
-DESIGN_DAY_ROLES = ("lead_designer",)   # HEAD 05.12: Главный дизайнер отмечает рабочий день — сверх дня сверхурочные
+DESIGN_DAY_ROLES = ("lead_designer", "designer_asst")   # HEAD 05.12: дизайнеры отмечают рабочий день; сверхурочные — только у Главного (finance)
 WORKSHOP_ZONES = ("print", "mural", "design")
 WORKSHOP_TASKS = ["ТО принтера", "Ремонт и запчасти", "Тест печати", "Подготовка к объекту", "Обучение", "Другое"]
 WORKSHOP_TASKS_BY = {"print": WORKSHOP_TASKS,
@@ -370,6 +370,8 @@ class FinishIn(BaseModel):
     ready_pct: int | None = Field(default=None, ge=0, le=100)    # готовность рисунка на объекте после смены
     works: list[str] | None = Field(default=None, max_length=12)  # доп. работы отметками (tabel.WORKS)
     pressed_at: datetime | None = None  # когда нажал «Закончить»; ended_at — своё время, если «Закончил раньше?» (HEAD 11.11)
+    report: list[dict] | None = Field(default=None, max_length=30)      # дизайн (HEAD 05.12): отчёт дня строками — designday.Row
+    report_files: list[dict] | None = Field(default=None, max_length=5)  # скрины работы — chatfiles.FileIn
 
 
 def _photo(conn, p, object_id: int, uid: UUID, tag: str, data: str, note: str, pre: dict | None = None) -> int:
@@ -693,6 +695,14 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
         if not shop and not (b.photo_after and len(b.photo_after) >= 30):
             raise HTTPException(422, "Нужно фото в конце смены")
         ph = None if shop else _photo(conn, p, row["object_id"], b.client_uid, "after", b.photo_after, "после смены", pre)
+        from . import chatfiles, designday
+        try:
+            rep = designday.check(conn, p, row, b.ended_at, [designday.Row(**x) for x in b.report or []],
+                                  [chatfiles.FileIn(**x) for x in b.report_files or []])
+        except ValidationError as ex:
+            raise HTTPException(422, "Отчёт дня: проверь строки — " + ex.errors()[0].get("msg", ""))
+        if rep:
+            conn.execute("UPDATE shifts SET report=%s, report_att=%s WHERE id=%s", (Jsonb(rep[0]), rep[1], row["id"]))
         s = ShiftIn(client_uid=b.client_uid, object_id=row["object_id"], zone_code=row["zone_code"], started_at=row["started_at"],
                     ended_at=b.ended_at, area_m2=area, printer=b.printer if row["zone_code"] == "print" else None)
         apply_cond(conn, s)
@@ -908,7 +918,7 @@ def more_photos(conn, rows: list[dict]) -> list[dict]:
 SHOP = "Мастерская"
 # HEAD 10.11: печать (мастер, оператор) работает в мастерской — их смены без объекта подписываем «Мастерская»
 SHOP_SQL = ("CASE WHEN {s}.object_id=0 AND ({s}.kind='workshop' OR {pe}.role_code IN ('print_master','print_operator')) "
-            "THEN CASE WHEN {s}.zone_code='mural' THEN 'Без объекта' ELSE 'Мастерская' END ELSE o.title END")
+            "THEN CASE WHEN {s}.zone_code='mural' THEN 'Без объекта' WHEN {s}.zone_code='design' THEN 'Рабочий день' ELSE 'Мастерская' END ELSE o.title END")
 
 
 def shop_title(s: dict) -> dict:
@@ -997,6 +1007,9 @@ def review_list(p: dict = Depends(active)):
                 for x in out[t]:
                     if x["object_id"] == 0 and (x.get("kind") == "workshop" or x["person_role"] in PRINT_ROLES):
                         x["object_title"] = WORKSHOP_TITLE.get(x["zone_code"], SHOP)
+                    if x.get("report_att"):   # отчёт дня дизайнера (05.12): скрины
+                        from .xtasks import _files
+                        x["report_files"] = _files(conn, x["report_att"])
         cats = {c["code"]: c for c in conn.execute("SELECT code, title, article FROM expense_categories").fetchall()}
         flags = {}   # покупки по каталогу: почему ждёт HEAD (выше потолка / нет ориентира)
         for r in conn.execute("""SELECT expense_id, array_agg(DISTINCT flag) AS f FROM stock_lines

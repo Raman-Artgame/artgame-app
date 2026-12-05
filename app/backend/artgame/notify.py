@@ -300,6 +300,16 @@ def payday_remind(now: datetime | None = None) -> int:
     return payday.remind(SEND, _go, now)
 
 
+def design_kpd_remind(now: datetime | None = None) -> int:
+    """HEAD 05.12: сводка «КПД дизайна» за прошлый месяц — 1-го числа днём (designday)."""
+    from . import designday
+    from .prodnudge import _go
+    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
+    if not HOURS[0] <= now.hour < HOURS[1]:
+        return 0
+    return designday.remind(SEND, _go, now)
+
+
 def _dtask(t: dict) -> str:
     return f"{_title({'id': t['deal_id'], 'title': t['deal_title']})} · {t['title']}"
 
@@ -536,6 +546,10 @@ def main():
         print(f"payday={payday_remind()}")
     except Exception as ex:  # noqa: BLE001
         print(f"payday: {ex}")
+    try:   # HEAD 05.12: «КПД дизайна» за прошлый месяц — HEAD 1-го числа
+        print(f"design_kpd={design_kpd_remind()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"design_kpd: {ex}")
     try:
         print(f"prod={prod_remind()}")
     except Exception as ex:  # noqa: BLE001

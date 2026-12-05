@@ -159,12 +159,12 @@ function Main({ me, onMe, web, logout }) {
     if (t.startsWith('design:')) { setDesignView(t.slice(7)); setTab('design'); return }
     if (t === 'mkt:adrep') { try { sessionStorage.setItem('artgame.mkt.v', 'adrep') } catch { /* */ } setTab('mkt'); return }
     if (t.startsWith('cand:')) { try { sessionStorage.setItem('artgame.team.v', 'hr'); sessionStorage.setItem('artgame.cand.open', t.slice(5)) } catch { /* */ } setTab('people'); return }   // Пульт → карточка кандидата (HEAD 01.12)
-    if (t === 'people:hr' || t === 'people:co') { try { sessionStorage.setItem('artgame.team.v', t.slice(7)) } catch { /* */ } setTab('people'); return }
+    if (t === 'people:hr' || t === 'people:co' || t === 'people:kpd') { try { sessionStorage.setItem('artgame.team.v', t.slice(7)) } catch { /* */ } setTab('people'); return }
     if (t === 'fin:cash' || t === 'fin:pay') { setFinView(t.slice(4)); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift|chat|fin:pay|mine)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|cand:\d+|project:\d+|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -189,7 +189,7 @@ function Main({ me, onMe, web, logout }) {
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
-    dz ? [['design', 'Дизайн'], ...(role === 'lead_designer' ? [['shift', 'Смена']] : []), ['cats', 'Каталоги'],   // HEAD 05.12: Главный дизайнер отмечает рабочий день
+    dz ? [['design', 'Дизайн'], ['shift', 'Смена'], ['cats', 'Каталоги'],   // HEAD 05.12: дизайнеры отмечают рабочий день (сверхурочные — у Главного)
       ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
    [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
     ...(mopPlace && sales ? [['tools', role === 'head' ? 'Расчёт и КП' : 'Расчёт и документы']] : []),   // HEAD 04.12: и у HEAD — своё КП, планшет без сети   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
