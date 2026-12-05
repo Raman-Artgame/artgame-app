@@ -4,6 +4,9 @@ import { api } from './api.js'
 // Праздник команды (HEAD 04.12: день рождения ARTGAME 15.12, 16:00) — красный баннер с таймером на самом верху у приглашённых.
 // Закрыть нельзя, уходит сам после праздника. Адрес сервер отдаёт только с 12:00 15.12 — баннер сам перезапрашивает его в эту минуту.
 // HEAD: «Изменить» — адрес, тексты и кто приглашён.
+// HEAD 05.12: только у HEAD — «Свернуть» (тонкая полоса с таймером) и «×» (скрыт до конца сессии); у сотрудников по-прежнему не закрывается.
+const VKEY = 'artgame.party.view'
+const getView = () => { try { return sessionStorage.getItem(VKEY) || '' } catch { return '' } }
 const TZ = 'Asia/Almaty'
 const dayTime = s => new Date(s).toLocaleString('ru-RU', { timeZone: TZ, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).replace(',', ' в')
 const two = n => String(n).padStart(2, '0')
@@ -13,6 +16,8 @@ export function PartyBanner() {
   const [skew, setSkew] = useState(0)
   const [now, setNow] = useState(Date.now())
   const [edit, setEdit] = useState(false)
+  const [view, setView0] = useState(getView)
+  const setView = v => { setView0(v); try { v ? sessionStorage.setItem(VKEY, v) : sessionStorage.removeItem(VKEY) } catch { /* без памяти */ } }
   const load = () => api('/party').then(x => { setT(x); if (x?.now) setSkew(new Date(x.now) - Date.now()) }, () => {})
   useEffect(() => { load(); const i = setInterval(load, 10 * 60 * 1000); return () => clearInterval(i) }, [])
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i) }, [])
@@ -23,7 +28,17 @@ export function PartyBanner() {
   const left = Math.max(0, Math.floor((+new Date(t.starts_at) - at) / 1000))
   const d = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), m = Math.floor(left % 3600 / 60), s = left % 60
   const addr = t.address_open && t.address
+  const head = !!t.can_edit
+  if (head && view === 'off') return null
+  const clock = left > 0 ? `${d} дн ${two(h)}:${two(m)}:${two(s)}` : 'идёт сейчас'
+  if (head && view === 'mini') return <div className="partywrap"><div className="party partymini" role="note" aria-label={t.title}>
+    <span><b>{t.title}</b> · {clock}</span>
+    <button className="partyctl" onClick={() => setView('')}>Развернуть</button>
+    <button className="partyctl partyx" aria-label="Скрыть до конца сессии" onClick={() => setView('off')}>×</button>
+  </div></div>
   return <div className="partywrap"><div className="party" role="note" aria-label={t.title}>
+    {head && <div className="partyctls"><button className="partyctl" onClick={() => { setEdit(false); setView('mini') }}>Свернуть</button>
+      <button className="partyctl partyx" aria-label="Скрыть до конца сессии" onClick={() => setView('off')}>×</button></div>}
     <div className="partyhead"><span className="partykick">Приглашение</span><span className="partywhen">{dayTime(t.starts_at)}</span></div>
     <h2>{t.title}</h2>
     {t.lead && <p className="partylead">{t.lead}</p>}
@@ -36,7 +51,7 @@ export function PartyBanner() {
       {t.dress && <div><span>Дресс-код</span><p>{t.dress}</p></div>}
       {t.gift && <div><span>Подарок</span><p>{t.gift}</p></div>}
     </div>
-    {t.can_edit && <button className="partyedit" onClick={() => setEdit(!edit)}>{edit ? 'Свернуть' : 'Изменить · адрес и кто приглашён'}</button>}
+    {t.can_edit && <button className="partyedit" onClick={() => setEdit(!edit)}>{edit ? 'Закрыть правку' : 'Изменить · адрес и кто приглашён'}</button>}
     {edit && <PartyEdit onSaved={load} />}
   </div></div>
 }
