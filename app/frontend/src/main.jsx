@@ -132,7 +132,7 @@ function Main({ me, onMe, web, logout }) {
   const isHead = role === 'head'
   const mkt = role === 'marketer'   // рабочее место маркетинга (HEAD 14.11)
   // «Мои объекты» (HEAD 01.12): у тех, кто бывает куратором ГИП, — первая вкладка, приложение открывается с неё
-  const gipRole = GIP_ROLES.has(role) && !me.guest_until
+  const gipRole = (GIP_ROLES.has(role) || !!me.can_gip) && !me.guest_until   // + галочка «Может быть куратором ГИП» (HEAD 05.12)
   // HEAD 04.12: «после обновления оставаться на том же блоке и странице, а не перекидывать на пульт» —
   // раздел и открытая карточка (сделка, лид, проект) живут в sessionStorage этой вкладки браузера; новая вкладка/вход — как раньше
   const whereKey = 'artgame.where.' + me.id + '.' + role + '.' + (viewAs() || '')
@@ -185,13 +185,15 @@ function Main({ me, onMe, web, logout }) {
   const worker = art || PRINT.has(role)
   const pays = me.pays && role !== 'head' ? [['pays', 'Оплаты']] : []   // «Вносит оплаты клиентов» (HEAD 10.11): любая сделка
   const tabs = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
-    ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
+    ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     dz ? [['design', 'Дизайн'], ['cats', 'Каталоги'], ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
    [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
     ...(mopPlace && sales ? [['tools', role === 'head' ? 'Расчёт и КП' : 'Расчёт и документы']] : []),   // HEAD 04.12: и у HEAD — своё КП, планшет без сети   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
     ...(sales ? [['cats', 'Каталоги']] : []),   // каталоги референсов клиенту (HEAD 30.11)
+    ...(gipRole && !isHead ? [['gip', 'Мои объекты']] : []),   // МОП-куратор ГИП (Анна, HEAD 05.12): свои объекты и оценка смен по ним
+    ...(gipRole && !isHead && !CHECKERS.has(me.role_code) ? [['review', 'Проверка']] : []),
     ...(mopPlace ? [['study', 'Учёба']] : []),
     ...(other.length ? [['place', 'Место']] : []),
     ...(mop || carp ? [] : [['shift', 'Смена'], ['expense', 'Расход']]), ...pays,
@@ -207,7 +209,7 @@ function Main({ me, onMe, web, logout }) {
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
   const HEAD_MORE = ['tools', 'tabel', 'chat', 'closing', 'people', 'mkt', 'prod', 'design', 'leads', 'cats', 'study', 'scripts', 'journal']   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
-  const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
+  const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
   // Гость (HEAD 28.11 «недельный тестовый доступ»): только смена и кабинет (правила, ТБ, мои данные, мои выплаты); героя, рангов,
   // учёбы, расходов и чата нет — всё откроется, когда HEAD примет в команду

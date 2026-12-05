@@ -180,16 +180,16 @@ def to_production(deal_id: int, b: ProdIn, p: dict = Depends(active)):
     if cur not in BEFORE | AFTER:
         raise HTTPException(409, "Сделка не в продажах: в производство передают из «Продаж»")
     from . import fill
-    from .gip import GIP_ROLES, assign
+    from .gip import CAN_GIP_SQL, GIP_ROLES, GIP_WHO, assign
     miss = [] if cur in AFTER else fill.gate(p, deal_id, cur, WORK, done=("start", "end"))
     if miss:
         raise HTTPException(409, "сначала заполните: " + ", ".join(miss))
     with db.pool.connection() as conn:
-        gip = conn.execute("""SELECT full_name FROM people WHERE id=%s AND status='active'
-                              AND (role_code = ANY(%s) OR acting_role = ANY(%s))""", (b.gip_id, list(GIP_ROLES), list(GIP_ROLES))).fetchone()
+        gip = conn.execute("""SELECT pe.full_name FROM people pe WHERE pe.id=%(id)s AND pe.status='active' AND """ + CAN_GIP_SQL,
+                           {"id": b.gip_id, "gr": list(GIP_ROLES)}).fetchone()
         ok = approved_file(conn, deal_id)
     if not gip:
-        raise HTTPException(400, "Куратор ГИП — Главный художник, Художник-Про или Мастер печати")
+        raise HTTPException(400, GIP_WHO)
     if b.gip2_id and b.gip2_id == b.gip_id:
         raise HTTPException(400, "Второй куратор ГИП — другой человек")
     fields = {bxw.F_START: b.start.isoformat(), bxw.F_END: b.end.isoformat()}

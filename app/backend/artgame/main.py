@@ -260,7 +260,7 @@ def profile(body: ProfileIn, p: dict = Depends(current_person)):
 def people(_: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         rows = conn.execute(
-            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.pays, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
+            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.pays, p.can_gip, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
                       coalesce(array_agg(z.zone_code ORDER BY z.zone_code) FILTER (WHERE z.zone_code IS NOT NULL), '{}') AS zones
                FROM people p LEFT JOIN person_zones z ON z.person_id = p.id
                GROUP BY p.id ORDER BY p.created_at""").fetchall()
@@ -282,6 +282,7 @@ class AssignIn(BaseModel):
     city: str | None = None             # город сотрудника: объект в другом городе — командировка (HEAD 08.11)
     mkt_job: str | None = None       # задача в отделе маркетинга (HEAD 14.11): lead/smm/stories/target/video, "" — без задачи
     reels: bool | None = None        # «Оплачиваемые рилс» (HEAD 09.11): «Продакшн» и рилс в оплату любому человеку
+    can_gip: bool | None = None      # «Может быть куратором ГИП» (HEAD 05.12): кроме Главного, Про и Мастера печати
     pays: bool | None = None         # «Вносит оплаты клиентов» (HEAD 10.11): вкладка «Оплаты», любая сделка, с чеком
     acting_role: str | None = None   # и.о. (HEAD 09.11): "" — снять; права новой роли, ставка прежняя
     acting_promo: date | None = None  # день повышения (напр. 15.12 — день рождения команды)
@@ -342,6 +343,8 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
             conn.execute("UPDATE people SET reels=%s, updated_at=now() WHERE id=%s", (body.reels, person_id))
         if body.pays is not None:
             conn.execute("UPDATE people SET pays=%s, updated_at=now() WHERE id=%s", (body.pays, person_id))
+        if body.can_gip is not None:
+            conn.execute("UPDATE people SET can_gip=%s, updated_at=now() WHERE id=%s", (body.can_gip, person_id))
         if body.acting_role is not None:
             a = body.acting_role or None
             if a and (a == "head" or not conn.execute("SELECT 1 FROM roles WHERE code=%s", (a,)).fetchone()):
@@ -366,7 +369,7 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
             for z in body.zones:
                 conn.execute("INSERT INTO person_zones (person_id, zone_code) VALUES (%s,%s)", (person_id, z))
         db.audit(conn, head["id"], "assign", "people", person_id, body.model_dump(mode="json", exclude_none=True))
-        return conn.execute("SELECT id, role_code, status, extra_roles, reels, pays, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
+        return conn.execute("SELECT id, role_code, status, extra_roles, reels, pays, can_gip, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
 
 
 @app.get("/api/constants")

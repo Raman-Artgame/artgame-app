@@ -10,6 +10,9 @@ from .work import active, more_photos, photos, with_receipt
 
 router = APIRouter(prefix="/api")
 GIP_ROLES = {"lead_artist", "artist_pro", "print_master"}
+# Кроме ролей — галочка people.can_gip «Может быть куратором ГИП» (HEAD 05.12: Раман, Дима, Анна Тарапата). Условие для people pe.
+CAN_GIP_SQL = "(pe.role_code = ANY(%(gr)s) OR pe.acting_role = ANY(%(gr)s) OR pe.can_gip)"
+GIP_WHO = "Куратор ГИП — Главный художник, Художник-Про, Мастер печати или человек с галочкой «Может быть куратором ГИП»"
 ASSIGN = {"head", "mop", "mop_vip"}
 SEE_ALL = {"head", "artist_pro"}   # Про проверяет Главных — видит историю любого проекта
 
@@ -28,8 +31,9 @@ def candidates(p: dict = Depends(active)):
         return conn.execute("""SELECT pe.id, pe.full_name, coalesce(pe.acting_role, pe.role_code) AS role_code, r.title AS role_title,
                                       pe.acting_role IS NOT NULL AS acting
                                FROM people pe JOIN roles r ON r.code = coalesce(pe.acting_role, pe.role_code)
-                               WHERE pe.status='active' AND (pe.role_code = ANY(%s) OR pe.acting_role = ANY(%s)) ORDER BY pe.full_name""",
-                            (list(GIP_ROLES), list(GIP_ROLES))).fetchall()
+                               WHERE pe.status='active' AND """ + CAN_GIP_SQL + """
+                               ORDER BY pe.can_gip AND NOT (pe.role_code = ANY(%(gr)s) OR coalesce(pe.acting_role = ANY(%(gr)s), false)), pe.full_name""",
+                            {"gr": list(GIP_ROLES)}).fetchall()
 
 
 class GipIn(BaseModel):
@@ -45,10 +49,10 @@ def assign(conn, p: dict, oid: int, person_id: int, extra: str = "", slot: int =
         raise HTTPException(404, "объекта ещё нет в приложении — он появится после синхронизации со сделкой")
     pe = None
     if person_id:
-        pe = conn.execute("""SELECT id, tg_id, full_name FROM people WHERE id=%s AND status='active'
-                             AND (role_code = ANY(%s) OR acting_role = ANY(%s))""", (person_id, list(GIP_ROLES), list(GIP_ROLES))).fetchone()
+        pe = conn.execute("""SELECT pe.id, pe.tg_id, pe.full_name FROM people pe WHERE pe.id=%(id)s AND pe.status='active' AND """ + CAN_GIP_SQL,
+                          {"id": person_id, "gr": list(GIP_ROLES)}).fetchone()
         if not pe:
-            raise HTTPException(400, "ГИП — Главный художник, Художник-Про или Мастер печати")
+            raise HTTPException(400, GIP_WHO)
     new = pe["id"] if pe else None
     g1, g2 = o["gip_person_id"], o["gip2_person_id"]
     was = g2 if slot == 2 else g1

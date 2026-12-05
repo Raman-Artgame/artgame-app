@@ -1,6 +1,7 @@
 """ГИП проекта (HEAD 09.11): назначают HEAD/МОП, ГИП видит всю историю проекта и принимает его смены."""
 import uuid
 
+from artgame import db, sync_objects
 from conftest import hdr
 from test_dual_role import _shift
 from test_files import JPEG
@@ -48,3 +49,30 @@ def test_second_gip_same_rights(client, team):  # noqa: F811
     assert (r["gip_id"], r["gip2_id"]) == (pm, None)
     assert client.get("/api/objects/731/history", headers=hdr(3000)).status_code == 403
     assert client.get("/api/objects/731/history", headers=hdr(6000)).status_code == 200
+
+
+def test_can_gip_checkbox_mop_and_head(client, team):  # noqa: F811
+    """HEAD 05.12: куратором ГИП можно поставить HEAD и МОП с галочкой «Может быть куратором ГИП» — права как у куратора."""
+    head_id = client.get("/api/me", headers=hdr(1000)).json()["id"]
+    mop = client.post("/api/register", json={"full_name": "Анна Тарапата"}, headers=hdr(7000)).json()["id"]
+    client.post(f"/api/people/{mop}", json={"role_code": "mop"}, headers=hdr(1000))
+    assert client.post("/api/objects/731/gip", json={"person_id": mop}, headers=hdr(1000)).status_code == 400   # без галочки нельзя
+    assert client.post(f"/api/people/{mop}", json={"can_gip": True}, headers=hdr(1000)).json()["can_gip"]
+    assert client.post(f"/api/people/{head_id}", json={"can_gip": True}, headers=hdr(1000)).json()["can_gip"]
+    ids = [c["id"] for c in client.get("/api/gip/candidates", headers=hdr(1000)).json()]
+    assert ids[0] == team[3000] and set(ids) == {team[3000], mop, head_id}   # художники первыми
+    r = client.post("/api/objects/731/gip", json={"person_id": mop}, headers=hdr(1000)).json()
+    assert r["gip_id"] == mop
+    assert client.post("/api/objects/731/gip", json={"person_id": head_id, "slot": 2}, headers=hdr(1000)).json()["gip2_id"] == head_id
+    assert client.get("/api/me", headers=hdr(7000)).json()["can_gip"]
+    _shift(client, 5000, "mural", 3)
+    assert client.get("/api/objects/731/history", headers=hdr(7000)).status_code == 200
+    rv = client.get("/api/review", headers=hdr(7000)).json()
+    assert len(rv["shifts"]) == 1 and rv["curator"]   # МОП-куратор оценивает, утверждает HEAD
+    assert client.get("/api/objects/731/crew", headers=hdr(7000)).json()["can_edit"]
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET bitrix_stage=%s WHERE id=731", (sync_objects.WORK,))
+    assert [o["id"] for o in client.get("/api/gip/today", headers=hdr(7000)).json()["objects"]] == [731]
+    # сняли галочку — в списке её нет, назначить заново нельзя
+    client.post(f"/api/people/{mop}", json={"can_gip": False}, headers=hdr(1000))
+    assert mop not in {c["id"] for c in client.get("/api/gip/candidates", headers=hdr(1000)).json()}
