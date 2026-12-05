@@ -373,6 +373,7 @@ class FinishIn(BaseModel):
     pressed_at: datetime | None = None  # когда нажал «Закончить»; ended_at — своё время, если «Закончил раньше?» (HEAD 11.11)
     report: list[dict] | None = Field(default=None, max_length=30)      # дизайн (HEAD 05.12): отчёт дня строками — designday.Row
     report_files: list[dict] | None = Field(default=None, max_length=5)  # скрины работы — chatfiles.FileIn
+    video_wait: int | None = Field(default=None, ge=0, le=4)   # HEAD 05.12: сколько видео «после» телефон поставил в очередь следом
 
 
 def _photo(conn, p, object_id: int, uid: UUID, tag: str, data: str, note: str, pre: dict | None = None) -> int:
@@ -597,14 +598,14 @@ def add_shift_photo_uid(shift_uid: UUID, b: PhotoIn, p: dict = Depends(active)):
 
 def _add_photo(p: dict, b: PhotoIn, col: str, key) -> dict:
     with db.pool.connection() as conn:
-        s0 = conn.execute(f"SELECT object_id FROM shifts WHERE {col}=%s AND person_id=%s AND status IN ('open', 'submitted')", (key, p["id"])).fetchone()
+        s0 = conn.execute(f"SELECT object_id FROM shifts WHERE {col}=%s AND person_id=%s AND status <> 'cancelled'", (key, p["id"])).fetchone()
     pre = _pre(p, s0["object_id"], b.client_uid, "extra", b.photo, "фото смены") if s0 else None
     with db.pool.connection() as conn, conn.transaction():
         s = conn.execute(f"SELECT * FROM shifts WHERE {col}=%s AND person_id=%s", (key, p["id"])).fetchone()
         if not s:
             raise HTTPException(404, "Смена не найдена")
-        if s["status"] not in ("open", "submitted") or not s["object_id"]:
-            raise HTTPException(400, "Фото добавляются к смене на объекте, пока она идёт или на проверке")
+        if s["status"] == "cancelled" or not s["object_id"]:   # HEAD 05.12: без сети фото догружается позже — и к проверенной смене
+            raise HTTPException(400, "Фото добавляются к смене на объекте")
         if conn.execute("""SELECT 1 FROM shift_photos sp JOIN files f ON f.id=sp.file_id WHERE sp.shift_id=%s AND f.client_uid=%s""",
                         (s["id"], uuid5(b.client_uid, "extra"))).fetchone():
             return {"ok": True, "repeat": True}
@@ -717,6 +718,8 @@ def finish_shift(b: FinishIn, p: dict = Depends(active)):
              n["plan_m2"], n["kpd"], n["bonus"], stage, bool(tnote), tnote,
              Jsonb(parts) if parts else None, (parts or {}).get("fill", {}).get("pct"), (parts or {}).get("detail", {}).get("pct"),
              None if shop else b.ready_pct, works, row["id"])).fetchone()
+        if b.video_wait:   # видео «после» идут следом из очереди телефона — до прихода «грузится», а не «нет видео»
+            row = conn.execute("UPDATE shifts SET video_wait=%s WHERE id=%s RETURNING *", (b.video_wait, row["id"])).fetchone()
         db.audit(conn, p["id"], "shift_finish", "shifts", row["id"])
         jobs = []
         if "handover" in picked and not shop:   # HEAD 01.12: закрыли «Сдачу» — куратору «объект сдан?» с кнопкой
@@ -951,6 +954,8 @@ def my(p: dict = Depends(active)):
         }
         from . import prodnudge   # HEAD 01.12: под принятой сменой — сколько начислено
         prodnudge.shift_money(conn, p["id"], out["shifts"])
+        from . import shiftvideo   # HEAD 05.12: видно, какого видео «после» нет — его можно дослать из «Моих смен»
+        shiftvideo.attach(conn, out["shifts"])
         pr = conn.execute("SELECT pay_rule FROM fin_payees WHERE person_id=%s AND status='active'", (p["id"],)).fetchone()
         out["weekly"] = pr["pay_rule"] == "weekly" if pr else p["role_code"] == "support"   # получателя ещё нет в ФОТ — как его заведут: саппорт по понедельникам
         # несколько ролей (HEAD 02.12): в «Ошибка? Обращение» у смены — выбрать верный тип работы

@@ -32,18 +32,29 @@ const ready = idbDo('readonly', s => s.get(KEY)).then(q => {
 }, () => {})
 
 export const pending = () => load().length
+export const queued = (path, uid) => load().some(x => x.path === path && x.body.client_uid === uid)   // уже ждёт отправки
 export const unsaved = () => full   // «Не закрывай приложение: телефон не сохранил очередь»
 const FKEY = 'artgame.queue.failed'
 export const failed = () => { try { return JSON.parse(localStorage.getItem(FKEY) || '[]') } catch { return [] } }
 export const clearFailed = () => { try { localStorage.removeItem(FKEY) } catch {} }
 
-export function enqueue(path, body) {
+// Что ждёт отправки, по видам (HEAD 05.12: «чтобы видно было — ждёт загрузки / догружено»)
+const kindOf = x => x.body?.video ? 'video' : (x.body?.photo || x.body?.data || x.body?.photo_after || x.body?.photo_before) ? 'photo' : 'other'
+export function queueInfo() {
+  const n = { video: 0, photo: 0, other: 0, total: 0, busy: !!running }
+  for (const x of load()) { n[kindOf(x)] += 1; n.total += 1 }
+  return n
+}
+
+// wait: false — положить и не ждать отправки (HEAD 05.12: на объекте слабая сеть, видео уходит минутами — «Закончить» не держим)
+export function enqueue(path, body, { wait = true } = {}) {
   // HEAD смотрит как сотрудник: в очередь не кладём, иначе после выхода запись ушла бы от имени HEAD
   if (viewAs() && !testAs()) { readOnlyHit(); return Promise.reject(Object.assign(new Error('read only'), { status: 403 })) }
   const q = load(); const item = { path, body: { client_uid: uuid(), ...body } }
   // та же запись уже ждёт в очереди (повторное нажатие) — второй раз не кладём
-  if (!q.some(x => x.path === path && x.body.client_uid === item.body.client_uid)) save([...q, item])
-  return flush()
+  const saved = q.some(x => x.path === path && x.body.client_uid === item.body.client_uid) ? Promise.resolve() : save([...q, item])
+  if (!wait) return saved.then(() => { flush(); return load().length })
+  return saved.then(flush)
 }
 
 let running = null
@@ -57,7 +68,9 @@ async function doFlush() {
   await ready
   let q = load()
   while (q.length) {
-    try { await api(q[0].path, { method: 'POST', body: q[0].body }) }
+    // слабая сеть: запрос может висеть бесконечно — обрываем и повторяем позже (время — по размеру: видео 3 МБ ≈ 3 мин)
+    const size = q[0].body.video?.length || q[0].body.photo?.length || q[0].body.photo_after?.length || 0
+    try { await api(q[0].path, { method: 'POST', body: q[0].body, timeout: 45000 + size / 20 }) }
     catch (e) {
       if (!e.status || e.status >= 500) break   // сеть/сервер — ждём
       // 4xx — сервер не принял: раньше пропадало молча (HEAD 08.11 «расход никуда не подгрузился») — теперь видно, почему
@@ -72,4 +85,5 @@ async function doFlush() {
 }
 
 window.addEventListener('online', flush)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && load().length) flush() })   // вернулся в приложение — догружаем
 setInterval(() => { if (load().length) flush() }, 15000)  // повтор, если сеть «есть», но запрос не прошёл
