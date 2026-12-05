@@ -114,7 +114,7 @@ def test_extra_photo_rechecks(client, team, monkeypatch):  # noqa: F811
                        headers=hdr(5000)).status_code == 200
     assert _check(sid)["status"] == "redo"
     photocheck.run()
-    assert _check(sid)["status"] == "ok" and len(calls) == 2 and sum("доп. фото" in x for x in calls[-1]) == 1
+    assert _check(sid)["status"] == "ok" and len(calls) == 2 and sum("доп. фото" in x.lower() for x in calls[-1]) == 1
 
 
 def test_claude_down_retries(client, team, monkeypatch):  # noqa: F811
@@ -141,3 +141,30 @@ def test_broken_file_flagged(client, team, monkeypatch):  # noqa: F811
     _ripe()
     photocheck.run()
     assert _check(sid)["status"] == "warn" and any("«после» не открывается" in f["text"] for f in _check(sid)["flags"])
+
+
+def test_walls_labeled_and_second_opinion(client, team, monkeypatch):  # noqa: F811
+    """HEAD 05.12 «каждый раз ошибается»: стена 2 «до» пустая, «после» расписана — проверка писала «другой зал».
+    Фото подписаны по стенам парами; нашла проблему — второе мнение (Sonnet), верим ему."""
+    seen = []
+
+    def ask(s, title, imgs, strict=False):
+        seen.append((strict, [lbl for lbl, _ in imgs]))
+        return OK if strict else {**OK, "same_place": "no", "place_note": "другой зал"}
+    monkeypatch.setattr(photocheck, "load_bytes", lambda did: FakeDrive.store[did]["data"])
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    monkeypatch.setattr(photocheck, "_ask", ask)
+    sid = _shift(client, 5000, 16, _jpeg(61), _jpeg(62))
+    uid = client.get("/api/my", headers=hdr(5000)).json()["shifts"][0]["client_uid"]
+    for tag, n in (("before", 63), ("after", 64)):
+        assert client.post(f"/api/shifts/by-uid/{uid}/wall-photo", json={"client_uid": str(uuid.uuid4()), "wall": 2, "tag": tag, "photo": _jpeg(n)},
+                           headers=hdr(5000)).status_code == 200
+    assert client.post(f"/api/shifts/by-uid/{uid}/photos", json={"client_uid": str(uuid.uuid4()), "photo": _jpeg(65), "tag": "after"},
+                       headers=hdr(5000)).status_code == 200
+    _ripe()
+    photocheck.run()
+    assert [x[0] for x in seen] == [False, True]
+    assert seen[0][1][:5] == ["Стена 1 — «до» этой смены:", "Стена 1 — «после» этой смены:", "Стена 2 — «до» этой смены:",
+                              "Стена 2 — «после» этой смены:", "Доп. фото «после» этой смены (детали, процесс):"], seen[0][1]
+    ch = _check(sid)
+    assert ch["status"] == "ok" and ch["model"] == "claude-sonnet-5-5", ch

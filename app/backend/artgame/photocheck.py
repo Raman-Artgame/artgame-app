@@ -52,11 +52,23 @@ SCHEMA = {
 }
 
 SYSTEM = ("Ты помогаешь куратору студии росписи стен ARTGAME проверять фото-отчёты смен художников и печатников. "
-          "Тебе дают фото смены («до», «после», доп. фото), иногда фото с прошлой смены на этом объекте, и что человек написал о смене. "
-          "Ищи только явные проблемы: фото не с объекта, скриншот, чёрный или нечитаемый кадр, работы не видно, написано одно — на фото другое, "
-          "площадь сильно завышена. Ракурс, свет и мелкие различия — не проблема: художник может снимать с разных мест, работа за смену бывает "
-          "небольшой (детали, подготовка, грунт, перенос эскиза). Сомневаешься — ставь unclear, а не no. "
+          "Тебе дают фото смены, подписанные по стенам («Стена 1 — до», «Стена 1 — после», «Стена 2 — до»…), доп. фото, иногда фото "
+          "с прошлой смены на этом объекте, и что человек написал о смене.\n"
+          "ГЛАВНОЕ. Роспись и печать полностью меняют стену: «до» — голая, серая, загрунтованная или с эскизом стена, «после» — та же стена "
+          "с ярким рисунком. Поэтому рисунок, цвет и картинку на стене для «тот же ли зал» НЕ сравнивай: разный рисунок на «до» и «после» — "
+          "это и есть работа. Место узнавай по тому, что роспись не меняет: окна и их число, двери, колонны, балки и фермы потолка, светильники, "
+          "радиаторы, вентиляция, розетки, пол, лестницы, леса и стремянки, мебель. Мешки, мусор, плёнка, люди могут убраться или появиться.\n"
+          "Сравнивай «до» и «после» только одной и той же стены. Разные стены одной смены — это разные стены одного помещения или здания, "
+          "они и должны отличаться. Доп. фото — детали, процесс, другие ракурсы того же объекта. Фото с прошлой смены — тот же объект, но "
+          "может быть другая стена или другая комната. Ракурс, расстояние, свет, зум и часть стены в кадре — не проблема.\n"
+          "same_place=no ставь только если уверен: у пары «до»/«после» одной стены не совпадает НИЧЕГО из неизменного (другие окна, другой "
+          "потолок, улица вместо помещения), и в place_note назови, что именно не совпадает. Хоть что-то совпадает или не видно — unclear. "
+          "work_visible=no — только если «до» и «после» по сути один и тот же кадр без изменений. Работа за смену бывает небольшой "
+          "(детали, подготовка, грунт, перенос эскиза, исправления). Сомневаешься в любом пункте — unclear, а не no. "
           "Пояснения — по-русски, до 100 знаков, без оценок человека.")
+
+STRICT_SYSTEM = SYSTEM + ("\nТебя зовут вторым мнением: первая проверка нашла проблему. Посмотри внимательно и сам, "
+                          "ложные предупреждения обижают художников. Ставь no, только если проблема видна однозначно.")
 
 
 # ---------- картинки ----------
@@ -120,10 +132,10 @@ def _hash(conn, file_id: int, cache: dict, need_img: bool = False) -> dict | Non
 
 # ---------- какие фото у смены ----------
 
-PHOTOS_SQL = """SELECT x.shift_id, x.file_id, x.role FROM (
-                  SELECT id AS shift_id, photo_before AS file_id, 'before' AS role, 0 AS n FROM shifts WHERE photo_before IS NOT NULL
-                  UNION ALL SELECT id, photo_after, 'after', 1 FROM shifts WHERE photo_after IS NOT NULL
-                  UNION ALL SELECT shift_id, file_id, coalesce(tag, 'extra'), 2 + id FROM shift_photos) x"""   # ещё стены (HEAD 03.12): свои «до»/«после»
+PHOTOS_SQL = """SELECT x.shift_id, x.file_id, x.role, x.wall FROM (
+                  SELECT id AS shift_id, photo_before AS file_id, 'before' AS role, 1::smallint AS wall, 0 AS n FROM shifts WHERE photo_before IS NOT NULL
+                  UNION ALL SELECT id, photo_after, 'after', 1::smallint, 1 FROM shifts WHERE photo_after IS NOT NULL
+                  UNION ALL SELECT shift_id, file_id, coalesce(tag, 'extra'), wall, 2 + id FROM shift_photos) x"""   # ещё стены (HEAD 03.12): свои «до»/«после»
 
 
 def shift_photos(conn, shift_id: int) -> list[dict]:
@@ -180,7 +192,7 @@ def _ref_photo(conn, s: dict) -> int | None:
 
 # ---------- Claude ----------
 
-def _ask(s: dict, obj_title: str, imgs: list[tuple[str, object]]) -> dict:
+def _ask(s: dict, obj_title: str, imgs: list[tuple[str, object]], strict: bool = False) -> dict:
     from . import ai
     parts = []
     for label, img in imgs:
@@ -194,9 +206,9 @@ def _ask(s: dict, obj_title: str, imgs: list[tuple[str, object]]) -> dict:
              f"Этапы смены: {stages}" if stages else "", "Смена внесена задним числом." if s.get("backfill") else ""]
     parts.append({"type": "text", "text": "\n".join(x for x in about if x) + "\nПроверь фото-отчёт этой смены."})
     r = ai.client(timeout=90).messages.create(
-        model=ai.model("photo"), max_tokens=1500,
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
-        system=SYSTEM, messages=[{"role": "user", "content": parts}])
+        model=ai.model("photo_strict" if strict else "photo"), max_tokens=3000 if strict else 1500,
+        output_config={"effort": "medium" if strict else "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        system=STRICT_SYSTEM if strict else SYSTEM, messages=[{"role": "user", "content": parts}])
     if r.stop_reason == "refusal":
         raise RuntimeError("refusal")
     return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
@@ -219,6 +231,28 @@ def _flags_from(ans: dict, s: dict, has_before: bool) -> list[dict]:
     for f in out:
         f["text"] = str(f["text"]).strip()[:160]
     return out
+
+
+def _suspicious(ans: dict) -> bool:
+    return ans.get("photos_ok") is False or "no" in (ans.get("same_place"), ans.get("work_visible"), ans.get("matches_report"))
+
+
+def _for_claude(own: list[dict], cache: dict) -> list[dict]:
+    """Фото для Claude: по стенам парами «до» → «после», потом доп. фото; не больше OWN_MAX. Пары стен — в первую очередь."""
+    ok = [p for p in own if p["file_id"] in cache]
+    walls = sorted({p["wall"] for p in ok if p.get("wall")})
+    pairs = [p for w in walls for r in ("before", "after") for p in ok if p.get("wall") == w and p["role"] == r]
+    rest = [p for p in ok if not p.get("wall")]
+    return (pairs + rest)[:OWN_MAX]
+
+
+def _label(p: dict, own: list[dict]) -> str:
+    """Подпись фото для Claude: «Стена 2 — «до»» или «Доп. фото «после»»."""
+    if p.get("wall"):
+        many = len({x["wall"] for x in own if x.get("wall")}) > 1
+        return f"{'Стена ' + str(p['wall']) if many else 'Стена'} — {ROLE_RU[p['role']]} этой смены:"
+    return {"before": "Доп. фото «до» этой смены (детали, подготовка):", "after": "Доп. фото «после» этой смены (детали, процесс):"}.get(
+        p["role"], "Доп. фото этой смены:")
 
 
 # ---------- проход ----------
@@ -246,9 +280,7 @@ def check(conn, s: dict) -> dict:
     model = None
     if settings.anthropic_key:
         from . import ai
-        imgs = []
-        for p in [p for p in own if p["file_id"] in cache][:OWN_MAX]:
-            imgs.append((f"Фото {ROLE_RU[p['role']]} этой смены:", cache[p["file_id"]]))
+        imgs = [(_label(p, own), cache[p["file_id"]]) for p in _for_claude(own, cache)]
         ref = _ref_photo(conn, s)
         if ref and imgs:
             try:
@@ -262,6 +294,9 @@ def check(conn, s: dict) -> dict:
             title = (conn.execute("SELECT title FROM objects WHERE id=%s", (s["object_id"],)).fetchone() or {}).get("title") or ""
             model = ai.model("photo")
             ans = _ask(s, title, imgs)
+            if _suspicious(ans):   # HEAD 05.12 «каждый раз ошибается»: нашла проблему — второе мнение сильнее, верим ему
+                model = ai.model("photo_strict")
+                ans = _ask(s, title, imgs, strict=True)
             flags += _flags_from(ans, s, any(p["role"] == "before" for p in own))
     return {"status": "warn" if flags else "ok", "flags": flags, "model": model}
 
