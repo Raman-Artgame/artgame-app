@@ -265,15 +265,23 @@ def remind(send, go, now: datetime | None = None) -> int:
     if now.day != 1:
         return 0
     ym = _prev_ym(now.date())
+    from . import teamkpd
+    sent = 0
     with db.pool.connection() as conn:
         head = conn.execute("SELECT id, tg_id FROM people WHERE role_code='head' AND status='active' AND tg_id IS NOT NULL ORDER BY id LIMIT 1").fetchone()
-        key = f"designkpd:{ym}"
-        if not head or conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (head["id"], key)).fetchone():
+        if not head:
             return 0
-        m = month(conn, ym)
-        if not any(x["days"] for x in m["people"]):
-            return 0
-        send(head["tg_id"], summary_text(m), go("Открыть", "people:kpd"))
-        conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (head["id"], key))
-        conn.commit()
-        return 1
+        # HEAD 05.12: команда целиком (табель, смены, сделки МОП) + дизайн подробно — двумя сообщениями, каждое один раз
+        for key, build, text, has in ((f"teamkpd:{ym}", teamkpd.month, teamkpd.summary_text, lambda m: any(r["days"] for r in m["rows"]) or m["mop"]),
+                                      (f"designkpd:{ym}", month, summary_text, lambda m: any(x["days"] for x in m["people"]))):
+            if conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (head["id"], key)).fetchone():
+                continue
+            m = build(conn, ym)
+            conn.commit()
+            if not has(m):
+                continue
+            send(head["tg_id"], text(m), go("Открыть", "people:kpd"))
+            conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (head["id"], key))
+            conn.commit()
+            sent += 1
+        return sent

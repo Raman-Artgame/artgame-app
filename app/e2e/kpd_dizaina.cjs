@@ -55,6 +55,13 @@ async function tab(p, name) {
                (gen_random_uuid(), ${g.id}, 0, 'design', '${ym}-02 10:00+05', '${ym}-02 19:00+05', 'approved', 'workshop', 'Рабочий день', 'день', 'lead_designer', '${JSON.stringify(rep2)}');
         INSERT INTO design_tasks (deal_id, deal_title, title, stage, designer_id, created_by, deadline, approved_at, rounds)
         VALUES (1765, 'Школа №12', 'холл', 'done', ${g.id}, ${g.id}, '${ym}-03', '${ym}-02 18:00+05', 1);`)
+  const a = await call(7313, '/register', { full_name: 'Дана Кпд' })
+  await call(1000, `/people/${a.id}`, { role_code: 'artist', zones: ['mural'] })
+  psql(`UPDATE shifts SET status='cancelled' WHERE person_id=${a.id};
+        INSERT INTO objects (id, title, city) VALUES (88731, 'Кофейня e2e', 'Астана') ON CONFLICT DO NOTHING;
+        INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status, kind, work_done, area_m2, plan_m2, cur_stars, role_code)
+        VALUES (gen_random_uuid(), ${a.id}, 88731, 'mural', '${ym}-01 09:00+05', '${ym}-01 21:00+05', 'approved', 'work', 'фон', 6, 8, 3, 'artist'),
+               (gen_random_uuid(), ${a.id}, 88731, 'mural', '${ym}-02 09:00+05', '${ym}-02 19:00+05', 'approved', 'work', 'контур', 8, 8, 3, 'artist');`)
   // Малика: день начат 8 ч назад; в приложении — ИИ-эскиз и файл по 1801, потом пусто
   const uid = crypto.randomUUID()
   const st = await call(7311, '/shifts/start', { client_uid: uid, object_id: 0, zone_code: 'design', workshop: 'Рабочий день',
@@ -94,6 +101,14 @@ async function tab(p, name) {
   // HEAD: «Команда» → «КПД»
   await tab(h, 'Команда')
   await h.getByRole('button', { name: 'КПД', exact: true }).click()
+  // «Вся команда»: художник с двумя сменами (одна 12 ч, КПД и звёзды из смен)
+  const tm = h.locator('.card.tkpd').filter({ hasText: 'Дана Кпд' })
+  await tm.waitFor()
+  const tt = (await tm.innerText()).replace(/\u00a0/g, ' ')
+  assert.ok(tt.includes('КПД 88%') && tt.includes('★ 3') && tt.includes('сверх 10 ч: 2'), tt)
+  await fits(h, 'HEAD, КПД команды')
+  await h.locator('main, .wrap').first().screenshot({ path: `${shots}/6-head-kpd-komanda.png` }).catch(() => h.screenshot({ path: `${shots}/6-head-kpd-komanda.png`, fullPage: true }))
+  await h.locator('.segf').getByRole('button', { name: 'Дизайн', exact: true }).click()
   const gl = h.locator('.card.dzkpd').filter({ hasText: 'Глеб Кпд' })
   await gl.waitFor()
   const t = (await gl.innerText()).replace(/ /g, ' ')

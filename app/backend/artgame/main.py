@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
-from . import shiftvideo, payrules, xtasks, designday
+from . import shiftvideo, payrules, xtasks, designday, teamkpd
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
@@ -82,6 +82,7 @@ app.include_router(shiftvideo.router)   # видео «до/после» сме�
 app.include_router(work.router)
 app.include_router(xtasks.router)   # доп. задания от HEAD (05.12)
 app.include_router(designday.router)   # КПД дизайна: отчёт дня, сводка HEAD (05.12)
+app.include_router(teamkpd.router)   # КПД и загрузка всей команды (05.12)
 app.include_router(payrules.router)   # «Как тебе платят» в «Правилах игры» (HEAD 05.12)
 app.include_router(grow.router)   # «Мой путь»: отметки и наставник (HEAD 11.11)
 app.include_router(files.router)
