@@ -78,13 +78,16 @@ def state(d: dict, card: dict, calc: dict | None) -> dict:
         "start": str(d.get(F_START) or "")[:10], "end": str(d.get(F_END) or "")[:10],
     }
     upto = STAGE_STEP.get(card.get("stage") or "", 0)
+    from .closing import NO_DOCS
+    no_docs = str(d.get("MYCOMPANY_ID") or "") == NO_DOCS
     items = []
     for key, label, step, edit, where in SPEC:
         v = val.get(key)
-        items.append({"key": key, "label": label, "step": step, "ok": _has(v), "need": STEPS.index(step) <= upto,
+        items.append({"key": key, "label": label, "step": step, "ok": _has(v),
+                      "need": STEPS.index(step) <= upto and not (no_docs and key in NO_DOCS_SKIP),
                       "edit": edit, "where": where, "value": v if not isinstance(v, bool) else None})
     need = [x for x in items if x["need"]]
-    return {"items": items, "done": sum(x["ok"] for x in items), "total": len(items),
+    return {"items": items, "done": sum(x["ok"] for x in items), "total": len(items), "no_docs": no_docs,
             "need": len(need), "need_done": sum(x["ok"] for x in need),
             "missing": [x["label"] for x in need if not x["ok"]]}
 
@@ -96,6 +99,9 @@ REQ_WORK = REQ_DOG + ["paid", "signed", "start", "end"]
 REQUIRED = {"PREPARATION": REQ_KP, "UC_VZFPUP": REQ_KP, "UC_YV66BV": REQ_KP, "UC_1EXUAC": REQ_KP,
             "FINAL_INVOICE": REQ_DOG, "UC_AV00QK": REQ_WORK, "UC_BMKDS4": REQ_WORK, "WON": REQ_WORK}
 LABEL = {k: lab for k, lab, *_ in SPEC}
+# Сделка «Без ИП, без документов» (HEAD 01.12; сделка 1757, Анна 06.12 «не даёт запустить в производство»): КП, бланк
+# договора (аванс %, срок, гарантия) и подписанный договор ей не нужны. Сумма, расчёт и поступившая оплата — нужны.
+NO_DOCS_SKIP = {"kp", "adv", "days", "warranty", "signed"}
 
 
 def blockers(fill: dict, cur: str, target: str, done: tuple = ()) -> list[str]:
@@ -103,6 +109,8 @@ def blockers(fill: dict, cur: str, target: str, done: tuple = ()) -> list[str]:
     if STAGE_STEP.get(target, 0) <= STAGE_STEP.get(cur, 0) and target != "WON":
         return []
     ok = {x["key"] for x in fill["items"] if x["ok"]} | set(done)
+    if fill.get("no_docs"):
+        ok |= NO_DOCS_SKIP
     return [LABEL[k] for k in REQUIRED.get(target, []) if k not in ok]
 
 

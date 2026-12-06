@@ -137,3 +137,22 @@ def test_stage_lock(bxc, monkeypatch, tmp_path):
         bx._cache.clear()
         with db.pool.connection() as conn:
             conn.execute("DELETE FROM deal_calc WHERE deal_id=1601")
+
+
+def test_no_docs_skips_contract_fields():
+    """«Без ИП, без документов» (сделка 1757, 06.12): КП, бланк договора и подписанный договор в производство не нужны."""
+    def mk(myco):
+        d = {"MYCOMPANY_ID": myco}
+        card = {"stage": "PREPARATION", "client": {"name": "Клиент", "phone": "+7", "type": "Физлицо"}, "city": "Шымкент", "service": "роспись",
+                "address": "ул. 1", "area": 20, "sum": 280000, "object": "Комп клуб",
+                "project": {"category": "a", "subcategory": "b", "entry": "c"}, "files": [], "pay": {"received": 50000}}
+        return fill.state(d, card, {"x": 1})
+    f = mk("2071")
+    assert f["no_docs"] and fill.blockers(f, "PREPARATION", "UC_AV00QK", done=("start", "end")) == []
+    assert not {x["key"]: x for x in f["items"]}["signed"]["need"]
+    f = mk("2069")   # ИП Артамонов (наличные) — договор нужен, как у Яковлева
+    assert set(fill.blockers(f, "PREPARATION", "UC_AV00QK", done=("start", "end"))) == {
+        "КП в сделке", "Аванс, %", "Срок по договору, дней", "Гарантия, мес.", "Подписанный договор"}
+    f = mk("2071")
+    f["items"] = [x if x["key"] != "paid" else {**x, "ok": False} for x in f["items"]]
+    assert fill.blockers(f, "PREPARATION", "UC_AV00QK", done=("start", "end")) == ["Аванс поступил"]
