@@ -21,6 +21,32 @@ def on_close(conn, deal_id: int, title: str, mop_id: int | None, today: date | N
                  (deal_id, title or "", mop_id, (today or date.today()) + timedelta(days=DAYS)))
 
 
+REVIEW_MAPS = ("2gis", "google_maps")   # куда просим отзыв (HEAD 07.12): ссылки — из «Площадок», карточки «Карты»
+
+
+def map_links(conn, deal_id: int) -> list[tuple[str, str]]:
+    """Ссылки на наши карточки 2ГИС и Google для отзыва: из «Площадки → Карты» (активные), сначала город сделки.
+    Нет карточки в «Площадках» — ссылки нет (не выдумываем)."""
+    city = (conn.execute("SELECT city FROM objects WHERE id=%s", (deal_id,)).fetchone() or {}).get("city") or ""
+    rows = conn.execute("""SELECT l.platform, p.title, l.url, l.city FROM mkt_listings l JOIN mkt_platforms p ON p.key=l.platform
+                           WHERE l.platform = ANY(%s) AND l.status='active' AND l.url LIKE 'http%%'
+                           ORDER BY lower(coalesce(l.city,'')) = lower(%s) DESC, l.city IS NULL DESC, l.id""",
+                        (list(REVIEW_MAPS), city)).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        if r["platform"] not in seen:
+            seen.add(r["platform"]); out.append((r["title"], r["url"]))
+    return out
+
+
+def text_for(conn, deal_id: int, title: str) -> str:
+    t = TEXT.format(name="", title=title or f"№ {deal_id}")
+    links = map_links(conn, deal_id)
+    if links:
+        t += "\n\nА если не сложно — оставьте пару слов на картах, это очень помогает нам:\n" + "\n".join(f"{n}: {u}" for n, u in links)
+    return t
+
+
 def daily(today: date | None = None) -> int:
     """Утром: МОП — карточки «Попросим отзыв?» по сделкам, закрытым DAYS дня назад."""
     today, sent = today or date.today(), 0
@@ -31,7 +57,7 @@ def daily(today: date | None = None) -> int:
             if not r["tg_id"]:
                 conn.execute("UPDATE mkt_review_ask SET status='fail', note='у МОП нет Telegram' WHERE deal_id=%s", (r["deal_id"],))
                 continue
-            text = TEXT.format(name="", title=r["title"] or f"№ {r['deal_id']}")
+            text = text_for(conn, r["deal_id"], r["title"])
             try:
                 notify.SEND(r["tg_id"], f"⭐ Сделка № {r['deal_id']} «{r['title']}» закрыта. Попросим отзыв у клиента?\n\nТекст:\n{text}",
                             [[{"text": "📩 Отправить клиенту", "callback_data": f"rv_s_{r['deal_id']}"},
