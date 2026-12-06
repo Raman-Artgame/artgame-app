@@ -532,7 +532,13 @@ function Advance({ d, onPaid }) {
   const [acc, setAcc] = useState((bank[0] || d.accounts[0])?.code)
   const load = () => api('/fin/advances').then(setA, err(setE))
   useEffect(() => { load() }, [])
-  if (!a?.open) return null
+  if (!a) return null
+  // HEAD 06.12 «куда опять делись авансы»: вне окна блок не прячем — пишем, когда откроется
+  if (!a.open) {
+    const t = new Date(), next = t.getDate() < a.from ? new Date(t.getFullYear(), t.getMonth(), a.from) : new Date(t.getFullYear(), t.getMonth() + 1, a.from)
+    return <div className="card advance"><div className="head"><h3>Аванс</h3><span className="small muted nowrap">с {a.from} по {a.to} число</span></div>
+      <p className="small muted">Откроется {next.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}: здесь будет, кто сколько заработал за месяц, и кнопка «Выплачено». В другие дни — «Отметить выплату» у человека в ФОТ.</p></div>
+  }
   const r = a.rows.find(x => String(x.payee_id) === who)
   const pick = id => { setWho(id); setV({ amount: '', cash: false, receipt: '' }); setE(''); setOk('') }
   const pay = () => {
