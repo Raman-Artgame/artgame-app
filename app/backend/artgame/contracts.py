@@ -317,7 +317,10 @@ def gaps(data: bytes) -> list[dict]:
             out.append({"where": "Реквизиты", "text": t[:220], "what": ", ".join(names)})
             continue
         what = ", ".join(dict.fromkeys("пусто" if re.fullmatch(r"_+|«_+»", h) else h[:40] for h in hits))
-        where = f"{app}п. {sect}" if m else app + (_label(t, hits[0]) or (t[:30] + "…" if len(t) > 30 else t))
+        if not m and all(re.fullmatch(r"«_+»", h) for h in hits):
+            where, what = app + "дата договора", "число"
+        else:
+            where = f"{app}п. {sect}" if m else app + (_label(t, hits[0]) or (t[:30] + "…" if len(t) > 30 else t))
         out.append({"where": where, "text": t[:220], "what": what})
     return out
 
@@ -622,23 +625,48 @@ def _heads(conn) -> list[dict]:
     return conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall()
 
 
+class SendIn(BaseModel):
+    reason: str = Field("", max_length=1000)   # МОП отправляет с замечаниями бота — почему так можно
+
+
+def problems(r: dict) -> list[str]:
+    """Что бот не пропускает к HEAD: незаполненное и расхождения сверки."""
+    out = [f"не заполнено — {g['where']}: {g['what']}" for g in (r["gaps"] or [])]
+    return out + [x["text"] for x in (r["checks"] or []) if not x.get("ok")]
+
+
 @router.post("/contracts/{rid}/send")
-def api_send(rid: int, p: dict = Depends(active)):
-    """«На утверждение HEAD»: договор — на Пульт HEAD и в бот."""
+def api_send(rid: int, body: SendIn | None = None, p: dict = Depends(active)):
+    """«На утверждение HEAD» (HEAD 06.12: «что бы мне все проверенное приходило»): бот сначала перепроверяет договор по
+    текущей сделке. Есть замечания — МОП видит их и исправляет; отправить с замечаниями можно только с объяснением."""
     from . import notify
+    body = body or SendIn()
     r = _get(rid)
     d = bx._deal(p, r["deal_id"])
     if r["status"] not in ("draft", "returned"):
         raise HTTPException(409, "уже у HEAD" if r["status"] == "sent" else "уже утверждён")
     with db.pool.connection() as conn:
-        conn.execute("UPDATE contract_reviews SET status='sent', sent_at=now() WHERE id=%s", (rid,))
-        db.audit(conn, p["id"], "contract_send", "deal", r["deal_id"], {"review": rid})
+        r = recheck(conn, r)
+        if r["name"].lower().endswith(".docx"):
+            r = {**r, "gaps": gaps(bytes(r["file"]))}
+            conn.execute("UPDATE contract_reviews SET gaps=%s WHERE id=%s", (json.dumps(r["gaps"], ensure_ascii=False), rid))
+    probs = problems(r)
+    reason = body.reason.strip()
+    if probs and len(reason) < 10:
+        return {"ok": False, "status": r["status"], "problems": probs,
+                "bot": "Бот проверил договор: исправьте и соберите заново. Если так и надо — напишите HEAD почему и отправьте."}
+    terms = {**(r["terms"] or {}), "send_note": reason if probs else "", "checked": not probs}
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE contract_reviews SET status='sent', sent_at=now(), terms=%s WHERE id=%s", (json.dumps(terms, ensure_ascii=False), rid))
+        db.audit(conn, p["id"], "contract_send", "deal", r["deal_id"], {"review": rid, "problems": len(probs)})
         heads = _heads(conn)
     gl = len(r["gaps"] or [])
     bad = [x["text"] for x in (r["checks"] or []) if not x.get("ok")]
     txt = (f"📄 Договор на утверждение: {notify._title({'id': r['deal_id'], 'title': d.get('TITLE') or ''})}\nОт: {p['full_name']}"
            + (f"\nУсловия: {r['said'][:300]}" if r["said"] else "")
-           + (f"\n⚠ Не заполнено: {gl}" if gl else "") + (f"\n⚠ Сверка: {'; '.join(bad[:3])}" if bad else "")
+           + ("\n✅ Бот проверил: пустых пунктов нет, сверка со сделкой сошлась." if not probs else
+              (f"\n⚠ Не заполнено: {gl}" if gl else "") + (f"\n⚠ Сверка: {'; '.join(bad[:3])}" if bad else "")
+              + f"\nМОП отправил с замечаниями: «{reason[:300]}»")
            + "\nОткройте Пульт → «Договоры на утверждение».")
     for h in heads:
         try:
@@ -649,7 +677,7 @@ def api_send(rid: int, p: dict = Depends(active)):
 
 
 # ---------- API: HEAD ----------
-CHECK_V = 2   # правила сверки поменялись (06.12, договор 1757) — ожидающие договоры перепроверяются один раз
+CHECK_V = 3   # правила сверки поменялись (06.12, договор 1757) — ожидающие договоры перепроверяются один раз
 HEAD_BOT = {"id": None, "role_code": "head", "full_name": "Claude (сверка договора)", "status": "active"}
 
 
