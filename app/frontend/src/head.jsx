@@ -154,7 +154,9 @@ export function Pulse({ me, pulse, go }) {
         {x.said && <p className="small said">Условия: «{x.said}»</p>}
         {x.terms?.done?.length > 0 && <p className="small">Вписано: {x.terms.done.join(' · ')}</p>}
         <p className={'small ' + (x.gaps?.length ? 'why' : 'okc')}>{x.gaps?.length ? `Не заполнено: ${x.gaps.length} — ` + x.gaps.slice(0, 4).map(g => g.where).join(', ') + (x.gaps.length > 4 ? '…' : '') : '✓ пустых пунктов нет'}</p>
-        {x.checks?.some(c => !c.ok) && <p className="small why">Сверка: {x.checks.filter(c => !c.ok).map(c => c.text).join('; ')}</p>}
+        {x.checks?.some(c => !c.ok) ? <p className="small why">🤖 Бот: {x.checks.filter(c => !c.ok).map(c => c.text).join('; ')}</p>
+          : <p className="small okc">🤖 Бот проверил: сумма, НДС, ИП и реквизиты сходятся со сделкой</p>}
+        {x.terms?.send_note && <p className="small">МОП отправил с замечаниями: «{x.terms.send_note}»</p>}
         <div className="seg"><button className="ghost mini" onClick={() => openContract(x.id).catch(e => alert(e.message))}>Открыть файл</button>
           <button className="mini" onClick={() => cDo(x, true)}>Утвердить</button><button className="ghost mini" onClick={() => cDo(x, false)}>Вернуть</button></div>
       </div>)}</div>}

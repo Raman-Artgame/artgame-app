@@ -99,7 +99,14 @@ def test_hold_build_send_approve_return(bxc, monkeypatch, tmp_path):
     assert f["name"] == "ARTGAME_Dogovor_1601.docx" and b"word/document.xml" in base64.b64decode(f["data"])
     assert c.get(f"/api/contracts/{v['id']}/file", headers=hdr(6100)).status_code in (403, 404, 409)   # чужая сделка
     # 3) на утверждение → HEAD в бот и на Пульт
-    assert c.post(f"/api/contracts/{v['id']}/send", headers=hdr(6000)).json()["status"] == "sent"
+    # бот не пропускает непроверенное: пропуски — МОП видит список; отправить можно только с объяснением
+    sent.clear()
+    r1 = c.post(f"/api/contracts/{v['id']}/send", json={}, headers=hdr(6000)).json()
+    assert r1["ok"] is False and any("не заполнено" in x for x in r1["problems"]) and not sent
+    assert c.post(f"/api/contracts/{v['id']}/send", json={"reason": "дата"}, headers=hdr(6000)).json()["ok"] is False
+    assert c.post(f"/api/contracts/{v['id']}/send", json={"reason": "дату и бартер клиент впишет при подписании"},
+                  headers=hdr(6000)).json()["status"] == "sent"
+    assert "МОП отправил с замечаниями: «дату и бартер" in sent[-1][1]
     assert sent and sent[-1][0] == 1000 and "Договор на утверждение" in sent[-1][1] and "500 000 бартером" in sent[-1][1]
     from artgame import db
     with db.pool.connection() as conn:   # старая сверка (до 06.12) — Пульт перепроверяет по текущим правилам
@@ -115,7 +122,7 @@ def test_hold_build_send_approve_return(bxc, monkeypatch, tmp_path):
     lst = c.get("/api/bx/deals/1601/contract", headers=hdr(6000)).json()["items"]
     assert lst[0]["status"] == "returned" and lst[0]["comment"] == "Укажи, что именно бартер"
     # 5) снова на утверждение → «Утвердить»: файл в поле договора, стадия по договору
-    c.post(f"/api/contracts/{v['id']}/send", headers=hdr(6000))
+    c.post(f"/api/contracts/{v['id']}/send", json={"reason": "дату и бартер клиент впишет при подписании"}, headers=hdr(6000))
     calls.clear()
     a = c.post(f"/api/head/contracts/{v['id']}/approve", headers=hdr(1000)).json()
     assert a.get("ok"), a
@@ -131,3 +138,16 @@ def test_no_docs_deal_but_artamonov_in_contract():
     exp = {"myco": "2071", "vat": 0, "total": 280000, "total_why": "", "client_bin": "", "client_name": "", "kind": "dogovor", "artamonov_until": None}
     items = doccheck.compare(exp, {"executor": "ИП Артамонов", "total": 280000, "doc_type": "dogovor"})
     assert any("исполнитель ИП Артамонов, а в сделке стоит «Без ИП, без документов»" in x["text"] for x in items), items
+
+
+def test_claude_note_checked_against_text():
+    """1757: Claude принял цену за м² за итог — заметка не подтверждается текстом и не показывается."""
+    from artgame import doccheck
+    t = ("3.1. Стоимость Работ составляет 280 000 (двести восемьдесят тысяч) тенге, без НДС.\n"
+         "7. Стоимость Работ: 280 000 (двести восемьдесят тысяч) тенге; стоимость 1 кв. м — 14 000 тенге.")
+    assert set(doccheck._costs(t)) == {280000}
+    exp = {"myco": "2069", "vat": 0, "total": 280000, "total_why": "", "client_bin": "", "client_name": "", "kind": "dogovor", "artamonov_until": None}
+    f = {"executor": "ИП Артамонов", "total": 280000, "says_no_vat": True, "notes": "В п. 3.1 итог 280 000, а в Приложении стоимость 14 000", "_costs": [280000]}
+    assert not any("Claude заметил" in x["text"] for x in doccheck.compare(exp, f))
+    f["_costs"] = [280000, 14000]   # в тексте и правда другая стоимость — заметка остаётся
+    assert any("Claude заметил" in x["text"] for x in doccheck.compare(exp, f))

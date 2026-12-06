@@ -304,7 +304,12 @@ function ContractHelper({ d }) {
       await api(`/bx/deals/${d.id}/contract`, { method: 'POST', body }); await load()
     } catch (e) { setErr(e.message) } finally { setBusy(''); if (inp.current) inp.current.value = '' }
   }
-  const send = id => { setBusy('send'); setErr(''); api(`/contracts/${id}/send`, { method: 'POST' }).then(load, e => setErr(e.message)).finally(() => setBusy('')) }
+  // Бот проверяет перед HEAD (HEAD 06.12 «что бы мне все проверенное приходило»): есть замечания — исправить или объяснить
+  const [bot, setBot] = useState(null)
+  const [why, setWhy] = useState('')
+  const send = id => { setBusy('send'); setErr('')
+    api(`/contracts/${id}/send`, { method: 'POST', body: { reason: bot ? why : '' } })
+      .then(r => { if (r.ok) { setBot(null); setWhy(''); load() } else { setBot(r); load() } }, e => setErr(e.message)).finally(() => setBusy('')) }
   const v = list?.[0]
   const t = v?.terms || {}
   return <div className="contracthelp">
@@ -332,9 +337,14 @@ function ContractHelper({ d }) {
       {v.checks?.some(x => !x.ok) && <div className="checkres bad">{v.checks.filter(x => !x.ok).map((x, i) => <div key={i} className="small">✗ {x.text}</div>)}</div>}
       <div className="seg">
         <button className="ghost" onClick={() => openContract(v.id).catch(e => setErr(e.message))}>Скачать</button>
-        {(v.status === 'draft' || v.status === 'returned') && <button disabled={!!busy} onClick={() => send(v.id)}>{busy === 'send' ? 'Отправляю…' : 'На утверждение HEAD'}</button>}
+        {(v.status === 'draft' || v.status === 'returned') && <button disabled={!!busy} onClick={() => send(v.id)}>{busy === 'send' ? 'Бот проверяет…' : bot ? (why.trim().length >= 10 ? 'Отправить с замечаниями' : 'Проверить снова') : 'На утверждение HEAD'}</button>}
       </div>
-      {v.status !== 'approved' && <p className="small muted">Клиенту — только после «Утвердить» HEAD. Тогда файл сам ляжет в сделку.</p>}
+      {bot && (v.status === 'draft' || v.status === 'returned') && <div className="checkres bad botsay">
+        <b>🤖 {bot.bot}</b>
+        {bot.problems.map((x, i) => <div key={i} className="small">✗ {x}</div>)}
+        <textarea rows={2} value={why} onChange={e => setWhy(e.target.value)} placeholder="Если так и надо — почему (HEAD увидит)" />
+      </div>}
+      {v.status !== 'approved' && <p className="small muted">Перед HEAD договор проверяет бот. Клиенту — только после «Утвердить» HEAD.</p>}
     </>}
   </div>
 }

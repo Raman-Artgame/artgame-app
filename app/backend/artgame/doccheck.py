@@ -150,7 +150,11 @@ def read(data: bytes, mime: str) -> tuple[dict | None, str, str]:
     """(факты, source, note). Факты None — документ не прочитан."""
     if settings.anthropic_key:
         try:
-            return _ai(requisites.blocks([(data, mime)])), "ai", ""
+            f = _ai(requisites.blocks([(data, mime)]))
+            text = requisites.office_text(data) if "officedocument" in mime else ""
+            if text:
+                f["_costs"] = _costs(text)   # итоги «Стоимость Работ» из самого текста — сверить заметку Claude (06.12)
+            return f, "ai", ""
         except Exception as ex:  # noqa: BLE001
             note = f"ИИ не ответил ({str(ex)[:80]})"
     else:
@@ -159,6 +163,15 @@ def read(data: bytes, mime: str) -> tuple[dict | None, str, str]:
     if text.strip():
         return _rules(text), "rules", (note + ", " if note else "") + "проверено по правилам, без Claude"
     return None, "none", (note + ". " if note else "") + "PDF и фото проверяет Claude — ключа на сервере нет"
+
+
+def _costs(text: str) -> list[float]:
+    """Все суммы после «Стоимость Работ …» (п. 3.1, ТЗ п. 7) — без цены за 1 кв. м."""
+    out = []
+    for m in re.finditer(r"Стоимост\w*\s+Работ[^.;\n]{0,40}?(\d{1,3}(?:[\s\u00a0]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:\(|тенге|тг|₸)", text, re.I):
+        if not re.search(r"кв\.?\s*м|м²|за\s*1", text[m.start():m.end()], re.I):
+            out.append(_num(m.group(1)))
+    return out
 
 
 # ---------- сверка ----------
@@ -251,6 +264,9 @@ def compare(exp: dict, f: dict, today: date | None = None) -> list[dict]:
         elif no:
             add(True, f"№ договора = № сделки {exp['deal']}")
     notes = str(f.get("notes") or "").strip()
+    costs = f.get("_costs") or []
+    if notes and total and costs and all(abs(c - total) <= TOL for c in costs) and re.search(r"итог|стоимост|сумм", notes, re.I):
+        notes = ""   # заметка Claude о «разных итогах» не подтверждается текстом: все «Стоимость Работ» = итог (1757, HEAD 06.12)
     if notes:
         add(False, "Claude заметил: " + notes[:300])
     return out
