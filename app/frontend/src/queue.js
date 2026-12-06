@@ -14,6 +14,13 @@ const idbDo = (mode, fn) => idb().then(d => new Promise((ok, no) => {
   const t = d.transaction('kv', mode); const r = fn(t.objectStore('kv')); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error)
 }))
 const load = () => mem
+
+// Черновик формы смены (Маликов 05.12: «загружал пока работал, оно обнулилось, когда свернул приложение»): Telegram на телефоне
+// при сворачивании может перезапустить мини-приложение, и снятые фото и видео стен пропадали до «Закончить». Теперь черновик
+// формы лежит в IndexedDB телефона по смене и возвращается сам.
+export const draftGet = key => idbDo('readonly', s => s.get('draft:' + key)).catch(() => null)
+export const draftPut = (key, val) => idbDo('readwrite', s => s.put(val, 'draft:' + key)).catch(() => {})
+export const draftDel = key => idbDo('readwrite', s => s.delete('draft:' + key)).catch(() => {})
 function save(q) {
   mem = q
   let ls = false

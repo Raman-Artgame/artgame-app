@@ -75,6 +75,7 @@ function Recorder({ ghost, tag, close, done, fail }) {
   const [sec, setSec] = useState(null)   // секунд записано; null — ещё не начали
   const timer = useRef(null)
   const [ready, setReady] = useState(false)
+  const secRef = useRef(0), cut = useRef(false)
   useEffect(() => {
     let stream, gone = false
     navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
@@ -84,7 +85,12 @@ function Recorder({ ghost, tag, close, done, fail }) {
         video.current.srcObject = s
         video.current.play().catch(() => {})
       }, () => fail('Нет доступа к камере. Разреши камеру для Telegram в настройках телефона или нажми «Не могу снять видео».'))
-    return () => { gone = true; clearInterval(timer.current); rec.current?.state === 'recording' && rec.current.stop(); stream && stream.getTracks().forEach(t => t.stop()) }
+    // свернули приложение во время записи (Маликов 05.12): камера у Telegram отключается — записанное от 8 с сохраняем,
+    // короче — честно просим переснять, а не молча теряем
+    const hide = () => { if (document.visibilityState !== 'hidden' || rec.current?.state !== 'recording') return
+      if (secRef.current >= VIDEO_SEC) stop(); else { cut.current = true; stop() } }
+    document.addEventListener('visibilitychange', hide)
+    return () => { gone = true; document.removeEventListener('visibilitychange', hide); clearInterval(timer.current); rec.current?.state === 'recording' && rec.current.stop(); stream && stream.getTracks().forEach(t => t.stop()) }
   }, [])
   const go = () => {
     const s = video.current?.srcObject
@@ -94,11 +100,11 @@ function Recorder({ ghost, tag, close, done, fail }) {
     try { r = new MediaRecorder(s, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 1_200_000 }) } catch { return fail('Телефон не умеет записывать видео в приложении. Нажми «Не могу снять видео».') }
     rec.current = r
     r.ondataavailable = e => e.data.size && chunks.push(e.data)
-    r.onstop = () => chunks.length ? done(new Blob(chunks, { type: (r.mimeType || mime || 'video/mp4').split(';')[0] })) : fail('Видео не записалось — попробуй ещё раз.')
+    r.onstop = () => cut.current ? fail(`Запись прервалась: приложение свернули раньше ${VIDEO_SEC} секунд. Сними ещё раз.`) : chunks.length ? done(new Blob(chunks, { type: (r.mimeType || mime || 'video/mp4').split(';')[0] })) : fail('Видео не записалось — попробуй ещё раз.')
     r.start(500)
     let n = 0
-    setSec(0)
-    timer.current = setInterval(() => { n += 1; setSec(n); if (n >= VIDEO_MAX) stop() }, 1000)
+    setSec(0); secRef.current = 0; cut.current = false
+    timer.current = setInterval(() => { n += 1; setSec(n); secRef.current = n; if (n >= VIDEO_MAX) stop() }, 1000)
   }
   const stop = () => { clearInterval(timer.current); rec.current?.state === 'recording' && rec.current.stop() }
   const rec_on = sec != null, short = rec_on && sec < VIDEO_SEC

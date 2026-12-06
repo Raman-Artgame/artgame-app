@@ -374,3 +374,29 @@ def test_hold_and_lead_to_head(env):
     h = hist([("system", WZ, t(30, 11)), ("client", "Роспись в офис, Астана", t(30, 11, 5))])
     r = go(h, t(30, 13, 10), sid=9001, v=on)
     assert "lead:head" in r and any(tg == 1000 and "без ответа человека" in text for tg, text in tgs)
+
+
+def test_no_autoreply_after_refusal(env):
+    """Ануар 04.12: клиент «решили не делать пока» — бот не пишет «Менеджер ответит в 10:00» ни днём, ни ночью; МОП — одна заметка."""
+    tgs, sent = env
+    on = {**V, "bot.hold_min": 60, "bot.lead_head_min": 120, "bot.day_reply_min": 5}
+    h = hist([("system", WZ, t(30, 11)), ("mop", "Добрый, как вы? Что решили по тонированию стены?", t(30, 12)),
+              ("client", "Добрый, решили не делать пока", t(30, 12, 5))])
+    assert go(h, t(30, 13, 10), v=on) == ["refuse"] and sent == []          # днём: «закройте с причиной» МОП, клиенту — ничего
+    assert "отказом" in tgs[-1][1]
+    assert go(h, t(30, 18, 30), v=on) == [] and sent == []                  # и к концу дня страховка не срабатывает
+    assert go(h, t(30, 21, 0), sid=9010, v=on) == [] and sent == []         # ночью тоже молчит
+    for text in ("Спасибо, хорошо", "ок 👍", "Нашли другого исполнителя", "Пока передумали"):
+        hh = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", text, t(30, 12, 5))])
+        go(hh, t(30, 13, 10), sid=9100 + len(text), v=on)
+    assert sent == []
+    # обычный вопрос клиента — страховка работает как раньше
+    hh = hist([("system", WZ, t(30, 11)), ("mop", "Вот эскиз", t(30, 12)), ("client", "Пока не знаю, а можно темнее?", t(30, 12, 5))])
+    assert "hold:sent" in go(hh, t(30, 13, 10), sid=9200, v=on)
+
+
+def test_refuse_regex():
+    yes = ["решили не делать пока", "Передумали", "не актуально уже", "Неактуально", "мы отказываемся", "нашли другого", "уже сделали", "в другой раз"]
+    no = ["не знаю какая площадь", "пока не решили", "а можно не красный?", "не надо эскиз, у нас свой", "сколько стоит?"]
+    assert all(sb.REFUSE.search(x) for x in yes) and not any(sb.REFUSE.search(x) for x in no)
+    assert sb.CLOSING.match("Спасибо большое!") and sb.CLOSING.match("ок") and not sb.CLOSING.match("ок, а сколько стоит?")
