@@ -263,26 +263,62 @@ def _yellow_parts(p) -> list[str]:
     return [x.strip() for x in out + [cur] if x.strip()]
 
 
+def _in_order(d):
+    """Абзацы в порядке документа: (абзац, в_таблице). Таблица реквизитов идёт там, где стоит, а не после приложений."""
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    for el in d.element.body.iterchildren():
+        if el.tag.endswith("}p"):
+            yield Paragraph(el, d), False
+        elif el.tag.endswith("}tbl"):
+            seen = set()
+            for row in Table(el, d).rows:
+                for c in row.cells:
+                    if id(c._tc) in seen:
+                        continue
+                    seen.add(id(c._tc))
+                    for q in c.paragraphs:
+                        yield q, True
+
+
+BLANK_RE = re.compile(r"^[\s_/.,«»\-–—МП]*$")   # строка из одних подчёркиваний — место для подписи/печати
+
+
+def _label(t: str, hit: str) -> str:
+    """Что за поле: слова перед пропуском («e-mail», «БИН», «Банк»)."""
+    before = t[:t.find(hit)] if hit in t else ""
+    before = re.split(r"[;\n]|\s{2,}|(?<=\d)\s+(?=[А-ЯA-Za-z])", before.strip())[-1].strip(" :,—-")
+    return before[-30:]
+
+
 def gaps(data: bytes) -> list[dict]:
-    """Незаполненные пункты: где (номер пункта, в приложении — «Прил. N, п. M») и что."""
+    """Незаполненные пункты: где (номер пункта, «Прил. N, п. M», «Реквизиты: поле») и что."""
     from docx import Document
     d = Document(io.BytesIO(data))
     out, sect, app = [], "", ""
-    for p in _paras(d):
+    for p, in_table in _in_order(d):
         t = p.text.strip()
-        if not t or SIGN_RE.match(t):
+        if not t or SIGN_RE.match(t) or BLANK_RE.match(t):
             continue
         a = re.match(r"^Приложение № (\d+)$", t)
         if a:
             app = f"Прил. {a.group(1)}, "
             continue
-        m = re.match(r"^(\d+(?:\.\d+)*\.?)\s", t)
+        m = None if in_table else re.match(r"^(\d+(?:\.\d+)*\.?)\s", t)
         if m:
             sect = m.group(1).rstrip(".")
         hits = list(dict.fromkeys([h.group(0) for h in GAP_RE.finditer(t)] + _yellow_parts(p)))
-        if hits:
-            where = f"{app}п. {sect}" if m else (app + (t[:40] + "…" if len(t) > 40 else t))
-            out.append({"where": where, "text": t[:220], "what": ", ".join(h[:40] for h in hits)})
+        if not hits:
+            continue
+        if in_table:
+            names = [n for n in dict.fromkeys(_label(t, h) for h in hits) if n]
+            if not names:
+                continue   # подпись/печать в таблице — заполняют при подписании
+            out.append({"where": "Реквизиты", "text": t[:220], "what": ", ".join(names)})
+            continue
+        what = ", ".join(dict.fromkeys("пусто" if re.fullmatch(r"_+|«_+»", h) else h[:40] for h in hits))
+        where = f"{app}п. {sect}" if m else app + (_label(t, hits[0]) or (t[:30] + "…" if len(t) > 30 else t))
+        out.append({"where": where, "text": t[:220], "what": what})
     return out
 
 

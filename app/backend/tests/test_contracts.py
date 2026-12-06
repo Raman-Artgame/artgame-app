@@ -19,6 +19,26 @@ def test_words_and_rules():
     assert contracts._rules("100% предоплата")["advance_pct"] == 100
 
 
+def test_gaps_requisites_table_in_order():
+    """Договор 1757 (HEAD 06.12 «агент точно нормально работает?»): реквизиты из таблицы шли как «Прил. 1», подписи — как пропуски."""
+    import io
+    from docx import Document
+    d = Document()
+    d.add_paragraph("3.3. Исполнитель приступает после аванса.")
+    d.add_paragraph("10. АДРЕСА, РЕКВИЗИТЫ И ПОДПИСИ СТОРОН")
+    tb = d.add_table(rows=2, cols=2)
+    tb.cell(0, 0).text = "ТОО «Аламан», БИН 000740001307"
+    tb.cell(0, 1).text = "ИП Артамонов"
+    tb.cell(0, 0).add_paragraph("Тел.: +77757652222 e-mail: ____________")
+    tb.cell(1, 0).text = "________________ ____________"
+    tb.cell(1, 1).text = "________________ / Артамонов /"
+    d.add_paragraph("Приложение № 1")
+    d.add_paragraph("2. Помещение / зона росписи: ________")
+    b = io.BytesIO(); d.save(b)
+    g = contracts.gaps(b.getvalue())
+    assert [(x["where"], x["what"]) for x in g] == [("Реквизиты", "e-mail"), ("Прил. 1, п. 2", "пусто")], g
+
+
 def test_build_barter_and_gaps():
     t = contracts._rules("500 000 бартером, остальное 50/50, срок 10 дней")
     t["clauses"] = ["Заказчик обеспечивает парковку для автомобиля Исполнителя"]
@@ -100,3 +120,10 @@ def test_hold_build_send_approve_return(bxc, monkeypatch, tmp_path):
     assert "утвердил HEAD" in next(p for m, p in calls if m == "crm.timeline.comment.add")["fields"]["COMMENT"]
     assert "утвердил договор" in sent[-1][1]
     assert c.get("/api/head/pulse", headers=hdr(1000)).json()["contracts"] == []
+
+
+def test_no_docs_deal_but_artamonov_in_contract():
+    from artgame import doccheck
+    exp = {"myco": "2071", "vat": 0, "total": 280000, "total_why": "", "client_bin": "", "client_name": "", "kind": "dogovor", "artamonov_until": None}
+    items = doccheck.compare(exp, {"executor": "ИП Артамонов", "total": 280000, "doc_type": "dogovor"})
+    assert any("исполнитель ИП Артамонов, а в сделке стоит «Без ИП, без документов»" in x["text"] for x in items), items
