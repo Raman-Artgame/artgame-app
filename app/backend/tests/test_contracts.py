@@ -101,8 +101,12 @@ def test_hold_build_send_approve_return(bxc, monkeypatch, tmp_path):
     # 3) на утверждение → HEAD в бот и на Пульт
     assert c.post(f"/api/contracts/{v['id']}/send", headers=hdr(6000)).json()["status"] == "sent"
     assert sent and sent[-1][0] == 1000 and "Договор на утверждение" in sent[-1][1] and "500 000 бартером" in sent[-1][1]
+    from artgame import db
+    with db.pool.connection() as conn:   # старая сверка (до 06.12) — Пульт перепроверяет по текущим правилам
+        conn.execute("UPDATE contract_reviews SET checks='[{\"ok\": false, \"text\": \"старое\"}]', terms=terms - 'checks_v' WHERE id=%s", (v["id"],))
     pulse = c.get("/api/head/pulse", headers=hdr(1000)).json()
     assert [x["id"] for x in pulse["contracts"]] == [v["id"]] and pulse["contracts"][0]["by"]
+    assert "старое" not in str(pulse["contracts"][0]["checks"])
     # МОП утвердить не может
     assert c.post(f"/api/head/contracts/{v['id']}/approve", headers=hdr(6000)).status_code == 403
     # 4) HEAD вернул с комментарием → МОП в бот
