@@ -651,7 +651,16 @@ def api_send(rid: int, p: dict = Depends(active)):
 def pending(conn) -> list[dict]:
     rows = conn.execute("""SELECT c.*, pe.full_name AS by_name, NULL AS head_name FROM contract_reviews c
                            LEFT JOIN people pe ON pe.id=c.created_by WHERE c.status='sent' ORDER BY c.sent_at""").fetchall()
-    return [_row(r) for r in rows]
+    out = []
+    for r in rows:
+        x = _row(r)
+        if r["name"].lower().endswith(".docx"):
+            try:
+                x["gaps"] = gaps(bytes(r["file"]))   # по текущим правилам — без старого мусора (06.12)
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(x)
+    return out
 
 
 class ReturnIn(BaseModel):
