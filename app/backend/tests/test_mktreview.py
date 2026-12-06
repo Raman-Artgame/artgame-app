@@ -33,3 +33,17 @@ def test_review(client, monkeypatch):
     assert out[-1][0] == 2000 and "художники молодцы" in out[-1][1]
     cv = next(x for x in client.get("/api/mkt/conveyor", headers=hdr(2000)).json()["items"] if x["id"] == 905)
     assert cv["review"]["status"] == "got" and cv["review"]["files"] == 1
+
+
+def test_review_map_links(client):
+    """HEAD 07.12: в просьбе об отзыве — ссылки на наши карточки 2ГИС и Google из «Площадок», сначала город сделки."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city) VALUES (906, 'Школа', 'Шымкент') ON CONFLICT DO NOTHING")
+        assert "картах" not in mktreview.text_for(c, 906, "Школа")          # карточек нет — ссылок не выдумываем
+        for pl, url, city in [("2gis", "https://2gis.kz/astana/firm/1", "Астана"), ("2gis", "https://2gis.kz/shymkent/firm/2", "Шымкент"),
+                              ("google_maps", "https://maps.app.goo.gl/x", None), ("yandex_maps", "https://yandex.kz/maps/org/3", None)]:
+            c.execute("INSERT INTO mkt_listings (platform, title, url, city) VALUES (%s, 'ARTGAME', %s, %s)", (pl, url, city))
+        t = mktreview.text_for(c, 906, "Школа")
+    assert "2ГИС: https://2gis.kz/shymkent/firm/2" in t and "Google Карты: https://maps.app.goo.gl/x" in t
+    assert "astana" not in t and "yandex" not in t
