@@ -153,8 +153,12 @@ def sync_object(conn, obj: dict, found: list) -> int:
     who = _system_person(conn)
     if not who or obj["id"] == 0:
         return 0
+    # HEAD 06.12 (1389): файл Диска, уже заведённый в любой сделке (в т.ч. перенесённый в свою сделку после ошибки
+    # раскладки), второй раз не заводим — иначе чужой кадр возвращается в старую сделку при следующей подтяжке.
+    ids = [f["id"] for f, *_ in found]
     known = set()
-    for r in conn.execute("SELECT drive_id, prod_drive_id FROM files WHERE object_id=%s", (obj["id"],)):
+    for r in conn.execute("""SELECT drive_id, prod_drive_id FROM files
+                             WHERE object_id=%s OR drive_id = ANY(%s) OR prod_drive_id = ANY(%s)""", (obj["id"], ids, ids)):
         known.update(x for x in (r["drive_id"], r["prod_drive_id"]) if x)
     added = 0
     for f, path, t, review in found:

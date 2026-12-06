@@ -25,8 +25,8 @@ K_REPEAT, K_HEAD, K_FREEZE = "prod.remind.repeat_h", "prod.remind.head_h", "prod
 K_BONUS_H, K_CAPS = "prod.bonus.hours", "prod.bonus.caps"
 KEYS = (K_REPEAT, K_HEAD, K_FREEZE, K_BONUS_H, K_CAPS)
 
-HAS = """SELECT 1 FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND review IS DISTINCT FROM 'rejected'
-         AND gip_ok IS DISTINCT FROM false LIMIT 1"""
+from .closing import PROD_WHERE   # HEAD 06.12: «Отчёты» и «Фото объекта» с Диска — не продакшн (сделка 1389)
+HAS = f"SELECT 1 FROM files WHERE object_id=%s AND {PROD_WHERE} LIMIT 1"
 
 
 def _num(v: dict, k: str) -> float | None:
