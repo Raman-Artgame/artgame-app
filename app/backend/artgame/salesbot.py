@@ -49,6 +49,32 @@ DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.w
 JOB_URL = {"art": "art", "print": "print", "design": "design", "video": "video", "mop": "mop"}
 HANDOVER = re.compile(r"скидк|дешевл\w* можно|договор|счёт|счет на|оплат|рассрочк|наличн|без ндс|жалоб|гаранти|"
                       r"позвон|перезвон|созвон|встрет|встреч|верните|претензи|обман|ужас", re.I)
+# Клиент отказался или просто закрыл разговор (Ануар 04.12: клиент «решили не делать пока», а бот через час — «Менеджер
+# ответит завтра в 10:00»). На такое бот клиенту не пишет ничего; при отказе МОП — одна заметка «закройте с причиной».
+REFUSE = re.compile(r"(?:решил\w*|передумал\w*)\s+не\b|\bне\s+(?:будем|буду|интересно|актуально|заказыва\w*|планиру\w*|потянем)\b|"
+                    r"\bуже не\s+(?:нужно|надо)|неактуальн|передумал|отказыва\w*|откажемся|нашли (?:другого|других|исполнител)|"
+                    r"уже (?:сделали|заказали)|в другой раз|отложил\w*|откладыва\w*", re.I)
+CLOSING = re.compile(r"^(?:(?:спасибо|спс|благодар\w*|большое|вам|хорошо|ок(?:ей)?|okay|ok|понял\w*|ясно|принято|договорились|"
+                     r"до свидания|всего доброго|рахмет|ага|угу|👍|🙏|👌)[\s!.,)👍🙏👌]*)+$", re.I)
+
+
+def refused(msgs: list) -> bool:
+    """Последние сообщения клиента (после последнего ответа нашей стороны) — отказ."""
+    tail = []
+    for m in reversed(msgs):
+        if m["who"] in ("out", "bot"):
+            break
+        if m["who"] == "client" and m["text"]:
+            tail.append(m["text"])
+    return bool(tail) and any(REFUSE.search(x) for x in tail)
+
+
+def closing(msgs: list) -> bool:
+    """Клиент ответил только «спасибо / хорошо / ок» — отвечать нечего."""
+    last = next((m for m in reversed(msgs) if m["who"] != "system"), None)
+    return bool(last and last["who"] == "client" and last["text"] and CLOSING.match(last["text"].strip()))
+
+
 JOB = re.compile(r"ваканси|ищу работу|ищете (?:художник|сотрудник|мастер)|возьмёте на работу|возьмете на работу|"
                  r"требуются|нужны (?:художник|сотрудник)|хочу (?:у вас )?работать|резюме|портфолио.*работ|подработ", re.I)
 
@@ -823,6 +849,24 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             save(facts={**f, "job": kind, "job_name": p["name"] or "", "job_at": now.isoformat()}, summary=f"соискатель ({JOB_TITLE.get(kind)}), анкета отправлена" +
                  (f", лид в «{col}»" if col else ""), stopped=True)
             done.append("vacancy")
+        return done
+
+    # Отказ или «спасибо, хорошо» — клиенту бот не пишет ни днём, ни ночью (Ануар 04.12). При отказе МОП — одна заметка.
+    if refused(p["msgs"]):
+        if not (st and st["stopped"]):
+            save(facts=f, summary="клиент отказался", stopped=True)
+        last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
+        if work and mop and _once(conn, mop["id"], f"sb:refuse:{d['sid']}:{int(last_client.timestamp())}"):
+            url = dialog_url(hist)
+            rows = [[{"text": "Открыть диалог", "url": url}]] if url else []
+            if d["entity"] == "deal":
+                rows.append([notify.deal_button(d["eid"])])
+            tg(mop["tg_id"], f"🙅 Клиент ответил отказом: «{last[:200]}». Бот ему не пишет. Уточните причину и закройте "
+                             f"{'сделку' if d['entity'] == 'deal' else 'лид'} с причиной.\n" + card(p, f, d["entity"], d["eid"], channel),
+               rows or None)
+            done.append("refuse")
+        return done
+    if closing(p["msgs"]):
         return done
 
     if not work:

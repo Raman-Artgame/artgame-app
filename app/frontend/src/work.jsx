@@ -2,7 +2,7 @@ import { ProgressFix, ShiftSliders, STAGES, partsBody, partsM2 } from './tabel.j
 import React, { useEffect, useRef, useState } from 'react'
 import { StatusMark, Receipt } from './ui.jsx'
 import { api, testAs, uuid, viewAs } from './api.js'
-import { clearFailed, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
+import { clearFailed, draftDel, draftGet, draftPut, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift } from './shiftmove.jsx'
@@ -66,6 +66,35 @@ const m2 = x => Number(x).toLocaleString('ru-RU', { maximumFractionDigits: 2 })
 
 
 const LKEY = 'artgame.shift.open'
+
+// Черновик формы смены на телефоне (Маликов 05.12: свернул приложение — снятые видео и фото стен обнулились).
+// Пишем в IndexedDB через секунду после изменения и сразу при сворачивании; при открытии возвращаем. Ссылка на видео
+// (blob:) после перезапуска не живёт — показываем само видео из data:. «Проверяю общий план…» на середине — «не проверено».
+const fixWall = w => ({ ...w, ...(w.vid?.data ? { vid: { data: w.vid.data, url: w.vid.data } } : {}), ...(w.frame === 'checking' ? { frame: 'unchecked' } : {}) })
+function useDraft(key, value, restore) {
+  const [back, setBack] = useState(false)   // черновик возвращён
+  const loaded = useRef(false)
+  const cur = useRef(value)
+  cur.current = value
+  useEffect(() => {
+    if (!key) return
+    loaded.current = false
+    draftGet(key).then(x => { if (x?.val && Date.now() - (x.at || 0) < 16 * 3600e3) { restore(x.val); setBack(true) } }).finally(() => { loaded.current = true })
+  }, [key])
+  useEffect(() => {
+    if (!key || !loaded.current) return
+    const t = setTimeout(() => draftPut(key, { at: Date.now(), val: value }), 1000)
+    return () => clearTimeout(t)
+  }, [key, value])
+  useEffect(() => {
+    if (!key) return
+    const hide = () => { if (document.visibilityState === 'hidden' && loaded.current) draftPut(key, { at: Date.now(), val: cur.current }) }
+    document.addEventListener('visibilitychange', hide); window.addEventListener('pagehide', hide)
+    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', hide) }
+  }, [key])
+  return back
+}
+const Back = ({ on }) => on ? <p className="small okline">↩︎ Вернул снятое до сворачивания приложения — фото и видео на месте.</p> : null
 const loadOpen = () => { try { return JSON.parse(localStorage.getItem(LKEY) || 'null') } catch { return null } }
 const saveOpen = v => { try { v ? localStorage.setItem(LKEY, JSON.stringify(v)) : localStorage.removeItem(LKEY) } catch { /* без памяти */ } }
 const hm = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, '0')} мин` }
@@ -366,6 +395,7 @@ function StartObject({ d, onStarted, onRoad }) {
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const [err, setErr] = useState('')
+  const back = useDraft('start', { v, walls, plan, pics }, x => { if (x.v) set(x.v); if (x.walls?.length) setWalls(x.walls.map(fixWall)); setPlan(x.plan || ''); setPics(x.pics || []) })
   const looking = viewAs() && !testAs()   // HEAD смотрит как сотрудник: только просмотр — предложить тест
   // HEAD 30.11: саппорт выходит только на объект, куда его поставил куратор ГИП
   if (!objs.length && d.crew_only) return <div className="card"><h2>Смена</h2><p className="muted">Тебя пока не поставили ни на один объект. Смену можно начать только там, куда тебя добавил куратор ГИП. Напиши ему, он поставит тебя в команду, и объект появится здесь.</p></div>
@@ -400,6 +430,7 @@ function StartObject({ d, onStarted, onRoad }) {
           ...(w.vid?.data ? { video: w.vid.data } : { reason: 'видео «до» не снимал' }) }).catch(() => {})
       })
       for (const x of pics) enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'before' }).catch(() => {})
+      draftDel('start')
       onStarted(o)
     } catch (e) {
       setErr(e.status === 403 && looking ? 'Это режим просмотра — смену отсюда не начать.' : `Не получилось начать: ${e.message || e}`)
@@ -422,6 +453,7 @@ function StartObject({ d, onStarted, onRoad }) {
     <Hints step="start" role={role} cond={cond} v={d.safety || {}} uid={'start-' + obj.id} />
     <div className="card">
       <h3>Сними «до»: фото общим планом</h3>
+      <Back on={back} />
       <VideoTips tag="before" />
       {walls.map((w, i) => <WallShot key={i} n={i + 1} many={walls.length > 1} tag="before" w={w} Photo={Snap} api={api}
         set={x => setWalls(a => a.map((y, j) => j !== i ? y : typeof x === 'function' ? x(y) : x))}
@@ -451,6 +483,7 @@ function Running({ o, d, done }) {
   const [busy, setBusy] = useState(false)
   const [cond, setCond] = useState({})
   const [rep, setRep] = useState({ rows: [], shots: [] })   // дизайн (HEAD 05.12): отчёт дня строками + скрины
+  const back = useDraft(o.client_uid, { v, walls, pics, rep }, x => { if (x.v) set(x.v); if (x.walls?.length) setWalls(x.walls.map(fixWall)); setPics(x.pics || []); if (x.rep) setRep(x.rep) })
   const stages = d.stages || []
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t) }, [])
   const print = o.zone_code === 'print'
@@ -481,6 +514,7 @@ function Running({ o, d, done }) {
           ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) }, q)
       }
       // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
+      draftDel(o.client_uid)
       const left = await Promise.race([flush(), new Promise(ok => setTimeout(() => ok(pending()), 8000))])
       done(left ? 'Смена закрыта. Фото и видео сохранены на телефоне и догрузятся сами, когда будет интернет. Статус — в «Кабинете».' : 'Смена закончена и ушла на проверку.')
     } catch { setBusy(false) }
@@ -509,6 +543,7 @@ function Running({ o, d, done }) {
         <div className="chips stagepick">{stages.map(s => { const on = v.stages.includes(s.key); return <button key={s.key} aria-pressed={on} className={on ? 'on' : 'ghost'} onClick={() => set({ ...v, stages: on ? v.stages.filter(x => x !== s.key) : [...v.stages, s.key] })}>{on ? '✓ ' : ''}{s.title}</button> })}</div></>}
       {!shop && <><Hints step="finish" role={o.role || d.role} cond={{ ...cond, handover: v.stages.includes('handover') }} v={d.safety || {}} uid={o.client_uid} />
       <h3>Сними «после»: фото и видео</h3>
+      <Back on={back} />
       <VideoTips tag="after" />
       {o.before && <p className="small muted vsame"><img src={o.before} alt="до" /> Утром снимал отсюда — встань туда же.</p>}
       {walls.map((w, i) => <WallShot key={i} n={i + 1} many={walls.length > 1} tag="after" w={w} Photo={Snap} api={api}
