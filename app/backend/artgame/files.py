@@ -280,9 +280,12 @@ def archive(file_id: int, p: dict = Depends(active)):
     """Убрать из ленты: автор или HEAD. На Диске файл остаётся."""
     with db.pool.connection() as conn, conn.transaction():
         row = conn.execute("""UPDATE files SET status='archived' WHERE id=%s AND (uploaded_by=%s OR %s)
-                              RETURNING id""", (file_id, p["id"], p["role_code"] == "head")).fetchone()
+                              RETURNING id, kind, object_id""", (file_id, p["id"], p["role_code"] == "head")).fetchone()
         if not row:
             raise HTTPException(403)
+        if row["kind"] == "media" and row["object_id"]:   # 06.12: убрали последний продакшн — проект снова его ждёт
+            from . import prodladder
+            prodladder.recheck(conn, row["object_id"])
         db.audit(conn, p["id"], "file_archive", "files", file_id)
     return {"ok": True}
 

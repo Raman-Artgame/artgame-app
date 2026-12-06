@@ -154,6 +154,9 @@ def media_review(file_id: int, b: ReviewIn, p: dict = Depends(active)):
         conn.execute("""UPDATE files SET review=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s, prod_drive_id=%s WHERE id=%s""",
                      ("approved" if b.approve else "rejected", p["id"], b.note, prod_id, file_id))
         db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": b.approve, "type": f["media_type"], "note": b.note})
+        if not b.approve and f["object_id"]:   # 06.12: HEAD вернул, и продакшна не осталось — лестница куратору снова идёт
+            from . import prodladder
+            prodladder.recheck(conn, f["object_id"])
     return {"ok": True}
 
 

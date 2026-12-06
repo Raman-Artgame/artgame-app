@@ -60,6 +60,8 @@ def start(conn, oid: int, now: datetime | None = None) -> None:
 def arrived(conn, oid: int, now: datetime | None = None) -> int:
     """Продакшн пришёл: лестница стоп, заморозка снята, бонус бригаде — запись. Возвращает, скольким записан бонус."""
     now = now or datetime.now(timezone.utc)
+    if not has(conn, oid):   # 06.12: «Отчёты», подборка Claude, возвращённое HEAD или ждущее куратора — ещё не продакшн
+        return 0
     o = conn.execute("""UPDATE objects SET prod_got_at=%s, prod_frozen_at=NULL WHERE id=%s AND prod_due_at IS NOT NULL AND prod_got_at IS NULL
                         RETURNING prod_due_at""", (now, oid)).fetchone()
     if not o:
@@ -74,6 +76,27 @@ def arrived(conn, oid: int, now: datetime | None = None) -> int:
                                  ON CONFLICT DO NOTHING RETURNING 1""", (oid, pid, caps, round(hours, 1))).fetchone() is not None
     db.audit(conn, None, "prod_arrived", "objects", oid, {"hours": round(hours, 1), "bonus": n})
     return n
+
+
+def stop(conn, oid: int) -> None:
+    """06.12: «Работы сданы» сняли (отметили по ошибке) — лестница не идёт и заморозка снята. Закрытую сделку не трогаем:
+    после закрытия проект ждёт продакшн и без даты сдачи."""
+    if conn.execute("""UPDATE objects SET prod_due_at=NULL, prod_frozen_at=NULL WHERE id=%s AND prod_got_at IS NULL AND closed_at IS NULL
+                       AND prod_due_at IS NOT NULL RETURNING id""", (oid,)).fetchone():
+        db.audit(conn, None, "prod_stop", "objects", oid, {})
+
+
+def recheck(conn, oid: int, now: datetime | None = None) -> bool:
+    """06.12: HEAD вернул продакшн (или его убрали) и засчитать больше нечего — проект снова ждёт продакшн: лестница с начала,
+    бонус бригаде за «быстрый» продакшн отменён. Возвращает True, если лестница пошла снова."""
+    if has(conn, oid):
+        return False
+    if not conn.execute("""UPDATE objects SET prod_got_at=NULL, prod_due_at=%s WHERE id=%s AND prod_got_at IS NOT NULL RETURNING id""",
+                        (now or datetime.now(timezone.utc), oid)).fetchone():
+        return False
+    n = conn.execute("UPDATE prod_bonus SET status='cancelled' WHERE object_id=%s AND status='recorded'", (oid,)).rowcount
+    db.audit(conn, None, "prod_again", "objects", oid, {"bonus_cancelled": n})
+    return True
 
 
 def state(conn, oid: int, now: datetime | None = None) -> dict:
@@ -124,8 +147,9 @@ def run(send, title, now: datetime | None = None) -> int:
                 conn.commit()
                 continue
             age = (now - o["prod_due_at"]).total_seconds() / 3600
+            # шаги считаем от текущего prod_due_at: сдачу сняли и отметили снова или продакшн вернули — лестница с начала (06.12)
             past = {int(r["s"]) for r in conn.execute("""SELECT data->>'step' AS s FROM audit_log WHERE action='prod_step' AND entity='objects'
-                                                         AND entity_id=%s""", (str(o["id"]),)).fetchall()}
+                                                         AND entity_id=%s AND at >= %s""", (str(o["id"]), o["prod_due_at"])).fetchall()}
             due = [s for s, k in ((0, 0), (1, h["repeat"]), (2, h["head"]), (3, h["freeze"])) if (k is not None or s == 0) and age >= (k or 0) and s not in past]
             if not due:
                 continue

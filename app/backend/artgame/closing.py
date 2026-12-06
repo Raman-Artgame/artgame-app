@@ -494,9 +494,11 @@ def done_set(oid: int, b: DoneIn, p: dict = Depends(active)):
             raise HTTPException(409, "сделка закрыта HEAD — дату не меняем")
         # HEAD 30.11 (меняет 24.11): сдачу отмечают и без продакшна — с этой минуты лестница куратору ГИП (prodladder)
         conn.execute("UPDATE objects SET done_on=%s, done_by=%s WHERE id=%s", (b.day, p["id"] if b.day else None, oid))
+        from . import prodladder
         if b.day:
-            from . import prodladder
             prodladder.start(conn, oid)
+        else:   # 06.12: сдачу сняли — лестница продакшна и заморозка куратора тоже снимаются
+            prodladder.stop(conn, oid)
         db.audit(conn, p["id"], "object_done", "objects", oid, {"day": b.day.isoformat() if b.day else None})
     from . import bxsync   # HEAD 30.11: «Работы сданы» — сразу в «Окончание факт», не только при закрытии
     bxsync.push(oid, p)
@@ -710,6 +712,8 @@ def closing_unprod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
         conn.execute("UPDATE files SET review=NULL, reviewed_by=NULL, reviewed_at=NULL, prod_drive_id=NULL WHERE id=%s", (file_id,))
         db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": False, "via": "closing_unprod", "deal": deal_id,
                                                                    "trashed": f["prod_drive_id"]})
+        from . import prodladder   # 06.12: продакшна не осталось — проект снова его ждёт
+        prodladder.recheck(conn, deal_id)
     return {"ok": True, "prod": False}
 
 

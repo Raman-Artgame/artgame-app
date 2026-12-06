@@ -235,9 +235,15 @@ def gip_today(p: dict = Depends(active)):
     from . import sync_objects
     from .closing import prod_state
     with db.pool.connection() as conn:
+        # 06.12: МОП перевёл сделку дальше «Выполнения проекта» — объект не пропадает, пока по нему есть дела куратора
+        # (смены на проверке, продакшн ждёт загрузки или подтверждения)
         objs = conn.execute("""SELECT o.id, o.title, o.city, o.done_on, o.bitrix_stage FROM objects o
-                               WHERE o.id<>0 AND o.status='active' AND o.bitrix_stage=%s AND %s IN (o.gip_person_id, o.gip2_person_id)
-                               ORDER BY o.id DESC""", (sync_objects.WORK, p["id"])).fetchall()
+                               WHERE o.id<>0 AND o.status<>'archived' AND %s IN (o.gip_person_id, o.gip2_person_id)
+                                 AND ((o.status='active' AND o.bitrix_stage=%s)
+                                      OR (o.prod_due_at IS NOT NULL AND o.prod_got_at IS NULL)
+                                      OR EXISTS (SELECT 1 FROM shifts s WHERE s.object_id=o.id AND s.status='submitted')
+                                      OR EXISTS (SELECT 1 FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready' AND f.gip_ok=false))
+                               ORDER BY o.id DESC""", (p["id"], sync_objects.WORK)).fetchall()
         out = []
         for o in objs:
             oid = o["id"]
@@ -249,15 +255,20 @@ def gip_today(p: dict = Depends(active)):
             gip_wait = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND gip_ok=false""",
                                     (oid,)).fetchone()["n"]
             todo = []
-            if not crew:
-                todo.append({"key": "crew", "hot": True, "text": "Поставь людей на объект: без этого художники и саппорты не начнут смену"})
+            if not crew and o["bitrix_stage"] == sync_objects.WORK:
+                todo.append({"key": "crew", "hot": True, "text": "Поставь людей на объект: саппорты без этого не начнут смену"})
             if sh["wait"]:
                 todo.append({"key": "review", "hot": True, "text": f"Проверь смены: {sh['wait']}"})
             if gip_wait:
                 todo.append({"key": "prod_ok", "hot": True, "text": f"Подтверди продакшн от бригады: {gip_wait}"})
             if o["done_on"] and not pr["has"] and not gip_wait:
                 todo.append({"key": "prod", "hot": True, "text": "Работы сданы, продакшна нет — загрузи фото и видео"})
-            if not o["done_on"] and sh["all"]:
+            handed = not o["done_on"] and conn.execute(
+                "SELECT 1 FROM shifts WHERE object_id=%s AND status IN ('submitted','approved') AND ',' || stage || ',' LIKE '%%,handover,%%' LIMIT 1",
+                (oid,)).fetchone()
+            if handed:   # 06.12: в смене закрыли этап «Сдача», а сдача не отмечена — лестница продакшна не стартует
+                todo.append({"key": "done", "hot": True, "text": "В смене закрыли этап «Сдача» — отметь «Работы сданы»"})
+            elif not o["done_on"] and sh["all"]:
                 todo.append({"key": "done", "hot": False, "text": "Когда закончите — отметь «Работы сданы» в день сдачи"})
             out.append({"id": oid, "title": o["title"], "city": o["city"], "crew": crew, "shifts": sh["all"],
                         "last": sh["last"].isoformat() if sh["last"] else None, "done_on": o["done_on"].isoformat() if o["done_on"] else None,

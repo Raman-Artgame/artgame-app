@@ -287,7 +287,8 @@ def prod_nudges(now: datetime | None = None) -> int:
     now = (now or datetime.now(timezone.utc)).astimezone(TZ)
     if not HOURS[0] <= now.hour < HOURS[1]:
         return 0
-    return prodnudge.open_shifts(SEND, _title, now) + prodnudge.rate_wait(SEND, now)
+    return (prodnudge.open_shifts(SEND, _title, now) + prodnudge.rate_wait(SEND, now)
+            + prodnudge.handover_wait(SEND, now) + prodnudge.crew_self(SEND, now))   # 06.12
 
 
 def payday_remind(now: datetime | None = None) -> int:

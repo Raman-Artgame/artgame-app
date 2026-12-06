@@ -3,7 +3,11 @@
 1. Забыл закончить смену: открыта дольше shift.open.remind_h (из «Значений»; ключа нет — не напоминаем) — один раз в бот.
 2. Куратор не оценил смены и расходы: вечером (с EVENING) одно сообщение «ждут оценки» — раньше они молча уходили к HEAD через 24 ч.
 3. В смене закрыли этап «Сдача», а «Работы сданы» не отмечено — куратору(ам) ГИП кнопка на проект; куратора нет — МОП сделки и HEAD.
+   06.12: не отметили — через prod.remind.repeat_h после смены со «Сдачей» повтор куратору, через prod.remind.head_h — HEAD
+   (часы те же, что у лестницы продакшна; ключа нет — шага нет).
 4. shift_money — сколько начислено за принятую смену (для «Мои смены»): тот же расчёт, что в ФОТ (finance.one_shift_pay + бонус).
+5. Кто-то сам вышел на объект (не саппорт, HEAD 01.12) — куратору ГИП «N сам вышел, в команде X из лимита Y»;
+   лимит людей превышен — и HEAD (06.12: раньше куратор узнавал только по отказу «Лимит людей», когда ставил саппорта).
 """
 from datetime import datetime, timedelta, timezone
 
@@ -89,6 +93,89 @@ def handover(conn, oid: int, by: dict) -> list[tuple]:
     from .notify import _title
     text = f"🏁 {_title(o)}: {by['full_name']} закрыл этап «Сдача». {tail}"
     return [(r["tg_id"], text, _go("Открыть проект", f"project:{oid}")) for r in rows if r["id"] != by["id"] and _once(conn, r["id"], f"handover:{oid}")]
+
+
+def handover_wait(send, now: datetime | None = None) -> int:
+    """06.12: в смене закрыли «Сдачу», а «Работы сданы» так и нет — повтор куратору (prod.remind.repeat_h) и HEAD (prod.remind.head_h).
+    Часы — от конца первой смены со «Сдачей». Без отметки сдачи лестница продакшна не стартует."""
+    from .notify import _title
+    from .prodladder import K_HEAD, K_REPEAT, _num
+    now = now or datetime.now(timezone.utc)
+    n = 0
+    with db.pool.connection() as conn:
+        v = consts.latest(conn)
+        rep, head = _num(v, K_REPEAT), _num(v, K_HEAD)
+        if not rep and not head:
+            return 0
+        rows = conn.execute("""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id, o.mop_bx_id, min(s.ended_at) AS at FROM objects o
+                               JOIN shifts s ON s.object_id=o.id AND s.status IN ('submitted','approved') AND ',' || s.stage || ',' LIKE '%,handover,%'
+                               WHERE o.id > 0 AND o.done_on IS NULL AND o.closed_at IS NULL AND o.status<>'archived'
+                               GROUP BY o.id""").fetchall()
+        for o in rows:
+            age = (now - o["at"]).total_seconds() / 3600 if o["at"] else 0
+            go = _go("Открыть проект", f"project:{o['id']}")
+            t = _title(o)
+            out = []
+            if rep and age >= rep:
+                gips = [x for x in (o["gip_person_id"], o["gip2_person_id"]) if x]
+                who = conn.execute("SELECT id, tg_id FROM people WHERE id = ANY(%s) AND status='active' AND tg_id IS NOT NULL", (gips,)).fetchall()
+                if not who:   # куратора нет — МОП сделки
+                    who = conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND bitrix_user_id=%s",
+                                       (o["mop_bx_id"],)).fetchall()
+                out += [(r, f"🏁 {t}: этап «Сдача» закрыт {int(age)} ч назад, а «Работы сданы» не отмечено. Объект сдан — отметь в карточке "
+                            "проекта, и загрузи продакшн.", f"handover2:{o['id']}") for r in who]
+            if head and age >= head:
+                out += [(r, f"🏁 {t}: этап «Сдача» закрыт {int(age)} ч назад, «Работы сданы» никто не отметил — продакшн не запрошен.",
+                         f"handover_head:{o['id']}")
+                        for r in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND role_code='head'").fetchall()]
+            for r, text, key in out:
+                if not _once(conn, r["id"], key):
+                    continue
+                try:
+                    send(r["tg_id"], text, go)
+                except Exception as ex:  # noqa: BLE001
+                    print(f"handover_wait {o['id']}: telegram {ex}")
+                n += 1
+            conn.commit()
+    return n
+
+
+def crew_self(send, now: datetime | None = None) -> int:
+    """06.12: человек сам вышел на объект (work.crew_gate пишет crew_auto) — куратору ГИП; лимит людей превышен — и HEAD."""
+    from . import crewlimit
+    from .notify import _title
+    now = now or datetime.now(timezone.utc)
+    n = 0
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT a.id, a.entity_id::bigint AS oid, a.person_id, pe.full_name, o.title, o.gip_person_id, o.gip2_person_id
+                               FROM audit_log a JOIN people pe ON pe.id=a.person_id JOIN objects o ON o.id=a.entity_id::bigint
+                               WHERE a.action='crew_auto' AND a.entity='objects' AND a.at > %s ORDER BY a.id""",
+                            (now - timedelta(days=2),)).fetchall()
+        for a in rows:
+            lim = crewlimit.state(conn, a["oid"])
+            over = lim["limit"] is not None and lim["used"] > lim["limit"]
+            t = _title({"id": a["oid"], "title": a["title"]})
+            team = f"в команде {lim['used']}" + (f" из {lim['limit']} по лимиту" if lim["limit"] is not None else "")
+            go = _go("Открыть проект", f"project:{a['oid']}")
+            gips = [x for x in (a["gip_person_id"], a["gip2_person_id"]) if x and x != a["person_id"]]
+            out = [(r, f"👤 {t}: {a['full_name']} сам вышел на объект и попал в команду, {team}."
+                       + (" Лимит превышен — HEAD видит." if over else ""), f"crew_self:{a['id']}")
+                   for r in conn.execute("SELECT id, tg_id FROM people WHERE id = ANY(%s) AND status='active' AND tg_id IS NOT NULL",
+                                         (gips,)).fetchall()]
+            if over:
+                out += [(r, f"👥 {t}: людей больше лимита — {lim['used']} при лимите {lim['limit']}. Последним сам вышел {a['full_name']}.",
+                         f"crew_over:{a['id']}")
+                        for r in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND role_code='head'").fetchall()]
+            for r, text, key in out:
+                if not _once(conn, r["id"], key):
+                    continue
+                try:
+                    send(r["tg_id"], text, go)
+                except Exception as ex:  # noqa: BLE001
+                    print(f"crew_self {a['oid']}: telegram {ex}")
+                n += 1
+            conn.commit()
+    return n
 
 
 def shift_money(conn, person_id: int, shifts: list[dict]) -> None:
