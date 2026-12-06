@@ -526,6 +526,7 @@ def save(p: dict, deal_id: int, kind: str, name: str, data: bytes, said: str = "
          fields: dict | None = None, checks: list | None = None) -> dict:
     g = gaps(data) if name.lower().endswith(".docx") else []
     checks = checks if checks is not None else _check(p, deal_id, kind, name, data, fields)
+    terms = {**(terms or {}), "checks_v": CHECK_V}
     with db.pool.connection() as conn:
         r = conn.execute(
             """INSERT INTO contract_reviews (deal_id, kind, name, file, said, terms, gaps, checks, fields, created_by)
@@ -648,11 +649,26 @@ def api_send(rid: int, p: dict = Depends(active)):
 
 
 # ---------- API: HEAD ----------
+CHECK_V = 2   # правила сверки поменялись (06.12, договор 1757) — ожидающие договоры перепроверяются один раз
+HEAD_BOT = {"id": None, "role_code": "head", "full_name": "Claude (сверка договора)", "status": "active"}
+
+
+def recheck(conn, r: dict) -> dict:
+    """Сверка заново по текущим правилам и текущей сделке; сохраняем, чтобы не звать Claude на каждом открытии Пульта."""
+    checks = _check(HEAD_BOT, r["deal_id"], r["kind"], r["name"], bytes(r["file"]), r["fields"] or {})
+    terms = {**(r["terms"] or {}), "checks_v": CHECK_V}
+    conn.execute("UPDATE contract_reviews SET checks=%s, terms=%s WHERE id=%s",
+                 (json.dumps(checks, ensure_ascii=False), json.dumps(terms, ensure_ascii=False), r["id"]))
+    return {**r, "checks": checks, "terms": terms}
+
+
 def pending(conn) -> list[dict]:
     rows = conn.execute("""SELECT c.*, pe.full_name AS by_name, NULL AS head_name FROM contract_reviews c
                            LEFT JOIN people pe ON pe.id=c.created_by WHERE c.status='sent' ORDER BY c.sent_at""").fetchall()
     out = []
     for r in rows:
+        if (r["terms"] or {}).get("checks_v") != CHECK_V:
+            r = recheck(conn, r)
         x = _row(r)
         if r["name"].lower().endswith(".docx"):
             try:
