@@ -198,7 +198,7 @@ def sync_apply(b: ApplyIn, p: dict = Depends(require_head)):
 def deal_project(deal_id: int, p: dict = Depends(active)):
     """HEAD 30.11 «где тут вся информация: ГИП, продакшн… почему карточка урезанная»: команда, сроки, сдача и продакшн проекта."""
     d = bx._deal(p, deal_id)   # чужая сделка — 403
-    from .closing import prod_state
+    from .closing import prod_state, PROD_WHERE
     from .designobj import designers
     from .files import sign
     from .gip import crew_of
@@ -211,8 +211,9 @@ def deal_project(deal_id: int, p: dict = Depends(active)):
             return {"exists": False, "start": str(d.get(bxw.F_START) or "")[:10], "end": str(d.get(bxw.F_END) or "")[:10]}
         crew = crew_of(conn, deal_id)
         pr = prod_state(conn, deal_id)
-        thumbs = conn.execute("""SELECT id FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND review IS DISTINCT FROM 'rejected'
-                                 AND coalesce(mime, '') LIKE 'image/%%' ORDER BY created_at DESC LIMIT 4""", (deal_id,)).fetchall()
+        # HEAD 06.12 (1389): под «Продакшн» — только продакшн, не «Отчёты» и не «Фото объекта» с Диска
+        thumbs = conn.execute(f"""SELECT id FROM files WHERE object_id=%s AND {PROD_WHERE}
+                                 AND coalesce(mime, '') LIKE 'image/%%' ORDER BY review='approved' DESC, created_at DESC LIMIT 4""", (deal_id,)).fetchall()
         sh = conn.execute("""SELECT count(*) AS n, max((started_at AT TIME ZONE 'Asia/Almaty')::date) AS last FROM shifts
                              WHERE object_id=%s AND status IN ('submitted','approved')""", (deal_id,)).fetchone()
         from .prodladder import state as prod_wait

@@ -1990,6 +1990,11 @@ body.viewas .toolspage { height: calc(100dvh - 66px - 52px - env(safe-area-inset
 .lping.w { border-color: var(--warn); }
 /* «Из разговоров с клиентом» (HEAD 03.12): длинное «что хочет» — абзацем, расхождение — текст сверху, кнопки снизу */
 .fromtalks .wish { margin: 10px 0; overflow-wrap: anywhere; }
+/* HEAD 06.12 (сделка 1389): длинный «Срок» от клиента сжимал подпись в столбик по буквам и вылезал за край —
+   подпись не сжимается, значение переносится по словам */
+.fromtalks .row { align-items: baseline; }
+.fromtalks .row > span:first-child { flex: 0 0 auto; }
+.fromtalks .row > b { white-space: normal; flex: 1 1 auto; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .fromtalks .hint { flex-direction: column; }
 .fromtalks .hint .dealbtns { margin: 0; }
 
