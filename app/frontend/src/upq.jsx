@@ -10,7 +10,7 @@ export const isImg = f => (f.type || '').startsWith('image/') || /\.(jpe?g|png|h
 const TNAME = { photo: 'Фото', video: 'Видео', reels: 'Рилс' }
 
 let seq = 0
-// item: { obj, file, type, extra?, err? } — err сразу: файл не подходит (например, не видео)
+// item: { obj, file, type, extra?, after?, err? } — after(файл) после загрузки; — err сразу: файл не подходит (например, не видео)
 export function useUpQueue(onFinish) {
   const [q, setQ] = useState([])
   const qr = useRef([]), running = useRef(false), alive = useRef(true)
@@ -25,7 +25,8 @@ export function useUpQueue(onFinish) {
       upd(it.id, { st: 'run', pct: 0 })
       let shown = 0
       try {
-        await uploadBig(it.obj, 'media', it.file, p => { if (p - shown >= 0.01 || p === 1) { shown = p; upd(it.id, { pct: p }) } }, { media_type: it.type, ...(it.extra || {}) })
+        const f = await uploadBig(it.obj, 'media', it.file, p => { if (p - shown >= 0.01 || p === 1) { shown = p; upd(it.id, { pct: p }) } }, { media_type: it.type, ...(it.extra || {}) })
+        if (it.after && f?.id) await it.after(f)   // HEAD: своё сразу в «Продакшн» (утверждение)
         upd(it.id, { st: 'ok', pct: 1 })
       } catch (e) { upd(it.id, { st: 'err', err: e.message || 'не загрузилось' }) }
     }

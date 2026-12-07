@@ -3,7 +3,7 @@ import { api, uuid } from './api.js'
 import { enqueue } from './queue.js'
 import { shrink } from './work.jsx'
 import { CamLabel } from './camera.jsx'
-import { UpList, isVid, useUpQueue } from './upq.jsx'
+import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 
 // Разделы проекта (HEAD 09.11: «что за что отвечает», плашка «Видео»)
 export const KIND = { design: 'Эскизы', photo: 'Фото', video: 'Видео', media: 'Продакшн', doc: 'Документы' }
@@ -186,6 +186,7 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
   // дизайнер — по роли, не только по зоне (HEAD 03.12: у Глеба не было кнопки «Загрузить эскиз»; сервер пускает так же)
   const canBig = (kind === 'design' && (me.role_code === 'head' || DZ_ROLES.has(me.role_code) || (me.zones || []).includes('design'))) || (kind === 'doc' && DOC_ROLES.has(me.role_code))
   const canVideo = kind === 'video' && (PROD.has(me.role_code) || me.reels) && !me._view_as
+  const canProd = kind === 'media' && PROD.has(me.role_code) && !me._view_as
 
   const addPhotos = async files => {
     setBusy(`Фото: 0 из ${files.length}`)
@@ -204,7 +205,7 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     } catch (e) { setBusy(`Не загрузилось: ${e.message}. Нужна сеть, попробуй ещё раз.`) }
   }
   // HEAD 07.12: «в продакшн загружать сразу много видео» — видео пачкой, очередью с полосками (upq.jsx)
-  const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { setBusy('Видео загружены — HEAD посмотрит и лучшее отправит в «Продакшн».'); load() } })
+  const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { window.dispatchEvent(new Event('artgame:prod')); setBusy(kind === 'media' && me.role_code === 'head' ? '' : kind === 'media' ? 'Загружено — HEAD посмотрит и утвердит.' : 'Видео загружены — HEAD посмотрит и лучшее отправит в «Продакшн».'); load() } })
   const grid = kind === 'photo'   // фото — сеткой; эскизы, видео, продакшн, документы — списком с названием
   const pics = list && (grid ? list.filter(f => f.thumb) : [])
   const rows = list ? list.filter(f => !grid || !f.thumb) : []
@@ -224,6 +225,12 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     {canVideo && <label className="photo"><span>🎥 Загрузить видео с объекта (можно сразу много)</span>
       <input type="file" accept="video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && vq.add(fs.map(f => ({ file: f, obj: obj.id, type: 'video', err: isVid(f) ? '' : 'это не видео' }))) }} /></label>}
     {canVideo && <UpList uq={vq} />}
+    {/* HEAD 07.12: «почему в Продакшн я не могу загрузить через проект?» — загрузка прямо во вкладке; у HEAD — сразу утверждено */}
+    {canProd && <label className="photo"><span>⬆ Загрузить фото и видео в Продакшн (можно сразу много)</span>
+      <input type="file" accept="image/*,video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && vq.add(fs.map(f => ({ file: f, obj: obj.id,
+        type: isImg(f) ? 'photo' : 'video', err: isImg(f) || isVid(f) ? '' : 'не фото и не видео',
+        after: me.role_code === 'head' ? x => api(`/media/${x.id}/review`, { method: 'POST', body: { approve: true } }) : null }))) }} /></label>}
+    {canProd && <UpList uq={vq} />}
     {busy && <p className="muted small">{busy}</p>}
     {!list ? <p className="muted">Загрузка…</p> : !list.length ? <p className="muted small">{empty[kind] || 'Пока пусто.'}</p> : <>
       {pics.length > 0 && <div className="grid">{pics.map(f => <button key={f.id} className="gpic" onClick={() => setOpen(f)}><img src={f.thumb} alt={f.name} loading="lazy" /></button>)}</div>}

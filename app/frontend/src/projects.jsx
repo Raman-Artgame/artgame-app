@@ -264,7 +264,11 @@ function MaterialsBox({ id, head }) {
 const PUB = { true: 'можно', false: 'нельзя показывать', null: 'можно (по умолчанию)' }   // HEAD 03.12: по умолчанию можно
 function PromoLine({ id }) {
   const [d, setD] = useState(null)
-  useEffect(() => { api(`/objects/${id}/promo`).then(setD, () => {}) }, [id])
+  useEffect(() => {
+    const get = () => api(`/objects/${id}/promo`).then(setD, () => {})
+    get(); window.addEventListener('artgame:prod', get)   // загрузили в «Продакшн» (07.12) — счётчики обновятся
+    return () => window.removeEventListener('artgame:prod', get)
+  }, [id])
   if (!d) return null
   const set = ok => api(`/objects/${id}/publish`, { method: 'POST', body: { ok } }).then(r => setD({ ...d, publish: r.publish }))
   return <div className="promo">
