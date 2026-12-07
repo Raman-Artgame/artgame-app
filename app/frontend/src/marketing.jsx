@@ -13,7 +13,7 @@ import { Places } from './mktplaces.jsx'
 const ST = { draft: ['черновик', ''], check: ['на проверке', 'warn'], pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], rejected: ['вернул', 'hot'], published: ['вышло', 'ok'] }
 const MTYPES = [['reels', 'Рилс'], ['video', 'Видео'], ['photo', 'Фото']]
 // «Медиа» галереей (HEAD 03.12): откуда материал и как группировать сетку
-const MSRC = [['', 'Всё'], ['proj', 'Проекты'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']]
+const MSRC = [['', 'Всё'], ['proj', 'Проекты'], ['shift', 'Живое со смен'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']]
 const MGROUP = [['proj', 'по проекту'], ['month', 'по месяцу'], ['rub', 'по рубрике']]
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
 function mgroup(x, by, rname) {
@@ -23,7 +23,7 @@ function mgroup(x, by, rname) {
     const t = x.tags.length ? rname(x.tags[0]) : null
     return t ? ['r' + x.tags[0], `Рубрика «${t}»`] : x.kind === 'media' ? ['zz', 'Без рубрики'] : ['f' + (x.src_folder || '').split('/').slice(0, 2).join('/'), (x.src_folder || 'Без папки').split('/').slice(0, 2).join(' / ')]
   }
-  if (x.kind === 'media') return ['o' + x.object_id, `№${x.object_id} ${x.object_title || ''}${x.object_city ? ' · ' + x.object_city : ''}`]
+  if (x.kind === 'media' || x.kind === 'photo') return ['o' + x.object_id, `№${x.object_id} ${x.object_title || ''}${x.object_city ? ' · ' + x.object_city : ''}`]
   return ['f' + (x.src_folder || '').split('/').slice(0, 2).join('/'), (x.src_folder || (x.kind === 'pub' ? 'Готовое из публикаций' : 'Исходники')).split('/').slice(0, 2).join(' / ')]
 }
 
@@ -890,10 +890,11 @@ function Media({ picked, onPick, canUp, head }) {
         : <p className="small muted">{up.mode === 'rub' ? 'Выбери рубрику и напиши, что снимали: так назовётся папка.' : 'Выбери проект.'}</p>}
       {up.msg && <p className="small muted">{up.msg}</p>}
       <button className="ghost mini" onClick={() => setUp(null)}>Закрыть</button></div>}
-    {!onPick && d?.counts && <div className="mcounts">{[['total', 'Всего'], ['proj', 'Проекты'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']].map(([k, t]) =>
+    {!onPick && d?.counts && <div className="mcounts">{[['total', 'Всего'], ['proj', 'Проекты'], ['shift', 'Живое со смен'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']].map(([k, t]) =>
       <button key={k} className={'mstat' + ((src || 'total') === k ? ' on' : '')} onClick={() => setSrc(k === 'total' ? '' : k)}><span>{t}</span><b>{(d.counts[k] || 0).toLocaleString('ru-RU')}</b></button>)}
       <span className="small muted mlast">Подтягивается с Диска сам каждую ночь{d.last_sync ? ` · последний раз ${new Date(d.last_sync.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, новых ${d.last_sync.added}` : ''}</span></div>}
     <div className="seg">{(onPick ? MTYPES : [['', 'Всё'], ...MTYPES]).map(([k, t]) => <button key={k} className={type === k ? '' : 'ghost'} onClick={() => setType(k)}>{t}</button>)}</div>
+    {src === 'shift' && <p className="small muted">Живое со смен: фото и видео, которые бригада снимает до, во время и после работы. Сырое, зато настоящее — для сторис и закулисья. В обложки и Threads не берётся.</p>}
     <input className="mktsearch" type="search" placeholder="Поиск: проект, город, название" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} />
     <div className="mktfilters">
       <select aria-label="Категория проекта" value={f.cat} onChange={e => setF({ ...f, cat: e.target.value, sub: '' })}><option value="">Категория проекта</option>
@@ -943,7 +944,7 @@ function Media({ picked, onPick, canUp, head }) {
     {outOf && <WasOut f={outOf} onClose={done => { setOutOf(null); if (done) setTick(t => t + 1) }} />}
     <Viewer f={open} onClose={() => setOpen(null)} list={onPick ? null : items} onNav={setOpen}
       extra={open && !onPick && <div className="mvinfo">
-        <div className="small muted">{open.kind === 'media' ? `№${open.object_id} ${open.object_title || ''}` : open.src_folder || 'Готовое'} · {new Date(open.created_at).toLocaleDateString('ru-RU')} · {(open.note || '').startsWith('Диск:') ? 'с Диска' : open.by}</div>
+        <div className="small muted">{open.kind === 'media' || open.kind === 'photo' ? `№${open.object_id} ${open.object_title || ''}` : open.src_folder || 'Готовое'} · {new Date(open.created_at).toLocaleDateString('ru-RU')} · {(open.note || '').startsWith('Диск:') ? 'с Диска' : open.by}</div>
         <div className="mvbtns">
           {d?.can_tag && <button className="ghost mini" onClick={() => { setTagsOf(open); setOpen(null) }}>🏷 {open.tags.length ? open.tags.map(rname).join(', ') : 'Метка / рубрика'}</button>}
           {canUp && open.kind === 'pub' && open.state === 'free' && <button className="ghost mini" onClick={() => { setOutOf(open); setOpen(null) }}>✓ Уже выходило</button>}

@@ -322,3 +322,18 @@ def test_media_everything_nightly(client, team, monkeypatch):
     with db.pool.connection() as c:
         c.execute("UPDATE objects SET media_synced_at=NULL")
     assert mediasync.nightly()["added"] == 0                                                     # повтор ничего не дублирует
+
+
+def test_library_live_from_shifts(client, team):
+    """HEAD 07.12: фото и видео смен — отдельным разделом «Живое со смен», в «Всё» и обложки не попадают."""
+    with db.pool.connection() as c:
+        a = c.execute("SELECT id FROM people WHERE full_name='Художник'").fetchone()["id"]
+        for i, (name, mime) in enumerate([("до.jpg", "image/jpeg"), ("после.mp4", "video/mp4")]):
+            c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status)
+                         VALUES (%s, gen_random_uuid(), 731, 'photo', %s, %s, 1, %s, %s, 'ready')""", (950 + i, name, mime, f"s{i}", a))
+    q = lambda s: client.get("/api/mkt/library?" + s, headers=hdr(2000)).json()  # noqa: E731
+    assert [x["id"] for x in q("")["items"]] == [900, 901]
+    d = q("src=shift")
+    assert sorted(x["id"] for x in d["items"]) == [950, 951] and d["counts"]["shift"] == 2
+    assert d["items"][0]["object_title"] == "Кафе Алма"
+    assert [x["id"] for x in q("src=shift&type=video")["items"]] == [951]
