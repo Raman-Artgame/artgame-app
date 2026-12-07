@@ -337,3 +337,15 @@ def test_library_live_from_shifts(client, team):
     assert sorted(x["id"] for x in d["items"]) == [950, 951] and d["counts"]["shift"] == 2
     assert d["items"][0]["object_title"] == "Кафе Алма"
     assert [x["id"] for x in q("src=shift&type=video")["items"]] == [951]
+
+
+def test_library_hide(client, team):
+    """HEAD 07.12: «Скрыть» хлам из «Медиа» — пропадает у всех, у HEAD в «Скрытых», можно вернуть."""
+    ids = lambda s, tg=2000: [x["id"] for x in client.get("/api/mkt/library?" + s, headers=hdr(tg)).json()["items"]]  # noqa: E731
+    assert client.post("/api/mkt/files/hide", json={"ids": [900]}, headers=hdr(2000)).status_code == 403
+    assert client.post("/api/mkt/files/hide", json={"ids": [900, 901]}, headers=hdr(1000)).json()["n"] == 2
+    assert ids("") == [] and ids("", 1000) == []
+    assert sorted(ids("src=hidden", 1000)) == [900, 901] and ids("src=hidden") == []
+    assert client.get("/api/mkt/library", headers=hdr(1000)).json()["counts"]["hidden"] == 2
+    client.post("/api/mkt/files/hide", json={"ids": [901], "hide": False}, headers=hdr(1000))
+    assert ids("") == [901]

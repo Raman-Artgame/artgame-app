@@ -28,10 +28,11 @@ function mgroup(x, by, rname) {
 }
 
 // Плитка сетки: превью с Диска (фото — само фото, видео — кадр), значок ▶, «★» у лучшего, вертикальный рилс — высокий
-function MTile({ x, onOpen }) {
+function MTile({ x, onOpen, sel }) {
   const [bad, setBad] = useState(false)
   const src = x.thumb || x.poster
-  return <button className={'mtile' + (x.media_type === 'reels' ? ' tall' : '')} onClick={onOpen} title={x.name}>
+  return <button className={'mtile' + (x.media_type === 'reels' ? ' tall' : '') + (sel ? ' msel' : '')} onClick={onOpen} title={x.name}>
+    {sel && <span className="mtck">✓</span>}
     {src && !bad ? <img src={src} alt="" loading="lazy" onError={() => setBad(true)} /> : <span className="mtname">{x.name}</span>}
     {isVid(x) && <span className="mtplay">▶</span>}
     {x.review === 'approved' && <span className="mtstar">★</span>}
@@ -837,6 +838,9 @@ function Media({ picked, onPick, canUp, head }) {
   const [open, setOpen] = useState(null)
   const [sel, setSel] = useState(picked || [])
   const [tick, setTick] = useState(0)
+  const [hs, setHs] = useState(null)       // HEAD 07.12: выбор хлама — Set id; null — обычный просмотр
+  useEffect(() => { setHs(null) }, [src])
+  const hideIds = async (ids, hide) => { await api('/mkt/files/hide', { method: 'POST', body: { ids, hide } }); setHs(null); setOpen(null); setTick(t => t + 1) }
   useEffect(() => {
     const t = setTimeout(() => {
       const qs = new URLSearchParams({ ...(type ? { type } : {}), ...(src ? { src } : {}), ...(best ? { best: 1 } : {}), ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })
@@ -890,7 +894,7 @@ function Media({ picked, onPick, canUp, head }) {
         : <p className="small muted">{up.mode === 'rub' ? 'Выбери рубрику и напиши, что снимали: так назовётся папка.' : 'Выбери проект.'}</p>}
       {up.msg && <p className="small muted">{up.msg}</p>}
       <button className="ghost mini" onClick={() => setUp(null)}>Закрыть</button></div>}
-    {!onPick && d?.counts && <div className="mcounts">{[['total', 'Всего'], ['proj', 'Проекты'], ['shift', 'Живое со смен'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд']].map(([k, t]) =>
+    {!onPick && d?.counts && <div className="mcounts">{[['total', 'Всего'], ['proj', 'Проекты'], ['shift', 'Живое со смен'], ['rub', 'Рубрики'], ['out', 'Вышло'], ['brand', 'Бренд'], ...(d.can_hide ? [['hidden', '🙈 Скрытые']] : [])].map(([k, t]) =>
       <button key={k} className={'mstat' + ((src || 'total') === k ? ' on' : '')} onClick={() => setSrc(k === 'total' ? '' : k)}><span>{t}</span><b>{(d.counts[k] || 0).toLocaleString('ru-RU')}</b></button>)}
       <span className="small muted mlast">Подтягивается с Диска сам каждую ночь{d.last_sync ? ` · последний раз ${new Date(d.last_sync.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, новых ${d.last_sync.added}` : ''}</span></div>}
     <div className="seg">{(onPick ? MTYPES : [['', 'Всё'], ...MTYPES]).map(([k, t]) => <button key={k} className={type === k ? '' : 'ghost'} onClick={() => setType(k)}>{t}</button>)}</div>
@@ -914,11 +918,15 @@ function Media({ picked, onPick, canUp, head }) {
       <select aria-label="Этап" value={f.stage} onChange={e => setF({ ...f, stage: e.target.value })}><option value="">Любой этап</option>
         {['до', 'процесс', 'после', 'готово'].map(k => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}<option value="брак">⚠ Брак по Книге бренда</option></select></div>
     <div className="chips"><button className={best ? '' : 'on'} onClick={() => setBest(false)}>Всё</button><button className={best ? 'on' : ''} onClick={() => setBest(true)}>★ Лучшее</button>
-      {!onPick && <><span className="small muted mgl">Группировать:</span>{MGROUP.map(([k, t]) => <button key={k} className={by === k ? 'on' : ''} onClick={() => setBy(k)}>{t}</button>)}</>}</div>
+      {!onPick && <><span className="small muted mgl">Группировать:</span>{MGROUP.map(([k, t]) => <button key={k} className={by === k ? 'on' : ''} onClick={() => setBy(k)}>{t}</button>)}</>}
+      {!onPick && d?.can_hide && <button className={hs ? 'on' : ''} onClick={() => setHs(hs ? null : new Set())}>{hs ? 'Отмена выбора' : src === 'hidden' ? '↩ Выбрать, чтобы вернуть' : '🙈 Выбрать хлам'}</button>}</div>
+    {hs && <div className="mhidebar"><span className="small">{hs.size ? `Выбрано: ${hs.size}` : 'Нажимай на плитки, чтобы выбрать'}</span>
+      <button className="mini" disabled={!hs.size} onClick={() => hideIds([...hs], src !== 'hidden')}>{src === 'hidden' ? `Вернуть в «Медиа» (${hs.size})` : `Скрыть (${hs.size})`}</button></div>}
+    {src === 'hidden' && <p className="small muted">Скрытое не видно никому в «Медиа» и не возвращается ночной подтяжкой. На Диске файлы на месте.</p>}
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="muted small">Пока пусто.</p> :
       !onPick ? groups.map(([k, title, xs]) => <div key={k} className="mgrp">
         <div className="mgrph"><b>{title}</b><span className="small muted">{xs.filter(x => !isVid(x)).length} фото · {xs.filter(isVid).length} видео</span></div>
-        <div className="mgrid">{xs.map(x => <MTile key={x.id} x={x} onOpen={() => setOpen(x)} />)}</div></div>) :
+        <div className="mgrid">{xs.map(x => <MTile key={x.id} x={x} sel={hs?.has(x.id)} onOpen={() => hs ? setHs(h => { const n = new Set(h); n.has(x.id) ? n.delete(x.id) : n.add(x.id); return n }) : setOpen(x)} />)}</div></div>) :
       items.map(x => <div key={x.id} className={'mitem' + (onPick && on(x) ? ' picked' : '')}>
         <button className="mthumb" onClick={() => onPick ? flip(x) : setOpen(x)}>{x.thumb ? <img src={x.thumb} alt="" loading="lazy" /> : <span>{onPick && on(x) ? '✓' : '▶'}</span>}</button>
         <div className="mbody"><a onClick={() => onPick ? flip(x) : setOpen(x)}><b>{x.name}</b></a>
@@ -948,6 +956,7 @@ function Media({ picked, onPick, canUp, head }) {
         <div className="mvbtns">
           {d?.can_tag && <button className="ghost mini" onClick={() => { setTagsOf(open); setOpen(null) }}>🏷 {open.tags.length ? open.tags.map(rname).join(', ') : 'Метка / рубрика'}</button>}
           {canUp && open.kind === 'pub' && open.state === 'free' && <button className="ghost mini" onClick={() => { setOutOf(open); setOpen(null) }}>✓ Уже выходило</button>}
+          {d?.can_hide && <button className="ghost mini" onClick={() => hideIds([open.id], src !== 'hidden')}>{src === 'hidden' ? '↩ Вернуть в «Медиа»' : '🙈 Скрыть'}</button>}
           {open.drive_url && <a className="ghost mini btnlink" href={open.drive_url} target="_blank" rel="noreferrer">📁 Открыть на Диске</a>}
         </div></div>} />
   </div>
