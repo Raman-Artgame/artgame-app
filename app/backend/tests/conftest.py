@@ -84,3 +84,16 @@ def design_sync_every_call(monkeypatch):
     from artgame import design
     monkeypatch.setattr(design, "SYNC_EVERY", 0)
 
+
+
+@pytest.fixture(autouse=True)
+def no_nationalbank(monkeypatch):
+    """Курс Нацбанка в тестах не запрашиваем: по умолчанию «не ответил»; test_ads_usd подменяет сам."""
+    from artgame import ads
+    monkeypatch.setattr(ads, "_nb_fetch", lambda day: None)
+
+
+@pytest.fixture(autouse=True)
+def nb_tried_reset():
+    from artgame import ads
+    ads._NB_TRIED.clear()

@@ -8,6 +8,8 @@ from artgame.config import settings
 settings.public_origin = "https://test.app.artgame.world"   # e2e = среда test: открыт «Пройти как сотрудник · тест»
 from artgame.main import app  # noqa: E402
 import artgame.main as _main  # noqa: E402
+from artgame import ads as _ads  # noqa: E402
+_ads._nb_fetch = lambda day: 470.0   # курс Нацбанка в e2e не запрашиваем
 _main.NDA_ON_ROLE = False      # соглашение маркетолога при входе проверяет pytest, сценарии экрана его не проходят
 
 STORE, PENDING = {}, {}

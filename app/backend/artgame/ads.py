@@ -4,14 +4,17 @@
 цена заявки. Площадка лида: сама — по фразе из своей ссылки WhatsApp в первом сообщении клиента, или её ставит МОП
 в карточке лида («И ссылка, и МОП»). В Битрикс не пишем — только читаем лиды и сделки.
 """
+import json
 import re
-from datetime import date
+import time
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, db
+from . import bx, constants, db
 from .work import active
 
 router = APIRouter(prefix="/api")
@@ -137,6 +140,47 @@ def bx_by_channel(t0: date, t1: date, fresh: bool = False) -> tuple[dict, int, s
     return by, len(ids), err
 
 
+_NB_TRIED: dict = {}
+NB_URL = "https://nationalbank.kz/rss/get_rates.cfm?fdate={}"
+
+
+def _nb_fetch(day: date) -> float | None:
+    """Официальный курс доллара Нацбанка РК на день (лента RSS: <item><title>USD</title><description>470.5</description>)."""
+    import httpx
+    r = httpx.get(NB_URL.format(day.strftime("%d.%m.%Y")), timeout=5)
+    r.raise_for_status()
+    for it in ET.fromstring(r.content).iter("item"):
+        if (it.findtext("title") or "").strip() == "USD":
+            v = float((it.findtext("description") or "").replace(",", "."))
+            return v if v > 0 else None
+    return None
+
+
+def usd_rate(conn) -> tuple[float | None, str]:
+    """Курс $ → ₸ (HEAD 07.12: расход и в долларах, и в тенге). Если в «Значениях» есть mkt.usd_rate — он; иначе курс Нацбанка
+    за сегодня, раз в день, запоминаем в mkt_settings. Нацбанк не ответил — последний известный курс."""
+    fixed = constants.latest(conn).get("mkt.usd_rate")
+    if isinstance(fixed, (int, float)) and fixed > 0:
+        return float(fixed), "из «Значений»"
+    row = conn.execute("SELECT value FROM mkt_settings WHERE key='nb_usd'").fetchone()
+    old = json.loads(row["value"]) if row else None
+    today = (datetime.now(timezone.utc) + timedelta(hours=5)).date()
+    if old and old.get("day") == str(today):
+        return float(old["rate"]), f"Нацбанка на {today.strftime('%d.%m')}"
+    rate = None
+    if today not in _NB_TRIED or _NB_TRIED[today] < time.monotonic() - 3600:   # Нацбанк не ответил — не чаще раза в час, экран не ждёт
+        _NB_TRIED[today] = time.monotonic()
+        try:
+            rate = _nb_fetch(today)
+        except Exception:
+            rate = None
+    if not rate:
+        return (float(old["rate"]), f"Нацбанка на {date.fromisoformat(old['day']).strftime('%d.%m')}") if old else (None, "")
+    conn.execute("INSERT INTO mkt_settings (key, value) VALUES ('nb_usd', %s) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+                 (json.dumps({"day": str(today), "rate": rate}),))
+    return rate, f"Нацбанка на {today.strftime('%d.%m')}"
+
+
 @router.get("/mkt/ads")
 def ads(ym: str | None = None, fresh: int = 0, p: dict = Depends(active)):
     _see(p)
@@ -146,6 +190,9 @@ def ads(ym: str | None = None, fresh: int = 0, p: dict = Depends(active)):
         chans = channels(conn, only_active=False)
         spend = {r["channel_id"]: r for r in conn.execute("SELECT * FROM mkt_spend WHERE ym=%s", (ym,)).fetchall()}
         wa = _wa(conn)
+        rate, rate_src = usd_rate(conn)
+        meta_usd = conn.execute("""SELECT sum(spend_src)::float AS usd FROM mkt_meta_day WHERE currency_src='USD' AND day >= %s AND day < %s""",
+                                (t0, t1)).fetchone()["usd"]
     rows = []
     for c in chans:
         s, b = spend.get(c["id"]), by.get(c["id"], {"leads": 0, "deals": 0, "won": 0, "won_sum": 0.0})
@@ -155,11 +202,14 @@ def ads(ym: str | None = None, fresh: int = 0, p: dict = Depends(active)):
         verdict = ""
         if c["paid"] and amount:
             verdict = "works" if b["won"] or b["deals"] else "weak" if b["leads"] else "burns"
-        rows.append({**c, **b, "spend": amount, "spend_source": s["source"] if s else None, "spend_note": s["note"] if s else None,
+        usd = (meta_usd if s and s["source"] == "meta" and meta_usd else round(amount / rate, 2) if rate and amount else None)
+        rows.append({**c, **b, "spend": amount, "spend_usd": usd, "spend_source": s["source"] if s else None, "spend_note": s["note"] if s else None,
                      "cpl": round(amount / b["leads"]) if amount and b["leads"] else None, "verdict": verdict,
                      "link": f"https://wa.me/{wa}?text={quote(c['phrase'])}" if wa and c["phrase"] else None})
     unknown = by.get(None, {"leads": 0, "deals": 0, "won": 0, "won_sum": 0.0})
-    return {"ym": ym, "items": rows, "unknown": unknown, "total": {"leads": n_leads, "spend": sum(r["spend"] for r in rows)},
+    total = sum(r["spend"] for r in rows)
+    return {"ym": ym, "items": rows, "unknown": unknown, "rate": rate, "rate_src": rate_src,
+            "total": {"leads": n_leads, "spend": total, "spend_usd": sum(r["spend_usd"] or 0 for r in rows) or None},
             "wa_phone": wa, "can_edit": p["role_code"] == "head" or p.get("mkt_job") in EDIT_JOBS, "err": err}
 
 
@@ -167,6 +217,7 @@ class SpendIn(BaseModel):
     channel_id: int
     ym: str = Field(pattern=r"^\d{4}-\d{2}$")
     amount: float = Field(ge=0, le=1e9)
+    currency: str = Field(default="KZT", pattern="^(KZT|USD)$")   # HEAD 07.12: OLX/2ГИС можно внести в долларах
     note: str | None = Field(default=None, max_length=300)
 
 
@@ -176,9 +227,16 @@ def spend_set(b: SpendIn, p: dict = Depends(active)):
     with db.pool.connection() as conn, conn.transaction():
         if not conn.execute("SELECT 1 FROM mkt_channels WHERE id=%s", (b.channel_id,)).fetchone():
             raise HTTPException(404)
+        amount, note = b.amount, b.note
+        if b.currency == "USD":
+            rate, src = usd_rate(conn)
+            if not rate:
+                raise HTTPException(409, "Нет курса доллара: Нацбанк не ответил. Внеси в тенге или попробуй позже.")
+            amount = round(b.amount * rate)
+            note = f"введено {b.amount:g} $ по курсу {src} {rate:g}" + (f" · {b.note}" if b.note else "")
         conn.execute("""INSERT INTO mkt_spend (channel_id, ym, amount, note, updated_by) VALUES (%s,%s,%s,%s,%s)
                         ON CONFLICT (channel_id, ym) DO UPDATE SET amount=EXCLUDED.amount, note=EXCLUDED.note, source='manual',
-                        updated_by=EXCLUDED.updated_by, updated_at=now()""", (b.channel_id, b.ym, b.amount, b.note, p["id"]))
+                        updated_by=EXCLUDED.updated_by, updated_at=now()""", (b.channel_id, b.ym, amount, note, p["id"]))
         db.audit(conn, p["id"], "mkt_spend", "mkt_spend", b.channel_id, b.model_dump())
     return {"ok": True}
 
