@@ -169,7 +169,7 @@ function Shelf({ k, sources, onBack }) {
       {d?.shelf && <><span>›</span><button className={'ghost mini' + (!folder ? ' on' : '')} onClick={() => setFolder('')}>{d.shelf.title}</button></>}
       {d?.path.map(x => <React.Fragment key={x.id}><span>›</span><button className={'ghost mini' + (x.id === folder ? ' on' : '')} onClick={() => setFolder(x.id)}>{x.name}</button></React.Fragment>)}</div>
     {d?.shelf && !folder && <p className="small muted">{d.shelf.hint}</p>}
-    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !d.folders.length && !d.files.length ? <p className="muted small">{d.hidden ? 'Здесь только исходники. Они у дизайнеров.' : 'Здесь пока пусто.'}</p> : <>
+    {view === 'pub' ? <PubArchive onOpen={onOpen} /> : !d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !d.folders.length && !d.files.length ? <p className="muted small">{d.hidden ? 'Здесь только исходники. Они у дизайнеров.' : 'Здесь пока пусто.'}</p> : <>
       {d.folders.map(x => <div key={x.id} className="mktfolder" onClick={() => setFolder(x.id)}><span>📁</span><b>{x.name}</b><i>›</i></div>)}
       {d.files.length > 0 && <div className="mktgrid">{d.files.map(f => <div key={f.id} className="mktfile">
         <button className="mthumb" onClick={() => setView(f)}>{f.thumb ? <img src={f.thumb} alt="" loading="lazy" onError={e => { e.target.style.display = 'none' }} /> : null}<span>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span></button>
@@ -423,6 +423,7 @@ function Review({ onOpen, lead }) {
   const [back, setBack] = useState(false)
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState('')
+  const [del, setDel] = useState(false)
   const load = () => api(`/mkt/posts?status=${lead ? 'check' : 'pending'}`).then(setD, e => setD({ items: [], err: e.message }))
   useEffect(() => { load() }, [])
   if (!d) return <div className="card"><p className="muted">Загрузка…</p></div>
@@ -430,9 +431,10 @@ function Review({ onOpen, lead }) {
   if (!d.items.length) return <div className="card"><p className="muted small">{lead ? 'Всё проверено. Новое от коллег появится здесь.' : 'Всё утверждено. Новое появится здесь.'}</p></div>
   const n = d.items.length, x = d.items[Math.min(i, n - 1)], f = x.files[Math.min(fi, x.files.length - 1)]
   const sameDay = d.items.filter(y => y.plan_date === x.plan_date).length
-  const go = k => { setI(Math.max(0, Math.min(n - 1, k))); setFi(0); setBack(false); setNote(''); setMsg('') }
-  const drop = ids => { const items = d.items.filter(y => !ids.includes(y.id)); setD({ ...d, items }); setI(v => Math.max(0, Math.min(v, items.length - 1))); setFi(0); setBack(false); setNote(''); setMsg(''); window.dispatchEvent(new Event('artgame:pulse')) }
+  const go = k => { setI(Math.max(0, Math.min(n - 1, k))); setFi(0); setBack(false); setNote(''); setMsg(''); setDel(false) }
+  const drop = ids => { const items = d.items.filter(y => !ids.includes(y.id)); setD({ ...d, items }); setI(v => Math.max(0, Math.min(v, items.length - 1))); setFi(0); setBack(false); setNote(''); setMsg(''); setDel(false); window.dispatchEvent(new Event('artgame:pulse')) }
   const review = body => api(`/mkt/posts/${x.id}/${lead ? 'check' : 'review'}`, { method: 'POST', body }).then(() => drop([x.id]), e => setMsg(e.message))
+  const remove = () => api(`/mkt/posts/${x.id}/cancel`, { method: 'POST', body: {} }).then(() => drop([x.id]), e => setMsg(e.message))
   const all = () => api('/mkt/review_day', { method: 'POST', body: { plan_date: x.plan_date } })
     .then(() => drop(d.items.filter(y => y.plan_date === x.plan_date).map(y => y.id)), e => setMsg(e.message))
   return <div className="card mktfeed">
@@ -451,7 +453,8 @@ function Review({ onOpen, lead }) {
     {back ? <><input autoFocus placeholder="Что не так — увидит автор" value={note} onChange={e => setNote(e.target.value)} />
       <div className="seg"><button onClick={() => note.trim() ? review({ approve: false, note }) : setMsg('Напиши, что поправить.')}>Вернуть на доработку</button>
         <button className="ghost" onClick={() => { setBack(false); setMsg('') }}>Отмена</button></div></> :
-      <div className="seg"><button onClick={() => review({ approve: true })}>{lead ? 'Проверено' : 'Утверждаю'}</button><button className="ghost" onClick={() => setBack(true)}>Вернуть</button></div>}
+      <div className="seg"><button onClick={() => review({ approve: true })}>{lead ? 'Проверено' : 'Утверждаю'}</button><button className="ghost" onClick={() => setBack(true)}>Вернуть</button>
+        {!lead && <button className="ghost" onClick={() => del ? remove() : setDel(true)}>{del ? 'Точно удалить?' : '🗑 Удалить'}</button>}</div>}
     {!back && !lead && sameDay > 1 && <button className="ghost" onClick={all}>Утвердить все {sameDay} на {day(x.plan_date)}</button>}
     <p className="small muted mktcount">{Math.min(i, n - 1) + 1} из {n}{x.checked ? ` · проверено: ${x.checked}` : ''}</p>
   </div>
@@ -495,7 +498,7 @@ function Plan({ can, onOpen, onNew }) {
   return <><div className="card mktplan">
     <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
       <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
-    <div className="segf planview">{[['month', 'Месяц'], ['weeks', 'Недели'], ['list', 'Список']].map(([k, t]) =>
+    <div className="segf planview">{[['month', 'Месяц'], ['weeks', 'Недели'], ['list', 'Список'], ['pub', 'Вышло']].map(([k, t]) =>
       <button key={k} className={view === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
     {d && chans.length > 1 && <div className="chips chfilter"><button className={!ch ? 'on' : ''} onClick={() => pickCh('')}>Все площадки</button>
       {chans.map(k => <button key={k} className={ch === k ? 'on' : ''} onClick={() => pickCh(k)}><ChTag ch={k} /> {d.channels?.[k] || k} <span className="muted">{(d.items || []).filter(x => x.channel === k).length}</span></button>)}</div>}
@@ -529,6 +532,25 @@ function Plan({ can, onOpen, onNew }) {
     {d?.pillars && <Pillars g={d.pillars} />}
   </div>}
   <Conveyor onAdded={() => setTick(t => t + 1)} /></>
+}
+
+// «Вышло» (HEAD 07.12: «те что выложены тоже где-то должны храниться»): все вышедшие публикации за всё время —
+// дата, площадка, текст, фото и ссылка на пост. Новые сверху, фильтр по площадке.
+function PubArchive({ onOpen }) {
+  const [d, setD] = useState(null)
+  const [ch, setCh] = useState('')
+  useEffect(() => { api('/mkt/posts?status=published').then(setD, e => setD({ items: [], err: e.message })) }, [])
+  if (!d) return <p className="muted">Загрузка…</p>
+  if (d.err) return <p className="small why">{d.err}</p>
+  const chans = [...new Set(d.items.map(x => x.channel))]
+  const items = d.items.filter(x => !ch || x.channel === ch).sort((a, b) => String(b.published_at || b.plan_date || '').localeCompare(String(a.published_at || a.plan_date || '')))
+  return <>
+    {chans.length > 1 && <div className="chips chfilter"><button className={!ch ? 'on' : ''} onClick={() => setCh('')}>Все площадки</button>
+      {chans.map(k => <button key={k} className={ch === k ? 'on' : ''} onClick={() => setCh(k)}><ChTag ch={k} /> {d.channels?.[k] || k}</button>)}</div>}
+    {!items.length ? <p className="muted small">Пока ничего не вышло.</p> : items.map(x => <div key={x.id}>
+      <PostRow x={x} d={d} onOpen={onOpen} />
+      {x.url && <a className="small pubLink" href={x.url} target="_blank" rel="noreferrer">открыть пост ↗</a>}</div>)}
+  </>
 }
 
 function MonthCal({ ym, by, sel, setSel, pcol, gaps }) {
@@ -657,6 +679,7 @@ function PostSheet({ post, head, mine, canResult, onClose, onEdit, onChanged }) 
   const [msg, setMsg] = useState('')
   const [url, setUrl] = useState('')
   const [note, setNote] = useState('')
+  const [del, setDel] = useState(false)
   const [view, setView] = useState(null)
   useEffect(() => { api('/mkt/dict').then(setD, () => setD({ channels: {}, kinds: {} })) }, [])
   const x = post
@@ -685,7 +708,7 @@ function PostSheet({ post, head, mine, canResult, onClose, onEdit, onChanged }) 
     {['approved', 'published'].includes(x.status) && x.files.some(isVid) && <button className="ghost" onClick={() => {
       download(x.files.find(isVid)); copyText(x.caption || '').then(ok => setMsg(ok ? 'Видео скачивается, текст скопирован. Открой TikTok и вставь.' : 'Видео скачивается. Текст скопируй из блока выше.')) }}>♪ Для TikTok: видео и текст</button>}
     {canResult && x.status === 'published' && <Result x={x} act={act} />}
-    {mine && x.status !== 'published' && <button className="ghost mini" onClick={() => act('cancel')}>Отменить публикацию</button>}
+    {mine && x.status !== 'published' && <button className="ghost mini" onClick={() => del ? act('cancel') : setDel(true)}>{del ? 'Точно удалить? Нажми ещё раз' : '🗑 Удалить публикацию'}</button>}
     <Viewer f={view} onClose={() => setView(null)} />
   </Sheet>
 }

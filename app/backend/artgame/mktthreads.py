@@ -282,7 +282,7 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
     week = _monday(today)
     with db.pool.connection() as conn:
         if redo:                                         # «Собрать заново»: неутверждённые черновики недели — в «отменено» (не удаляем)
-            conn.execute("""UPDATE mkt_posts SET status='cancelled', review_note='пересобрано', updated_at=now()
+            conn.execute("""UPDATE mkt_posts SET status='cancelled', review_note=coalesce(review_note, 'пересобрано'), updated_at=now()
                             WHERE agent='threads' AND status IN ('pending','draft','rejected') AND plan_date >= %s AND plan_date < %s""",
                          (week, week + timedelta(days=7)))
         if conn.execute("SELECT 1 FROM mkt_posts WHERE agent='threads' AND plan_date >= %s AND plan_date < %s AND status<>'cancelled' LIMIT 1",

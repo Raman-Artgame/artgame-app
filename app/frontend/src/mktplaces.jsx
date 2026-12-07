@@ -238,6 +238,7 @@ function ThreadsAgent() {
       {x.review_note && x.status === 'rejected' && <p className="small why">Вернул: {x.review_note}</p>}
       {x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">открыть ↗</a>}
       {!x.url && ['approved', 'pending'].includes(x.status) && <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/threads/posts/${x.id}/hold`)}>Снять</button>}
+      {d.head && !x.url && x.status !== 'published' && <button className="ghost mini" disabled={busy} onClick={() => go(`/mkt/posts/${x.id}/cancel`)}>🗑 Удалить</button>}
     </div>)}
     {d.replies.length > 0 && <><h4>Комментарии ждут ответа</h4>{d.replies.map(r => <div key={r.id} className={'thrrep' + (r.kind === 'order' ? ' order' : '')}>
       <div className="small muted">@{r.username} под «{r.title}»{r.kind === 'order' ? ' · про заказ — МОП в курсе' : ''}</div>

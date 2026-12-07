@@ -12,7 +12,8 @@ import { DesignKpd } from './designday.jsx'
 const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['interview', 'Собеседование'], ['trial', 'Пробная'], ['guest', 'Гости'],
   ['hired', 'Приняты'], ['reserve', 'Резерв'], ['rejected', 'Отказ']]
 const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', guest: 'Гостевая неделя', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
-const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Видео' }
+const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Маркетинг' }
+const MKT_JOBS = [['lead', 'Руководитель отдела'], ['smm', 'Контент и публикации'], ['stories', 'Сторис и баннеры'], ['target', 'Таргет'], ['video', 'Съёмка']]
 const SRC = [['instagram', 'Instagram'], ['threads', 'Threads'], ['olx', 'OLX'], ['hh', 'hh.kz'], ['friend', 'от друзей']]
 const days = iso => Math.floor((Date.now() - new Date(iso)) / 864e5)
 const ago = iso => { const d = days(iso); return d < 1 ? 'сегодня' : d === 1 ? 'вчера' : `${d} дн.` }
@@ -188,6 +189,7 @@ export function Invite({ b: given, done, start }) {
   const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
   const go = () => { setBusy(true); setErr('')
     api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest,
+      ...(role === 'marketer' ? { mkt_job: f.mkt_job || 'smm' } : {}),
       ...(f.guest ? { trial_by: +f.trial_by || null, trial_object: +f.trial_object || null } : {}) } })
       .then(setC, e => setErr(e.message)).finally(() => setBusy(false)) }
   if (c) return <div className="hrform hrinv"><p className="small ok">✓ {c.full_name} — {c.stage === 'guest' ? 'гостевая неделя' : 'в команде'}. Отправь ему вход:</p>
@@ -203,6 +205,8 @@ export function Invite({ b: given, done, start }) {
     <label>Город</label><input value={f.city || ''} maxLength={60} onChange={e => setF({ ...f, city: e.target.value })} />
     <label>Направление</label><div className="segf hrdirs2">{Object.entries(b.dirs).map(([k, t]) => <button key={k} className={f.dir === k ? 'on' : ''} onClick={() => setF({ ...f, dir: k })}>{SHORT[k] || t}</button>)}</div>
     <label>Роль</label><select value={role || ''} onChange={e => setF({ ...f, role: e.target.value })}>{roles.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+    {role === 'marketer' && <><label>Задача в отделе маркетинга</label><select value={f.mkt_job || 'smm'} onChange={e => setF({ ...f, mkt_job: e.target.value })}>
+      {MKT_JOBS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></>}
     <div className="segf">{[[false, 'Сразу в команду'], [true, 'Гостевая неделя']].map(([k, t]) => <button key={t} className={f.guest === k ? 'on' : ''} onClick={() => setF({ ...f, guest: k })}>{t}</button>)}</div>
     {/* HEAD 03.12: гость без куратора — некому назначить первый выход и дать рекомендацию */}
     {f.guest && <><label>Куратор гостевой недели</label><select value={f.trial_by || ''} onChange={e => setF({ ...f, trial_by: e.target.value })}>
