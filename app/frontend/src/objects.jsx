@@ -3,6 +3,7 @@ import { api, uuid } from './api.js'
 import { enqueue } from './queue.js'
 import { shrink } from './work.jsx'
 import { CamLabel } from './camera.jsx'
+import { UpList, isVid, useUpQueue } from './upq.jsx'
 
 // Разделы проекта (HEAD 09.11: «что за что отвечает», плашка «Видео»)
 export const KIND = { design: 'Эскизы', photo: 'Фото', video: 'Видео', media: 'Продакшн', doc: 'Документы' }
@@ -202,6 +203,8 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
       setBusy(k === 'media' ? 'Видео загружено — HEAD посмотрит и лучшее отправит в «Продакшн».' : ''); load()
     } catch (e) { setBusy(`Не загрузилось: ${e.message}. Нужна сеть, попробуй ещё раз.`) }
   }
+  // HEAD 07.12: «в продакшн загружать сразу много видео» — видео пачкой, очередью с полосками (upq.jsx)
+  const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { setBusy('Видео загружены — HEAD посмотрит и лучшее отправит в «Продакшн».'); load() } })
   const grid = kind === 'photo'   // фото — сеткой; эскизы, видео, продакшн, документы — списком с названием
   const pics = list && (grid ? list.filter(f => f.thumb) : [])
   const rows = list ? list.filter(f => !grid || !f.thumb) : []
@@ -218,8 +221,9 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     {canBig && <label className="photo"><span>⬆ Загрузить {kind === 'design' ? 'эскизы или файлы в печать' : 'файл'}</span>
       {/* HEAD 26.11: эскизы пачкой — на крупном объекте стен много */}
       <input type="file" hidden multiple={kind === 'design'} onChange={async e => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) await addBig(f) }} /></label>}
-    {canVideo && <label className="photo"><span>🎥 Загрузить видео с объекта</span>
-      <input type="file" accept="video/*" hidden onChange={e => e.target.files[0] && addBig(e.target.files[0], 'media', { media_type: 'video' })} /></label>}
+    {canVideo && <label className="photo"><span>🎥 Загрузить видео с объекта (можно сразу много)</span>
+      <input type="file" accept="video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && vq.add(fs.map(f => ({ file: f, obj: obj.id, type: 'video', err: isVid(f) ? '' : 'это не видео' }))) }} /></label>}
+    {canVideo && <UpList uq={vq} />}
     {busy && <p className="muted small">{busy}</p>}
     {!list ? <p className="muted">Загрузка…</p> : !list.length ? <p className="muted small">{empty[kind] || 'Пока пусто.'}</p> : <>
       {pics.length > 0 && <div className="grid">{pics.map(f => <button key={f.id} className="gpic" onClick={() => setOpen(f)}><img src={f.thumb} alt={f.name} loading="lazy" /></button>)}</div>}

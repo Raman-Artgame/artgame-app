@@ -3,7 +3,8 @@ import { DealPath } from './relay.jsx'
 import { Receipt, StatusMark, openCard } from './ui.jsx'
 import { api, uuid } from './api.js'
 import { Skeleton, cleanTitle, money } from './crm.jsx'
-import { Gallery, ProdTips, uploadBig } from './objects.jsx'
+import { Gallery, ProdTips } from './objects.jsx'
+import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
 import { DoneBox } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
@@ -125,19 +126,15 @@ function ProdBox({ id, me }) {
   const [x, setX] = useState(null)
   const [busy, setBusy] = useState('')
   const load = () => api(`/objects/${id}/prod-wait`).then(setX, () => setX(null))
+  const uq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { setBusy(PROD_ROLES.has(me?.role_code) ? '' : 'Загруженное ждёт подтверждения куратора ГИП.'); load() } })
   useEffect(() => { load() }, [id])
   if (!x) return null
   const st = x.state || {}
   const senior = PROD_ROLES.has(me?.role_code)   // их загрузка подтверждения не ждёт; вне ожидания грузят во вкладке «Продакшн»
   const up = x.can_upload && !me?._view_as && (!senior || st.waiting)
-  if (!st.waiting && !x.files.length && !up && !busy) return null
-  const add = async (files, type) => {
-    for (const [i, f] of [...files].entries()) {
-      try { await uploadBig(id, 'media', f, p => setBusy(`Загружаю ${i + 1} из ${files.length}: ${Math.round(p * 100)}%`), { media_type: type }) }
-      catch (e) { setBusy(`Не загрузилось «${f.name}»: ${e.message}`); return }
-    }
-    setBusy(senior ? 'Загружено.' : 'Загружено — куратор ГИП подтвердит.'); load()
-  }
+  if (!st.waiting && !x.files.length && !up && !busy && !uq.q.length) return null
+  // HEAD 07.12: «в продакшн загружать сразу много видео» — пачкой, очередью с полосками; фото и видео одной кнопкой
+  const add = files => uq.add([...files].map(f => ({ file: f, obj: id, type: isImg(f) ? 'photo' : 'video', err: isImg(f) || isVid(f) ? '' : 'не фото и не видео' })))
   const ok = fid => api(`/files/${fid}/gip-ok`, { method: 'POST' }).then(r => { setBusy(r.bonus ? `Подтверждено. Бонус бригаде записан: ${r.bonus} чел.` : 'Подтверждено.'); load() }, e => setBusy(e.message))
   return <div className="card prodbox">
     <h3>Продакшн</h3>
@@ -145,8 +142,10 @@ function ProdBox({ id, me }) {
       {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки.</>}</p>}
     {!st.waiting && up && <p className="small muted">Фото и видео готового объекта: загрузить может любой из бригады, куратор ГИП подтверждает.</p>}
     {up && <div className="seg snapbtns">
-      <label className="btnlike">📷 Фото в Продакшн<input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f, 'photo') }} /></label>
-      <label className="btnlike ghost">🎥 Видео<input type="file" accept="video/*" hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f, 'video') }} /></label></div>}
+      <label className="btnlike">📷 Фото в Продакшн<input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label>
+      <label className="btnlike ghost">🎥 Видео<input type="file" accept="video/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label></div>}
+    {up && <p className="small muted">Можно выбрать сразу много — загрузятся по очереди.</p>}
+    <UpList uq={uq} />
     {(up || st.waiting) && <ProdTips open={!!st.waiting} />}
     {x.files.length > 0 && <div className="prodwait">
       <p className="small muted">Ждут куратора ГИП: {x.files.length}</p>

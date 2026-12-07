@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { ProdTips, Viewer, download, uploadBig } from './objects.jsx'
 import { Sheet } from './ui.jsx'
+import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 
 // «Продакшн» (HEAD 08.11): Главный художник, Художник-Про, Мастер настенной печати грузят полноценный материал с объекта —
 // фото, видео, готовые рилс. Всё уходит в «МЕДИА / Отчёты» папки сделки; HEAD утверждает лучшее → копия в «МЕДИА / Продакшн / Фото» или «/ Видео» (рилс остаётся в «МЕДИА / Рилс»).
@@ -13,7 +14,6 @@ const TYPES = [['photo', 'Фото'], ['video', 'Видео'], ['reels', 'Рил
 const TNAME = Object.fromEntries(TYPES)
 const RV = { pending: ['у HEAD', 'warn'], approved: ['в Продакшн', 'ok'], rejected: ['вернул', 'hot'] }
 const money = n => Number(n || 0).toLocaleString('ru-RU') + ' ₸'
-const fsize = b => b >= 1e9 ? (b / 1e9).toFixed(2).replace('.', ',') + ' ГБ' : b >= 1e6 ? (b / 1e6).toFixed(1).replace('.', ',') + ' МБ' : Math.ceil(b / 1e3) + ' КБ'
 const first = n => (n || '').split(' ').slice(-1)[0]
 const WHY = ['Не для продакшна', 'Не этот объект', 'Тёмное', 'Смазано', 'Дубль', 'Не тот ракурс', 'Мусор в кадре', 'Не готовый объект']
 
@@ -46,49 +46,25 @@ function Pv({ x }) {
     {video && <i className="pvtag">{x.media_type === 'reels' ? '🎬 рилс' : '▶ видео'}</i>}</>
 }
 
-let seq = 0
 function Add({ onDone, initial }) {
   const [objs, setObjs] = useState(null)
   const [obj, setObj] = useState(null)
   const [mode, setMode] = useState(initial || 'media')   // media — фото и видео с объекта; reels — готовый рилс
   const [rate, setRate] = useState(null)
-  const [q, setQ] = useState([])
-  const qr = useRef([]), running = useRef(false), alive = useRef(true)
+  const uq = useUpQueue(q => { if (q.length && q.every(x => x.st === 'ok')) onDone() })
   useEffect(() => {
     api('/objects').then(l => { setObjs(l); setObj(l[0]?.id || null) }, () => setObjs([]))
     api('/media?scope=mine').then(r => setRate(r.reels), () => {})
-    return () => { alive.current = false }
   }, [])
-  const upd = (id, patch) => { qr.current = qr.current.map(x => x.id === id ? { ...x, ...patch } : x); alive.current && setQ(qr.current) }
-  const run = async () => {
-    if (running.current) return
-    running.current = true
-    for (;;) {
-      const it = qr.current.find(x => x.st === 'wait')
-      if (!it) break
-      upd(it.id, { st: 'run', pct: 0 })
-      let shown = 0
-      try {
-        await uploadBig(it.obj, 'media', it.file, p => { if (p - shown >= 0.01 || p === 1) { shown = p; upd(it.id, { pct: p }) } }, { media_type: it.type })
-        upd(it.id, { st: 'ok', pct: 1 })
-      } catch (e) { upd(it.id, { st: 'err', err: e.message || 'не загрузилось' }) }
-    }
-    running.current = false
-    if (alive.current && qr.current.length && qr.current.every(x => x.st === 'ok')) onDone()
-  }
-  const pick = files => {
-    const add = [...files].map(f => {
-      const img = (f.type || '').startsWith('image/'), vid = (f.type || '').startsWith('video/') || /\.(mp4|mov|m4v|avi|mkv|webm)$/i.test(f.name)
-      const type = mode === 'reels' ? 'reels' : img ? 'photo' : 'video'
-      const bad = mode === 'reels' ? !vid : !img && !vid
-      return { id: ++seq, file: f, obj, type, st: bad ? 'err' : 'wait', pct: 0, err: bad ? (mode === 'reels' ? 'рилс — это видео' : 'не фото и не видео') : '', fatal: bad }
-    })
-    qr.current = [...qr.current, ...add]; setQ(qr.current); run()
-  }
+  const pick = files => uq.add([...files].map(f => {
+    const img = isImg(f), vid = isVid(f)
+    const type = mode === 'reels' ? 'reels' : img ? 'photo' : 'video'
+    const bad = mode === 'reels' ? !vid : !img && !vid
+    return { file: f, obj, type, err: bad ? (mode === 'reels' ? 'рилс — это видео' : 'не фото и не видео') : '' }
+  }))
   if (!objs) return <div className="card muted">Загрузка…</div>
   if (!objs.length) return <div className="card muted">Активных объектов нет.</div>
-  const busy = q.some(x => x.st === 'run' || x.st === 'wait')
-  const ok = q.filter(x => x.st === 'ok').length, bad = q.filter(x => x.st === 'err').length
+  const busy = uq.busy
   return <div className="card prodadd">
     <label className="muted">Объект</label>
     <div className="objpick">{objs.map(o => <button key={o.id} className={o.id === obj ? 'on' : ''} disabled={busy} onClick={() => setObj(o.id)}>
@@ -102,19 +78,7 @@ function Add({ onDone, initial }) {
     {mode !== 'reels' && <ProdTips />}
     <label className="photo big"><span>{mode === 'reels' ? '🎬 Выбрать рилс' : '📷 Выбрать фото и видео'}</span>
       <input type="file" accept={mode === 'reels' ? 'video/*' : 'image/*,video/*'} multiple hidden onChange={e => { const f = e.target.files; f.length && pick(f); e.target.value = '' }} /></label>
-    {q.length > 0 && <div className="upq">
-      <div className="head"><b>{busy ? `Загружаю: ${ok} из ${q.length}` : bad ? `Загружено ${ok} из ${q.length}` : `✓ Загружено: ${ok}`}</b>
-        {!busy && ok > 0 && <button className="mini" onClick={onDone}>Смотреть «Моё»</button>}</div>
-      {busy && <p className="small why">Не закрывай приложение и не блокируй экран, пока идёт загрузка. Пропала связь — продолжится сама с того же места.</p>}
-      {q.map(x => <div key={x.id} className={'upi ' + x.st}>
-        <div className="upn"><b>{x.file.name}</b><span className="small muted">{x.fatal ? '' : TNAME[x.type] + ' · '}{fsize(x.file.size)}</span></div>
-        <span className="ups">{x.st === 'ok' ? '✓' : x.st === 'run' ? Math.round(x.pct * 100) + '%' : x.st === 'wait' ? 'ждёт' : '✕'}</span>
-        {(x.st === 'run' || x.st === 'ok') && <div className="bar"><i style={{ width: Math.round(x.pct * 100) + '%' }} /></div>}
-        {x.st === 'err' && <div className="uperr"><span className="small why">Не загрузилось: {x.err}</span>
-          {!x.fatal && <button className="mini" onClick={() => { upd(x.id, { st: 'wait', err: '' }); run() }}>Повторить</button>}
-          <button className="ghost mini" onClick={() => { qr.current = qr.current.filter(i => i.id !== x.id); setQ(qr.current) }}>Убрать</button></div>}
-      </div>)}
-    </div>}
+    <UpList uq={uq} done={uq.q.some(x => x.st === 'ok') && <button className="mini" onClick={onDone}>Смотреть «Моё»</button>} />
   </div>
 }
 
