@@ -174,8 +174,13 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
             recs = mktcal.recs(items, norms, pillars, t0, t1)
             gap_days = [(a + timedelta(days=i)).isoformat() for a, b in mktcal.gaps(items, t0, t1, date.today()) for i in range((b - a).days + 1)]
         to_check = conn.execute("SELECT count(*) AS n FROM mkt_posts WHERE status='check'").fetchone()["n"]
+        shoots = [] if status else conn.execute(   # HEAD 07.12: «всё должно попадать в контент-план, и съёмки» — один общий календарь
+            """SELECT s.id, s.shoot_date, s.at_time, s.title, s.status, s.object_id, o.title AS object_title
+               FROM mkt_shoots s LEFT JOIN objects o ON o.id=s.object_id
+               WHERE s.status<>'cancelled' AND s.shoot_date >= %s AND s.shoot_date < %s ORDER BY s.shoot_date, s.at_time NULLS LAST, s.id""",
+            (t0, t1)).fetchall()
     n = {s: sum(1 for x in items if x["status"] == s) for s in ("draft", "check", "pending", "approved", "rejected", "published")}
-    return {"items": items, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "recs": recs, "gaps": gap_days, "to_check": to_check}
+    return {"items": items, "shoots": shoots, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "recs": recs, "gaps": gap_days, "to_check": to_check}
 
 
 class PostIn(BaseModel):

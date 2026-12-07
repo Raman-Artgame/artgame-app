@@ -95,8 +95,8 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   const sid = +sql("SELECT id FROM mkt_shoots WHERE place_kind='studio' ORDER BY id DESC LIMIT 1")
   // Куаныш жмёт «Буду» в боте — на карточке «буду»
   sql(`UPDATE mkt_shoots SET cam_answers=jsonb_build_object('${ku}','yes') WHERE id=${sid}`)
-  await m.locator('.shview').getByRole('button', { name: '📅 Неделя' }).click()
-  await m.locator('.wkday .shcard', { hasText: 'Куаныш Ахметов · буду' }).waitFor()
+  await m.reload(); await m.locator('nav, aside').first().waitFor(); await mktTab(m, 'Съёмки')   // HEAD 07.12: «Недели» нет — сверху «на этой неделе», ниже все съёмки месяца
+  await m.locator('.shcard', { hasText: 'Куаныш Ахметов · буду' }).first().waitFor()
   await noScroll(m); await shot(m, 'mk0312-5-nedelya')
   // 3. ПК: HEAD — «Медиа», «Идеи», «Съёмки» на весь экран
   const h = await open(b, 1000, 1440)
@@ -121,7 +121,7 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await shot(h, 'mk0312-pk-5-trendy')
   await mktTab(m, 'Идеи'); await m.locator('.trcard').first().waitFor(); await noScroll(m); await shot(m, 'mk0312-6-trendy')
   await mktTab(h, 'Съёмки'); await h.locator('.pltile').first().waitFor(); await shot(h, 'mk0312-pk-2-syomki')
-  await h.locator('.shview').getByRole('button', { name: '📅 Неделя' }).click(); await h.locator('.weekgrid').waitFor(); await shot(h, 'mk0312-pk-3-nedelya')
+  assert.strictEqual(await h.locator('.shview').count(), 0); await h.locator('.shweek').screenshot({ path: `${shots}/mk0312-pk-3-nedelya.png` })
   await mktTab(h, 'Медиа'); await h.locator('.mcounts').waitFor(); await shot(h, 'mk0312-pk-4-media')
   // 5. «Откуда заявки»: кодовое слово у публикации → бот засчитал заявку → «Итоги»
   const lp = await call(2700, '/mkt/posts', { title: 'Лофт-кафе до/после', plan_date: new Date().toLocaleDateString('sv-SE'), code: 'лофт' })

@@ -2496,3 +2496,6 @@ body.web .partywrap { max-width: 760px; }
 .mkthowt { white-space: pre-line; }
 .objcard.dim { opacity: .6; }
 .mkthints .chips select { width: auto; min-width: 140px; }
+
+.calit.calshoot { border-left: 2px solid #f5b301; }
+.shootline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; margin: 4px 0; border-radius: var(--r1, 8px); background: var(--alt); border-left: 3px solid #f5b301; }

@@ -315,3 +315,13 @@ def test_ad_labels(client, team):
     got = client.get(f"/api/mkt/labels?channel_id={ch['Таргет Instagram']}", headers=hdr(2000)).json()
     assert got[0]["leads"] == 1
     assert client.post(f"/api/mkt/labels/{lb['id']}", json={"active": False}, headers=hdr(1000)).json()[0]["active"] is False
+
+
+def test_shoots_in_content_plan(client, team):
+    """HEAD 07.12 «всё должно попадать в контент-план, и съёмки»: назначенные съёмки месяца приходят вместе с публикациями."""
+    from datetime import date
+    d = date.today()
+    sid = client.post("/api/mkt/shoots", json={"title": "Студия: интервью", "shoot_date": str(d), "place_kind": "studio", "place": "Студия"}, headers=hdr(2000)).json()["id"]
+    r = client.get(f"/api/mkt/posts?ym={d:%Y-%m}", headers=hdr(2000)).json()
+    assert [(x["id"], x["title"], str(x["shoot_date"])) for x in r["shoots"]] == [(sid, "Студия: интервью", str(d))]
+    assert client.get(f"/api/mkt/posts?ym=2020-01", headers=hdr(2000)).json()["shoots"] == []
