@@ -9,6 +9,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from . import db, drive
@@ -64,7 +65,8 @@ def _out(conn, r: dict) -> dict:
                                  "result", "result_note", "views", "leads", "checked_at")},
             "rubric_id": r.get("rubric_id"), "rubric": r.get("rubric"),
             "pillar": r.get("pillar"), "pillar_auto": r.get("rb_pillar"), "code": r.get("code"), "person_id": r.get("person_id"), "person": r.get("person"), "code_leads": r.get("code_leads") or 0, "author": r.get("author"), "checked": r.get("checked"), "reviewer": r.get("reviewer"), "object_title": r.get("object_title"), "files": _files(conn, list(r["file_ids"] or [])),
-            "srcs": _files(conn, list(r.get("src_ids") or [])), "drafts": _files(conn, list(r.get("draft_ids") or [])), "out_saved": r.get("out_saved")}
+            "srcs": _files(conn, list(r.get("src_ids") or [])), "drafts": _files(conn, list(r.get("draft_ids") or [])), "out_saved": r.get("out_saved"),
+            "ad_brief": r.get("ad_brief"), "ad_review": r.get("ad_review"), "ad_ids": list(r.get("ad_ids") or [])}
 
 
 SQL = """SELECT m.*, pe.full_name AS author, ps.full_name AS person, o.title AS object_title, ck.full_name AS checked, rb.title AS rubric, rb.pillar AS rb_pillar,
@@ -199,6 +201,7 @@ class PostIn(BaseModel):
     person_id: int | None = None                                          # кто в кадре (HEAD 03.12)
     out: bool = False                                                     # «+ Уже вышло» (HEAD 07.12): внести задним числом, сразу «Вышло»
     url: str | None = Field(default=None, max_length=500)                 # ссылка на вышедший пост (для «Уже вышло»)
+    ad_brief: dict | None = None                                          # реклама (HEAD 07.12): аудитория, бюджет в день $, дней, цель
 
 
 def _check(conn, b: PostIn, p: dict | None = None, own: int | None = None):
@@ -221,6 +224,18 @@ def _check(conn, b: PostIn, p: dict | None = None, own: int | None = None):
         b.code = c
     else:
         b.code = None
+    if b.kind == "ad" and b.ad_brief:
+        a = b.ad_brief
+        try:
+            bud = float(a.get("budget_day")) if a.get("budget_day") not in (None, "") else None
+            days = int(a.get("days")) if a.get("days") not in (None, "") else None
+        except (TypeError, ValueError):
+            raise HTTPException(400, "бюджет и дни — числами")
+        if bud is not None and not 0 < bud <= 10000 or days is not None and not 0 < days <= 365:
+            raise HTTPException(400, "бюджет в день — от 1 $, дней — от 1 до 365")
+        b.ad_brief = {"audience": str(a.get("audience") or "")[:500], "budget_day": bud, "days": days, "goal": str(a.get("goal") or "")[:200]}
+    elif b.kind != "ad":
+        b.ad_brief = None
     if p and p["role_code"] != "head" and p.get("mkt_job") == "target" and b.kind != "ad":
         raise HTTPException(403, "таргетолог ставит только рекламу")
     for ids in (b.file_ids, b.src_ids, b.draft_ids):
@@ -237,10 +252,10 @@ def post_add(b: PostIn, p: dict = Depends(active)):
         return _post_out(b, p)
     with db.pool.connection() as conn, conn.transaction():
         _check(conn, b, p)
-        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar, code, person_id, author_id)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar, code, person_id, author_id, ad_brief)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
-                          b.pillar or None, b.code, b.person_id, p["id"])).fetchone()
+                          b.pillar or None, b.code, b.person_id, p["id"], Jsonb(b.ad_brief) if b.ad_brief else None)).fetchone()
         db.audit(conn, p["id"], "mkt_post_add", "mkt_posts", r["id"], {"title": b.title})
         return _out(conn, _get(conn, r["id"]))
 
@@ -284,9 +299,11 @@ def post_edit(post_id: int, b: PostIn, p: dict = Depends(active)):
             raise HTTPException(409, "править можно черновик или возвращённое")
         _check(conn, b, p, own=post_id)
         conn.execute("""UPDATE mkt_posts SET title=%s, channel=%s, kind=%s, plan_date=%s, caption=%s, file_ids=%s, src_ids=%s, draft_ids=%s,
-                        object_id=%s, rubric_id=%s, pillar=%s, code=%s, person_id=%s, status='draft', updated_at=now() WHERE id=%s""",
+                        object_id=%s, rubric_id=%s, pillar=%s, code=%s, person_id=%s, ad_brief=%s, ad_review=CASE WHEN file_ids=%s::bigint[] AND caption IS NOT DISTINCT FROM %s
+                        AND ad_brief IS NOT DISTINCT FROM %s THEN ad_review END, status='draft', updated_at=now() WHERE id=%s""",
                      (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
-                      b.pillar or None, b.code, b.person_id, post_id))
+                      b.pillar or None, b.code, b.person_id, Jsonb(b.ad_brief) if b.ad_brief else None, b.file_ids, b.caption,
+                      Jsonb(b.ad_brief) if b.ad_brief else None, post_id))
         return _out(conn, _get(conn, post_id))
 
 
@@ -320,6 +337,16 @@ def post_submit(post_id: int, p: dict = Depends(active)):
         raise HTTPException(400, "поставь дату выхода")
     if not r["file_ids"] and not (r["caption"] or "").strip():
         raise HTTPException(400, "добавь материал или текст — HEAD должен видеть, что выйдет")
+    if r["kind"] == "ad":    # HEAD 07.12: креатив до запуска разбирает ИИ по Книге бренда — утверждающий видит оценку
+        b = r.get("ad_brief") or {}
+        if not (b.get("audience") and b.get("budget_day")):
+            raise HTTPException(400, "заполни бриф рекламы: аудитория и бюджет в день")
+        if not r.get("ad_review"):
+            from . import adcreative
+            try:
+                adcreative.review_bg(post_id, p["id"])
+            except Exception as ex:  # noqa: BLE001 — разбор не мешает отправке
+                print("ad_review:", str(ex)[:120])
     if p["role_code"] == "head" or p.get("mkt_job") == "lead" or not lead:
         return _move(post_id, p, EDITABLE, "pending", ", submitted_at=now(), review_note=NULL, checked_by=NULL, checked_at=NULL", own=True)
     return _move(post_id, p, EDITABLE, "check", ", submitted_at=now(), review_note=NULL, checked_by=NULL, checked_at=NULL", own=True)

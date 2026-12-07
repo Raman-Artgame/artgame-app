@@ -107,7 +107,7 @@ def test_ad_creative_saved_on_approve(client, team):
                      SELECT 950, gen_random_uuid(), 0, 'pub', 'Баннер.jpg', 'image/jpeg', 1, 'drvban', id, 'ready', 'photo' FROM people LIMIT 1""")
     FakeDrive.copied = []
     FakeDrive.copy = lambda self, fid, parent, name=None: FakeDrive.copied.append((fid, parent, name)) or "copy1"
-    ad = {"title": "Акция декабрь", "kind": "ad", "plan_date": "2026-12-05", "caption": "т", "file_ids": [950]}
+    ad = {"title": "Акция декабрь", "kind": "ad", "plan_date": "2026-12-05", "caption": "т", "file_ids": [950], "ad_brief": {"audience": "кафе", "budget_day": 10}}
     p = client.post("/api/mkt/posts", json=ad, headers=hdr(2950)).json()
     client.post(f"/api/mkt/posts/{p['id']}/submit", headers=hdr(2950))
     for _ in range(2):      # руководителя отдела нет — сразу у HEAD

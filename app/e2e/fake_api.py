@@ -10,6 +10,8 @@ from artgame.main import app  # noqa: E402
 import artgame.main as _main  # noqa: E402
 from artgame import ads as _ads  # noqa: E402
 _ads._nb_fetch = lambda day: 470.0   # курс Нацбанка в e2e не запрашиваем
+from artgame import adcreative as _adc  # noqa: E402
+_adc.ASK = lambda imgs, text: {'score': 6, 'verdict': 'поправить', 'strong': 'Готовая стена в первом кадре', 'issues': ['Текст на картинке мелкий', 'Нет призыва написать в WhatsApp'], 'fix': 'Убери плашку с текстом, добавь в подпись «Напишите в WhatsApp — посчитаем стену».', '_usd': 0.01}
 _main.NDA_ON_ROLE = False      # соглашение маркетолога при входе проверяет pytest, сценарии экрана его не проходят
 
 STORE, PENDING = {}, {}
