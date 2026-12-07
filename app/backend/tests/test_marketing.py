@@ -272,7 +272,7 @@ def test_ads_channels_origin_report(client, team, monkeypatch):
     assert (row["OLX"]["leads"], row["OLX"]["deals"], row["OLX"]["won"], row["OLX"]["won_sum"], row["OLX"]["cpl"], row["OLX"]["verdict"]) == (1, 1, 1, 450000.0, 30000, "works")
     assert (row["Таргет Instagram"]["leads"], row["Таргет Instagram"]["cpl"], row["Таргет Instagram"]["verdict"]) == (1, 120000, "weak")
     assert row["2ГИС"]["verdict"] == "burns" and row["2ГИС"]["leads"] == 0
-    assert d["unknown"]["leads"] == 2 and d["unknown"]["deals"] == 1 and d["total"] == {"leads": 4, "spend": 165000.0} and not d["can_edit"]
+    assert d["unknown"]["leads"] == 2 and d["unknown"]["deals"] == 1 and d["total"] == {"leads": 4, "spend": 165000.0, "spend_usd": None} and not d["can_edit"]
     # ссылки появляются после номера WhatsApp; площадку не удаляем, а выключаем; одинаковую фразу двум площадкам нельзя
     assert row["OLX"]["link"] is None
     assert client.post("/api/mkt/wa_phone", json={"phone": "+7 (705) 123-45-67"}, headers=hdr(1000)).json() == {"wa_phone": "77051234567"}
