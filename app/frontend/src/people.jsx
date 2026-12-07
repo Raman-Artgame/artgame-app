@@ -109,6 +109,8 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
           <option value="">— всё, без первой проверки —</option><option value="lead">Руководитель отдела</option><option value="smm">Контент и публикации</option>
           <option value="stories">Сторис и баннеры</option><option value="target">Таргет</option><option value="video">Съёмка</option>
         </select></label>}
+      {/* HEAD 07.12: пришёл по общей ссылке (HANTSO) — соглашение о неразглашении и ИС не запрошено; одна кнопка */}
+      {p.role_code && p.role_code !== 'head' && !p.onboard_from && <button className="ghost mini" onClick={() => api(`/onboard/send/${p.id}`, { method: 'POST', body: {} }).then(load, e => setErr(e.message))}>📜 Попросить принять соглашение о неразглашении и ИС</button>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.reels} onChange={e => save(p.id, { reels: e.target.checked })} /> Оплачиваемые рилс <span>· «Продакшн», рилс после вашего утверждения — в оплату по «Значениям»</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.extra_tasks} onChange={e => save(p.id, { extra_tasks: e.target.checked })} /> Доп. задания от HEAD <span>· сам предлагает задачу, ты ставишь сумму, после «Принять» — в зарплату (HEAD 05.12)</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.pays} onChange={e => save(p.id, { pays: e.target.checked })} /> Вносит оплаты клиентов <span>· вкладка «Оплаты»: любая сделка по номеру или названию, с фото чека; вы сверяете в «Проверке»</span></label>}
