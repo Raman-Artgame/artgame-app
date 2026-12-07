@@ -48,11 +48,15 @@ const day = s => s ? new Date(s + 'T00:00').toLocaleDateString('ru-RU', { weekda
 // Задача в отделе (HEAD 14.11): руководитель видит всё и проверяет первой; остальные — свои вкладки и свои действия.
 const JOB = { lead: 'Руководитель отдела', smm: 'Контент и публикации', stories: 'Сторис и баннеры', target: 'Таргет', video: 'Съёмка' }
 const TABS = { stories: ['plan', 'story', 'media', 'places', 'brand'], target: ['ads', 'adrep', 'plan', 'places', 'brand'], video: ['shoots', 'ideas', 'media', 'plan', 'places', 'brand'] }
-const ABOUT = { lead: 'Ты видишь всё. Публикации коллег сначала приходят тебе в «Проверку», после твоего «Проверено» уходят HEAD.',
-  smm: 'Поставь публикацию в план: где, когда, текст и материал. Отправь на утверждение, после «Утверждаю» выкладывай и отметь «Вышло» со ссылкой.',
-  stories: 'Собери сторис во вкладке «Сторис» из рамок и элементов бренда или загрузи готовую, поставь в публикацию и отправь на утверждение. Выкладывать можно только утверждённое.',
-  target: 'В «Рекламе» — расход и заявки по площадкам. Новую рекламу ставь в план форматом «Реклама»: запускать можно только после «Утверждаю».',
-  video: 'В «Съёмках» — что, где и когда снимать. В «Идеях» — сценарии. Материал с объектов — в «Медиа».' }
+// «Как тут работать» по ролям (HEAD 07.12: «подробную инструкцию механики… чтобы не было трудностей»). Та же инструкция — документом у HEAD.
+const PATH = '\n\nПуть публикации: «+ Публикация» → заполнить → «Сохранить» → открыть → «Отправить на утверждение» → ответ HEAD придёт в бот → выложить в срок → «Вышло» со ссылкой. Вернули — «Править», исправить, отправить снова.'
+const ABOUT = {
+  all: 'Ты руководитель: видишь все вкладки и всю работу отдела. Публикации коллег идут сразу HEAD, твоей отдельной проверки нет.\n• Утром: «Контент-план» → «Недели» — что стоит, что ждёт HEAD, что вернули.\n• Раз в неделю: «Итоги» и «Отчёты таргета» — что дало заявки.\n• Можешь сама ставить публикации, сценарии и съёмки.' + PATH,
+  lead: 'Ты видишь всё. Публикации коллег сначала приходят тебе в «Проверку», после твоего «Проверено» уходят HEAD.' + PATH,
+  smm: 'Веди «Контент-план»: каждая публикация — карточка с датой, текстом и материалом.\n• Сданный объект — плитка «ещё N в план»: открой и нажми «В план» у нужного.\n• Материал — в «Медиа», для сторис и закулисья — «Живое со смен».\n• После выхода — «Вышло» со ссылкой, через пару дней — просмотры и заявки в «Итог».' + PATH,
+  stories: '1. «Сторис» → рамка → «Собрать сторис в этой рамке».\n2. «Фото» из «Медиа», «Элемент» и «Текст» из пака бренда.\n3. «В публикацию, на утверждение» → дата → «Сохранить» → «Отправить на утверждение».\n4. Выкладывай только утверждённое, после — «Вышло».',
+  target: '• «Реклама» — расход и заявки по площадкам.\n• Новая реклама — «Контент-план» → «+ Публикация», формат «Реклама». Запуск — только после «Утверждаю».\n• «Кодовое слово для заявок» — одно короткое слово: по нему считаются заявки.\n• Отчёт: «Отчёты таргета» → «+ Загрузить отчёт» → «Отправить HEAD».',
+  video: '1. «Съёмки»: «▦ Доска» — где снимать, «📅 Неделя» — что запланировано.\n2. «Идеи» → «В работе»: утверждённый сценарий → «В съёмку» → дата → «Поставить съёмку».\n3. Сняли — там же «⬆ Загрузить снятое». Первый файл переводит сценарий в «Отснято» сам.' }
 
 export function Marketing({ me, pending }) {
   const head = me.role_code === 'head'
@@ -76,7 +80,7 @@ export function Marketing({ me, pending }) {
     <div className="card dark prodhead"><span className="kick">Маркетинг{JOB[job] ? ` · ${JOB[job]}` : ''}</span>
       <h2>{head ? 'Публикации и материал' : job === 'video' ? 'Что и где снимать' : job === 'target' ? 'Реклама' : 'Контент-план'}</h2>
       {head ? <p className="small muted">Каждая публикация выходит только после твоего «Утверждаю».</p>
-        : <details className="mkthow"><summary className="small">Как тут работать</summary><p className="small muted">{ABOUT[job] || ABOUT.smm}</p></details>}
+        : <details className="mkthow"><summary className="small">Как тут работать</summary><p className="small muted mkthowt">{ABOUT[job || 'all'] || ABOUT.smm}</p></details>}
     </div>
     <div className="segf mktnav">
       {head && <button className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>На утверждение{pending ? <span>{pending}</span> : null}</button>}
@@ -874,9 +878,11 @@ function Media({ picked, onPick, canUp, head }) {
     {!onPick && <p className="small muted">Материал с объектов и исходники по рубрикам. Ищи по проекту, городу, году или метке. «Лучшее» — то, что HEAD утвердил в «Продакшн».</p>}
     {!onPick && head && <div className="small">{sync?.busy ? <span className="muted">{sync.drive ? 'Читаю рубрики и «Вышло»…' : 'Читаю папки сделок…'} добавлено {sync.added}{sync.left != null ? `, осталось сделок ${sync.left}` : ''}</span>
       : <><button className="ghost" onClick={pull}>⟳ Подтянуть с Диска</button>{sync && <span className="muted"> {sync.err || `Добавлено файлов: ${sync.added}`}</span>}</>}</div>}
-    {!onPick && canUp && !up && <button className="ghost" onClick={() => { setUp({ mode: 'rub', obj: '', rub: '', title: '', type: 'video', pct: null, msg: '' }); if (!objsAll) api('/objects').then(setObjsAll, () => setObjsAll([])) }}>⬆ Загрузить снятое</button>}
+    {!onPick && canUp && !up && <button className="ghost" onClick={() => { setUp({ mode: 'obj', obj: '', rub: '', title: '', type: 'video', pct: null, msg: '' }); if (!objsAll) api('/objects').then(setObjsAll, () => setObjsAll([])) }}>⬆ Загрузить снятое</button>}
     {up && <div className="mktupbox">
-      <div className="chips">{[['rub', 'В рубрику'], ['obj', 'На объект']].map(([k, t]) => <button key={k} className={up.mode === k ? 'on' : ''} onClick={() => setUp({ ...up, mode: k, msg: '' })}>{t}</button>)}</div>
+      <label className="muted small">Где снимали?</label>
+      <div className="chips">{[['obj', 'На проекте (объект)'], ['rub', 'Без проекта: студия, улица, бренд']].map(([k, t]) => <button key={k} className={up.mode === k ? 'on' : ''} onClick={() => setUp({ ...up, mode: k, msg: '' })}>{t}</button>)}</div>
+      <p className="small muted">{up.mode === 'rub' ? 'Ляжет на Диск: «02 КОНТЕНТ / рубрика / Исходники / дата + что снимали».' : 'Ляжет на Диск в папку сделки: «МЕДИА / Отчёты». В «Медиа» — в карточке этого проекта.'}</p>
       {up.mode === 'rub' ? <>
         <label className="muted small">Рубрика</label>
         <select value={up.rub} onChange={e => setUp({ ...up, rub: e.target.value })}><option value="">— выбери рубрику —</option>
@@ -1047,7 +1053,7 @@ function Ideas({ can }) {
     <div className="seg">{can && <button onClick={() => setEdit({ series_id: only })}>+ Идея</button>}{can && <button className="ghost" onClick={() => setGen({ series_id: only || sr?.items?.[0]?.id })}>⚡ Сгенерировать сценарий</button>}</div>
     {only && <p className="small muted">Показаны идеи рубрики «{sr.items.find(x => x.id === only)?.title}». <a onClick={() => setOnly(null)}>Показать все</a></p>}
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="muted small">Идей пока нет.</p> :
-      <IdeaSections items={items} d={d} open={x => (can || d.head) && setEdit(x)} />}
+      <IdeaSections items={items} d={d} open={x => (can || d.head) && setEdit(x)} reload={load} />}
     {gen && <ScenarioGen start={gen} sr={sr} onClose={() => setGen(null)} onTake={x => { setGen(null); setEdit(x) }} onSaved={load} />}
     {ser && <SeriesSheet x={ser} people={sr.people} onClose={() => setSer(null)} onSaved={() => { setSer(null); load() }} />}
     {edit && <IdeaEditor x={edit} d={d} sr={sr} can={can} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load() }} />}
@@ -1115,7 +1121,21 @@ function Trends({ can, onTaken }) {
 const ISEC = [['pick', 'Выбрано · ждёт HEAD', ['pending']], ['work', 'В работе', ['approved', 'work']], ['done', 'Отснято', ['done']],
   ['draft', 'Черновики и сгенерированное', ['new', 'rejected', 'dropped']]]
 const idm = v => v ? new Date(v).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
-function IdeaSections({ items, d, open }) {
+// Снятое к съёмке сценария (HEAD 07.12): файлы ложатся в папку этой съёмки, первый файл переводит сценарий в «Отснято»
+function ShotUpload({ x, onDone }) {
+  const [st, setSt] = useState('')
+  const go = async fs => {
+    for (let i = 0; i < fs.length; i++) {
+      try { await uploadSrc(fs[i], { shoot_id: x.shoot_id }, p => setSt(`Загружаю ${i + 1} из ${fs.length}: ${Math.round(p * 100)}%`)) }
+      catch (e) { setSt(`${fs[i].name}: ${e.message}`); return }
+    }
+    setSt(''); onDone()
+  }
+  return <label className="btnlike mini" onClick={e => e.stopPropagation()}>{st || '⬆ Загрузить снятое'}
+    <input type="file" accept="video/*,image/*,audio/*" multiple hidden disabled={!!st} onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && go(fs) }} /></label>
+}
+
+function IdeaSections({ items, d, open, reload }) {
   const [drafts, setDrafts] = useState(() => { try { return localStorage.getItem('mkt.drafts') !== '0' } catch { return true } })
   const flip = () => { setDrafts(!drafts); try { localStorage.setItem('mkt.drafts', drafts ? '0' : '1') } catch {} }
   return ISEC.map(([k, t, sts]) => {
@@ -1133,6 +1153,7 @@ function IdeaSections({ items, d, open }) {
           <span className="small muted">{x.person ? `в кадре ${x.person}` : ''}{x.object_title ? ` · ${x.object_title}` : ''}</span>
           <span className="small irst">{k === 'done' ? `${idm(x.shoot_date)}${x.shot_files ? ` · файлов ${x.shot_files}` : ''}${x.on_cam ? ` · ${x.on_cam}` : ''} `
             : k === 'work' && x.shoot_date ? `съёмка ${idm(x.shoot_date)} ` : ''}<span className={'badge ' + IST[x.status][1]}>{IST[x.status][0]}</span></span>
+          {k === 'work' && x.shoot_id && d.can_shoot && <ShotUpload x={x} onDone={reload} />}
           {k === 'done' && x.drive_folder && <a className="small" href={`https://drive.google.com/drive/folders/${x.drive_folder}`} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Материал ↗</a>}
           {x.status === 'rejected' && x.review_note && <span className="small why">HEAD: {x.review_note}</span>}
         </div>)}</div>)}
