@@ -108,3 +108,18 @@ def test_founder_not_alina(client):
         c.execute("UPDATE people SET bitrix_user_id=NULL WHERE id=%s", (r,))
     assert s["person_id"] == r and "Дмитрий Яковлев" in s["person_hint"]
     assert alina["on_camera"] is None
+
+
+def test_scenario_in_background(client, monkeypatch):
+    """HEAD 07.12 «нажимал, а сценарий нигде не появлялся»: сценарий пишется в фоне, экран спрашивает готовность,
+    готовый сразу лежит в «Идеях» черновиком."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: {"title": "Фоновый", "hook": "х", "shots": ["a"], "on_screen": "", "sound": "", "cta": "",
+                                                          "tips": "", "pillar": "Работы", "why": "", "_usd": 0.1, "_model": "claude-opus-5-5"})
+    sid = client.get("/api/mkt/series", headers=hdr(1000)).json()["items"][0]["id"]
+    job = client.post("/api/mkt/scenario", json={"series_id": sid, "bg": True}, headers=hdr(1000)).json()["job"]
+    r = client.get(f"/api/mkt/scenario/{job}", headers=hdr(1000)).json()
+    assert r["status"] == "done" and r["title"] == "Фоновый" and r["idea_id"]
+    monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: (_ for _ in ()).throw(RuntimeError("x")))
+    job = client.post("/api/mkt/scenario", json={"series_id": sid, "bg": True}, headers=hdr(1000)).json()["job"]
+    assert client.get(f"/api/mkt/scenario/{job}", headers=hdr(1000)).json()["status"] == "error"

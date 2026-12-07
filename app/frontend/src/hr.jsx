@@ -13,7 +13,7 @@ const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['intervie
   ['hired', 'Приняты'], ['reserve', 'Резерв'], ['rejected', 'Отказ']]
 const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', guest: 'Гостевая неделя', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
 const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Маркетинг' }
-const MKT_JOBS = [['lead', 'Руководитель отдела'], ['smm', 'Контент и публикации'], ['stories', 'Сторис и баннеры'], ['target', 'Таргет'], ['video', 'Съёмка']]
+const MKT_JOBS = [['all', 'Руководитель — видит всё'], ['smm', 'Контент и публикации'], ['stories', 'Сторис и баннеры'], ['target', 'Таргет'], ['video', 'Съёмка']]
 const SRC = [['instagram', 'Instagram'], ['threads', 'Threads'], ['olx', 'OLX'], ['hh', 'hh.kz'], ['friend', 'от друзей']]
 const days = iso => Math.floor((Date.now() - new Date(iso)) / 864e5)
 const ago = iso => { const d = days(iso); return d < 1 ? 'сегодня' : d === 1 ? 'вчера' : `${d} дн.` }
@@ -189,7 +189,7 @@ export function Invite({ b: given, done, start }) {
   const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
   const go = () => { setBusy(true); setErr('')
     api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest,
-      ...(role === 'marketer' ? { mkt_job: f.mkt_job || 'smm' } : {}),
+      ...(role === 'marketer' ? { mkt_job: f.mkt_job === 'all' ? null : f.mkt_job || 'smm' } : {}),
       ...(f.guest ? { trial_by: +f.trial_by || null, trial_object: +f.trial_object || null } : {}) } })
       .then(setC, e => setErr(e.message)).finally(() => setBusy(false)) }
   if (c) return <div className="hrform hrinv"><p className="small ok">✓ {c.full_name} — {c.stage === 'guest' ? 'гостевая неделя' : 'в команде'}. Отправь ему вход:</p>

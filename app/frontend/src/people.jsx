@@ -104,9 +104,9 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
           <option value="">— нет —</option>
           {Object.entries(ROLE).filter(([k]) => k !== 'head' && k !== p.role_code).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
         </select></label>}
-      {p.role_code === 'marketer' && <label className="small muted">Задача в отделе маркетинга <span>· руководитель видит всё и проверяет публикации первой; остальные — только своё</span>
+      {p.role_code === 'marketer' && <label className="small muted">Задача в отделе маркетинга <span>· руководитель видит всё, утверждаете публикации вы с Алиной; остальные видят только своё</span>
         <select value={p.mkt_job || ''} onChange={e => save(p.id, { mkt_job: e.target.value })}>
-          <option value="">— всё, без первой проверки —</option><option value="lead">Руководитель отдела</option><option value="smm">Контент и публикации</option>
+          <option value="">Руководитель — видит всё</option>{p.mkt_job === 'lead' && <option value="lead">Руководитель с первой проверкой (старое)</option>}<option value="smm">Контент и публикации</option>
           <option value="stories">Сторис и баннеры</option><option value="target">Таргет</option><option value="video">Съёмка</option>
         </select></label>}
       {/* HEAD 07.12: пришёл по общей ссылке (HANTSO) — соглашение о неразглашении и ИС не запрошено; одна кнопка */}

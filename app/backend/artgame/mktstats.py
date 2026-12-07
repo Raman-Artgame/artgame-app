@@ -16,7 +16,7 @@ from .marketing import KINDS, _mkt
 from .work import active
 
 router = APIRouter(prefix="/api")
-SEE_JOBS = {"lead"}                      # кроме HEAD — руководитель агентства (Кристина)
+SEE_JOBS = {None, "lead"}                # кроме HEAD — руководитель агентства; «видит всё» без проверки (Кристина, HEAD 07.12)
 WRITE_JOBS = {None, "lead", "smm"}       # недельный вывод пишут руководитель и контент
 CODE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)")
 MIN_POSTS = 2                            # рубрику с одной публикацией не хвалим и не ругаем — это случайность

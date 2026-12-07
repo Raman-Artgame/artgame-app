@@ -40,7 +40,7 @@ def test_stats_by_rubric_and_advice(client, team):  # noqa: F811
     _pub(client, "Вакансия 2", "post", rub["HR"], "https://www.instagram.com/p/H2/")
     _pub(client, "Без ссылки", "post", None, None)
     # кто видит: HEAD и руководитель; маркетолог без роли руководителя и художник — нет
-    assert client.get("/api/mkt/stats", headers=hdr(2000)).status_code == 403
+    assert client.get("/api/mkt/stats", headers=hdr(2000)).status_code == 200   # «видит всё» без задачи (HEAD 07.12)
     assert client.get("/api/mkt/stats", headers=hdr(3000)).status_code == 403
     s = client.get("/api/mkt/stats?days=30", headers=hdr(1000)).json()
     assert s["totals"]["posts"] == 5 and s["totals"]["linked"] == 4 and s["totals"]["leads"] == 3 and s["totals"]["outside"] == 1

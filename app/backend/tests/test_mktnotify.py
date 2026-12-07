@@ -83,3 +83,25 @@ def test_team_sees_own_pool(client, monkeypatch):
     assert {x["channel"] for x in client.get("/api/mkt/posts?status=pending", headers=hdr(2003)).json()["items"] if x["title"].startswith("Пул")} == {"instagram"}
     head = {x["channel"] for x in client.get("/api/mkt/posts?ym=2026-12", headers=hdr(1000)).json()["items"] if x["title"].startswith("Пул")}
     assert head == {"instagram", "threads", "tiktok"}
+
+
+def test_marketer_link_join_needs_nda(client, monkeypatch):
+    """HEAD 07.12: маркетолог пришёл по общей ссылке, HEAD дал роль в «Команде» — сначала соглашение о неразглашении и ИС."""
+    monkeypatch.setattr(notify, "SEND", lambda *a, **k: None)
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Кристина"}, headers=hdr(2004)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"]}, headers=hdr(1000))
+    me = client.get("/api/me", headers=hdr(2004)).json()
+    assert me["role_code"] == "marketer" and [x if isinstance(x, str) else x["doc"] for x in me["onboard"]] == ["nda"]
+
+
+def test_marketer_no_party_banner(client):
+    """HEAD 07.12: баннер корпоратива — только своей команде, маркетингу (HANTSO) не показываем."""
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO team_party (title, starts_at, address_open_at, hide_at)
+                     VALUES ('ДР', now() + interval '3 days', now() + interval '2 days', now() + interval '4 days')""")
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Лиана SMM"}, headers=hdr(2100)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    assert client.get("/api/party", headers=hdr(2100)).json() is None
+    assert client.get("/api/party", headers=hdr(1000)).json()["title"] == "ДР"

@@ -113,6 +113,9 @@ def _post(m: dict, source: str, followers: int | None = None) -> dict | None:
 FIELDS = "id,caption,media_type,permalink,like_count,comments_count,timestamp"
 
 
+NO_TAGS = "Поиск по хэштегам Instagram откроется после проверки Meta; пока идеи собираются из аккаунтов"
+
+
 def collect(conn, c: dict, errors: list) -> list[dict]:
     """Посты из Instagram. Каждый источник отдельно: не ответил один — остальные идут дальше."""
     ig = meta.ig_account()
@@ -120,6 +123,7 @@ def collect(conn, c: dict, errors: list) -> list[dict]:
         raise meta.MetaError("Meta не нашла Instagram-аккаунт ARTGAME")
     uid, out = ig["id"], []
     tags = _get(conn, "trend_tag_ids", {}) or {}
+    bad = []
     for t in c["hashtags"][:30]:
         try:
             if t not in tags:
@@ -129,6 +133,9 @@ def collect(conn, c: dict, errors: list) -> list[dict]:
                 for m in meta.get(f"{tags[t]}/top_media", {"user_id": uid, "fields": FIELDS, "limit": 25}).get("data") or []:
                     out.append(_post(m, f"#{t}"))
         except meta.MetaError as e:
+            if "Public Content Access" in str(e) or "(#10)" in str(e):    # HEAD 07.12: сырые ошибки Meta — непонятно
+                errors.append(NO_TAGS)
+                break
             errors.append(f"#{t}: {e}")
     _put(conn, "trend_tag_ids", tags)
     for a in c["accounts"]:
@@ -137,8 +144,10 @@ def collect(conn, c: dict, errors: list) -> list[dict]:
             bd = meta.get(uid, {"fields": q}).get("business_discovery") or {}
             for m in (bd.get("media") or {}).get("data") or []:
                 out.append(_post(m, f"@{a}", bd.get("followers_count")))
-        except meta.MetaError as e:
-            errors.append(f"@{a}: {e}")
+        except meta.MetaError:
+            bad.append("@" + a)
+    if bad:
+        errors.append("Не открылись аккаунты (не бизнес-аккаунт или нет такого): " + ", ".join(bad))
     return [p for p in out if p]
 
 
