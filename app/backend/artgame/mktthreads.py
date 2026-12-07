@@ -196,6 +196,15 @@ def context(conn, week: date) -> str:
     return "\n".join(out)
 
 
+def per_day() -> int:
+    """Постов Threads в день (HEAD 07.12: «пока по 1 посту каждый день, обкатаем — больше»). Меняется в mkt_settings threads_cfg."""
+    try:
+        with db.pool.connection() as conn:
+            return max(1, min(2, int((_get(conn, "threads_cfg", None) or {}).get("per_day", 1))))
+    except Exception:  # noqa: BLE001
+        return 1
+
+
 def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
     """Opus — план, Sonnet — тексты. HEAD 07.12: сначала фото-банк красивых кадров, посты пишутся ОТ фото.
     Возвращает [{day, slot, pillar, topic, text, media, objects, photos}]."""
@@ -204,7 +213,7 @@ def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
     fb = "\n".join(f"Ф{x['id']} — №{x['object_id']} {x['title']}, {x['city'] or ''}: {x['descr'] or ''}" for x in bank)
     by_id = {x["id"]: x for x in bank}
     plan = AI("threads_plan", VOICE, ctx + ("\nФото-банк недели (красивые готовые работы, отобраны арт-директором; номер Ф — для photos):\n" + fb if fb else "\nФото-банк пуст: посты без фото (media none) или видео объекта.")
-              + "\nСоставь план на неделю: 10–14 постов, баланс столпов, разные форматы (мысль, история "
+              + f"\nСоставь план на неделю: ровно {per_day()} пост(а) в день, всего {7 * per_day()} — HEAD 07.12: «лучше меньше, но качественно». Баланс столпов, разные форматы (мысль, история "
               "с объекта, вопрос к аудитории, разбор ошибки клиента, закулисье). topic — до 60 знаков, angle — чем зацепит.\n"
               "Threads — визуальная лента: у большинства постов должна быть картинка. ФОТО ТОЛЬКО ИЗ ФОТО-БАНКА (HEAD 07.12): "
               "photos — номера Ф (только число): media photo — 1 кадр, carousel — 2–4 кадра ОДНОГО объекта. Пост пишется от фото: "
@@ -214,7 +223,7 @@ def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
               "(только если видео > 0), photos пусто. none — чистый текст, photos пусто (не больше трети постов). "
               "HEAD 04.12: называть наш объект — не больше одного поста из шести.", PLAN_SCHEMA)
     _rec(conn, "threads_plan", plan)
-    posts = plan["posts"][:14]
+    posts = plan["posts"][:7 * per_day()]
     def shown(p):
         d = [by_id[i]["descr"] or "" for i in p.get("photos") or [] if i in by_id]
         return f" | на фото: {'; '.join(d)}" if d else ""
@@ -293,11 +302,15 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
             return {"ok": False, "error": type(e).__name__}
         ids, ready, used = [], [], set()
         by_id = {x["id"]: x for x in bank}
+        limit, per = per_day(), {}
         for p in posts:                                  # кадры поста и проверка «текст ↔ фото» — до записи, вне транзакции
             d = week + timedelta(days=max(0, min(6, p["day"])))
             at = SLOTS[1 if p["slot"] else 0]
             if d < today or (d == today and at <= datetime.now(TZ).strftime("%H:%M")):
                 continue
+            if per.get(d, 0) >= limit:                   # норма в день (HEAD 07.12): лишнее не ставим
+                continue
+            per[d] = per.get(d, 0) + 1
             media, objs = p.get("media") or "none", p.get("objects") or []
             oid = None
             if media in ("photo", "carousel"):
