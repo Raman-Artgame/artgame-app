@@ -131,6 +131,15 @@ def test_hold_build_send_approve_return(bxc, monkeypatch, tmp_path):
     assert "утвердил HEAD" in next(p for m, p in calls if m == "crm.timeline.comment.add")["fields"]["COMMENT"]
     assert "утвердил договор" in sent[-1][1]
     assert c.get("/api/head/pulse", headers=hdr(1000)).json()["contracts"] == []
+    # отправлен до проверки ботом, с пропусками и без объяснения — бот сам возвращает МОП (HEAD 07.12)
+    from artgame import db
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE contract_reviews SET status='sent', terms=(terms - 'checks_v') - 'send_note' WHERE id=%s", (v["id"],))
+    sent.clear()
+    assert c.get("/api/head/pulse", headers=hdr(1000)).json()["contracts"] == []
+    lst = c.get("/api/bx/deals/1601/contract", headers=hdr(6000)).json()["items"]
+    assert lst[0]["status"] == "returned" and lst[0]["comment"].startswith("Бот вернул на доработку: не заполнено")
+    assert sent and "Бот вернул договор" in sent[-1][1]
 
 
 def test_no_docs_deal_but_artamonov_in_contract():
@@ -151,3 +160,12 @@ def test_claude_note_checked_against_text():
     assert not any("Claude заметил" in x["text"] for x in doccheck.compare(exp, f))
     f["_costs"] = [280000, 14000]   # в тексте и правда другая стоимость — заметка остаётся
     assert any("Claude заметил" in x["text"] for x in doccheck.compare(exp, f))
+
+
+def test_note_rate_times_area():
+    """1757, 07.12: «в п. 7 стоимость 14 000» при 20 м² и итоге 280 000 — это цена за м², не ошибка."""
+    from artgame import doccheck
+    n = ("Разные итоговые суммы: в п. 3.1 стоимость Работ 280 000 тенге, а в Приложении № 1 (п. 7) стоимость Работ 14 000 тенге. "
+         "При площади 20 кв. м и ставке 14 000 тенге за 1 кв. м стоимость составляет 280 000 тенге.")
+    assert doccheck._rate_only(n, 280000, [280000, 14000], 20)
+    assert not doccheck._rate_only("итог 280 000, а в п. 7 — 300 000", 280000, [], 20)

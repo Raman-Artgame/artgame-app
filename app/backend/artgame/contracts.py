@@ -677,7 +677,7 @@ def api_send(rid: int, body: SendIn | None = None, p: dict = Depends(active)):
 
 
 # ---------- API: HEAD ----------
-CHECK_V = 3   # правила сверки поменялись (06.12, договор 1757) — ожидающие договоры перепроверяются один раз
+CHECK_V = 4   # правила сверки поменялись (06.12, договор 1757) — ожидающие договоры перепроверяются один раз
 HEAD_BOT = {"id": None, "role_code": "head", "full_name": "Claude (сверка договора)", "status": "active"}
 
 
@@ -695,15 +695,25 @@ def pending(conn) -> list[dict]:
                            LEFT JOIN people pe ON pe.id=c.created_by WHERE c.status='sent' ORDER BY c.sent_at""").fetchall()
     out = []
     for r in rows:
-        if (r["terms"] or {}).get("checks_v") != CHECK_V:
+        fresh = (r["terms"] or {}).get("checks_v") != CHECK_V
+        if fresh:
             r = recheck(conn, r)
-        x = _row(r)
         if r["name"].lower().endswith(".docx"):
             try:
-                x["gaps"] = gaps(bytes(r["file"]))   # по текущим правилам — без старого мусора (06.12)
+                r = {**r, "gaps": gaps(bytes(r["file"]))}   # по текущим правилам — без старого мусора (06.12)
             except Exception:  # noqa: BLE001
                 pass
-        out.append(x)
+        probs = problems(r)
+        if fresh and probs and not (r["terms"] or {}).get("send_note"):
+            # отправлен до проверки ботом (HEAD 07.12 «что бы мне все проверенное приходило»): бот возвращает МОП сам
+            text = "Бот вернул на доработку: " + "; ".join(probs[:6])
+            conn.execute("UPDATE contract_reviews SET status='returned', decided_at=now(), comment=%s, gaps=%s WHERE id=%s",
+                         (text[:2000], json.dumps(r["gaps"] or [], ensure_ascii=False), r["id"]))
+            db.audit(conn, None, "contract_bot_return", "deal", r["deal_id"], {"review": r["id"], "problems": probs[:6]})
+            _tell_mop(r, f"↩️ Бот вернул договор по сделке № {r['deal_id']} — HEAD получает только проверенное:\n• "
+                      + "\n• ".join(probs[:6]) + "\n\nИсправьте в «Документах» → «Помощник по договору» и отправьте снова.")
+            continue
+        out.append(_row(r))
     return out
 
 
