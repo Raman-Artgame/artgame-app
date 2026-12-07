@@ -26,7 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
-from . import db, mktbudget, notify
+from . import bgjob, db, mktbudget, notify
 from .config import settings
 from .mktgen import BRAND
 from .mktlib import PROJECT_ONLY
@@ -618,6 +618,7 @@ def _see(p: dict):
 def screen(p: dict = Depends(active)):
     _see(p)
     week = _monday(datetime.now(TZ).date())
+    job = bgjob.get("threads_run")              # до постов: «готово» не должно обогнать сами посты недели
     with db.pool.connection() as conn:
         posts = conn.execute("""SELECT m.id, m.title, m.caption, m.plan_date, m.at_time, m.status, m.pillar, m.url, m.pub_error, m.review_note, m.file_ids,
                                        s.views, s.likes, s.replies, s.reposts
@@ -629,7 +630,7 @@ def screen(p: dict = Depends(active)):
         from .marketing import _files
         posts = [{**{k: v for k, v in x.items() if k != "file_ids"}, "files": _files(conn, list(x["file_ids"] or []))} for x in posts]
         return {"posts": posts, "replies": reps, "week": week, "token": has_token(), "keys": bool(_app()[0]), "redirect": _redirect(), "user": _get(conn, "threads_user", None), "head": p["role_code"] == "head",
-                "auto": bool((_get(conn, "threads_auto", None) or {}).get("on")), "run": _get(conn, "threads_run", None), "budget": mktbudget.state(conn, "threads")}
+                "auto": bool((_get(conn, "threads_auto", None) or {}).get("on")), "run": _get(conn, "threads_run", None), "job": job, "budget": mktbudget.state(conn, "threads")}
 
 
 class AutoIn(BaseModel):
@@ -670,7 +671,8 @@ class RunIn(BaseModel):
 def run_now(b: RunIn | None = None, p: dict = Depends(active)):
     if p["role_code"] != "head":
         raise HTTPException(403, "собирает неделю HEAD")
-    return plan_week(by=p["id"], redo=bool(b and b.redo))
+    # HEAD 07.12: «нажал, вышел — и всё заново», «502» — неделя пишется в фоне, экран спрашивает готовность
+    return bgjob.start("threads_run", lambda: plan_week(by=p["id"], redo=bool(b and b.redo)))
 
 
 @router.post("/mkt/threads/approve")
@@ -680,18 +682,31 @@ def approve_now(p: dict = Depends(active)):
     return {"n": approve_all(_monday(datetime.now(TZ).date()), p)}
 
 
+def _photos_pick(n: int) -> dict:
+    from . import mktbeauty
+    with db.pool.connection() as conn:
+        return {"ids": mktbeauty.pick(conn, n)}
+
+
 @router.get("/mkt/threads/photos")
-def photos_preview(n: int = 10, p: dict = Depends(active)):
-    """«Отбор фото» (HEAD 07.12): какие кадры арт-директор сейчас дал бы в Threads — посмотреть до сборки недели."""
+def photos_preview(n: int = 12, more: int = 0, p: dict = Depends(active)):
+    """«Отбор фото» (HEAD 07.12): какие кадры арт-директор сейчас дал бы в Threads — посмотреть до сборки недели.
+    Арт-директор смотрит до минуты — отбор идёт в фоне и сохраняется: ушёл и вернулся — результат на месте.
+    more=1 («Другие кадры») — новый отбор; пока идёт, повтор не запускает второй."""
     if p["role_code"] != "head":
         raise HTTPException(403, "смотрит HEAD")
-    from . import mktbeauty
     from .marketing import _files
+    j = bgjob.get("threads_photos")
+    if more or not j or j.get("status") == "error" and not bgjob.running(j):
+        j = bgjob.start("threads_photos", _photos_pick, max(1, min(n, 20)))
+    if j.get("status") != "done":
+        return {"status": j["status"], "error": j.get("error"), "items": []}
     with db.pool.connection() as conn:
-        ids = mktbeauty.pick(conn, max(1, min(n, 20)))
+        ids = j["result"]["ids"]
         tags = {r["id"]: r["ai_tags"] or {} for r in conn.execute("SELECT id, ai_tags FROM files WHERE id = ANY(%s)", (ids,))}
-        return {"items": [{**f, "beauty": tags.get(f["id"], {}).get("beauty"), "why": tags.get(f["id"], {}).get("beauty_why")}
-                          for f in _files(conn, ids)]}
+        return {"status": "done", "at": j.get("done_at"), "items": [
+            {**f, "beauty": tags.get(f["id"], {}).get("beauty"), "why": tags.get(f["id"], {}).get("beauty_why")}
+            for f in _files(conn, ids) if tags.get(f["id"], {}).get("beauty") != 0]}       # «Не то» — сразу пропадает
 
 
 @router.post("/mkt/threads/photos/{fid}/bad")

@@ -297,6 +297,7 @@ function ShootsBox({ id }) {
   const accept = sid => api(`/shoots/${sid}/accept`, { method: 'POST' }).then(done, err)
   return <div className="card shoots">
     <div className="head"><h3>Съёмки</h3>{d.can_propose && !f && <button className="mini" onClick={() => setF({ shoot_date: '', at_time: '', title: '', note: '' })}>+ Предложить съёмку</button>}</div>
+    {d.hint && <p className="small"><b>Что снять · {d.hint.label}:</b> {d.hint.what}</p>}
     {f && <div className="warnbox">
       <div className="pair"><input type="date" value={f.shoot_date} onChange={e => setF({ ...f, shoot_date: e.target.value })} />
         <input placeholder="Время, напр. 10:00" value={f.at_time} onChange={e => setF({ ...f, at_time: e.target.value })} /></div>

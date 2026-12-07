@@ -184,20 +184,26 @@ function ThreadsConnect({ d, onDone }) {
 // Threads-агент (HEAD 03.12): план недели → «у HEAD» → выходит сам по «Утверждаю»; комментарии — ответ по кнопке.
 const TST = { pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], published: ['вышло', 'ok'], rejected: ['вернул', 'hot'], draft: ['черновик', ''] }
 // «Отбор фото» (HEAD 07.12: «не понимает, что красиво»): кадры, которые арт-директор сейчас пустил бы в Threads. «Не то» — кадр уходит навсегда.
+// HEAD 07.12 «нажал, вышел — и всё заново», «502»: отбор идёт на сервере в фоне и сохраняется, экран спрашивает готовность.
 function ThreadsPhotos() {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState(null)
   const [err, setErr] = useState('')
-  const load = () => { setList(null); setErr(''); api('/mkt/threads/photos?n=12').then(r => setList(r.items), e => setErr(e.message)) }
+  const [tick, setTick] = useState(0)
+  const load = more => { setErr(''); if (more) setList(null)
+    api(`/mkt/threads/photos?n=12&more=${more ? 1 : 0}`).then(r => r.status === 'done' ? setList(r.items) : r.status === 'error' ? setErr(r.error) : (setList(null), setTick(t => t + 1)),
+      e => { setErr(e.status >= 500 ? '' : e.message); setTick(t => t + 1) }) }
+  useEffect(() => { if (!open || list || err || !tick) return; const t = setTimeout(() => load(false), 3000); return () => clearTimeout(t) }, [tick, open])
   return <div className="thphotos">
-    <button className="ghost mini" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !list) load() }}>🖼 Отбор фото для Threads {open ? '▴' : '▾'}</button>
-    {open && <>{err ? <p className="small why">{err}</p> : !list ? <p className="small muted">Арт-директор смотрит кадры… до минуты.</p>
+    <button className="ghost mini" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !list) load(false) }}>🖼 Отбор фото для Threads {open ? '▴' : '▾'}</button>
+    {open && <>{err ? <><p className="small why">{err}</p><button className="ghost mini" onClick={() => load(true)}>Попробовать ещё</button></>
+      : !list ? <p className="small muted">Арт-директор смотрит кадры, до минуты. Можно уйти: отбор сохранится и будет здесь.</p>
       : !list.length ? <p className="small muted">Красивых кадров пока нет — арт-директор досматривает архив каждый час.</p>
       : <><p className="small muted">Так сейчас выглядит отбор: только готовые работы с красотой 8+ из 10. Нажми «Не то» — кадр больше не попадёт в Threads.</p>
         <div className="thpgrid">{list.map(f => <div key={f.id} className="thp">
           <img src={f.thumb} alt="" loading="lazy" /><span className="small">{f.beauty}/10 · {f.why || ''}</span>
           <button className="ghost mini" onClick={() => api(`/mkt/threads/photos/${f.id}/bad`, { method: 'POST', body: {} }).then(() => setList(l => l.filter(x => x.id !== f.id)), e => setErr(e.message))}>Не то</button></div>)}</div>
-        <button className="ghost mini" onClick={load}>↻ Другие кадры</button></>}</>}
+        <button className="ghost mini" onClick={() => load(true)}>↻ Другие кадры</button></>}</>}
   </div>
 }
 
@@ -207,11 +213,16 @@ function ThreadsAgent() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [txt, setTxt] = useState({})
-  useEffect(() => { api('/mkt/threads').then(setD, e => setD({ err: e.message })) }, [tick])
+  useEffect(() => { api('/mkt/threads').then(setD, e => setD(d => d && !d.err ? d : { err: e.message })) }, [tick])
+  const writing = d?.job?.status === 'running'   // неделя пишется в фоне (HEAD 07.12): уйти можно, план сохранится
+  useEffect(() => { if (!writing) return; const t = setTimeout(() => setTick(x => x + 1), 4000); return () => clearTimeout(t) }, [writing, tick])
   const go = (path, body) => { setBusy(true); setMsg(''); return api(path, { method: 'POST', body: body || {} })
-    .then(r => { if (r?.error) setMsg(r.error); else if (r?.skip) setMsg(r.skip); setTick(t => t + 1) }, e => setMsg(e.message)).finally(() => setBusy(false)) }
+    .then(r => { if (r?.error) setMsg(r.error); else if (r?.skip) setMsg(r.skip); setTick(t => t + 1) }, e => { setMsg(e.message); setTick(t => t + 1) }).finally(() => setBusy(false)) }
   if (!d) return null
   if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
+  const jr = d.job?.status === 'done' ? d.job.result : null
+  const jobMsg = d.job?.status === 'error' ? d.job.error : jr?.error || jr?.skip || ''
+  const fresh = d.job?.at && Date.now() - new Date(d.job.at) < 15 * 60e3
   const pend = d.posts.filter(x => x.status === 'pending').length
   return <div className="card thrag">
     <div className="head"><h3>🧵 Threads-агент</h3><span className="small muted">ИИ: {d.budget.spent} из {d.budget.budget} $</span></div>
@@ -221,9 +232,11 @@ function ThreadsAgent() {
       : <p className="small why">Публикация ждёт подключения Threads — подключает HEAD. План и черновики уже работают.</p>}
     {d.run && !d.run.ok && <p className="small why">Прошлый запуск: {d.run.error}</p>}
     {msg && <p className="small why">{msg}</p>}
-    {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
-      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
-      {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
+    {writing ? <p className="small muted">Агент пишет неделю, это 1–3 минуты. Можно уйти: план сохранится и появится здесь.</p>
+      : fresh && jobMsg && !msg && <p className="small why">{jobMsg}</p>}
+    {d.head && <div className="seg"><button disabled={busy || writing} onClick={() => go('/mkt/threads/run')}>{busy || writing ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
+      {pend > 0 && <button className="ghost" disabled={busy || writing} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
+      {pend > 0 && <button className="ghost" disabled={busy || writing} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
     {d.head && <ThreadsPhotos />}
     {d.head && <label className="small thauto"><input type="checkbox" checked={!!d.auto} disabled={busy} onChange={e => go('/mkt/threads/auto', { on: e.target.checked })} />
       {' '}Полная автоматика — агент пишет и выкладывает сам, без «Утверждаю». Пост можно снять до выхода.</label>}
@@ -274,14 +287,19 @@ function TikTokAgent() {
   const [msg, setMsg] = useState('')
   const [tick, setTick] = useState(0)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { api('/mkt/tiktok').then(setD, e => setD({ err: e.message })) }, [tick])
+  useEffect(() => { api('/mkt/tiktok').then(setD, e => setD(d => d && !d.err ? d : { err: e.message })) }, [tick])
+  const job = d?.clips?.job, cutting = job?.status === 'running'   // нарезка идёт на сервере в фоне (HEAD 07.12: «502»)
+  useEffect(() => { if (!cutting) return; const t = setTimeout(() => setTick(x => x + 1), 5000); return () => clearTimeout(t) }, [cutting, tick])
   if (!d) return null
   if (d.err) return <div className="card"><p className="small why">{d.err}</p></div>
   const again = () => setTick(t => t + 1)
   const connect = () => api('/mkt/tiktok/connect', { method: 'POST', body: {} }).then(r => goAuth(r.url), e => setMsg(e.message))
   const c = d.clips || {}
   const setC = ch => api('/mkt/tiktok/clips', { method: 'POST', body: { mirror: c.mirror, cuts: c.cuts, per_week: c.per_week, ...ch } }).then(again, e => setMsg(e.message))
-  const cutNow = () => { setBusy(true); setMsg('Агент режет ролики — это пара минут…'); api('/mkt/tiktok/clips/run', { method: 'POST', body: {} }).then(r => { setBusy(false); setMsg(typeof r.cuts === 'number' ? `Готово: нарезок ${r.cuts}, рилс из Instagram ${r.mirror}.` : r.cuts); again() }, e => { setBusy(false); setMsg(e.message) }) }
+  const cutNow = () => { setBusy(true); setMsg(''); api('/mkt/tiktok/clips/run', { method: 'POST', body: {} }).then(() => { setBusy(false); again() }, e => { setBusy(false); setMsg(e.message) }) }
+  const jr = job?.status === 'done' ? job.result : null
+  const jobMsg = cutting ? 'Агент режет ролики, это пара минут. Можно уйти: готовое появится здесь.'
+    : job?.status === 'error' ? job.error : jr && Date.now() - new Date(job.done_at || job.at) < 30 * 60e3 ? (typeof jr.cuts === 'number' ? `Готово: нарезок ${jr.cuts}, рилс из Instagram ${jr.mirror}.` : jr.cuts) : ''
   const review = (id, approve) => {
     const note = approve ? null : window.prompt('Что не так? (агент учтёт)')
     if (!approve && !note) return
@@ -295,13 +313,14 @@ function TikTokAgent() {
     {d.head && d.keys && <div className="ttclips">
       <label className="thauto"><input type="checkbox" checked={!!c.mirror} onChange={e => setC({ mirror: e.target.checked })} /> Рилс из Instagram — сам в TikTok</label>
       <label className="thauto"><input type="checkbox" checked={!!c.cuts} onChange={e => setC({ cuts: e.target.checked })} /> Нарезки из архива: <select value={c.per_week} disabled={!c.cuts} onChange={e => setC({ per_week: +e.target.value })}>{[2, 3, 4, 5, 7].map(n => <option key={n} value={n}>{n} в неделю</option>)}</select></label>
-      <button className="ghost" disabled={busy || !c.cuts} onClick={cutNow}>✂ Нарезать сейчас</button>
+      <button className="ghost" disabled={busy || cutting || !c.cuts} onClick={cutNow}>{cutting ? '✂ Режу…' : '✂ Нарезать сейчас'}</button>
       {c.last?.at && <span className="small muted"> последний раз {c.last.at}</span>}
     </div>}
     {c.sounds?.items?.length > 0 && <details className="ttsounds"><summary className="small">🎶 Трендовые звуки недели ({c.sounds.items.length})</summary>
       {c.sounds.items.map((x, i) => <p key={i} className="small"><b>{x.title}</b> — {x.artist}<br /><span className="muted">{x.mood}. {x.why}</span></p>)}
     </details>}
     {msg && <p className="small why">{msg}</p>}
+    {!msg && jobMsg && <p className="small muted">{jobMsg}</p>}
     {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost ttpost">
       <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span>{TTSRC[x.agent] && <> · {TTSRC[x.agent]}</>}</div>
       <p className="thrtext">{x.title}</p>

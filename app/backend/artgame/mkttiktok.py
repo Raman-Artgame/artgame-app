@@ -237,6 +237,8 @@ def _see(p: dict):
 @router.get("/mkt/tiktok")
 def screen(p: dict = Depends(active)):
     _see(p)
+    from . import bgjob
+    job = bgjob.get("tiktok_cut")               # до постов: «готово» не должно обогнать сами нарезки
     with db.pool.connection() as conn:
         a = _get(conn, "tiktok_auth")
         posts = conn.execute("""SELECT id, title, plan_date, status, url, pub_error, ext_id IS NOT NULL AS in_drafts, agent, caption, file_ids,
@@ -247,6 +249,7 @@ def screen(p: dict = Depends(active)):
         from . import marketing, mktclips
         posts = [{**x, "files": marketing._files(conn, x["file_ids"] or [])} for x in posts]
         clips = {**mktclips.cfg(conn), "last": _get(conn, "tiktok_clips_run"), "sounds": _get(conn, "tiktok_sounds")}
+    clips["job"] = job
     return {"clips": clips, "keys": bool(_app()[0]), "redirect": _redirect(), "connected": bool(a and a.get("refresh_until", 0) > time.time()),
             "user": user, "posts": posts, "head": p["role_code"] == "head"}
 
@@ -273,8 +276,8 @@ def clips_run(p: dict = Depends(active)):
     """HEAD: «Нарезать сейчас» — не ждать утреннего прохода."""
     if p["role_code"] != "head":
         raise HTTPException(403, "запускает HEAD")
-    from . import mktclips
-    return {**mktclips.cuts(force=True), "mirror": len(mktclips.mirror())}
+    from . import bgjob, mktclips                # HEAD 07.12 «502»: нарезка — пара минут, идёт в фоне; итог — в «last»
+    return bgjob.start("tiktok_cut", lambda: {**mktclips.cuts(force=True), "mirror": len(mktclips.mirror())})
 
 
 @router.post("/mkt/tiktok/keys")

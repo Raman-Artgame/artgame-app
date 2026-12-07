@@ -50,6 +50,7 @@ function errText(d) {
 // Сбой связи с Google Диском (12.11, «drive: TransportError» у Владимира): сервер отвечает retry — повторяем сами,
 // с тем же телом (client_uid тот же, дубля не будет). Человек видит ошибку, только если не вышло и с третьего раза.
 const RETRY_WAIT = [3000, 8000]
+const UP_WAIT = [3000, 6000, 12000]   // перезапуск сервера при выкладке — до ~20 секунд
 // HEAD 04.12: двойное нажатие «Выплачено» записало выплату дважды (у каждого нажатия свой client_uid). Повтор того же
 // запроса с client_uid (то же тело, кроме client_uid) в течение 5 секунд не уходит на сервер — возвращается первый ответ.
 const RECENT = new Map()
@@ -86,6 +87,14 @@ async function send(path, opts = {}, tries = 0) {
   if (r.status === 502 && data.detail?.retry && tries < RETRY_WAIT.length) {
     await new Promise(ok => setTimeout(ok, RETRY_WAIT[tries]))
     return api(path, opts, tries + 1)
+  }
+  // HEAD 07.12: голый «502» — сервер перезапускается при выкладке (несколько секунд). Чтение повторяем сами, человеку — понятные слова.
+  if ([502, 503, 504].includes(r.status) && !data.detail) {
+    if ((opts.method || 'GET') === 'GET' && tries < UP_WAIT.length) {
+      await new Promise(ok => setTimeout(ok, UP_WAIT[tries]))
+      return api(path, opts, tries + 1)
+    }
+    throw Object.assign(new Error('Сервер обновляется. Подожди полминуты и обнови экран: если работа шла, результат сохранится.'), { status: r.status })
   }
   if (!r.ok) throw Object.assign(new Error(errText(data.detail) || r.status), { status: r.status, detail: data.detail })
   return data

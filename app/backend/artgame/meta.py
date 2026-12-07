@@ -329,7 +329,9 @@ def meta_get(ym: str | None = None, p: dict = Depends(active)):
     ads._see(p)
     ym = ads._month(ym)[0]
     with db.pool.connection() as conn:
-        return {**summary(conn, ym), "can_edit": p["role_code"] == "head" or p.get("mkt_job") in ads.EDIT_JOBS}
+        out = {**summary(conn, ym), "can_edit": p["role_code"] == "head" or p.get("mkt_job") in ads.EDIT_JOBS}
+    from . import bgjob
+    return {**out, "busy": bgjob.running(bgjob.get("meta_sync"))}
 
 
 @router.post("/mkt/meta/sync")
@@ -338,7 +340,8 @@ def meta_sync(p: dict = Depends(active)):
     ads._edit(p)
     if not token():
         raise HTTPException(409, "На сервере нет токена Meta")
-    return sync(by=p["id"], history=False)       # кнопка — быстрый сбор; история грузится ночным запуском
+    from . import bgjob                           # HEAD 07.12: долгий сбор — в фоне, без «502»; ушёл и вернулся — итог на месте
+    return bgjob.start("meta_sync", lambda: sync(by=p["id"], history=False))   # кнопка — быстрый сбор; история — ночью
 
 
 @router.post("/mkt/meta/take")

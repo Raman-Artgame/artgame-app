@@ -106,7 +106,7 @@ def test_meta_part_fails(client, monkeypatch):
     r = meta.sync(today=date(2026, 11, 24))
     assert not r["ok"] and "нет разрешения" in r["errors"][0] and r["ads"]["days"] == 4 and "ig" not in r
     d = client.post("/api/mkt/meta/sync", headers=hdr(1000)).json()
-    assert d["errors"] and client.get("/api/mkt/meta?ym=2026-11", headers=hdr(1000)).json()["last"]["ok"] is False
+    assert d["status"] == "done" and d["result"]["errors"] and client.get("/api/mkt/meta?ym=2026-11", headers=hdr(1000)).json()["last"]["ok"] is False
 
 
 def test_meta_token_not_in_error(monkeypatch):

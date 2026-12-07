@@ -242,7 +242,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   const v = await open(b, 2900)
   assert.deepStrictEqual(await v.locator('.mktnav button').allTextContents(), ['Съёмки', 'Идеи', 'Медиа', 'Контент-план', 'Бренд'])
   await v.getByText('11:00 · Интервью HEAD в студии').waitFor()
-  await v.getByText('Объекты: что снять сейчас').waitFor()   // редизайн 03.12: доска объектов
+  await v.getByText('Проекты месяца: что снять').waitFor()   // HEAD 07.12: все проекты месяца с подсказкой по этапу
   await v.locator('.objcard', { hasText: 'Школа №12' }).getByText('Скоро старт').waitFor()
   await noScroll(v); await shot(v, 'mkt-21-video-hints')
   await v.locator('.objcard', { hasText: 'Школа №12' }).getByRole('button', { name: 'Предложить съёмку' }).click()
@@ -251,7 +251,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await v.locator('.sheetbox').getByPlaceholder('Время, например 11:00').fill('10:00')
   await shot(v, 'mkt-22-video-hint-new')
   await v.locator('.sheetbox').getByRole('button', { name: 'Предложить ГИП' }).click()
-  await v.locator('.objcard', { hasText: 'Школа №12' }).waitFor({ state: 'detached' })
+  await v.locator('.objcard', { hasText: 'Школа №12' }).getByText('ждёт ГИП').waitFor()   // проект остаётся на доске, видна дата съёмки
   await v.getByText('10:00 · Скоро старт: Школа №12').waitFor()
   await v.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   await v.getByText('Объём месяца по договору').waitFor()
