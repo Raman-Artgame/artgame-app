@@ -45,9 +45,13 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await m.getByRole('button', { name: 'Сгенерировать', exact: true }).click()
   await m.locator('.scen h3', { hasText: 'Руки художника' }).waitFor()
   await noScroll(m); await shot(m, 'mk0312-2-scenariy')
-  await m.getByRole('button', { name: 'Открыть идею' }).click()
-  await m.getByRole('button', { name: 'Сохранить черновик' }).click()
-  await m.locator('.mktidea', { hasText: 'в кадре Куаныш Ахметов' }).waitFor()
+  // HEAD 07.12: сгенерированный уже лежит в черновиках; «Выбрать этот» — сразу HEAD, в разделе «Выбрано» своей рубрики
+  await m.locator('.scalt .card').first().waitFor()
+  await m.getByRole('button', { name: '✓ Выбрать этот' }).click()
+  await m.getByText('✓ Выбрано — ушло HEAD на утверждение').waitFor()
+  await m.locator('.sheetbox .x').click()
+  await m.locator('.isec-pick .mktidea', { hasText: 'в кадре Куаныш Ахметов' }).waitFor()
+  assert.strictEqual(await m.locator('.isec-pick .isecr').first().textContent(), 'Қазақша')
   // 1б. Конвейер «объект → контент»: сдали объект — набор публикаций; без разрешения клиента в план не ставим
   sql("INSERT INTO objects (id, title, city, done_on, publish_ok) VALUES (7310, 'Кофейня Нура', 'Астана', current_date - 2, true), (7311, 'Детская Ерлана', 'Алматы', current_date - 1, null) ON CONFLICT (id) DO UPDATE SET done_on=EXCLUDED.done_on, publish_ok=EXCLUDED.publish_ok")
   await mktTab(m, 'Контент-план')

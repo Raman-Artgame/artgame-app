@@ -228,6 +228,17 @@ def _src_target(conn, d, b: SrcIn, when: date) -> tuple[str, str, int]:
     return src_folder(d, r["title"], name), name, r["id"]
 
 
+def shot_done(conn, folder: str | None, by: int):
+    """HEAD 07.12 «без механических действий»: первый исходник в папке съёмки — съёмка «снято», сценарий — в журнал «Отснято»."""
+    if not folder:
+        return
+    s = conn.execute("""UPDATE mkt_shoots SET status='done', updated_at=now() WHERE drive_folder=%s AND status IN ('proposed','planned')
+                        RETURNING id, idea_id""", (folder,)).fetchone()
+    if s and s["idea_id"]:
+        conn.execute("UPDATE mkt_ideas SET status='done', updated_at=now() WHERE id=%s AND status IN ('approved','work')", (s["idea_id"],))
+        db.audit(conn, by, "mkt_idea_shot", "mkt_ideas", s["idea_id"], {"shoot": s["id"]})
+
+
 @router.post("/mkt/src/uploads")
 def src_start(b: SrcIn, request: Request, p: dict = Depends(active)):
     """Телефон грузит исходник прямо в Google, в папку рубрики. Только видео, фото и звук."""
@@ -274,8 +285,10 @@ def src_done(file_id: int, b: SrcDone, p: dict = Depends(active)):
                 raise drive.fail(ex)
             if f["note"] not in m.get("parents", []) or int(m.get("size", -1)) != f["size"]:     # note — id папки, куда выдавали ссылку
                 raise HTTPException(400, "file mismatch")
+            folder = f["note"]
             f = conn.execute("UPDATE files SET drive_id=%s, status='ready', mime=%s, note=NULL WHERE id=%s RETURNING *",
                              (b.drive_id, m.get("mimeType") or f["mime"], file_id)).fetchone()
+            shot_done(conn, folder, p["id"])
             db.audit(conn, p["id"], "file_add", "files", file_id, {"kind": "src", "folder": f["src_folder"]})
         return links({**f, "by": p["full_name"]})
 
@@ -297,6 +310,11 @@ def idea_submit(idea_id: int, p: dict = Depends(active)):
             raise HTTPException(409, "идея уже отправлена")
         if not (r["text"] or "").strip():
             raise HTTPException(400, "напиши сценарий")
+        if not r["rubric_id"] and r["series_id"]:      # HEAD 07.12: из постоянной рубрики — папка Диска по умолчанию, без лишнего выбора
+            rid = conn.execute("SELECT rubric_id FROM mkt_series WHERE id=%s", (r["series_id"],)).fetchone()
+            if rid and rid["rubric_id"]:
+                conn.execute("UPDATE mkt_ideas SET rubric_id=%s WHERE id=%s", (rid["rubric_id"], idea_id))
+                r = {**r, "rubric_id": rid["rubric_id"]}
         if not r["rubric_id"]:
             raise HTTPException(400, "выбери рубрику")
         head = p["role_code"] == "head"       # своё HEAD утверждает сразу
