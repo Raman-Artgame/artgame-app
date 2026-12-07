@@ -32,3 +32,36 @@ def test_bot(client, monkeypatch):
     texts = [t for _, t, _ in out[n0:]]
     assert any("Сегодня выходит: «Кафе до/после»" in t for t in texts) and any("№881 Школа" in t for t in texts)
     assert mktnotify.daily(at) == 0                                               # один раз в день
+
+
+def test_returns_batched(client, monkeypatch):
+    """HEAD 07.12 «зачем мне столько сообщений»: HEAD о своих возвратах не получает ничего; автору — одно сообщение на пачку;
+    «фотки стрем» у поста агента — кадры больше не берём."""
+    out = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: out.append((tg, text, rows)))
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2001)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    ids = []
+    for t in ("Раз", "Два"):
+        r = client.post("/api/mkt/posts", json={"title": t, "plan_date": "2026-12-09", "caption": "текст"}, headers=hdr(2001)).json()
+        client.post(f"/api/mkt/posts/{r['id']}/submit", headers=hdr(2001))
+        ids.append(r["id"])
+    with db.pool.connection() as c:                      # пост агента Threads: автор — HEAD, с кадром
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city) VALUES (882, 'Кафе', 'Астана') ON CONFLICT DO NOTHING")
+        fid = c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags)
+                           VALUES (gen_random_uuid(), 882, 'media', 'x.jpg', 'image/jpeg', 1, 'dx', %s, 'ready', '{"beauty": 9}') RETURNING id""", (hid,)).fetchone()["id"]
+        ag = c.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, agent, status, author_id, file_ids)
+                          VALUES ('Агент', 'threads', 'post', '2026-12-09', 'т', 'threads', 'pending', %s, %s) RETURNING id""", (hid, [fid])).fetchone()["id"]
+    n0 = len(out)
+    for pid, note in ((ids[0], "Нейрослоп"), (ids[1], "Не тот объект"), (ag, "Фотки стрем")):
+        assert client.post(f"/api/mkt/posts/{pid}/review", json={"approve": False, "note": note}, headers=hdr(1000)).json()["status"] == "rejected"
+    assert len(out) == n0                                 # сразу — ничего, ни HEAD, ни автору
+    assert mktnotify.flush_returns(3) == 0                # HEAD ещё разбирает
+    assert mktnotify.flush_returns(0) == 1
+    tg, text, _ = out[-1]
+    assert tg == 2001 and "вернул 2 публикации" in text and "Нейрослоп" in text and "Не тот объект" in text
+    assert not any(x[0] == 1000 for x in out[n0:])
+    with db.pool.connection() as c:
+        assert c.execute("SELECT ai_tags->>'beauty' AS b FROM files WHERE id=%s", (fid,)).fetchone()["b"] == "0"

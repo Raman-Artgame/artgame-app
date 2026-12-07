@@ -2468,3 +2468,13 @@ body.web .partywrap { max-width: 760px; }
 .installhint div { flex: 1; }
 .installhint p { margin: 4px 0 0; }
 .installhint button { width: auto; flex: none; }
+
+/* 07.12 HEAD: метка площадки у каждой публикации и фильтр контент-плана */
+.chtag { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; padding: 0 3px; margin-right: 3px; border-radius: 4px;
+  font: 800 9px/1 var(--font, inherit); font-style: normal; letter-spacing: .02em; color: #111; background: var(--chc, #8a8a96); vertical-align: 1px; flex: none; }
+.calit .chtag { min-width: 14px; height: 12px; font-size: 7.5px; margin-right: 2px; }
+.chfilter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 6px 0; }
+.chfilter button { flex: none; white-space: nowrap; }
+.convchs { display: flex; gap: 6px; margin: 2px 0 4px; } .convchs span { display: inline-flex; align-items: center; font-size: 11px; font-weight: 700; }
+.thphotos { margin: 8px 0; } .thpgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin: 8px 0; }
+.thp { display: flex; flex-direction: column; gap: 4px; } .thp img { width: 100%; aspect-ratio: 4/5; object-fit: cover; border-radius: 10px; background: var(--alt); }

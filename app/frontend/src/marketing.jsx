@@ -468,6 +468,10 @@ function monthDays(ym) {
   return [...Array(lead).fill(null), ...Array.from({ length: n }, (_, i) => isoD(new Date(y, m - 1, i + 1)))]
 }
 
+// HEAD 07.12: «пометить Threads, TikTok, Instagram — чтобы не было каши»: у каждой публикации метка площадки и фильтр
+const CHS = { instagram: ['IG', '#d62976'], threads: ['@', '#e8e8ee'], tiktok: ['TT', '#25f4ee'], youtube: ['YT', '#ff3b30'], '2gis': ['2Г', '#2fb34a'], olx: ['OLX', '#3a77ff'], site: ['W', '#f5a524'], other: ['•', '#8a8a96'] }
+const ChTag = ({ ch }) => { const [t, c] = CHS[ch] || CHS.other; return <i className="chtag" style={{ '--chc': c }} aria-label={ch}>{t}</i> }
+
 function Plan({ can, onOpen, onNew }) {
   // HEAD 01.12: на телефоне шесть полосок закрывали план — свёрнуто в строку «отстаём по N из M», на компьютере раскрыто
   const [normsOpen, setNormsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100)
@@ -481,7 +485,11 @@ function Plan({ can, onOpen, onNew }) {
   useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(setD, () => {}) }, [tick])
   const pils = (d?.pillars?.items || []).map(x => x.title)
   const pcol = x => { const i = pils.indexOf(x.pillar || x.pillar_auto); return i >= 0 ? PCOL[i % PCOL.length] : '#6b6b78' }
-  const by = useMemo(() => (d?.items || []).reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d])
+  const [ch, setCh] = useState(() => { try { return localStorage.getItem('mkt.planCh') || '' } catch { return '' } })
+  const pickCh = v => { setCh(v); try { localStorage.setItem('mkt.planCh', v) } catch { /* без памяти */ } }
+  const chans = [...new Set((d?.items || []).map(x => x.channel))]
+  const items = (d?.items || []).filter(x => !ch || x.channel === ch)
+  const by = useMemo(() => items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d, ch])
   const groups = [...by]
   const nodate = by.get('') || []
   return <><div className="card mktplan">
@@ -489,6 +497,8 @@ function Plan({ can, onOpen, onNew }) {
       <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
     <div className="segf planview">{[['month', 'Месяц'], ['weeks', 'Недели'], ['list', 'Список']].map(([k, t]) =>
       <button key={k} className={view === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {d && chans.length > 1 && <div className="chips chfilter"><button className={!ch ? 'on' : ''} onClick={() => pickCh('')}>Все площадки</button>
+      {chans.map(k => <button key={k} className={ch === k ? 'on' : ''} onClick={() => pickCh(k)}><ChTag ch={k} /> {d.channels?.[k] || k} <span className="muted">{(d.items || []).filter(x => x.channel === k).length}</span></button>)}</div>}
     {d && <div className="mstats mkt4">
       <div><b>{d.counts.draft + d.counts.rejected}</b><span>черновики</span></div><div><b>{d.counts.pending + (d.counts.check || 0)}</b><span>на утверждении</span></div>
       <div><b>{d.counts.approved}</b><span>к выходу</span></div><div><b>{d.counts.published}</b><span>вышло</span></div></div>}
@@ -498,9 +508,9 @@ function Plan({ can, onOpen, onNew }) {
         {(by.get(sel) || []).length ? by.get(sel).map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />) : <p className="small muted">В этот день ничего не выходит.</p>}
         {can && <button className="ghost mini" onClick={() => onNew(sel)}>+ Публикация на {day(sel)}</button>}</div>}
       {view === 'weeks' && <Weeks ym={ym} by={by} d={d} pcol={pcol} onOpen={onOpen} onNew={can ? onNew : null} />}
-      {view === 'list' && (!d.items.length ? <p className="muted small">В этом месяце пока пусто.</p> :
+      {view === 'list' && (!items.length ? <p className="muted small">В этом месяце пока пусто.</p> :
         groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>{list.map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />)}</div>))}
-      {view !== 'list' && !d.items.length && <p className="muted small">В этом месяце пока пусто. Нажми на день или «+ Публикация».</p>}
+      {view !== 'list' && !items.length && <p className="muted small">В этом месяце пока пусто. Нажми на день или «+ Публикация».</p>}
       {view !== 'list' && nodate.length > 0 && <p className="small muted">Без даты: {nodate.length}. Они в «Списке».</p>}
       {view !== 'list' && <div className="callegend">{pils.map((t, i) => <span key={t}><i style={{ background: PCOL[i % PCOL.length] }} />{t}</span>)}
         <span className="calst"><b className="st-draft">▶</b>черновик</span><span className="calst"><b className="st-pending">▶</b>у HEAD</span>
@@ -533,7 +543,7 @@ function MonthCal({ ym, by, sel, setSel, pcol, gaps }) {
         aria-label={day(dt) + (xs.length ? `, публикаций ${xs.length}` : '')} onClick={() => setSel(dt === sel ? null : dt)}>
         <span className="caln">{+dt.slice(8)}</span>
         <span className="calits">{xs.slice(0, 4).map(x => <span key={x.id} className={'calit st-' + x.status} style={{ '--pc': pcol(x) }} title={x.title + (x.person ? ` · в кадре ${x.person}` : '')}>
-          <b>{x.status === 'published' ? '✓' : KIC[x.kind] || '•'}</b><em>{x.title}</em></span>)}
+          <b>{x.status === 'published' ? '✓' : KIC[x.kind] || '•'}</b><ChTag ch={x.channel} /><em>{x.title}</em></span>)}
           {more > 0 && <span className="calmore">+{more}</span>}</span>
       </button>
     })}</div>
@@ -561,7 +571,7 @@ function Weeks({ ym, by, d, pcol, onOpen, onNew }) {
         return <div key={dt} className={'wday' + (ys.length ? '' : ' none') + (dt === today ? ' today' : '')}>
           <span className="wdl">{WD[(new Date(dt + 'T00:00').getDay() + 6) % 7]}<b>{+dt.slice(8)}</b></span>
           <div className="wdits">{ys.length ? ys.map(x => <button key={x.id} className={'wit st-' + x.status} style={{ '--pc': pcol(x) }} onClick={() => onOpen(x)}>
-            <span className="witk">{KIC[x.kind] || '•'}</span><span className="witt"><b>{x.title}</b>
+            <span className="witk">{KIC[x.kind] || '•'}</span><span className="witt"><b><ChTag ch={x.channel} /> {x.title}</b>
               <span className="small">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}</span>{x.person && <span className="small wcam">🎥 {x.person}</span>}</span>
             <span className={'badge ' + ST[x.status][1]}>{ST[x.status][0]}</span></button>)
             : onNew && dt >= today ? <button className="wadd" onClick={() => onNew(dt)}>+ добавить</button> : <span className="small muted">—</span>}</div></div> })}</div>
@@ -587,15 +597,17 @@ function Conveyor({ onAdded }) {
   }
   return <div className="card conv">
     <b>С объектов: что выложить</b>
-    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). Нажми на объект — «В план» ставит черновик с датой.</p>
+    <p className="small muted">Проект сдан — из одной съёмки делаем 5–8 публикаций (Книга бренда, глава 6). Красная метка — сколько публикаций с объекта ещё не поставлено в план, ниже — на какие площадки. Это не оценка «крутости». Нажми на объект — «В план» ставит черновик с датой.</p>
     {msg && <p className="small">{msg}</p>}
     {/* HEAD 03.12: «красивее, не списком» — галерея крупных плиток с лучшим фото объекта; на телефоне листается пальцем */}
     <div className="convgal">{d.items.map(o => <button key={o.id} className={'convtile' + (open === o.id ? ' on' : '')} aria-expanded={open === o.id}
         onClick={() => setOpen(open === o.id ? null : o.id)}>
       <span className="convimg" style={o.cover ? { backgroundImage: `url(${o.cover})` } : null}>{!o.cover && <span className="convph">{(o.title || '?')[0]}</span>}</span>
-      <span className="convtop"><span className="convleft">{o.todo} {o.todo === 1 ? 'публикация' : o.todo < 5 ? 'публикации' : 'публикаций'}</span>
+      <span className="convtop"><span className="convleft">{o.todo ? `ещё ${o.todo} в план` : 'всё в плане'}</span>
         {o.review?.status === 'got' && <span className="convstar">⭐ отзыв</span>}</span>
       <span className="convcap"><b>{o.title}</b><span className="small">№{o.id} · {o.city} · сдан {day(o.done_on)}</span>
+        <span className="convchs">{Object.entries(o.items.filter(x => !x.post && !x.skip).reduce((m, x) => ({ ...m, [x.channel]: (m[x.channel] || 0) + 1 }), {}))
+          .map(([k, n]) => <span key={k}><ChTag ch={k} />{n}</span>)}</span>
         <span className="convmat">{[['фото', o.material.photos], ['до', o.material.before], ['после', o.material.after], ['процесс', o.material.process], ['видео', o.material.video]]
           .map(([t, n]) => <i key={t} className={n ? '' : 'none'}>{t} {n}</i>)}</span></span>
     </button>)}</div>
@@ -631,7 +643,7 @@ function PostRow({ x, d, onOpen }) {
   const f = x.files[0] || x.srcs?.[0]
   return <div className="mitem mktrow" onClick={() => onOpen(x)}>
     <span className="mthumb">{f?.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>{x.kind === 'stories' ? '◐' : x.kind === 'post' || x.kind === 'carousel' ? '▦' : '▶'}</span>}</span>
-    <div className="mbody"><b>{x.title}</b>
+    <div className="mbody"><b><ChTag ch={x.channel} /> {x.title}</b>
       <div className="small muted">{d.channels[x.channel]} · {d.kinds[x.kind]}{x.rubric ? ` · ${x.rubric}` : ''}{x.pillar || x.pillar_auto ? ` · ${x.pillar || x.pillar_auto}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.person ? ` · 🎥 ${x.person}` : ''}{x.code ? ` · «${x.code}»${x.code_leads ? ` → заявок ${x.code_leads}` : ''}` : ''}</div>
       <span className={'badge ' + ST[x.status][1]} style={{ marginLeft: 0 }}>{ST[x.status][0]}</span>
       {x.result && <span className={'badge ' + (x.result === 'good' ? 'ok' : 'hot')}>{x.result === 'good' ? 'дала результат' : 'без результата'}</span>}

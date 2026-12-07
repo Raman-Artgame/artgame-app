@@ -149,3 +149,5 @@ def run(limit: int = PER_RUN) -> dict:
 if __name__ == "__main__":     # таймер artgame-mediatag@: каждый час
     db.open_pool()
     print(json.dumps(run(int(sys.argv[1]) if len(sys.argv) > 1 else PER_RUN), ensure_ascii=False))
+    from . import mktbeauty          # HEAD 07.12: следом арт-директор оценивает новые кадры для Threads
+    print(json.dumps(mktbeauty.run(), ensure_ascii=False))

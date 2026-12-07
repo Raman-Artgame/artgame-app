@@ -14,6 +14,8 @@
 """
 from datetime import datetime, timezone
 
+import re
+
 from . import db, notify
 from .config import settings
 
@@ -53,7 +55,7 @@ def on_move(post_id: int, to: str, by: dict, note: str | None = None) -> int:
     """Публикация сменила шаг (marketing._move)."""
     sent = 0
     with db.pool.connection() as conn:
-        r = conn.execute("""SELECT m.*, a.tg_id AS author_tg, a.full_name AS author FROM mkt_posts m JOIN people a ON a.id=m.author_id
+        r = conn.execute("""SELECT m.*, a.tg_id AS author_tg, a.full_name AS author, a.role_code AS author_role FROM mkt_posts m JOIN people a ON a.id=m.author_id
                             WHERE m.id=%s""", (post_id,)).fetchone()
         if not r:
             return 0
@@ -66,11 +68,33 @@ def on_move(post_id: int, to: str, by: dict, note: str | None = None) -> int:
         elif to == "check":
             for x in _people(conn, "role_code='marketer' AND mkt_job='lead'"):
                 sent += _send(x["tg_id"], f"🔎 На проверку: {t}, автор {r['author']}. «Маркетинг» → «Проверка».", [_app_row()])
-        elif to in ("approved", "rejected") and r["author_id"] != by.get("id"):
-            text = f"✅ HEAD утвердил {t}. Выкладывай в срок." if to == "approved" else f"↩ Вернули {t}: {note or r['review_note'] or 'без причины'}"
-            sent += _send(r["author_tg"], text)
-        elif to == "published" and r["author_id"] != by.get("id"):
+        elif to == "rejected":
+            why = note or r["review_note"] or "без причины"
+            if r.get("agent") and re.search(r"фот|картин|кадр|снимк", why, re.I) and r.get("file_ids"):
+                # HEAD 07.12: «фотки стрем», «фото и текст не сходятся» — эти кадры агенту больше не брать
+                conn.execute("""UPDATE files SET ai_tags = coalesce(ai_tags, '{}'::jsonb) || jsonb_build_object('beauty', 0, 'beauty_why', %s::text)
+                                WHERE id = ANY(%s)""", ("HEAD вернул пост: " + why[:120], list(r["file_ids"])))
+            # HEAD 07.12 «зачем мне столько сообщений»: о своём же возврате не пишем; автору — одним сообщением пачкой (flush_returns)
+            if r["author_id"] != by.get("id") and r["author_tg"] and r["author_tg"] != by.get("tg_id") and r["author_role"] != "head":
+                conn.execute("INSERT INTO mkt_ret_queue (tg_id, line) VALUES (%s, %s)", (r["author_tg"], f"• {t}: {why}"))
+        elif to == "approved" and r["author_id"] != by.get("id") and r["author_role"] != "head" and r["author_tg"] != by.get("tg_id"):
+            sent += _send(r["author_tg"], f"✅ HEAD утвердил {t}. Выкладывай в срок.")
+        elif to == "published" and r["author_id"] != by.get("id") and r["author_role"] != "head" and r["author_tg"] != by.get("tg_id"):
             sent += _send(r["author_tg"], f"🚀 Вышло: {t}" + (f"\n{r['url']}" if r["url"] else ""))
+    return sent
+
+
+def flush_returns(min_age_min: int = 3) -> int:
+    """Возвраты пачкой: HEAD разбирает подряд — автору одно сообщение, когда HEAD закончил (3 мин тишины)."""
+    sent = 0
+    with db.pool.connection() as conn:
+        tgs = [x["tg_id"] for x in conn.execute("""SELECT tg_id FROM mkt_ret_queue GROUP BY tg_id
+                                                  HAVING max(at) < now() - make_interval(mins => %s)""", (min_age_min,))]
+        for tg in tgs:
+            lines = [x["line"] for x in conn.execute("DELETE FROM mkt_ret_queue WHERE tg_id=%s RETURNING line, at", (tg,)).fetchall()]
+            if lines:
+                head = f"↩ HEAD вернул {len(lines)} публикаци{'ю' if len(lines) == 1 else 'и' if len(lines) < 5 else 'й'}:\n"
+                sent += _send(tg, head + "\n".join(lines[:15]) + (f"\n…и ещё {len(lines) - 15}" if len(lines) > 15 else ""), [_app_row()])
     return sent
 
 

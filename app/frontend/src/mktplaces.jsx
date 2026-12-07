@@ -183,6 +183,24 @@ function ThreadsConnect({ d, onDone }) {
 
 // Threads-агент (HEAD 03.12): план недели → «у HEAD» → выходит сам по «Утверждаю»; комментарии — ответ по кнопке.
 const TST = { pending: ['у HEAD', 'warn'], approved: ['утверждено', 'ok'], published: ['вышло', 'ok'], rejected: ['вернул', 'hot'], draft: ['черновик', ''] }
+// «Отбор фото» (HEAD 07.12: «не понимает, что красиво»): кадры, которые арт-директор сейчас пустил бы в Threads. «Не то» — кадр уходит навсегда.
+function ThreadsPhotos() {
+  const [open, setOpen] = useState(false)
+  const [list, setList] = useState(null)
+  const [err, setErr] = useState('')
+  const load = () => { setList(null); setErr(''); api('/mkt/threads/photos?n=12').then(r => setList(r.items), e => setErr(e.message)) }
+  return <div className="thphotos">
+    <button className="ghost mini" aria-expanded={open} onClick={() => { setOpen(!open); if (!open && !list) load() }}>🖼 Отбор фото для Threads {open ? '▴' : '▾'}</button>
+    {open && <>{err ? <p className="small why">{err}</p> : !list ? <p className="small muted">Арт-директор смотрит кадры… до минуты.</p>
+      : !list.length ? <p className="small muted">Красивых кадров пока нет — арт-директор досматривает архив каждый час.</p>
+      : <><p className="small muted">Так сейчас выглядит отбор: только готовые работы с красотой 8+ из 10. Нажми «Не то» — кадр больше не попадёт в Threads.</p>
+        <div className="thpgrid">{list.map(f => <div key={f.id} className="thp">
+          <img src={f.thumb} alt="" loading="lazy" /><span className="small">{f.beauty}/10 · {f.why || ''}</span>
+          <button className="ghost mini" onClick={() => api(`/mkt/threads/photos/${f.id}/bad`, { method: 'POST', body: {} }).then(() => setList(l => l.filter(x => x.id !== f.id)), e => setErr(e.message))}>Не то</button></div>)}</div>
+        <button className="ghost mini" onClick={load}>↻ Другие кадры</button></>}</>}
+  </div>
+}
+
 function ThreadsAgent() {
   const [d, setD] = useState(null)
   const [tick, setTick] = useState(0)
@@ -206,6 +224,7 @@ function ThreadsAgent() {
     {d.head && <div className="seg"><button disabled={busy} onClick={() => go('/mkt/threads/run')}>{busy ? 'Пишу…' : 'Собрать неделю сейчас'}</button>
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/approve')}>✅ Утвердить все {pend}</button>}
       {pend > 0 && <button className="ghost" disabled={busy} onClick={() => go('/mkt/threads/run', { redo: true })}>↻ Собрать заново</button>}</div>}
+    {d.head && <ThreadsPhotos />}
     {d.head && <label className="small thauto"><input type="checkbox" checked={!!d.auto} disabled={busy} onChange={e => go('/mkt/threads/auto', { on: e.target.checked })} />
       {' '}Полная автоматика — агент пишет и выкладывает сам, без «Утверждаю». Пост можно снять до выхода.</label>}
     {!d.posts.length ? <p className="small muted">Постов пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost">

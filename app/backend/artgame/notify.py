@@ -528,7 +528,7 @@ def main():
         print(f"receipt_check: {ex}")
     try:   # маркетинг (HEAD 03.12): что сегодня выходит, сданные объекты для конвейера, бюджет ИИ 80 %
         from . import mktnotify
-        print(f"mkt_daily={mktnotify.daily()}")
+        print(f"mkt_daily={mktnotify.daily()} mkt_returns={mktnotify.flush_returns()}")
     except Exception as ex:  # noqa: BLE001
         print(f"mkt_daily: {ex}")
     try:   # «Площадки» (HEAD 03.12): «горит» по срокам объявлений и «Час площадок» в выбранное HEAD время

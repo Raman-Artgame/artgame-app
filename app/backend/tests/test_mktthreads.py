@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 
 from conftest import hdr
 
-from artgame import db, mktbudget, mktthreads, notify
+from artgame import mktbeauty, db, mktbudget, mktthreads, notify
 
 
 def test_agent(client, monkeypatch):
@@ -153,34 +153,60 @@ def test_plan_with_media(client, monkeypatch):
             return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags)
                                 VALUES (gen_random_uuid(), %s, 'media', %s, %s, 1, %s, %s, 'ready', %s) RETURNING id""",
                              (o, n, mime, "d" + n, hid, _j.dumps(tags) if tags else None)).fetchone()["id"]
-        after = put(901, "a.jpg", "image/jpeg", {"project": True, "nice": 5, "stage": "после"})
+        # HEAD 07.12: в Threads — только красивые готовые работы (арт-директор mktbeauty), не эскизы, не процесс
+        after = put(901, "a.jpg", "image/jpeg", {"project": True, "nice": 5, "stage": "после", "beauty": 9, "art_kind": "готовая работа"})
         proc = put(901, "p.jpg", "image/jpeg", {"project": True, "nice": 3, "stage": "процесс"})
-        before = put(901, "b.jpg", "image/jpeg", {"project": True, "nice": 2, "stage": "до"})
+        put(901, "b.jpg", "image/jpeg", {"project": True, "nice": 2, "stage": "до"})
         put(901, "taxi.png", "image/png", {"project": False, "shot": "экран или документ"})
+        put(901, "u.jpg", "image/jpeg", {"project": True, "nice": 4, "stage": "после", "beauty": 5, "art_kind": "готовая работа"})   # некрасиво
         vid = put(901, "r.mp4", "video/mp4", {"project": True, "nice": 4})
-        c902 = put(902, "c.jpg", "image/jpeg", {"project": True, "nice": 4, "stage": "после"})
-        assert mktthreads.pick_media(c, [901], "carousel") == [before, proc, after]
+        c902 = put(902, "c.jpg", "image/jpeg", {"project": True, "nice": 4, "stage": "после", "beauty": 8, "art_kind": "готовая работа"})
+        put(902, "s.jpg", "image/jpeg", {"project": True, "nice": 5, "stage": "после", "shot": "эскиз"})                         # эскиз по автометке
+        put(902, "m.jpg", "image/jpeg", {"project": True, "nice": 5, "stage": "после", "beauty": 9, "art_kind": "эскиз или макет"})  # макет
+        c.execute("INSERT INTO objects (id, title, city, status) VALUES (903, 'Кафе', 'Алматы', 'active') ON CONFLICT (id) DO NOTHING")
+        fresh = put(903, "f.jpg", "image/jpeg", {"project": True, "nice": 4, "stage": "после"})                                  # ещё без оценки
+        from PIL import Image as _I
+        import io as _io
+        buf = _io.BytesIO(); _I.new("RGB", (8, 8), "red").save(buf, "JPEG")
+        asked = []
+        monkeypatch.setattr(mktbeauty, "THUMB", lambda f: buf.getvalue())
+        monkeypatch.setattr(mktbeauty, "ASK", lambda img: asked.append(1) or {"art_kind": "готовая работа", "beauty": 9, "why": "ровно", "_usd": 0.003, "_model": "claude-sonnet-5-5"})
+        assert mktthreads.pick_media(c, [901], "carousel") == [after]
         assert mktthreads.pick_media(c, [901], "photo") == [after]
         assert mktthreads.pick_media(c, [901], "video") == [vid]
-        assert mktthreads.pick_media(c, [902], "video") == [c902]                     # видео нет — фото
-        assert mktthreads.pick_media(c, [902, 901], "carousel") == [c902, after]      # подборка объектов
+        assert mktthreads.pick_media(c, [902], "video") == [c902]                     # видео нет — красивое фото
+        assert set(mktthreads.pick_media(c, [902, 901], "carousel")) == {c902, after}
         assert mktthreads.pick_media(c, [901], "none") == [] and mktthreads.pick_media(c, [], "video") == []
-        # без объекта — лучшие кадры архива: по одному с объекта, только nice ≥ 4, без скринов
-        assert set(mktthreads.pick_media(c, [], "carousel")) == {after, c902}
-        assert mktthreads.pick_media(c, [], "photo") in ([after], [c902])
-        assert mktthreads.pick_media(c, [], "carousel", {after}) == [c902]
-        assert "№901 Паркинг, Шымкент (фото 3, видео 1)" in mktthreads.context(c, _d(2026, 12, 7))
+        assert not asked
+        # без объекта — архив: красивых двое, просим 4 → арт-директор досматривает новый кадр
+        assert set(mktthreads.pick_media(c, [], "carousel")) == {after, c902, fresh} and len(asked) == 1
+        assert c.execute("SELECT ai_tags->>'beauty' AS b FROM files WHERE id=%s", (fresh,)).fetchone()["b"] == "9"
+        assert mktthreads.pick_media(c, [], "photo") in ([after], [c902], [fresh])
+        assert set(mktthreads.pick_media(c, [], "carousel", {after})) == {c902, fresh}
+        assert proc not in mktthreads.pick_media(c, [], "carousel")
+        assert "№901 Паркинг, Шымкент (фото 4, красивых 1, видео 1)" in mktthreads.context(c, _d(2026, 12, 7))
 
-    def write(conn, week):
-        return [{"day": 2, "slot": 0, "pillar": "Работы", "topic": "Паркинг", "angle": "", "objects": [901], "media": "carousel", "text": "Было — стало"},
-                {"day": 3, "slot": 1, "pillar": "Вовлечение", "topic": "Вопрос", "angle": "", "objects": [], "media": "none", "text": "Какую стену?"}]
+    seen = {}
+    def write(conn, week, bank=None):                     # HEAD 07.12: посты от фото-банка; чужой кадр в карусели отсекается
+        seen["bank"] = [x["id"] for x in bank or []]
+        return [{"day": 2, "slot": 0, "pillar": "Работы", "topic": "Паркинг", "angle": "", "objects": [901], "media": "carousel", "photos": [after, c902, 999], "text": "Было — стало"},
+                {"day": 3, "slot": 1, "pillar": "Вовлечение", "topic": "Вопрос", "angle": "", "objects": [], "media": "none", "photos": [], "text": "Какую стену?"}]
     monkeypatch.setattr(mktthreads, "WRITE", write)
+    checked = []
+    monkeypatch.setattr(mktbeauty, "CHECK", lambda conn, text, fids: checked.append(fids) or {"match": True, "text": text})
     assert mktthreads.plan_week(_d(2026, 12, 7))["n"] == 2
+    assert {after, c902} <= set(seen["bank"]) and checked == [[after]]
     d = client.get("/api/mkt/threads", headers=hdr(1000)).json()
     car = next(x for x in d["posts"] if x["caption"] == "Было — стало")
-    assert [f["id"] for f in car["files"]] == [before, proc, after] and car["files"][0]["thumb"]
+    assert [f["id"] for f in car["files"]] == [after] and car["files"][0]["thumb"]
+    # «Отбор фото» у HEAD и «Не то»
+    ph = client.get("/api/mkt/threads/photos", headers=hdr(1000)).json()["items"]
+    assert ph and after not in [x["id"] for x in ph] and all(x["beauty"] >= 8 for x in ph)   # кадр недели не повторяется
+    bad = ph[0]["id"]
+    assert client.post(f"/api/mkt/threads/photos/{bad}/bad", headers=hdr(1000)).json()["ok"]
+    assert bad not in [x["id"] for x in client.get("/api/mkt/threads/photos", headers=hdr(1000)).json()["items"]]
     with db.pool.connection() as c:
-        assert c.execute("SELECT kind, object_id FROM mkt_posts WHERE caption='Было — стало'").fetchone() == {"kind": "carousel", "object_id": 901}
+        assert c.execute("SELECT kind, object_id FROM mkt_posts WHERE caption='Было — стало'").fetchone() == {"kind": "post", "object_id": 901}   # в «карусели» один красивый кадр объекта — пост с фото
     assert mktthreads.plan_week(_d(2026, 12, 7))["skip"]
     assert mktthreads.plan_week(_d(2026, 12, 7), redo=True)["n"] == 2                   # пересобрал: старые — «отменено», не удалены
     with db.pool.connection() as c:
@@ -197,7 +223,7 @@ def test_full_auto(client, monkeypatch):
     client.post(f"/api/people/{k}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "lead"}, headers=hdr(1000))
     assert client.post("/api/mkt/threads/auto", json={"on": True}, headers=hdr(2700)).status_code == 403
     assert client.post("/api/mkt/threads/auto", json={"on": True}, headers=hdr(1000)).json()["ok"]
-    monkeypatch.setattr(mktthreads, "WRITE", lambda conn, week: [
+    monkeypatch.setattr(mktthreads, "WRITE", lambda conn, week, bank=None: [
         {"day": 2, "slot": 0, "pillar": "Работы", "topic": "А", "angle": "", "objects": [], "media": "none", "text": "Раз"},
         {"day": 3, "slot": 1, "pillar": "Вовлечение", "topic": "Б", "angle": "", "objects": [], "media": "none", "text": "Два"}])
     assert mktthreads.plan_week(_d(2026, 12, 7))["n"] == 2

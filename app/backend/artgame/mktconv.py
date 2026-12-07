@@ -61,7 +61,7 @@ def conveyor(p: dict = Depends(active)):
             posts = {r["conv_key"]: r for r in conn.execute(
                 "SELECT id, conv_key, status, plan_date FROM mkt_posts WHERE object_id=%s AND conv_key IS NOT NULL AND status<>'cancelled'", (o["id"],))}
             skip = {r["conv_key"] for r in conn.execute("SELECT conv_key FROM mkt_conv_skip WHERE object_id=%s", (o["id"],))}
-            items = [{"key": k, "title": t, "kind": kind, "need": need,
+            items = [{"key": k, "title": t, "kind": kind, "channel": ch, "need": need,
                       "post": posts.get(k), "skip": k in skip} for k, (t, kind, ch, d, need, _pl) in ITEMS.items()]
             todo = [x for x in items if not x["post"] and not x["skip"]]
             if not todo:

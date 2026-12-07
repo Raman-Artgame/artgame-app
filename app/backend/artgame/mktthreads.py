@@ -47,8 +47,9 @@ PILLARS = ["Работы", "Экспертность", "Закулисье", "П
 PLAN_SCHEMA = {"type": "object", "properties": {"posts": {"type": "array", "items": {"type": "object", "properties": {
     "day": {"type": "integer"}, "slot": {"type": "integer"}, "pillar": {"type": "string", "enum": PILLARS},
     "topic": {"type": "string"}, "angle": {"type": "string"},
-    "objects": {"type": "array", "items": {"type": "integer"}}, "media": {"type": "string", "enum": ["photo", "carousel", "video", "none"]}},
-    "required": ["day", "slot", "pillar", "topic", "angle", "objects", "media"], "additionalProperties": False}},
+    "objects": {"type": "array", "items": {"type": "integer"}}, "media": {"type": "string", "enum": ["photo", "carousel", "video", "none"]},
+    "photos": {"type": "array", "items": {"type": "integer"}}},
+    "required": ["day", "slot", "pillar", "topic", "angle", "objects", "media", "photos"], "additionalProperties": False}},
     "why": {"type": "string"}}, "required": ["posts", "why"], "additionalProperties": False}
 TEXT_SCHEMA = {"type": "object", "properties": {"texts": {"type": "array", "items": {"type": "object", "properties": {
     "n": {"type": "integer"}, "text": {"type": "string"}}, "required": ["n", "text"], "additionalProperties": False}}},
@@ -176,16 +177,17 @@ def context(conn, week: date) -> str:
                           WHERE m.channel='threads' AND m.published_at >= now() - interval '35 days'
                           ORDER BY coalesce(s.views,0) DESC LIMIT 12""").fetchall()
     nope = [f"{r['title']} — {r['review_note']}" for r in conn.execute(
-        """SELECT title, review_note FROM mkt_posts WHERE channel='threads' AND status='rejected' ORDER BY updated_at DESC LIMIT 6""")]
-    objs = [f"№{r['id']} {r['title']}, {r['city'] or ''} (фото {r['ph']}, видео {r['vi']})" for r in conn.execute(
+        """SELECT title, review_note FROM mkt_posts WHERE channel='threads' AND status IN ('rejected','cancelled') AND review_note IS NOT NULL AND review_note <> 'пересобрано' ORDER BY updated_at DESC LIMIT 12""")]
+    objs = [f"№{r['id']} {r['title']}, {r['city'] or ''} (фото {r['ph']}, красивых {r['bt']}, видео {r['vi']})" for r in conn.execute(
         f"""SELECT o.id, o.title, o.city,
+                   (SELECT count(*) FROM files f WHERE f.object_id=o.id AND {mktbeauty_ok()}) AS bt,
                    (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'image/%%' AND f.kind IN ('media','photo') AND {PROJECT_ONLY}) AS ph,
                    (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.status='ready' AND f.mime LIKE 'video/%%' AND f.kind='media') AS vi
             FROM objects o WHERE o.done_on >= current_date - 60 AND o.publish_ok IS DISTINCT FROM false ORDER BY o.done_on DESC LIMIT 10""")]
     out = [f"Неделя с {week:%d.%m.%Y}. Слоты: 0 — {SLOTS[0]}, 1 — {SLOTS[1]}; дни 0–6 (пн–вс).",
            "Доли столпов за месяц: " + ", ".join(sh), "Рубрики команды: " + ", ".join(rub)]
     if objs:
-        out.append("Сданные объекты (можно показывать; в скобках — сколько материала в «Медиа»): " + "; ".join(objs))
+        out.append("Сданные объекты (можно показывать; в скобках — сколько материала в «Медиа»; «красивых» — готовых работ, которые арт-директор пропустил в ленту: объект с 0 красивых не бери под фото-пост): " + "; ".join(objs))
     if top:
         out.append("Прошлые посты Threads (просмотры/лайки/ответы): " + "; ".join(
             f"«{r['title']}» [{r['pillar'] or '-'}] {r['views'] or 0}/{r['likes'] or 0}/{r['replies'] or 0}" for r in top))
@@ -194,20 +196,31 @@ def context(conn, week: date) -> str:
     return "\n".join(out)
 
 
-def write(conn, week: date) -> list[dict]:
-    """Opus — план, Sonnet — тексты. Возвращает [{day, slot, pillar, topic, text}]."""
+def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
+    """Opus — план, Sonnet — тексты. HEAD 07.12: сначала фото-банк красивых кадров, посты пишутся ОТ фото.
+    Возвращает [{day, slot, pillar, topic, text, media, objects, photos}]."""
+    bank = bank or []
     ctx = context(conn, week)
-    plan = AI("threads_plan", VOICE, ctx + "\nСоставь план на неделю: 10–14 постов, баланс столпов, разные форматы (мысль, история "
+    fb = "\n".join(f"Ф{x['id']} — №{x['object_id']} {x['title']}, {x['city'] or ''}: {x['descr'] or ''}" for x in bank)
+    by_id = {x["id"]: x for x in bank}
+    plan = AI("threads_plan", VOICE, ctx + ("\nФото-банк недели (красивые готовые работы, отобраны арт-директором; номер Ф — для photos):\n" + fb if fb else "\nФото-банк пуст: посты без фото (media none) или видео объекта.")
+              + "\nСоставь план на неделю: 10–14 постов, баланс столпов, разные форматы (мысль, история "
               "с объекта, вопрос к аудитории, разбор ошибки клиента, закулисье). topic — до 60 знаков, angle — чем зацепит.\n"
-              "Threads — визуальная лента: у большинства постов должна быть картинка. objects — номера объектов из списка, чьи фото/видео "
-              "показать; media: photo — одно фото, carousel — 3–5 фото, video — готовый ролик объекта (только если видео > 0), "
-              "none — чистый текст (не больше трети постов). HEAD 04.12: к конкретному нашему объекту привязывай НЕ БОЛЬШЕ ОДНОГО поста "
-              "из шести; остальные — про ремесло, команду, мысли, вопросы: objects пусто, а media photo/carousel — тогда приложение "
-              "само возьмёт лучшие кадры из всего архива «Медиа» (объект в тексте не называй). Не выбирай объект без фото.", PLAN_SCHEMA)
+              "Threads — визуальная лента: у большинства постов должна быть картинка. ФОТО ТОЛЬКО ИЗ ФОТО-БАНКА (HEAD 07.12): "
+              "photos — номера Ф (только число): media photo — 1 кадр, carousel — 2–4 кадра ОДНОГО объекта. Пост пишется от фото: "
+              "его тема — то, что на этих кадрах по описанию. Нельзя: эскиз, процесс, «слева/справа», другой объект или город, "
+              "если этого нет на кадрах. Пост-мысль или вопрос с фото — кадр как настроение, в тексте не описывай того, чего на нём нет, "
+              "и объект не называй. Каждый кадр — один раз за неделю. video — готовый ролик объекта: objects — номер объекта "
+              "(только если видео > 0), photos пусто. none — чистый текст, photos пусто (не больше трети постов). "
+              "HEAD 04.12: называть наш объект — не больше одного поста из шести.", PLAN_SCHEMA)
     _rec(conn, "threads_plan", plan)
     posts = plan["posts"][:14]
-    lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}" for i, p in enumerate(posts))
-    txt = AI("threads_post", VOICE, ctx + f"\nНапиши тексты постов по плану (до {MAX} знаков каждый, n — номер):\n" + lst, TEXT_SCHEMA, 8000)
+    def shown(p):
+        d = [by_id[i]["descr"] or "" for i in p.get("photos") or [] if i in by_id]
+        return f" | на фото: {'; '.join(d)}" if d else ""
+    lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}{shown(p)}" for i, p in enumerate(posts))
+    txt = AI("threads_post", VOICE, ctx + f"\nНапиши тексты постов по плану (до {MAX} знаков каждый, n — номер). Если указано "
+             "«на фото» — текст только про то, что на этих кадрах:\n" + lst, TEXT_SCHEMA, 8000)
     _rec(conn, "threads_post", txt)
     by = {t["n"]: t["text"].strip()[:MAX] for t in txt["texts"]}
     return [{**p, "text": by[i]} for i, p in enumerate(posts) if by.get(i)]
@@ -220,58 +233,39 @@ ARCHIVE_NICE = 4     # кадры из архива — только краси�
 REUSE_DAYS = 120     # кадр из архива не повторяем в Threads 4 месяца
 
 
+def mktbeauty_ok() -> str:
+    from . import mktbeauty
+    return f"{mktbeauty.HARD} AND (f.ai_tags->>'beauty')::int >= {mktbeauty.BEAUTY_MIN} AND f.ai_tags->>'art_kind' = 'готовая работа'"
+
+
 def pick_archive(conn, n: int, skip: set[int]) -> list[int]:
-    """HEAD 04.12: «у нас огромная куча фото с объектов» — лучшие кадры всего архива «Медиа», не только свежих объектов.
-    Разные объекты, без повторов за 4 месяца; объект против показа — нет."""
-    rows = conn.execute(f"""SELECT DISTINCT ON (f.object_id) f.id FROM files f JOIN objects o ON o.id=f.object_id
-                            WHERE f.kind='media' AND f.status='ready' AND f.mime LIKE 'image/%%' AND {PROJECT_ONLY}
-                              AND f.review IS DISTINCT FROM 'rejected' AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'
-                              AND coalesce((f.ai_tags->>'nice')::int, 0) >= %s AND o.publish_ok IS DISTINCT FROM false
-                              AND NOT (f.id = ANY(%s))
-                              AND NOT EXISTS (SELECT 1 FROM mkt_posts m WHERE m.channel='threads' AND m.status<>'cancelled'
-                                              AND f.id = ANY(m.file_ids) AND m.plan_date >= current_date - %s)
-                            ORDER BY f.object_id, (f.ai_tags->>'nice')::int DESC, random()""",
-                         (ARCHIVE_NICE, list(skip) or [0], REUSE_DAYS)).fetchall()
-    ids = [r["id"] for r in rows]
-    import random
-    random.shuffle(ids)
-    return ids[:n]
+    """HEAD 04.12: «у нас огромная куча фото с объектов» — кадры всего архива «Медиа». HEAD 07.12: только красивые готовые
+    работы — отбор арт-директора (mktbeauty), эскизы, процесс и рабочие фото не берём."""
+    from . import mktbeauty
+    return mktbeauty.pick(conn, n, skip)
 
 
 def pick_media(conn, oids: list[int], media: str, skip: set[int] | None = None) -> list[int]:
-    """Фото/видео к посту из «Медиа» (HEAD 04.12: «полноценно, с фотографиями»): по автометкам. Объект указан — его кадры;
-    не указан — лучшие кадры всего архива."""
-    from .mktlib import cover_sql
+    """Фото/видео к посту из «Медиа» (HEAD 04.12: «полноценно, с фотографиями»). Объект указан — его красивые готовые
+    кадры (HEAD 07.12: не до/процесс, не эскизы); красивых у объекта нет — лучшие кадры архива."""
+    from . import mktbeauty
     oids = [int(o) for o in oids or [] if o][:5]
+    skip = skip or set()
     if media == "none":
         return []
-    if not oids:
-        return pick_archive(conn, 1 if media == "photo" else 4, skip or set()) if media in ("photo", "carousel") else []
-    base = f"""FROM files f WHERE f.object_id = ANY(%s) AND f.status='ready' AND f.kind IN ('media','photo')
-               AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY} AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'"""
-    nice = "coalesce((f.ai_tags->>'nice')::int, 2) DESC, f.created_at DESC"
-    if media == "video":
-        r = conn.execute(f"SELECT f.id {base} AND f.mime LIKE 'video/%%' AND f.kind='media' ORDER BY {nice} LIMIT 1", (oids,)).fetchone()
+    n = 1 if media == "photo" else 4
+    if media == "video" and oids:
+        r = conn.execute(f"""SELECT f.id FROM files f WHERE f.object_id = ANY(%s) AND f.status='ready' AND f.kind='media'
+                             AND f.mime LIKE 'video/%%' AND f.review IS DISTINCT FROM 'rejected' AND {PROJECT_ONLY}
+                             AND coalesce(f.ai_tags->>'ok', 'true') <> 'false' AND coalesce(f.ai_tags->>'stage', '') <> 'до'
+                             ORDER BY f.review = 'approved' DESC, coalesce((f.ai_tags->>'nice')::int, 2) DESC, f.created_at DESC LIMIT 1""",
+                         (oids,)).fetchone()
         if r:
             return [r["id"]]
-        media = "carousel"
-    if media == "carousel" and len(oids) > 1:          # подборка: по лучшему фото с каждого объекта
-        ids = [r["c"] for r in conn.execute(f"SELECT {cover_sql('o.id')} AS c FROM unnest(%s::bigint[]) WITH ORDINALITY AS o(id, n) ORDER BY n", (oids,))]
-        return [i for i in ids if i][:10]
-    if media == "carousel":                             # один объект: до → процесс → после → детали
-        rows = conn.execute(f"""SELECT f.id, coalesce(f.ai_tags->>'stage', '') AS st {base} AND f.mime LIKE 'image/%%' ORDER BY {nice} LIMIT 40""",
-                            (oids,)).fetchall()
-        order = {"до": 0, "процесс": 1, "после": 2, "готово": 2}
-        got, seen = [], {}
-        for r in rows:                                   # не больше двух кадров одной стадии
-            if seen.get(r["st"], 0) < 2:
-                seen[r["st"]] = seen.get(r["st"], 0) + 1
-                got.append(r)
-        got = sorted(got[:5], key=lambda r: order.get(r["st"], 3))
-        if len(got) > 1:
-            return [r["id"] for r in got]
-    r = conn.execute(f"SELECT {cover_sql('%s')} AS c", (oids[0],)).fetchone()
-    return [r["c"]] if r and r["c"] else []
+    if media not in ("photo", "carousel", "video") or (media == "video" and not oids):
+        return []
+    got = mktbeauty.pick(conn, n, skip, oids) if oids else []
+    return got or mktbeauty.pick(conn, n, skip)
 
 
 def plan_week(today: date | None = None, by: int | None = None, redo: bool = False) -> dict:
@@ -290,28 +284,47 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
         head = conn.execute("SELECT id FROM people WHERE role_code='head' AND status='active' ORDER BY id LIMIT 1").fetchone()
         if not head:
             return {"ok": False, "error": "нет HEAD"}
+        from . import mktbeauty
+        bank = mktbeauty.bank(conn, 18)                  # HEAD 07.12: сначала красивые кадры, потом тексты от них
         try:
-            posts = WRITE(conn, week)
+            posts = WRITE(conn, week, bank)
         except Exception as e:  # noqa: BLE001
             _put(conn, "threads_run", {"at": datetime.now(timezone.utc), "ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"})
             return {"ok": False, "error": type(e).__name__}
-        ids = []
+        ids, ready, used = [], [], set()
+        by_id = {x["id"]: x for x in bank}
+        for p in posts:                                  # кадры поста и проверка «текст ↔ фото» — до записи, вне транзакции
+            d = week + timedelta(days=max(0, min(6, p["day"])))
+            at = SLOTS[1 if p["slot"] else 0]
+            if d < today or (d == today and at <= datetime.now(TZ).strftime("%H:%M")):
+                continue
+            media, objs = p.get("media") or "none", p.get("objects") or []
+            oid = None
+            if media in ("photo", "carousel"):
+                fids = [i for i in dict.fromkeys(p.get("photos") or []) if i in by_id and i not in used]
+                if fids:
+                    oid = by_id[fids[0]]["object_id"]
+                    fids = [i for i in fids if by_id[i]["object_id"] == oid][:1 if media == "photo" else 4]   # один объект на пост
+            elif media == "video":
+                fids = pick_media(conn, objs, "video", used)
+                oid = objs[0] if fids else None
+            else:
+                fids = []
+            text, note = p["text"], None
+            if fids and media != "video":
+                chk = mktbeauty.CHECK(conn, text, fids)
+                if chk.get("match") is False and (chk.get("text") or "").strip():
+                    text, note = chk["text"].strip()[:MAX], "текст подогнан под фото"
+            used.update(fids)
+            oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
+            ready.append((p, d, at, fids, oid, text, note))
         with conn.transaction():
-            used: set[int] = set()
             auto = bool((_get(conn, "threads_auto", None) or {}).get("on"))   # HEAD 04.12: «полная автоматика»
-            for p in posts:
-                d = week + timedelta(days=max(0, min(6, p["day"])))
-                at = SLOTS[1 if p["slot"] else 0]
-                if d < today or (d == today and at <= datetime.now(TZ).strftime("%H:%M")):
-                    continue
-                fids = pick_media(conn, p.get("objects") or [], p.get("media") or "none", used)
-                used.update(fids)
-                oid = (p.get("objects") or [None])[0]
-                oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
+            for p, d, at, fids, oid, text, note in ready:
                 ids.append(conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, pillar, agent, status, submitted_at, author_id,
                                                                   file_ids, object_id, reviewed_by, reviewed_at)
                                            VALUES (%s,'threads',%s,%s,%s,%s,%s,'threads',%s,now(),%s,%s,%s,%s,%s) RETURNING id""",
-                                        (p["topic"][:200], "carousel" if len(fids) > 1 else "post", d, at, p["text"], p["pillar"],
+                                        (p["topic"][:200], "carousel" if len(fids) > 1 else "post", d, at, text, p["pillar"],
                                          "approved" if auto else "pending", head["id"], fids, oid,
                                          head["id"] if auto else None, datetime.now(timezone.utc) if auto else None)).fetchone()["id"])
             db.audit(conn, by, "threads_plan", data={"week": str(week), "n": len(ids)})
@@ -652,6 +665,34 @@ def approve_now(p: dict = Depends(active)):
     if p["role_code"] != "head":
         raise HTTPException(403, "утверждает только HEAD")
     return {"n": approve_all(_monday(datetime.now(TZ).date()), p)}
+
+
+@router.get("/mkt/threads/photos")
+def photos_preview(n: int = 10, p: dict = Depends(active)):
+    """«Отбор фото» (HEAD 07.12): какие кадры арт-директор сейчас дал бы в Threads — посмотреть до сборки недели."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "смотрит HEAD")
+    from . import mktbeauty
+    from .marketing import _files
+    with db.pool.connection() as conn:
+        ids = mktbeauty.pick(conn, max(1, min(n, 20)))
+        tags = {r["id"]: r["ai_tags"] or {} for r in conn.execute("SELECT id, ai_tags FROM files WHERE id = ANY(%s)", (ids,))}
+        return {"items": [{**f, "beauty": tags.get(f["id"], {}).get("beauty"), "why": tags.get(f["id"], {}).get("beauty_why")}
+                          for f in _files(conn, ids)]}
+
+
+@router.post("/mkt/threads/photos/{fid}/bad")
+def photo_bad(fid: int, p: dict = Depends(active)):
+    """«Не то»: HEAD снимает кадр — больше в Threads не попадёт (beauty=0, оценку не пересчитываем)."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "снимает HEAD")
+    with db.pool.connection() as conn:
+        r = conn.execute("""UPDATE files SET ai_tags = coalesce(ai_tags, '{}'::jsonb) || '{"beauty": 0, "beauty_why": "HEAD: не то"}'::jsonb
+                            WHERE id=%s RETURNING id""", (fid,)).fetchone()
+        if not r:
+            raise HTTPException(404, "нет файла")
+        db.audit(conn, p["id"], "threads_photo_bad", data={"file_id": fid})
+    return {"ok": True}
 
 
 class ReplyIn(BaseModel):
