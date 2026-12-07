@@ -19,7 +19,7 @@ def test_bot(client, monkeypatch):
     assert tg == 1000 and "На утверждение: «Кафе до/после»" in text and rows[0][0]["callback_data"] == f"mp_ok_{r['id']}"
     assert mktnotify.on_button(2000, f"mp_ok_{r['id']}")[0] == "Утверждает только HEAD"
     assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Утверждено ✅"
-    assert out[-1][0] == 2000 and "HEAD утвердил «Кафе до/после»" in out[-1][1]
+    assert out[-1][0] == 2000 and "Утверждено: «Кафе до/после»" in out[-1][1] and "Раман Холопов" in out[-1][1]
     assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Уже не на утверждении"
     with db.pool.connection() as c:
         mktsrc.attribute(c, {"entity": "lead", "eid": 77}, [{"who": "client", "text": "кафе"}], "instagram")
@@ -61,7 +61,7 @@ def test_returns_batched(client, monkeypatch):
     assert mktnotify.flush_returns(3) == 0                # HEAD ещё разбирает
     assert mktnotify.flush_returns(0) == 1
     tg, text, _ = out[-1]
-    assert tg == 2001 and "вернул 2 публикации" in text and "Нейрослоп" in text and "Не тот объект" in text
+    assert tg == 2001 and "Вернули 2 публикации" in text and "Раман Холопов: Нейрослоп" in text and "Нейрослоп" in text and "Не тот объект" in text
     assert not any(x[0] == 1000 for x in out[n0:])
     with db.pool.connection() as c:
         assert c.execute("SELECT ai_tags->>'beauty' AS b FROM files WHERE id=%s", (fid,)).fetchone()["b"] == "0"

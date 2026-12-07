@@ -76,9 +76,9 @@ def on_move(post_id: int, to: str, by: dict, note: str | None = None) -> int:
                                 WHERE id = ANY(%s)""", ("HEAD вернул пост: " + why[:120], list(r["file_ids"])))
             # HEAD 07.12 «зачем мне столько сообщений»: о своём же возврате не пишем; автору — одним сообщением пачкой (flush_returns)
             if r["author_id"] != by.get("id") and r["author_tg"] and r["author_tg"] != by.get("tg_id") and r["author_role"] != "head":
-                conn.execute("INSERT INTO mkt_ret_queue (tg_id, line) VALUES (%s, %s)", (r["author_tg"], f"• {t}: {why}"))
+                conn.execute("INSERT INTO mkt_ret_queue (tg_id, line) VALUES (%s, %s)", (r["author_tg"], f"• {t} — {by.get('full_name') or 'HEAD'}: {why}"))
         elif to == "approved" and r["author_id"] != by.get("id") and r["author_role"] != "head" and r["author_tg"] != by.get("tg_id"):
-            sent += _send(r["author_tg"], f"✅ HEAD утвердил {t}. Выкладывай в срок.")
+            sent += _send(r["author_tg"], f"✅ Утверждено: {t} — утвердил(а) {by.get('full_name') or 'HEAD'}. Выкладывай в срок.")
         elif to == "published" and r["author_id"] != by.get("id") and r["author_role"] != "head" and r["author_tg"] != by.get("tg_id"):
             sent += _send(r["author_tg"], f"🚀 Вышло: {t}" + (f"\n{r['url']}" if r["url"] else ""))
     return sent
@@ -93,7 +93,7 @@ def flush_returns(min_age_min: int = 3) -> int:
         for tg in tgs:
             lines = [x["line"] for x in conn.execute("DELETE FROM mkt_ret_queue WHERE tg_id=%s RETURNING line, at", (tg,)).fetchall()]
             if lines:
-                head = f"↩ HEAD вернул {len(lines)} публикаци{'ю' if len(lines) == 1 else 'и' if len(lines) < 5 else 'й'}:\n"
+                head = f"↩ Вернули {len(lines)} публикаци{'ю' if len(lines) == 1 else 'и' if len(lines) < 5 else 'й'}:\n"
                 sent += _send(tg, head + "\n".join(lines[:15]) + (f"\n…и ещё {len(lines) - 15}" if len(lines) > 15 else ""), [_app_row()])
     return sent
 
