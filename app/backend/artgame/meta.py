@@ -288,6 +288,7 @@ def sync(today: date | None = None, by: int | None = None, history: bool | None 
         try:   # «Вышло» само: утверждённые публикации ↔ вышедшие посты Instagram (HEAD 03.12)
             from . import mktauto
             res["auto_published"] = len(mktauto.link(today))
+            res["ig_imported"] = len(mktauto.import_ig(today))   # HEAD 07.12: вышедшее мимо плана — в план само
         except Exception as e:  # noqa: BLE001
             res["errors"].append(f"«Вышло» само: {type(e).__name__}")
         try:

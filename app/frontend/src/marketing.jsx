@@ -88,7 +88,7 @@ export function Marketing({ me, pending }) {
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
     {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads head={head} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
-      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={dt => setEdit(dt ? { plan_date: dt } : {})} />}
+      view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={(dt, out) => setEdit({ ...(dt ? { plan_date: dt } : {}), ...(out ? { out: true } : {}) })} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
       onChanged={x => { setOpen(x.status === 'cancelled' ? null : x); reload() }} />}
@@ -503,8 +503,9 @@ function Plan({ can, onOpen, onNew }) {
   const [ch, setCh] = useState(() => { try { return localStorage.getItem('mkt.planCh') || '' } catch { return '' } })
   const pickCh = v => { setCh(v); try { localStorage.setItem('mkt.planCh', v) } catch { /* без памяти */ } }
   const chans = [...new Set((d?.items || []).map(x => x.channel))]
-  const items = (d?.items || []).filter(x => !ch || x.channel === ch)
-  const by = useMemo(() => items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d, ch])
+  const [stf, setStf] = useState('')   // HEAD 07.12: «что выложено, что не выложено»
+  const items = (d?.items || []).filter(x => (!ch || x.channel === ch) && (!stf || (stf === 'out' ? x.status === 'published' : x.status !== 'published')))
+  const by = useMemo(() => items.reduce((m, x) => m.set(x.plan_date || '', [...(m.get(x.plan_date || '') || []), x]), new Map()), [d, ch, stf])
   // HEAD 07.12 «всё должно попадать в контент-план, и съёмки»: назначенные съёмки — в том же календаре меткой 🎬
   const shs = useMemo(() => (d?.shoots || []).reduce((m, x) => m.set(x.shoot_date, [...(m.get(x.shoot_date) || []), x]), new Map()), [d])
   const groups = [...new Set([...by.keys(), ...shs.keys()])].sort().map(k => [k, by.get(k) || []])
@@ -516,6 +517,8 @@ function Plan({ can, onOpen, onNew }) {
       <button key={k} className={view === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
     {d && chans.length > 1 && <div className="chips chfilter"><button className={!ch ? 'on' : ''} onClick={() => pickCh('')}>Все площадки</button>
       {chans.map(k => <button key={k} className={ch === k ? 'on' : ''} onClick={() => pickCh(k)}><ChTag ch={k} /> {d.channels?.[k] || k} <span className="muted">{(d.items || []).filter(x => x.channel === k).length}</span></button>)}</div>}
+    {d && <div className="chips stfilter">{[['', 'Всё'], ['out', '✓ Вышло'], ['plan', 'Запланировано']].map(([k, t]) =>
+      <button key={k} className={stf === k ? 'on' : ''} onClick={() => setStf(k)}>{t} <span className="muted">{(d.items || []).filter(x => (!ch || x.channel === ch) && (!k || (k === 'out' ? x.status === 'published' : x.status !== 'published'))).length}</span></button>)}</div>}
     {d && <div className="mstats mkt4">
       <div><b>{d.counts.draft + d.counts.rejected}</b><span>черновики</span></div><div><b>{d.counts.pending + (d.counts.check || 0)}</b><span>на утверждении</span></div>
       <div><b>{d.counts.approved}</b><span>к выходу</span></div><div><b>{d.counts.published}</b><span>вышло</span></div></div>}
@@ -524,7 +527,8 @@ function Plan({ can, onOpen, onNew }) {
       {view === 'month' && sel && <div className="calday-panel"><h3>{day(sel)}</h3>
         {(shs.get(sel) || []).map(x => <ShootLine key={'s' + x.id} x={x} />)}
         {(by.get(sel) || []).length ? by.get(sel).map(x => <PostRow key={x.id} x={x} d={d} onOpen={onOpen} />) : !(shs.get(sel) || []).length && <p className="small muted">В этот день ничего не выходит.</p>}
-        {can && <button className="ghost mini" onClick={() => onNew(sel)}>+ Публикация на {day(sel)}</button>}</div>}
+        {can && <div className="seg"><button className="ghost mini" onClick={() => onNew(sel)}>+ Публикация на {day(sel)}</button>
+          {sel <= isoD(new Date()) && <button className="ghost mini" onClick={() => onNew(sel, true)}>+ Уже вышло {day(sel)}</button>}</div>}</div>}
       {view === 'weeks' && <Weeks ym={ym} by={by} d={d} pcol={pcol} onOpen={onOpen} onNew={can ? onNew : null} />}
       {view === 'list' && (!items.length && !shs.size ? <p className="muted small">В этом месяце пока пусто.</p> :
         groups.map(([dt, list]) => <div key={dt} className="mktday"><h3>{day(dt)}</h3>{(shs.get(dt) || []).map(x => <ShootLine key={'s' + x.id} x={x} />)}
@@ -536,7 +540,9 @@ function Plan({ can, onOpen, onNew }) {
         <span className="calst"><b className="st-approved">▶</b>утверждено</span><span className="calst"><b className="st-published">▶</b>вышло</span>
         <span className="small muted">▶ рилс · ▦ пост · ▤ карусель · ◐ сторис · 🎬 съёмка</span></div>}
     </>}
-    <div className="seg">{can && <button onClick={() => onNew()}>+ Публикация</button>}<button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
+    <div className="seg">{can && <button onClick={() => onNew()}>+ Публикация</button>}{can && <button className="ghost" onClick={() => onNew(null, true)}>+ Уже вышло</button>}
+      <button className="ghost" onClick={() => exportCsv(ym)}>⬇ Выгрузить</button></div>
+    {can && <p className="small muted">«+ Уже вышло» — внести то, что уже выложили (например сторис с 1-го числа): сразу «Вышло», без утверждения. Посты и рилс Instagram встают сами после ночного сбора.</p>}
   </div>
   {d?.recs?.length > 0 && <div className="card planrecs"><h3>Советы по плану</h3>
     {d.recs.map((r, i) => <div key={i} className={'planrec ' + r.tone}><span>{r.icon}</span><p>{r.text}</p></div>)}
@@ -738,7 +744,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', url: '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
   const [cam, setCam] = useState([])   // кто в кадре: люди с «ролью в кадре» сверху
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
@@ -758,7 +764,8 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const save = () => {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
-    const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null,
+    if (post.out && !b.plan_date) return setMsg('Укажи, когда вышло.')
+    const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null, ...(post.out ? { out: true, url: b.url.trim() || null } : {}),
       object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, person_id: b.person_id ? +b.person_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
@@ -768,8 +775,9 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     <button className="mktdel" aria-label="Убрать" onClick={() => set(k, b[k].filter(x => x.id !== f.id))}>×</button></span>)}</div>
   const upBtn = (slot, text) => <label className={'photo mktup' + (up !== null ? ' busy' : '')}>{up !== null ? `Загрузка… ${Math.round(up * 100)}%` : text}
     <input type="file" accept="video/*,image/*" multiple hidden disabled={up !== null} onChange={e => { const fs = [...e.target.files]; e.target.value = ''; addReady(fs, slot) }} /></label>
-  return <Sheet title={post.id ? 'Правка публикации' : 'Новая публикация'} onClose={onClose}>
-    <label className="muted small">Что выходит</label>
+  return <Sheet title={post.id ? 'Правка публикации' : post.out ? 'Уже вышло' : 'Новая публикация'} onClose={onClose}>
+    {post.out && <p className="small muted">Внеси то, что уже выложено: сразу встанет «Вышло» с пометкой «внесено задним числом», утверждать не нужно. Скрин или файл можно приложить ниже, в «Финал».</p>}
+    <label className="muted small">{post.out ? 'Что вышло' : 'Что выходит'}</label>
     <input placeholder="Например: рилс «Кафе до/после»" value={b.title} onChange={e => set('title', e.target.value)} />
     {d && <><label className="muted small">Где</label>
       <div className="chips">{Object.entries(d.channels).map(([k, t]) => <button key={k} className={b.channel === k ? 'on' : ''} onClick={() => set('channel', k)}>{t}</button>)}</div>
@@ -784,11 +792,13 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     {b.kind !== 'ad' && cam.length > 0 && <><label className="muted small">Кто в кадре</label>
       <select aria-label="Кто в кадре в публикации" value={b.person_id} onChange={e => set('person_id', e.target.value)}><option value="">— никто / не важно —</option>
         {cam.map(x => <option key={x.id} value={x.id}>{x.full_name}{x.on_camera ? ` — ${x.on_camera}` : ''}</option>)}</select></>}
-    <label className="muted small">Кодовое слово для заявок</label>
+{!post.out && <><label className="muted small">Кодовое слово для заявок</label>
     <input placeholder="Одно слово, скажем ЛОФТ — в призыв «Напишите «ЛОФТ»»" maxLength={20} value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
-    <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p>
-    <label className="muted small">Дата выхода</label>
-    <input type="date" value={b.plan_date} onChange={e => set('plan_date', e.target.value)} />
+    <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p></>}
+    <label className="muted small">{post.out ? 'Когда вышло' : 'Дата выхода'}</label>
+    <input type="date" value={b.plan_date} max={post.out ? isoD(new Date()) : undefined} onChange={e => set('plan_date', e.target.value)} />
+    {post.out && <><label className="muted small">Ссылка на пост или сторис (если есть)</label>
+      <input placeholder="https://www.instagram.com/…" value={b.url} onChange={e => set('url', e.target.value)} /></>}
     <label className="muted small">Текст публикации</label>
     <textarea rows={4} placeholder="Подпись, хэштеги, призыв" value={b.caption} onChange={e => set('caption', e.target.value)} />
     <label className="muted small">Проект (если про объект)</label>
