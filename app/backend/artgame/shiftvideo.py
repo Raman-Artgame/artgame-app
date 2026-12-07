@@ -151,17 +151,8 @@ def to_prod(file_id: int, p: dict = Depends(require_head)):
                          (file_id,)).fetchone()
         if not f:
             raise HTTPException(404, "нет такого файла")
-        if f["review"] == "approved":
-            return {"ok": True, "prod": True}
-        obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
-        mt = "video" if (f["mime"] or "").startswith("video/") else "photo"
-        try:
-            dr = drive.Drive()
-            prod = dr.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", dr, mt), drive.with_ext(f["name"], f["mime"]))
-        except Exception as ex:  # noqa: BLE001
-            raise drive.fail(ex)
-        conn.execute("UPDATE files SET review='approved', reviewed_by=%s, reviewed_at=now(), prod_drive_id=%s WHERE id=%s", (p["id"], prod, file_id))
-        db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": True, "via": "review", "type": mt})
+        from .media import approve   # 07.12: один путь в «Продакшн» (копия, отметка, лестница куратору)
+        approve(conn, f, p)
     return {"ok": True, "prod": True}
 
 

@@ -20,20 +20,19 @@ const WHY = ['Не для продакшна', 'Не этот объект', 'Т
 export function Production({ me }) {
   const head = me.role_code === 'head'
   const lib = head || me.role_code === 'lead_designer'   // медиатека для монтажа рилс (HEAD 10.11)
-  const [view, setView] = useState(head ? 'review' : lib ? 'lib' : 'add')
+  const [view, setView] = useState(lib ? 'lib' : 'add')
   return <>
     <div className="card dark prodhead"><span className="kick">Продакшн</span>
       <h2>Материал с объекта</h2>
-      <p className="small muted">{head ? '«На утверждение» — материал по проектам. Нажми на плитку: откроется крупно, листается, «Утверждаю» и «Вернуть» прямо там. Утверждённое фото уходит в «МЕДИА / Продакшн / Фото», видео — в «Продакшн / Видео», рилс остаётся в «МЕДИА / Рилс» и идёт в оплату.'
+      <p className="small muted">{head ? 'Утверждать — в «Проверке» → «В Продакшн» (всё в одном месте). Здесь — медиатека и загрузка: твоё сразу в «Продакшн».'
         : 'Фото и видео готового объекта — сюда. Без них проект не сдать и сделку не закрыть. HEAD смотрит и лучшее утверждает; статус — в «Моё».'}</p>
     </div>
     <div className="segf">
-      {head && <button className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>На утверждение</button>}
       {lib && <button className={view === 'lib' ? 'on' : ''} onClick={() => setView('lib')}>Медиа</button>}
       <button className={view === 'add' || view === 'reels' ? 'on' : ''} onClick={() => setView('add')}>Загрузить</button>
       <button className={view === 'mine' ? 'on' : ''} onClick={() => setView('mine')}>Моё</button>
     </div>
-    {view === 'review' ? <Review /> : view === 'lib' ? <Library onReels={() => setView('reels')} /> : view === 'add' || view === 'reels' ? <Add key={view} initial={view === 'reels' ? 'reels' : 'media'} onDone={() => setView('mine')} /> : <Mine />}
+    {view === 'review' ? <ProdReview /> : view === 'lib' ? <Library onReels={() => setView('reels')} /> : view === 'add' || view === 'reels' ? <Add key={view} initial={view === 'reels' ? 'reels' : 'media'} onDone={() => setView('mine')} /> : <Mine />}
   </>
 }
 
@@ -139,7 +138,8 @@ function Mine() {
   </div>
 }
 
-function Review() {
+// HEAD 07.12: одно место — «Проверка» → «В Продакшн» (work.jsx); здесь же — в меню «Продакшн» не дублируем
+export function ProdReview() {
   const [d, setD] = useState(null)
   const [msg, setMsg] = useState('')
   const [obj, setObj] = useState(0)
@@ -175,8 +175,10 @@ function Review() {
     catch (e) { setMsg(e.message) }
     setBusy('')
   }
-  const btns = x => <div className="seg rvbtns"><button disabled={!!busy} onClick={() => decide(x, true)}>✓ Утверждаю</button>
-    <button className="ghost" disabled={!!busy} aria-label="Вернуть" onClick={() => setBack({ x, note: '' })}>↩ Вернуть</button></div>
+  // «Нет» кадру из отчёта или подбору Claude — без причины (в отчёте остаётся); загрузке автора — «Вернуть» с причиной
+  const soft = x => x.from_shift || (x.review_note || '').startsWith('Предлож')
+  const btns = x => <div className="seg rvbtns"><button disabled={!!busy} onClick={() => decide(x, true)}>✓ В Продакшн</button>
+    <button className="ghost" disabled={!!busy} aria-label="Нет" onClick={() => soft(x) ? decide(x, false, 'Не для продакшна') : setBack({ x, note: '' })}>{soft(x) ? 'Нет' : '↩ Вернуть'}</button></div>
   return <>
     {(msg || busy) && <div className="card"><p className={'small ' + (msg ? 'why' : 'muted')} style={{ margin: 0 }}>{msg || busy}</p></div>}
     <div className="card"><button className="ghost" disabled={!!busy} onClick={pick}>✨ Подобрать лучшее в «Продакшн»</button>
@@ -192,11 +194,12 @@ function Review() {
         <p className="small muted">{l[0].object_city ? l[0].object_city + ' · ' : ''}{cnt} · от: {[...new Set(l.map(x => first(x.by)))].join(', ')}</p>
         <div className="rvgrid">{l.map(x => <div key={x.id} className="rvtile">
           <button className="rvpv" onClick={() => setOpen(x)} aria-label={'Открыть ' + x.name}><Pv x={x} /></button>
-          <div className="small rvname">{x.review_note === 'Предложил Claude' ? <>✨ {x.ai_stage ? x.ai_stage + ' · ' : ''}{x.ai_desc || x.name}</> : x.name}</div>
+          <div className="small rvname">{x.review_note === 'Предложил Claude' ? <>✨ {x.ai_stage ? x.ai_stage + ' · ' : ''}{x.ai_desc || x.name}</>
+            : <>{x.from_shift ? '📋 из отчёта · ' : ''}{(x.review_note || '').startsWith('Предложил(а)') ? '★ ' + first(x.review_note.replace('Предложил(а) ', '')) + ' · ' : ''}{x.name}</>}</div>
           {btns(x)}
         </div>)}</div>
         {l.length > 1 && <button className={sure === id ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === id ? all(l) : setSure(id)}>
-          {sure === id ? `Точно утвердить все ${l.length}?` : `✓ Утвердить все ${l.length} по проекту`}</button>}
+          {sure === id ? `Точно все ${l.length} в Продакшн?` : `✓ Все ${l.length} по проекту — в Продакшн`}</button>}
         {l.some(x => x.media_type === 'reels') && <p className="small muted">Рилс после утверждения — плюсом к оплате автора.</p>}
       </div>
     })}

@@ -466,14 +466,17 @@ def done_get(oid: int, p: dict = Depends(active)):
 # медиа сделки, а с 03.12 приложение тянет с Диска и «МЕДИА/Отчёты» (там бывают чужие кадры из раскладки Telegram),
 # и «ДИЗАЙН/Фото объекта». Это не продакшн. Продакшн — утверждённое HEAD или загруженное бригадой в «Продакшн»
 # (ждёт HEAD, куратор подтвердил). Предложенное Claude из «Отчётов» — ещё не продакшн, пока HEAD не нажал «Утверждаю».
-PROD_WHERE = """kind='media' AND status='ready' AND gip_ok IS DISTINCT FROM false
-                AND (review='approved' OR (review='pending' AND review_note IS DISTINCT FROM 'Предложил Claude'))"""
+# 07.12: кадр из отчёта смены (kind photo) — продакшн только когда HEAD его утвердил («★ В Продакшн» / лента в «Проверке»)
+PROD_WHERE = """((kind='media' AND status='ready' AND gip_ok IS DISTINCT FROM false
+                  AND (review='approved' OR (review='pending' AND review_note IS DISTINCT FROM 'Предложил Claude'
+                                             AND coalesce(review_note, '') NOT LIKE 'Предложил(а) %%')))
+                 OR (kind='photo' AND status='ready' AND review='approved'))"""
 
 
 def prod_state(conn, oid: int) -> dict:
     """Что загружено в «Продакшн» по объекту (не считая возвращённого HEAD): для «Работы сданы» и карточки проекта."""
-    r = conn.execute(f"""SELECT count(*) FILTER (WHERE coalesce(media_type,'photo')='photo') AS photo,
-                               count(*) FILTER (WHERE media_type='video') AS video, count(*) FILTER (WHERE media_type='reels') AS reels,
+    r = conn.execute(f"""SELECT count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' ELSE 'photo' END)='photo') AS photo,
+                               count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' END)='video') AS video, count(*) FILTER (WHERE media_type='reels') AS reels,
                                count(*) FILTER (WHERE review='pending') AS wait, count(*) FILTER (WHERE review='approved') AS approved
                         FROM files WHERE object_id=%s AND {PROD_WHERE}""", (oid,)).fetchone()   # загрузку бригады сначала подтверждает куратор (30.11)
     return {**r, "has": bool(r["photo"] or r["video"] or r["reels"])}

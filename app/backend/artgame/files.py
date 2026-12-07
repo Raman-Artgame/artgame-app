@@ -269,6 +269,15 @@ def finish_upload(file_id: int, body: DoneIn, p: dict = Depends(active)):
         f = conn.execute("UPDATE files SET drive_id=%s, status='ready', mime=%s WHERE id=%s RETURNING *",
                          (body.drive_id, m.get("mimeType") or f["mime"], file_id)).fetchone()
         db.audit(conn, p["id"], "file_add", "files", file_id, {"kind": f["kind"], "object": f["object_id"]})
+        if f["kind"] == "media" and p["role_code"] == "head" and not p.get("_view_as") and f.get("review") == "pending":
+            # HEAD 07.12: «почему моё видео ждёт HEAD?» — своё HEAD не утверждает сам себе: с любой кнопки сразу в «Продакшн»
+            from .media import approve
+            try:
+                with conn.transaction():
+                    approve(conn, f, p, via="head_upload")
+                f = conn.execute("SELECT * FROM files WHERE id=%s", (file_id,)).fetchone()
+            except Exception as ex:  # noqa: BLE001 — Диск не скопировал: файл загружен, останется в ленте «В Продакшн»
+                print(f"head upload {file_id}: {ex}", file=sys.stderr)
         if f["kind"] == "media" and f.get("gip_ok") is not False:   # продакшн пришёл — лестница куратору стоп (HEAD 30.11)
             from . import prodladder
             prodladder.arrived(conn, f["object_id"])

@@ -170,6 +170,18 @@ export function ProdTips({ open = false }) {
     <ol>{PROD_TIPS.map(([t, x]) => <li key={t}><b>{t}:</b> {x}</li>)}</ol></details>
 }
 
+// HEAD 07.12 «что-то из отчётов может пойти в продакшн — где утверждать?»: ★ на любом кадре объекта.
+// HEAD — сразу в «Продакшн»; Главный, Про, Мастер печати — предложение, HEAD решает в «Проверке» → «В Продакшн».
+function StarProd({ f, head, onDone }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  if (f.review === 'approved') return <p className="small okc" style={{ margin: '0 0 6px' }}>✓ В Продакшне</p>
+  if (f.review === 'pending' && !head) return <p className="small muted" style={{ margin: '0 0 6px' }}>★ Предложено — ждёт HEAD</p>
+  const go = () => { setBusy(true); setErr(''); api(`/files/${f.id}/to-prod`, { method: 'POST' }).then(r => onDone(r.review), e => setErr(e.message)).finally(() => setBusy(false)) }
+  return <div style={{ margin: '0 0 6px' }}><button className="mini" disabled={busy} onClick={go}>{busy ? 'Отправляю…' : head ? '★ В Продакшн' : '★ Предложить в Продакшн'}</button>
+    {err && <span className="small why"> {err}</span>}</div>
+}
+
 const FOLD = 3   // эскизов больше трёх — список свёрнут
 export function Gallery({ obj, me, start = 'design', only, skip = [], bare = false, top = null }) {
   const [kind, setKind] = useState(start)
@@ -205,7 +217,9 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     } catch (e) { setBusy(`Не загрузилось: ${e.message}. Нужна сеть, попробуй ещё раз.`) }
   }
   // HEAD 07.12: «в продакшн загружать сразу много видео» — видео пачкой, очередью с полосками (upq.jsx)
-  const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { window.dispatchEvent(new Event('artgame:prod')); setBusy(kind === 'media' && me.role_code === 'head' ? '' : kind === 'media' ? 'Загружено — HEAD посмотрит и утвердит.' : 'Видео загружены — HEAD посмотрит и лучшее отправит в «Продакшн».'); load() } })
+  // своя очередь у «Видео» и у «Продакшн» (07.12: загрузка из «Видео» показывалась и во вкладке «Продакшн» — HEAD путался)
+  const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { window.dispatchEvent(new Event('artgame:prod')); setBusy(me.role_code === 'head' ? 'Видео загружены и сразу в «Продакшн».' : 'Видео загружены. Лучшее отметь ★ — HEAD решит в «Проверке».'); load() } })
+  const pq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { window.dispatchEvent(new Event('artgame:prod')); setBusy(me.role_code === 'head' ? '' : 'Загружено — HEAD решит в «Проверке» → «В Продакшн».'); load() } })
   const grid = kind === 'photo'   // фото — сеткой; эскизы, видео, продакшн, документы — списком с названием
   const pics = list && (grid ? list.filter(f => f.thumb) : [])
   const rows = list ? list.filter(f => !grid || !f.thumb) : []
@@ -227,10 +241,9 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     {canVideo && <UpList uq={vq} />}
     {/* HEAD 07.12: «почему в Продакшн я не могу загрузить через проект?» — загрузка прямо во вкладке; у HEAD — сразу утверждено */}
     {canProd && <label className="photo"><span>⬆ Загрузить фото и видео в Продакшн (можно сразу много)</span>
-      <input type="file" accept="image/*,video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && vq.add(fs.map(f => ({ file: f, obj: obj.id,
-        type: isImg(f) ? 'photo' : 'video', err: isImg(f) || isVid(f) ? '' : 'не фото и не видео',
-        after: me.role_code === 'head' ? x => api(`/media/${x.id}/review`, { method: 'POST', body: { approve: true } }) : null }))) }} /></label>}
-    {canProd && <UpList uq={vq} />}
+      <input type="file" accept="image/*,video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && pq.add(fs.map(f => ({ file: f, obj: obj.id,
+        type: isImg(f) ? 'photo' : 'video', err: isImg(f) || isVid(f) ? '' : 'не фото и не видео' }))) }} /></label>}
+    {canProd && <UpList uq={pq} />}
     {busy && <p className="muted small">{busy}</p>}
     {!list ? <p className="muted">Загрузка…</p> : !list.length ? <p className="muted small">{empty[kind] || 'Пока пусто.'}</p> : <>
       {pics.length > 0 && <div className="grid">{pics.map(f => <button key={f.id} className="gpic" onClick={() => setOpen(f)}><img src={f.thumb} alt={f.name} loading="lazy" /></button>)}</div>}
@@ -247,8 +260,9 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
           onClick={() => api(`/design/files/${f.id}/approve`, { method: 'POST', body: { on: !f.approved_at } }).then(load, e => setBusy(e.message))}>{f.approved_at ? 'Снять' : 'В работу'}</button>}
         <button className="ghost mini" aria-label="Скачать" onClick={() => download(f)}>⬇</button>
       </div>)}</>}
-    <Viewer f={open} onClose={() => setOpen(null)} list={pics && pics.length > 1 && pics.includes(open) ? pics : null} onNav={setOpen} extra={open && me.role_code === 'head' && !me._view_as && ['photo', 'video', 'media'].includes(kind)
-      ? <MoveFile key={open.id} f={open} from={obj.id} onMoved={() => { setOpen(null); load() }} /> : null} />
+    <Viewer f={open} onClose={() => setOpen(null)} list={pics && pics.length > 1 && pics.includes(open) ? pics : null} onNav={setOpen} extra={open && !me._view_as && ['photo', 'video', 'media'].includes(kind)
+      ? <>{['photo', 'video'].includes(kind) && (me.role_code === 'head' || PROD.has(me.role_code)) && <StarProd key={'s' + open.id} f={open} head={me.role_code === 'head'} onDone={r => { setOpen({ ...open, review: r }); load(); window.dispatchEvent(new Event('artgame:prod')) }} />}
+        {me.role_code === 'head' && <MoveFile key={open.id} f={open} from={obj.id} onMoved={() => { setOpen(null); load() }} />}</> : null} />
   </div>
 }
 
