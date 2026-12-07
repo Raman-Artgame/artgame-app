@@ -97,3 +97,10 @@ def no_nationalbank(monkeypatch):
 def nb_tried_reset():
     from artgame import ads
     ads._NB_TRIED.clear()
+
+
+@pytest.fixture(autouse=True)
+def bgjob_sync(monkeypatch):
+    """Фоновые ИИ-кнопки в тестах выполняются сразу, в том же потоке."""
+    from artgame import bgjob
+    monkeypatch.setattr(bgjob, "SYNC", True)

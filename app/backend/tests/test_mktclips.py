@@ -112,7 +112,7 @@ def test_clips_cfg(client):
     _head(client)
     assert client.post("/api/mkt/tiktok/clips", json={"mirror": True, "cuts": False, "per_week": 3}, headers=hdr(1000)).status_code == 200
     assert client.get("/api/mkt/tiktok", headers=hdr(1000)).json()["clips"]["per_week"] == 3
-    assert client.post("/api/mkt/tiktok/clips/run", json={}, headers=hdr(1000)).json()["cuts"] in (0, "нет ffmpeg на сервере")
+    assert client.post("/api/mkt/tiktok/clips/run", json={}, headers=hdr(1000)).json()["result"]["cuts"] in (0, "нет ffmpeg на сервере")
     assert client.post("/api/mkt/tiktok/clips", json={"mirror": True, "cuts": True, "per_week": 99}, headers=hdr(1000)).status_code == 422
 
 

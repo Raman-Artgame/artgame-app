@@ -24,6 +24,8 @@ async def lifespan(app: FastAPI):
     if db.pool is None:
         db.open_pool()
     db.migrate(db.pool)
+    from . import bgjob
+    bgjob.interrupted()     # выкладка оборвала фоновую ИИ-работу — экран не должен «писать» её 10 минут
     yield
 
 

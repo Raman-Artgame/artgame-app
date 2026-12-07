@@ -234,3 +234,27 @@ def test_full_auto(client, monkeypatch):
     assert client.post(f"/api/mkt/threads/posts/{pid}/hold", headers=hdr(1000)).json()["ok"]
     assert client.post(f"/api/mkt/threads/posts/{pid}/hold", headers=hdr(1000)).status_code == 409
     assert len(client.get("/api/mkt/threads", headers=hdr(1000)).json()["posts"]) == 1
+
+
+def test_long_buttons_in_background(client, monkeypatch):
+    """HEAD 07.12 «нажал, вышел — всё заново», «502»: неделя и отбор фото идут в фоне; пока идёт — повтор не запускает второй раз."""
+    from artgame import bgjob, mktthreads
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    calls = []
+    monkeypatch.setattr(mktthreads, "plan_week", lambda **k: calls.append(k) or {"ok": True, "skip": "план недели уже есть"})
+    r = client.post("/api/mkt/threads/run", json={}, headers=hdr(1000)).json()
+    assert r["status"] == "done" and r["result"]["skip"] and calls == [{"by": calls[0]["by"], "redo": False}]
+    assert client.get("/api/mkt/threads", headers=hdr(1000)).json()["job"]["result"]["skip"] == "план недели уже есть"
+    monkeypatch.setattr(bgjob, "SYNC", False)
+    bgjob._put("threads_run", {"status": "running", "at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()})
+    assert client.post("/api/mkt/threads/run", json={}, headers=hdr(1000)).json()["status"] == "running" and len(calls) == 1
+    bgjob._put("threads_photos", {"status": "running", "at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat()})
+    assert client.get("/api/mkt/threads/photos", headers=hdr(1000)).json() == {"status": "running", "error": None, "items": []}
+
+
+def test_restart_marks_running_jobs(client):
+    from artgame import bgjob
+    bgjob._put("x", {"status": "running", "at": "2026-12-07T10:00:00+00:00"})
+    bgjob._put("y", {"status": "done", "at": "2026-12-07T10:00:00+00:00"})
+    bgjob.interrupted()
+    assert bgjob.get("x")["status"] == "error" and "обновлялся" in bgjob.get("x")["error"] and bgjob.get("y")["status"] == "done"

@@ -333,8 +333,10 @@ function MetaBox({ ym, onChange }) {
   const [msg, setMsg] = useState('')
   const load = () => api(`/mkt/meta?ym=${ym}`).then(setM, () => setM(null))
   useEffect(() => { load() }, [ym])
+  const bg = !!m?.busy   // сбор идёт на сервере в фоне — спрашиваем, пока не закончит
+  useEffect(() => { if (!bg) return; const t = setTimeout(() => { load(); onChange() }, 4000); return () => clearTimeout(t) }, [bg, m])
   if (!m) return null
-  const run = (url, ok) => { setBusy(true); setMsg(''); api(url, { method: 'POST' }).then(r => { setMsg(r.errors?.length ? '' : ok); load(); onChange() }, e => setMsg(e.message)).finally(() => setBusy(false)) }
+  const run = (url, ok) => { setBusy(true); setMsg(''); api(url, { method: 'POST' }).then(r => { setMsg(r.status === 'running' ? 'Собираю в фоне, до минуты. Можно уйти — цифры обновятся сами.' : r.errors?.length ? '' : ok); load(); onChange() }, e => setMsg(e.message)).finally(() => setBusy(false)) }
   const kzt = m.ads.find(a => a.currency === 'KZT'), other = m.ads.filter(a => a.currency !== 'KZT')
   const w = m.ig.week
   return <div className="metabox">
@@ -353,7 +355,7 @@ function MetaBox({ ym, onChange }) {
     {m.ig.top.length > 0 && <><p className="small muted">Лучшее за 30 дней по просмотрам</p>
       {m.ig.top.map(t => <a key={t.id} className="metatop" href={t.permalink} target="_blank" rel="noreferrer">
         <span>{t.kind === 'REELS' ? 'Рилс' : 'Пост'} · {(t.caption || 'без подписи').slice(0, 40)}</span><b>{num(t.views)}</b></a>)}</>}
-    {m.can_edit && m.on && <button className="ghost" disabled={busy} onClick={() => run('/mkt/meta/sync', 'Обновлено.')}>{busy ? 'Собираю, до минуты…' : 'Обновить сейчас'}</button>}
+    {m.can_edit && m.on && <button className="ghost" disabled={busy || bg} onClick={() => run('/mkt/meta/sync', 'Обновлено.')}>{busy || bg ? 'Собираю, до минуты…' : 'Обновить сейчас'}</button>}
     {msg && <p className="small muted">{msg}</p>}
   </div>
 }
