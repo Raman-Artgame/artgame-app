@@ -65,3 +65,21 @@ def test_returns_batched(client, monkeypatch):
     assert not any(x[0] == 1000 for x in out[n0:])
     with db.pool.connection() as c:
         assert c.execute("SELECT ai_tags->>'beauty' AS b FROM files WHERE id=%s", (fid,)).fetchone()["b"] == "0"
+
+
+def test_team_sees_own_pool(client, monkeypatch):
+    """HEAD 07.12: Threads и TikTok команду HANTSO не касаются — в контент-плане их нет (если HEAD не дал площадку)."""
+    monkeypatch.setattr(notify, "SEND", lambda *a, **k: None)
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Лиана"}, headers=hdr(2003)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "lead"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        for ch in ("instagram", "threads", "tiktok"):
+            c.execute("INSERT INTO mkt_posts (title, channel, kind, plan_date, status, author_id) VALUES (%s, %s, 'post', '2026-12-10', 'pending', %s)",
+                      ("Пул " + ch, ch, hid))
+    mine = {x["channel"] for x in client.get("/api/mkt/posts?ym=2026-12", headers=hdr(2003)).json()["items"] if x["title"].startswith("Пул")}
+    assert mine == {"instagram"}
+    assert {x["channel"] for x in client.get("/api/mkt/posts?status=pending", headers=hdr(2003)).json()["items"] if x["title"].startswith("Пул")} == {"instagram"}
+    head = {x["channel"] for x in client.get("/api/mkt/posts?ym=2026-12", headers=hdr(1000)).json()["items"] if x["title"].startswith("Пул")}
+    assert head == {"instagram", "threads", "tiktok"}
