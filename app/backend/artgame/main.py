@@ -173,6 +173,10 @@ def name_issue(p: dict) -> str:
     return ""
 
 
+NDA_ON_ROLE = True               # e2e (fake_api) выключает, чтобы не проходить соглашение в каждом сценарии
+NDA_ROLES = {"marketer"}         # кто при первой роли из «Команды» сначала принимает соглашение о неразглашении и ИС
+
+
 class RegisterIn(BaseModel):
     full_name: str
     phone: str | None = None
@@ -308,8 +312,13 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
         if body.role_code is not None:
             if not conn.execute("SELECT 1 FROM roles WHERE code=%s", (body.role_code,)).fetchone():
                 raise HTTPException(400, "bad role")
+            was = conn.execute("SELECT status, role_code FROM people WHERE id=%s", (person_id,)).fetchone()
             conn.execute("UPDATE people SET role_code=%s, status=CASE WHEN status='pending' THEN 'active' ELSE status END, updated_at=now() WHERE id=%s",
                          (body.role_code, person_id))
+            if NDA_ON_ROLE and was["status"] == "pending" and not was["role_code"] and body.role_code in NDA_ROLES:
+                # HEAD 07.12 «о неразглашении норм идея, добавляй»: маркетолог по общей ссылке — при входе соглашение о неразглашении и ИС
+                from .onboard import require
+                require(conn, person_id)
             # повышение: роль стала той, что исполнял, — «и.о.» снимается само (запись остаётся в журнале)
             conn.execute("""UPDATE people SET acting_role=NULL, acting_since=NULL, acting_promo=NULL, acting_note=NULL
                             WHERE id=%s AND acting_role=%s""", (person_id, body.role_code))

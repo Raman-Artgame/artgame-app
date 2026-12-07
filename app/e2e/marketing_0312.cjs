@@ -45,7 +45,7 @@ const mktTab = (p, name) => p.locator('.segf').getByRole('button', { name, exact
   await m.getByRole('button', { name: 'Сгенерировать', exact: true }).click()
   await m.locator('.scen h3', { hasText: 'Руки художника' }).waitFor()
   await noScroll(m); await shot(m, 'mk0312-2-scenariy')
-  await m.getByRole('button', { name: 'Сохранить идеей' }).click()
+  await m.getByRole('button', { name: 'Открыть идею' }).click()
   await m.getByRole('button', { name: 'Сохранить черновик' }).click()
   await m.locator('.mktidea', { hasText: 'в кадре Куаныш Ахметов' }).waitFor()
   // 1б. Конвейер «объект → контент»: сдали объект — набор публикаций; без разрешения клиента в план не ставим

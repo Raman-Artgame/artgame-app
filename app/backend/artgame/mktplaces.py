@@ -211,7 +211,7 @@ def access_set(person_id: int, b: AccessIn, p: dict = Depends(active)):
             raise HTTPException(400, f"нет площадки: {', '.join(bad)}")
         r = conn.execute("UPDATE people SET mkt_places=%s WHERE id=%s AND role_code='marketer' RETURNING id", (sorted(set(b.places)), person_id)).fetchone()
         if not r:
-            raise HTTPException(404, "нет такого маркетолога")
+            raise HTTPException(404, "нет такого человека в маркетинге")
         db.audit(conn, p["id"], "mkt_places_access", "people", person_id, {"places": b.places})
     return {"ok": True}
 

@@ -63,3 +63,25 @@ def test_trend_meta_error_is_shown(client, monkeypatch):
     st = mkttrend.run(1)
     assert st["ideas"] == 0 and "нет доступа" in st["errors"][0]
     assert client.get("/api/mkt/trends", headers=hdr(1000)).json()["run"]["running"] is False
+
+
+def test_collect_meta_errors_one_line(client, monkeypatch):
+    """HEAD 07.12: вместо сырых «(#10) Public Content Access…» — одна понятная строка; аккаунты идут дальше."""
+    monkeypatch.setattr(meta, "ig_account", lambda: {"id": "1"})
+    calls = []
+
+    def fake_get(path, params=None):
+        calls.append(path)
+        if path == "ig_hashtag_search":
+            raise meta.MetaError("(#10) Instagram Public Content Access feature must be reviewed")
+        if (params or {}).get("fields", "").startswith("business_discovery.username(bad)"):
+            raise meta.MetaError("(#110) no user")
+        return {"business_discovery": {"followers_count": 5000, "media": {"data": [
+            {"id": "m1", "permalink": "https://instagram.com/p/x", "caption": "ok", "media_type": "VIDEO", "like_count": 10, "comments_count": 1}]}}}
+    monkeypatch.setattr(meta, "get", fake_get)
+    errors = []
+    with db.pool.connection() as conn:
+        out = mkttrend.collect(conn, {"hashtags": ["a", "b", "c"], "accounts": ["good", "bad"]}, errors)
+    assert calls.count("ig_hashtag_search") == 1          # после отказа Meta остальные хэштеги не дёргаем
+    assert errors == [mkttrend.NO_TAGS, "Не открылись аккаунты (не бизнес-аккаунт или нет такого): @bad"]
+    assert len(out) == 1
