@@ -260,12 +260,13 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   // 8б. Видеограф кладёт снятое в папку сделки; таргетолог ставит только рекламу — она идёт на то же утверждение
   await v.locator('.mktnav').getByRole('button', { name: 'Медиа' }).click()
   await v.getByRole('button', { name: '⬆ Загрузить снятое' }).click()
+  await v.locator('.mktupbox .chips').getByRole('button', { name: 'Без проекта' }).click()
   // в рубрику (HEAD 24.11): без доступа к Диску — рубрика и что снимали
   await v.locator('.mktupbox select').selectOption({ label: 'Команда и закулисье' })
   await v.locator('.mktupbox input[maxlength="80"]').fill('День в студии')
   await v.locator('.mktupbox label.mktup').waitFor()
   await noScroll(v); await shot(v, 'mkt-35-src-upload')
-  await v.locator('.mktupbox .chips').getByRole('button', { name: 'На объект' }).click()
+  await v.locator('.mktupbox .chips').getByRole('button', { name: 'На проекте (объект)' }).click()
   await v.locator('.mktupbox select').selectOption('731')
   await v.locator('.mktupbox label.mktup').waitFor()
   await noScroll(v); await shot(v, 'mkt-25-video-upload')

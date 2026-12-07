@@ -878,9 +878,11 @@ function Media({ picked, onPick, canUp, head }) {
     {!onPick && <p className="small muted">Материал с объектов и исходники по рубрикам. Ищи по проекту, городу, году или метке. «Лучшее» — то, что HEAD утвердил в «Продакшн».</p>}
     {!onPick && head && <div className="small">{sync?.busy ? <span className="muted">{sync.drive ? 'Читаю рубрики и «Вышло»…' : 'Читаю папки сделок…'} добавлено {sync.added}{sync.left != null ? `, осталось сделок ${sync.left}` : ''}</span>
       : <><button className="ghost" onClick={pull}>⟳ Подтянуть с Диска</button>{sync && <span className="muted"> {sync.err || `Добавлено файлов: ${sync.added}`}</span>}</>}</div>}
-    {!onPick && canUp && !up && <button className="ghost" onClick={() => { setUp({ mode: 'rub', obj: '', rub: '', title: '', type: 'video', pct: null, msg: '' }); if (!objsAll) api('/objects').then(setObjsAll, () => setObjsAll([])) }}>⬆ Загрузить снятое</button>}
+    {!onPick && canUp && !up && <button className="ghost" onClick={() => { setUp({ mode: 'obj', obj: '', rub: '', title: '', type: 'video', pct: null, msg: '' }); if (!objsAll) api('/objects').then(setObjsAll, () => setObjsAll([])) }}>⬆ Загрузить снятое</button>}
     {up && <div className="mktupbox">
-      <div className="chips">{[['rub', 'В рубрику'], ['obj', 'На объект']].map(([k, t]) => <button key={k} className={up.mode === k ? 'on' : ''} onClick={() => setUp({ ...up, mode: k, msg: '' })}>{t}</button>)}</div>
+      <label className="muted small">Где снимали?</label>
+      <div className="chips">{[['obj', 'На проекте (объект)'], ['rub', 'Без проекта: студия, улица, бренд']].map(([k, t]) => <button key={k} className={up.mode === k ? 'on' : ''} onClick={() => setUp({ ...up, mode: k, msg: '' })}>{t}</button>)}</div>
+      <p className="small muted">{up.mode === 'rub' ? 'Ляжет на Диск: «02 КОНТЕНТ / рубрика / Исходники / дата + что снимали».' : 'Ляжет на Диск в папку сделки: «МЕДИА / Отчёты». В «Медиа» — в карточке этого проекта.'}</p>
       {up.mode === 'rub' ? <>
         <label className="muted small">Рубрика</label>
         <select value={up.rub} onChange={e => setUp({ ...up, rub: e.target.value })}><option value="">— выбери рубрику —</option>
