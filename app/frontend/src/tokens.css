@@ -2493,3 +2493,4 @@ body.web .partywrap { max-width: 760px; }
 .mtile.msel img { opacity: .55; }
 .mtile .mtck { position: absolute; z-index: 2; right: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .mhidebar { position: sticky; top: 64px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin: 8px 0; border-radius: 12px; background: var(--alt); box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+.mkthowt { white-space: pre-line; }
