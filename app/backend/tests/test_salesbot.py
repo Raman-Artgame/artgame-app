@@ -400,3 +400,18 @@ def test_refuse_regex():
     no = ["не знаю какая площадь", "пока не решили", "а можно не красный?", "не надо эскиз, у нас свой", "сколько стоит?"]
     assert all(sb.REFUSE.search(x) for x in yes) and not any(sb.REFUSE.search(x) for x in no)
     assert sb.CLOSING.match("Спасибо большое!") and sb.CLOSING.match("ок") and not sb.CLOSING.match("ок, а сколько стоит?")
+
+
+def test_hold_after_night_handover(env):
+    """07.12, лид 6927: ночью бот передал МОП (stopped), днём МОП спросил, клиент прислал фото — бот всё равно через час
+    один раз пишет «ответим до …»."""
+    from artgame import db
+    tgs, sent = env
+    on = {**V, "bot.hold_min": 60, "bot.lead_head_min": 0, "bot.day_reply_min": 0}
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO salesbot_dialogs (session_id, entity, entity_id, bx_user, channel, facts, summary, next_step, stopped) "
+                  "VALUES (9100, 'lead', 6927, 4565, 'whatsapp', '{}', 'передан', '', true)")
+    h = hist([("system", WZ, t(30, 9)), ("mop", "Из какого города? Какой размер?", t(30, 11, 58)),
+              ("client", "такую примерно 1.60 × 90", t(30, 12, 11))])
+    assert "hold:sent" in go(h, t(30, 13, 15), sid=9100, v=on)
+    assert sent[-1][1].startswith("Спасибо, сообщение получили")
