@@ -19,6 +19,7 @@ from .work import active
 router = APIRouter(prefix="/api")
 MKT = {"marketer", "head"}
 CHANNELS = {"instagram": "Instagram", "threads": "Threads", "tiktok": "TikTok", "youtube": "YouTube", "2gis": "2ГИС", "olx": "OLX", "site": "Сайт", "other": "Другое"}
+BOT_CHANNELS = ("threads", "tiktok")   # HEAD 07.12: эти площадки ведут агент Threads и бот TikTok, не команда
 KINDS = {"reels": "Рилс", "post": "Пост", "carousel": "Карусель", "stories": "Сторис", "ad": "Реклама"}
 EDITABLE = ("draft", "rejected")
 # Задача человека в отделе (HEAD 14.11): руководитель видит всё и проверяет первой; остальные делают своё.
@@ -152,14 +153,18 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
     """Месяц плана (ym=ГГГГ-ММ) — плюс без даты; status=pending — всё, что ждёт HEAD, за любой месяц."""
     _mkt(p)
     norms, pillars = [], None
+    # HEAD 07.12: Threads и TikTok ведут агент и бот — команде HANTSO их не показываем (только тем, кому HEAD дал площадку)
+    hide = [] if p["role_code"] == "head" else [c for c in BOT_CHANNELS if c not in (p.get("mkt_places") or [])]
+    own = " AND NOT (m.channel = ANY(%s))" if hide else ""
     with db.pool.connection() as conn:
         if status:
-            rows = conn.execute(SQL + " WHERE m.status=%s AND coalesce(m.agent, '') <> 'threads_hunt' ORDER BY m.plan_date NULLS LAST, m.id", (status,)).fetchall()
+            rows = conn.execute(SQL + " WHERE m.status=%s AND coalesce(m.agent, '') <> 'threads_hunt'" + own + " ORDER BY m.plan_date NULLS LAST, m.id",
+                                (status, *([hide] if hide else []))).fetchall()
         else:
             y, mo = map(int, (ym or date.today().strftime("%Y-%m")).split("-"))
             t0, t1 = date(y, mo, 1), date(y + mo // 12, mo % 12 + 1, 1)
-            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND coalesce(m.agent, '') <> 'threads_hunt' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))
-                                          ORDER BY m.plan_date NULLS FIRST, m.id""", (t0, t1)).fetchall()
+            rows = conn.execute(SQL + """ WHERE m.status<>'cancelled' AND coalesce(m.agent, '') <> 'threads_hunt' AND (m.plan_date IS NULL OR (m.plan_date >= %s AND m.plan_date < %s))"""
+                                + own + " ORDER BY m.plan_date NULLS FIRST, m.id", (t0, t1, *([hide] if hide else []))).fetchall()
             norms = _norms(conn, t0, t1)
             pillars = _pillars(conn, t0, t1, sum(n["per_month"] for n in norms if n["kind"] not in ("video", "ig_report", "ad", "stories")))
         items = [_out(conn, r) for r in rows]
