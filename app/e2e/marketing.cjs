@@ -333,6 +333,9 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await t.getByRole('button', { name: '+ Публикация' }).click()
   assert.deepStrictEqual((await t.locator('.sheetbox .chips').nth(1).locator('button').first().waitFor(), await t.locator('.sheetbox .chips').nth(1).locator('button').allTextContents()), ['Реклама'])
   await t.locator('.sheetbox').getByPlaceholder('Например').fill('Кампания: роспись фасадов, Астана')
+  await t.locator('.adbrief', { hasText: 'Бриф рекламы' }).waitFor()   // HEAD 07.12: бриф таргета до утверждения
+  await t.locator('.adbrief textarea').fill('Владельцы кафе, Астана, 25–55')
+  await t.locator('.adbrief').getByPlaceholder('10').fill('12')
   await shot(t, 'mkt-26-target-new')
   await t.locator('.sheetbox .x').click()
   // 9. «Бренд»: книга по главам, из главы к полке, агентству только готовые файлы

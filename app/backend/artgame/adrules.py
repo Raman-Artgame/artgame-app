@@ -39,9 +39,9 @@ def _tg(n, cur: str | None = "KZT") -> str:
 
 def _ad_rows(conn, t0: date, t1: date) -> list[dict]:
     return conn.execute("""SELECT d.ad_id, max(d.ad_name) AS ad_name, max(d.adset_name) AS adset_name, max(d.campaign_id) AS campaign_id,
-                                  max(d.campaign_name) AS campaign_name, sum(d.spend)::float AS spend, sum(d.impressions)::bigint AS impressions,
+                                  max(d.campaign_name) AS campaign_name, sum(coalesce(d.spend_src, d.spend))::float AS spend, sum(d.impressions)::bigint AS impressions,
                                   sum(d.clicks)::bigint AS clicks, sum(d.messages)::int AS messages, sum(d.leads)::int AS leads,
-                                  max(f.frequency)::float AS frequency, max(d.currency) AS currency
+                                  max(f.frequency)::float AS frequency, max(coalesce(d.currency_src, d.currency)) AS currency
                            FROM mkt_meta_ad_day d LEFT JOIN mkt_meta_ad7 f ON f.ad_id=d.ad_id
                            WHERE d.day >= %s AND d.day <= %s GROUP BY d.ad_id ORDER BY sum(d.spend) DESC""", (t0, t1)).fetchall()
 
@@ -144,6 +144,28 @@ def _period(period: str, shift: int, today: date) -> tuple[date, date]:
     raise HTTPException(400, "period: week | month")
 
 
+VERDICT = {"scale": ("Масштабировать", "Заявка дешевле плана: поднять бюджет на 20% раз в 2–3 дня, креатив не трогать."),
+           "stop": ("Стоп", "Деньги уходят без результата: остановить и заменить креатив или аудиторию."),
+           "fix": ("Дорого", "Заявка заметно дороже плана: поменять первый кадр и текст, проверить аудиторию."),
+           "watch": ("Наблюдать", "Пока в пределах плана или мало данных: не трогать 2–3 дня.")}
+
+
+def verdict(c: dict, plan: float | None, days: int) -> dict | None:
+    """Подсказка по кампании (HEAD 07.12 «стоп / масштабировать»). Без плановой цены заявки в «Значениях» — молчим."""
+    if not plan or days < 7 and c["spend"] < plan * 2:
+        return None
+    res, cpr = c["results"], c["cpr"]
+    if not res and c["spend"] >= plan * 2:
+        k = "stop"
+    elif cpr and cpr > plan * 1.5:
+        k = "fix"
+    elif cpr and cpr <= plan and res >= 3:
+        k = "scale"
+    else:
+        k = "watch"
+    return {"key": k, "title": VERDICT[k][0], "text": VERDICT[k][1]}
+
+
 @router.get("/mkt/adstats")
 def adstats(days: int = 7, p: dict = Depends(active)):
     """Кампании и объявления Meta за последние N дней (включая сегодня) и открытые подсказки."""
@@ -163,10 +185,19 @@ def adstats(days: int = 7, p: dict = Depends(active)):
             c[f] += x[f] or 0
         c["ads"].append({f: x[f] for f in ("ad_id", "ad_name", "adset_name", "spend", "impressions", "clicks", "results", "ctr", "cpc", "cpr", "frequency")})
     flagged = {h["obj_id"] for h in hints}
+    plan = k.get("mkt.cpl_plan") if isinstance(k.get("mkt.cpl_plan"), (int, float)) and k.get("mkt.cpl_plan") > 0 else None
+    with db.pool.connection() as conn:
+        from .adcreative import live_ads
+        ok_ads = {x["ad_id"]: x for x in live_ads(conn, today)}
     for c in camps.values():
         c.update({f: _calc(c)[f] for f in ("results", "ctr", "cpc", "cpr")})
+        c["verdict"] = verdict(c, plan, days)
         for a in c["ads"]:
             a["hint"] = a["ad_id"] in flagged
+            live = ok_ads.get(a["ad_id"])
+            a["approved"] = live["approved"] if live else None       # None — сейчас не тратит
+            a["post_title"] = live["post_title"] if live else None
+        c["unapproved"] = sum(1 for a in c["ads"] if a["approved"] is False)
     return {"days": days, "currency": rows[0]["currency"] if rows else None, "campaigns": sorted(camps.values(), key=lambda c: -c["spend"]),
             "hints": [{**h, "rule_ru": RULE_RU.get(h["rule"], h["rule"]), "created_at": h["created_at"].isoformat()} for h in hints],
             "missing": [{"key": key, "what": KEYS[key]} for key in KEYS if not isinstance(k.get(key), (int, float)) or k.get(key) <= 0],

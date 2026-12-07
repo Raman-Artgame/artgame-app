@@ -2499,3 +2499,9 @@ body.web .partywrap { max-width: 760px; }
 
 .calit.calshoot { border-left: 2px solid #f5b301; }
 .shootline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; margin: 4px 0; border-radius: var(--r1, 8px); background: var(--alt); border-left: 3px solid #f5b301; }
+
+.adlive.bad { border-color: var(--hot, #e5484d); }
+.adrow.unok { border-left: 3px solid var(--hot, #e5484d); padding-left: 8px; }
+.adbrief { margin: 8px 0; }
+.adrev { background: var(--alt); border-radius: var(--r2, 10px); padding: 10px 12px; margin: 6px 0; }
+.adrev ul { margin: 4px 0 4px 18px; padding: 0; }

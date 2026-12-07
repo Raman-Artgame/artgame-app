@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from pydantic import BaseModel, Field
 
 from . import constants as consts
-from . import ads, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
+from . import ads, adcreative, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
 from . import shiftvideo, payrules, xtasks, designday, teamkpd
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
@@ -61,6 +61,7 @@ app.include_router(recurring.router)   # график постоянных оп�
 app.include_router(trips.router)
 app.include_router(marketing.router)   # контент-план маркетинга (HEAD 14.11)
 app.include_router(ads.router)         # «Реклама»: площадки, расход, заявки и сделки (HEAD 14.11)
+app.include_router(adcreative.router)  # кабинет таргетолога: бриф, разбор креатива, связь с Meta (HEAD 07.12)
 app.include_router(adrules.router)     # кампании и объявления, подсказки «антислив», отчёт неделя/месяц (HEAD 24.11)
 app.include_router(adreports.router)    # отчёт таргетолога: файл на Диск + сверка с Meta и Битриксом, «Принято» HEAD (HEAD 26.11)
 app.include_router(mktlib.router)      # рубрики и поиск «Медиа», исходники в рубрику, сценарий → съёмка (HEAD 24.11)

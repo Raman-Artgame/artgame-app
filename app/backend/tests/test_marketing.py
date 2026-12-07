@@ -235,8 +235,17 @@ def test_ads_kind_and_shoot_upload(client, team, monkeypatch):
     client.post(f"/api/people/{pid}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "target"}, headers=hdr(1000))
     ad = {"title": "Кампания: роспись фасадов", "kind": "ad", "channel": "instagram", "plan_date": "2026-11-20", "caption": "Текст объявления"}
     assert client.post("/api/mkt/posts", json={**ad, "kind": "reels"}, headers=hdr(2300)).status_code == 403
+    from artgame import adcreative
+    monkeypatch.setattr(adcreative, "ASK", lambda imgs, text: {"score": 6, "verdict": "поправить", "strong": "понятный оффер",
+                                                                "issues": ["первый кадр — логотип"], "fix": "начни с готовой стены", "_usd": 0.01})
     p = client.post("/api/mkt/posts", json=ad, headers=hdr(2300)).json()
+    assert client.post(f"/api/mkt/posts/{p['id']}/submit", headers=hdr(2300)).status_code == 400          # HEAD 07.12: без брифа — нельзя
+    p = client.post(f"/api/mkt/posts/{p['id']}", json={**ad, "ad_brief": {"audience": "владельцы кафе Астаны", "budget_day": "10", "days": 7, "goal": "переписки"}},
+                    headers=hdr(2300)).json()
+    assert p["ad_brief"] == {"audience": "владельцы кафе Астаны", "budget_day": 10.0, "days": 7, "goal": "переписки"}
     assert client.post(f"/api/mkt/posts/{p['id']}/submit", headers=hdr(2300)).json()["status"] == "pending"   # руководителя нет — сразу HEAD
+    rv = client.get(f"/api/mkt/posts/{p['id']}/ad_review", headers=hdr(1000)).json()["review"]    # разбор креатива пришёл сам
+    assert rv["score"] == 6 and rv["verdict"] == "поправить" and rv["issues"] == ["первый кадр — логотип"]
     norms = {n["kind"]: n for n in client.get("/api/mkt/posts?ym=2026-11", headers=hdr(2300)).json()["norms"]}
     assert norms["ad"]["per_month"] == 2 and norms["ad"]["planned"] == 1
     up = {"client_uid": "22222222-2222-4222-8222-222222222222", "kind": "media", "name": "Процесс.mp4", "mime": "video/mp4", "size": 9}
@@ -325,3 +334,29 @@ def test_shoots_in_content_plan(client, team):
     r = client.get(f"/api/mkt/posts?ym={d:%Y-%m}", headers=hdr(2000)).json()
     assert [(x["id"], x["title"], str(x["shoot_date"])) for x in r["shoots"]] == [(sid, "Студия: интервью", str(d))]
     assert client.get(f"/api/mkt/posts?ym=2020-01", headers=hdr(2000)).json()["shoots"] == []
+
+
+def test_ads_live_link_and_verdict(client, team, monkeypatch):
+    """После запуска: объявление Meta без утверждённого креатива — «без утверждения»; связали — согласовано. Вердикт по плану цены заявки."""
+    from datetime import date, timedelta
+    from psycopg.types.json import Jsonb
+    from artgame import adrules
+    today = adrules._today()
+    pid = client.post("/api/mkt/posts", json={"title": "Фасады", "kind": "ad", "plan_date": str(today), "caption": "Текст",
+                                              "ad_brief": {"audience": "бизнес", "budget_day": 10}}, headers=hdr(1000)).json()["id"]
+    with db.pool.connection() as c:
+        for d in range(3):
+            c.execute("""INSERT INTO mkt_meta_ad_day (ad_id, day, account, ad_name, campaign_id, campaign_name, spend, currency, impressions, clicks, messages)
+                         VALUES ('a1', %s, 'act_1', 'Рилс фасад', 'c1', 'Фасады', 4700, 'KZT', 1000, 20, 2)""", (today - timedelta(days=d),))
+        c.execute("UPDATE mkt_meta_ad_day SET spend_src=10, currency_src='USD'")
+        c.execute("INSERT INTO constants_versions (checksum, values) VALUES ('p', %s)", (Jsonb({"mkt.cpl_plan": {"value": "7", "status": "Утверждено", "who": "HEAD"}}),))
+    live = client.get("/api/mkt/ads/live", headers=hdr(1000)).json()
+    assert live["unapproved"] == 1 and live["items"][0]["spend"] == 30.0 and live["items"][0]["currency"] == "USD"
+    assert client.post(f"/api/mkt/posts/{pid}/ad_link", json={"ad_ids": ["a1"]}, headers=hdr(1000)).status_code == 409   # ещё не утверждён
+    with db.pool.connection() as c:
+        c.execute("UPDATE mkt_posts SET status='approved' WHERE id=%s", (pid,))
+    assert client.post(f"/api/mkt/posts/{pid}/ad_link", json={"ad_ids": ["a1"]}, headers=hdr(1000)).json()["ad_ids"] == ["a1"]
+    assert client.get("/api/mkt/ads/live", headers=hdr(1000)).json()["unapproved"] == 0
+    camp = client.get("/api/mkt/adstats?days=7", headers=hdr(1000)).json()["campaigns"][0]
+    assert camp["spend"] == 30.0 and camp["results"] == 6 and camp["cpr"] == 5.0 and camp["verdict"]["key"] == "scale"
+    assert camp["ads"][0]["approved"] is True and camp["unapproved"] == 0

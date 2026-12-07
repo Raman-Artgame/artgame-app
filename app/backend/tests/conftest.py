@@ -104,3 +104,11 @@ def bgjob_sync(monkeypatch):
     """Фоновые ИИ-кнопки в тестах выполняются сразу, в том же потоке."""
     from artgame import bgjob
     monkeypatch.setattr(bgjob, "SYNC", True)
+
+
+@pytest.fixture(autouse=True)
+def no_ad_review_model(monkeypatch):
+    """Разбор рекламного креатива в тестах без модели и без превью с Диска."""
+    from artgame import adcreative, mediatag
+    monkeypatch.setattr(adcreative, "ASK", lambda imgs, text: {"score": 7, "verdict": "поправить", "strong": "", "issues": [], "fix": "", "_usd": 0})
+    monkeypatch.setattr(mediatag, "THUMB", lambda f: None)

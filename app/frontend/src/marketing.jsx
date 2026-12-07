@@ -234,10 +234,40 @@ function Ads({ head }) {
   const [tab, setTab] = useState('ch')
   return <>
     <AdHints head={head} />
+    <AdLive head={head} />
     <div className="chips adtabs">{[['ch', 'Площадки'], ['camp', 'Кампании'], ['rep', 'Отчёт']].map(([k, t]) =>
       <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
     {tab === 'ch' ? <AdChannels /> : tab === 'camp' ? <AdCampaigns /> : <AdReport />}
   </>
+}
+
+// HEAD 07.12: реклама запускается в Ads Manager, а креатив до запуска утверждают HEAD или Алина. Здесь — что крутится в Meta сейчас:
+// объявление, которое тратит деньги без утверждённого креатива, подсвечено. Таргетолог связывает его с утверждённым креативом.
+function AdLive({ head }) {
+  const [d, setD] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [open, setOpen] = useState(false)
+  const load = () => api('/mkt/ads/live').then(setD, () => setD(null))
+  useEffect(() => { load() }, [])
+  if (!d || !d.items.length) return null
+  const bad = d.items.filter(x => !x.approved)
+  const link = (pid, adId) => { const c = d.creatives.find(x => x.id === +pid); if (!c) return
+    api(`/mkt/posts/${pid}/ad_link`, { method: 'POST', body: { ad_ids: [...new Set([...(c.ad_ids || []), adId])] } }).then(load, e => setMsg(e.message)) }
+  const money = x => x.currency === 'USD' ? '$' + x.spend.toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : tg(x.spend)
+  return <div className={'card adlive' + (bad.length ? ' bad' : '')}>
+    <div className="mktadh"><b>Сейчас в Meta</b>{bad.length ? <span className="badge hot">без утверждения: {bad.length}</span> : <span className="badge ok">всё согласовано</span>}</div>
+    <p className="small muted">Объявления с расходом за 3 дня. Каждое должно идти от креатива, который утвердили HEAD или Алина.{bad.length && d.can_link ? ' Свяжи объявление с утверждённым креативом.' : ''}</p>
+    {(open ? d.items : bad.length ? bad : d.items.slice(0, 3)).map(x => <div key={x.ad_id} className={'adrow' + (x.approved ? '' : ' unok')}>
+      <div className="mktadh"><span>{x.ad_name || x.ad_id}</span><span className="small">{money(x)}</span></div>
+      <div className="small muted">{x.campaign_name}{x.adset_name ? ` · ${x.adset_name}` : ''}</div>
+      {x.approved ? <div className="small">✓ Креатив: {x.post_title}</div>
+        : <div className="small why">{x.post_title ? `Креатив «${x.post_title}» ещё не утверждён.` : 'Креатив не утверждён в приложении.'}</div>}
+      {!x.approved && d.can_link && d.creatives.length > 0 && <select aria-label="Связать с креативом" value="" onChange={e => link(e.target.value, x.ad_id)}>
+        <option value="">Связать с утверждённым креативом…</option>{d.creatives.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}</select>}
+    </div>)}
+    {d.items.length > (bad.length || 3) && <button className="ghost mini" onClick={() => setOpen(!open)}>{open ? 'Свернуть' : `Все объявления (${d.items.length})`}</button>}
+    {msg && <p className="small why">{msg}</p>}
+  </div>
 }
 
 function AdHints({ head }) {
@@ -272,15 +302,19 @@ function AdCampaigns() {
     <div className="chips">{[[1, 'Сегодня'], [7, '7 дней'], [30, '30 дней']].map(([k, t]) => <button key={k} className={days === k ? 'on' : ''} onClick={() => setDays(k)}>{t}</button>)}</div>
     {!d ? <p className="muted">Загрузка…</p> : <>
       {d.err && <p className="small why">{d.err}</p>}
-      {d.plan_cpl && <p className="small muted">Плановая цена заявки: {mon(d.plan_cpl)}</p>}
+      {d.plan_cpl ? <p className="small muted">Плановая цена заявки: {mon(d.plan_cpl)}. По ней подсказка у кампании: масштабировать, наблюдать, дорого или стоп.</p>
+        : <p className="small muted">Подсказки «масштабировать / стоп» включатся, когда в «Значениях» будет плановая цена заявки (mkt.cpl_plan).</p>}
       {usd && <p className="small muted">Рекламный кабинет ведётся в долларах, суммы показаны как в Meta.</p>}
       {!d.campaigns.length && <p className="muted">За этот период в Meta нет расхода. Данные обновляются каждую ночь.</p>}
       {d.campaigns.map(c => <div key={c.campaign_id} className="mktad" onClick={() => setOpen(open === c.campaign_id ? null : c.campaign_id)}>
-        <div className="mktadh"><b>{c.name}</b>{c.ads.some(a => a.hint) && <span className="badge hot">есть подсказка</span>}</div>
+        <div className="mktadh"><b>{c.name}</b>{c.verdict && <span className={'badge ' + ({ scale: 'ok', stop: 'hot', fix: 'warn' }[c.verdict.key] || '')}>{c.verdict.title}</span>}
+          {c.unapproved > 0 && <span className="badge hot">без утверждения</span>}{c.ads.some(a => a.hint) && <span className="badge hot">есть подсказка</span>}</div>
         {nums(c)}
+        {c.verdict && <div className="small">{c.verdict.text}</div>}
         <div className="small muted">{num(c.impressions)} показов · {num(c.clicks)} кликов · объявлений: {c.ads.length}{open === c.campaign_id ? '' : ' · нажми, чтобы раскрыть'}</div>
         {open === c.campaign_id && c.ads.map(a => <div key={a.ad_id} className="adrow">
-          <div className="mktadh"><span>{a.ad_name || a.ad_id}</span>{a.hint && <span className="badge hot">проверь</span>}</div>
+          <div className="mktadh"><span>{a.ad_name || a.ad_id}</span>{a.approved === false && <span className="badge hot">без утверждения</span>}{a.hint && <span className="badge hot">проверь</span>}</div>
+          {a.post_title && <div className="small muted">Креатив: {a.post_title}</div>}
           {nums(a)}
           <div className="small muted">{a.adset_name || ''}{a.frequency ? ` · частота ${a.frequency.toFixed(1)}` : ''} · {num(a.clicks)} кликов</div>
         </div>)}
@@ -701,6 +735,29 @@ function PostRow({ x, d, onOpen }) {
   </div>
 }
 
+// Реклама (HEAD 07.12): бриф и разбор креатива ИИ по Книге бренда — видят автор и тот, кто утверждает.
+const ADV = { 'запускать': 'ok', 'поправить': 'warn', 'не запускать': 'hot' }
+function AdBriefView({ x }) {
+  const [r, setR] = useState({ review: x.ad_review, running: false })
+  const [tick, setTick] = useState(0)
+  const load = () => api(`/mkt/posts/${x.id}/ad_review`).then(setR, () => {})
+  useEffect(() => { if (!r.running) return; const t = setTimeout(() => { load(); setTick(n => n + 1) }, 4000); return () => clearTimeout(t) }, [r.running, tick])
+  useEffect(() => { if (x.status !== 'draft' && !x.ad_review) load() }, [x.id])
+  const go = () => api(`/mkt/posts/${x.id}/ad_review`, { method: 'POST', body: {} }).then(() => setR(v => ({ ...v, running: true, error: null })), e => setR(v => ({ ...v, error: e.message })))
+  const b = x.ad_brief || {}, v = r.review
+  return <div className="adbrief">
+    <p className="small"><b>Аудитория:</b> {b.audience || '—'}</p>
+    <p className="small muted">Бюджет {b.budget_day ? `${b.budget_day} $ в день` : '—'}{b.days ? ` · ${b.days} дн. (≈ ${Math.round(b.budget_day * b.days)} $)` : ''}{b.goal ? ` · цель: ${b.goal}` : ''}</p>
+    {v ? <div className="adrev"><div className="mktadh"><b>Разбор креатива: {v.score}/10</b><span className={'badge ' + (ADV[v.verdict] || '')}>{v.verdict}</span></div>
+      {v.strong && <p className="small">👍 {v.strong}</p>}
+      {v.issues?.length > 0 && <ul className="small">{v.issues.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      {v.fix && <p className="small why">Что поменять: {v.fix}</p>}</div>
+      : r.running ? <p className="small muted">ИИ разбирает креатив по Книге бренда, до минуты. Можно закрыть — разбор сохранится.</p> : null}
+    {r.error && <p className="small why">{r.error}</p>}
+    {!r.running && <button className="ghost mini" onClick={go}>{v ? '↻ Разобрать заново' : '🔍 Разобрать креатив'}</button>}
+  </div>
+}
+
 function PostSheet({ post, head, mine, canResult, onClose, onEdit, onChanged }) {
   const [d, setD] = useState(null)
   const [msg, setMsg] = useState('')
@@ -719,6 +776,7 @@ function PostSheet({ post, head, mine, canResult, onClose, onEdit, onChanged }) 
       {f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>▶</span>}</button>)}</div>}
     {[['srcs', 'Исходники'], ['drafts', 'Монтаж']].map(([k, t]) => x[k]?.length > 0 && <div key={k}><p className="small muted">{t} · {x[k].length}</p>
       <div className="mktfiles">{x[k].map(f => <button key={f.id} className="mthumb" onClick={() => setView(f)}>{f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : <span>▶</span>}</button>)}</div></div>)}
+    {x.kind === 'ad' && <AdBriefView x={x} />}
     {x.out_saved && <p className={'small ' + (x.out_saved.startsWith('не ') ? 'why' : 'muted')}>Финал: {x.out_saved}</p>}
     {x.review_note && <p className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</p>}
     {x.checked && <p className="small muted">Проверено: {x.checked}</p>}
@@ -744,7 +802,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   const [d, setD] = useState(null)
   const [objs, setObjs] = useState([])
   const [b, setB] = useState({ title: post.title || '', channel: post.channel || 'instagram', kind: post.kind || (onlyAd ? 'ad' : 'reels'), plan_date: post.plan_date || '',
-    caption: post.caption || '', url: '', object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
+    caption: post.caption || '', url: '', brief: { audience: '', budget_day: '', days: '', goal: 'переписки', ...(post.ad_brief || {}) }, object_id: post.object_id || '', rubric_id: post.rubric_id || '', pillar: post.pillar || '', code: post.code || '', person_id: post.person_id || '', files: post.files || [], srcs: post.srcs || [], drafts: post.drafts || [] })
   const [rubs, setRubs] = useState([])
   const [cam, setCam] = useState([])   // кто в кадре: люди с «ролью в кадре» сверху
   const [pick, setPick] = useState(null)   // 'srcs' | 'files' — что выбираем из «Медиа»
@@ -765,7 +823,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     if (post.out && !b.plan_date) return setMsg('Укажи, когда вышло.')
-    const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null, ...(post.out ? { out: true, url: b.url.trim() || null } : {}),
+    const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null, ...(post.out ? { out: true, url: b.url.trim() || null } : {}), ...(b.kind === 'ad' ? { ad_brief: b.brief } : {}),
       object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, person_id: b.person_id ? +b.person_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
     api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
   }
@@ -795,6 +853,16 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
 {!post.out && <><label className="muted small">Кодовое слово для заявок</label>
     <input placeholder="Одно слово, скажем ЛОФТ — в призыв «Напишите «ЛОФТ»»" maxLength={20} value={b.code} onChange={e => set('code', e.target.value.toUpperCase().replace(/\s/g, ''))} />
     <p className="small muted">Клиент напишет слово в директ или WhatsApp — бот засчитает заявку этой публикации («Итоги» → «Откуда заявки»).</p></>}
+    {b.kind === 'ad' && <div className="adbrief"><h3 className="mktpart">Бриф рекламы</h3>
+      <p className="small muted">Запускаешь в Ads Manager сама. Сюда — что запускаешь: креатив утвердят HEAD или Алина, ИИ заранее разберёт его по Книге бренда.</p>
+      <label className="muted small">Аудитория</label>
+      <textarea rows={2} placeholder="Кто: владельцы кафе и ресторанов, Астана, 25–55, интересы: ресторанный бизнес" value={b.brief.audience} onChange={e => set('brief', { ...b.brief, audience: e.target.value })} />
+      <div className="pair"><div><label className="muted small">Бюджет в день, $</label>
+        <input inputMode="decimal" placeholder="10" value={b.brief.budget_day ?? ''} onChange={e => set('brief', { ...b.brief, budget_day: e.target.value.replace(',', '.').replace(/[^\d.]/g, '') })} /></div>
+        <div><label className="muted small">Дней</label>
+        <input inputMode="numeric" placeholder="7" value={b.brief.days ?? ''} onChange={e => set('brief', { ...b.brief, days: e.target.value.replace(/[^\d]/g, '') })} /></div></div>
+      <label className="muted small">Цель</label>
+      <div className="chips">{['переписки', 'заявки с формы', 'охват'].map(g => <button key={g} className={b.brief.goal === g ? 'on' : ''} onClick={() => set('brief', { ...b.brief, goal: g })}>{g}</button>)}</div></div>}
     <label className="muted small">{post.out ? 'Когда вышло' : 'Дата выхода'}</label>
     <input type="date" value={b.plan_date} max={post.out ? isoD(new Date()) : undefined} onChange={e => set('plan_date', e.target.value)} />
     {post.out && <><label className="muted small">Ссылка на пост или сторис (если есть)</label>
