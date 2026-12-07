@@ -308,7 +308,8 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   psql(`INSERT INTO mkt_ad_hints (rule, obj_id, title, text, advice) VALUES ('nolead', 'a1', 'Рилс кафе', 'Кампания «Роспись Астана», объявление «Рилс кафе»: за 7 дней потрачено 27 000 ₸ и ни одного обращения. Плановая цена заявки 5 000 ₸.', 'Остановить объявление или поменять креатив.')`)
   await fresh(t)
   await t.locator('.adhints').getByText('Тратит без обращений').waitFor()
-  await t.locator('.adhints').getByText('Часть подсказок молчит').or(t.locator('.adhints').getByText('Подсказки пока молчат')).waitFor()
+  // подсказка про «Значения» — только HEAD (07.12, c2e6645): таргетолог её не видит
+  assert.equal(await t.locator('.adhints').getByText(/подсказ\S* (пока )?молч/i).count(), 0)
   await t.locator('.adtabs').getByRole('button', { name: 'Кампании' }).click()
   await t.locator('.mktad', { hasText: 'Роспись Астана' }).click()
   await t.locator('.adrow', { hasText: 'Рилс кафе' }).getByText('проверь').waitFor()
