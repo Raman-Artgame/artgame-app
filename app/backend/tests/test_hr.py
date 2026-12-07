@@ -548,6 +548,12 @@ def test_invite_direct(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Арман Знакомый", "phone": "+7 701 555 11 22"}, headers=hdr(8888))
     me = client.get("/api/me", headers=hdr(8888)).json()
     assert me["role_code"] == role and me["guest_until"]
+    # HEAD 07.12 (HANTSO): маркетолог — задача в отделе встаёт сама при входе
+    assert client.post("/api/hr/invite", json={"full_name": "Лиана Hantso", "phone": "87015559900", "dir": "video", "role": "marketer", "mkt_job": "smm"},
+                       headers=hdr(1000)).status_code == 200
+    client.post("/api/register", json={"full_name": "Лиана Hantso", "phone": "+7 701 555 99 00"}, headers=hdr(8890))
+    me = client.get("/api/me", headers=hdr(8890)).json()
+    assert me["role_code"] == "marketer" and me["mkt_job"] == "smm"
 
 
 def test_guest_day_by_curator(client, monkeypatch):

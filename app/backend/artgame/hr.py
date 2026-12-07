@@ -478,6 +478,7 @@ class InviteIn(BaseModel):
     city: str = Field(default="", max_length=60)
     trial_by: int | None = None       # гостю — куратор, который ведёт неделю (HEAD 03.12: гость без куратора — дыра)
     trial_object: int | None = None   # и проект, куда он выходит
+    mkt_job: str | None = Field(default=None, pattern="^(lead|smm|stories|target|video)$")   # маркетолог: задача в отделе (HEAD 07.12, HANTSO)
 
 
 @router.post("/invite")
@@ -504,7 +505,7 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
         token = secrets.token_urlsafe(18)
         cid = conn.execute("""INSERT INTO candidates (token, dir, full_name, phone, city, answers, source, submitted_at, seen_at)
                               VALUES (%s,%s,%s,%s,%s,%s,'invite',now(),now()) RETURNING id""",
-                           (token, b.dir, name, ph, b.city.strip() or None, Jsonb({"full_name": name, "phone": ph}))).fetchone()["id"]
+                           (token, b.dir, name, ph, b.city.strip() or None, Jsonb({"full_name": name, "phone": ph, **({"mkt_job": b.mkt_job} if b.mkt_job and b.role == "marketer" else {})}))).fetchone()["id"]
         db.audit(conn, p["id"], "hr_invite", "candidates", cid, {"role": b.role, "guest": b.guest})
         conn.execute("UPDATE talent SET candidate_id=%s WHERE phone=%s", (cid, ph))   # в «Базе» — метка «приглашён»
     try:
@@ -726,6 +727,9 @@ def _give_role(conn, person: dict, c: dict) -> None:
     if person["role_code"] in (None,):
         conn.execute("""UPDATE people SET role_code=%s, status='active', city=coalesce(city, %s), updated_at=now() WHERE id=%s""",
                      (c["hired_role"], c["city"], person["id"]))
+        job = (c.get("answers") or {}).get("mkt_job")
+        if c["hired_role"] == "marketer" and job:     # HEAD 07.12: задача в отделе маркетинга встаёт сама при входе
+            conn.execute("UPDATE people SET mkt_job=%s WHERE id=%s", (job, person["id"]))
         from .viewas import ROLE_ZONE
         z = ROLE_ZONE.get(c["hired_role"])
         if z:
