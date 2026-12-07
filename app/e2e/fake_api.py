@@ -469,7 +469,7 @@ _ms.ASK = lambda b: {"frame": (b.frames[0]["id"] if b.frames else ""), "elements
 
 # Threads-агент без Claude и без Threads API (HEAD 03.12)
 from artgame import mktthreads as _th  # noqa: E402
-_th.WRITE = lambda conn, week: [
+_th.WRITE = lambda conn, week, bank=None: [
     {"day": 6, "slot": 0, "pillar": "Работы", "topic": "Стена за пять ночей", "text": "Пять ночей, одна стена, двое художников. Днём здесь кафе, ночью — мы. Утром бариста первым увидел, что получилось."},
     {"day": 6, "slot": 1, "pillar": "Вовлечение", "topic": "Роспись или печать?", "text": "Две стены рядом: одну расписали руками, вторую напечатали. Где что? Ответ завтра."}]
 
