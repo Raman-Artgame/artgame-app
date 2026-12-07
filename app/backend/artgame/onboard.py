@@ -174,7 +174,18 @@ def send(person_id: int, h: dict = Depends(require_head)):
             raise HTTPException(404, "no person")
         require(conn, person_id)
         db.audit(conn, h["id"], "onboard_send", "people", person_id, {})
-    return {"ok": True}
+        tg = conn.execute("SELECT tg_id FROM people WHERE id=%s", (person_id,)).fetchone()["tg_id"]
+    # HEAD 07.12: «Попросить принять» — человеку сразу сообщение в бот с кнопкой в приложение
+    sent = False
+    if tg:
+        try:
+            from . import notify
+            notify.SEND(tg, "📜 Перед работой в ARTGAME прими, пожалуйста, соглашение о неразглашении и интеллектуальной собственности "
+                            "и правила своей роли. Открой приложение — это займёт пару минут.")
+            sent = True
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True, "sent": sent}
 
 
 @router.get("/person/{person_id}")
