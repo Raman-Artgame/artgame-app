@@ -123,3 +123,25 @@ def test_scenario_in_background(client, monkeypatch):
     monkeypatch.setattr(mktgen, "GENERATE", lambda ctx: (_ for _ in ()).throw(RuntimeError("x")))
     job = client.post("/api/mkt/scenario", json={"series_id": sid, "bg": True}, headers=hdr(1000)).json()["job"]
     assert client.get(f"/api/mkt/scenario/{job}", headers=hdr(1000)).json()["status"] == "error"
+
+
+def test_pick_and_shot_journal(client, monkeypatch):
+    """HEAD 07.12: выбрал сгенерированное → HEAD без выбора рубрики Диска; съёмка; первый исходник → «Отснято» само."""
+    from artgame import mktlib
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    i = client.post("/api/register", json={"full_name": "Лиана"}, headers=hdr(2200)).json()["id"]
+    client.post(f"/api/people/{i}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        sid = c.execute("SELECT id FROM mkt_series WHERE title='Процесс'").fetchone()["id"]
+        iid = c.execute("""INSERT INTO mkt_ideas (title, text, kind, series_id, status, author_id) VALUES ('Т', 'сценарий', 'reels', %s, 'new', %s)
+                           RETURNING id""", (sid, i)).fetchone()["id"]
+    assert client.post(f"/api/mkt/ideas/{iid}/submit", headers=hdr(2200)).json()["status"] == "pending"
+    assert client.post(f"/api/mkt/ideas/{iid}/review", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
+    with db.pool.connection() as c:
+        assert c.execute("SELECT r.title FROM mkt_ideas i JOIN mkt_rubrics r ON r.id=i.rubric_id WHERE i.id=%s", (iid,)).fetchone()["title"] == "Процесс росписи"
+        c.execute("""INSERT INTO mkt_shoots (title, shoot_date, idea_id, status, author_id, drive_folder, folder_name)
+                     VALUES ('Т', current_date, %s, 'planned', %s, 'FOLDER1', '2026-12-07 Т')""", (iid, i))
+        c.execute("UPDATE mkt_ideas SET status='work' WHERE id=%s", (iid,))
+        mktlib.shot_done(c, "FOLDER1", i)
+    it = next(x for x in client.get("/api/mkt/ideas", headers=hdr(2200)).json()["items"] if x["id"] == iid)
+    assert it["status"] == "done" and it["shoot_status"] == "done" and it["drive_folder"] == "FOLDER1"

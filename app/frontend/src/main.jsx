@@ -249,7 +249,7 @@ function Main({ me, onMe, web, logout }) {
     <div className="wrap" data-tab={tab}>
       {web && <div className="webbar"><b>ARTGAME</b><span className="muted small">{me.full_name}</span><button className="ghost mini" onClick={logout}>Выйти</button></div>}
       <RoleSwitch me={me} />
-      {!PLAIN.has(tab) && tab !== 'home' && tab !== 'chat' && !isHead && <div className="card"><h1>{me.full_name}{me.nickname && <span className="nick"> · {me.nickname}</span>}</h1><span className="tag">{me.acting ? `${ROLE[me.role_main]} · и.о. ${gen(me.role_code)}` : me.role_code === 'marketer' && MKT_TITLE[me.mkt_job] ? MKT_TITLE[me.mkt_job] : ROLE[me.role_code]}</span>{me.zones.map(z => <span key={z} className="tag">{ZONE[z]}</span>)}
+      {!PLAIN.has(tab) && tab !== 'home' && tab !== 'chat' && !isHead && <div className="card"><h1>{me.full_name}{me.nickname && <span className="nick"> · {me.nickname}</span>}</h1><span className="tag">{me.acting ? `${ROLE[me.role_main]} · и.о. ${gen(me.role_code)}` : me.role_code === 'marketer' && MKT_TITLE[me.mkt_job] ? MKT_TITLE[me.mkt_job] : ROLE[me.role_code]}</span>{me.zones.filter(z => !(me.role_code === 'marketer' && !MKT_TITLE[me.mkt_job] && ZONE[z] === ROLE.marketer)).map(z => <span key={z} className="tag">{ZONE[z]}</span>)}
         {guest && <span className="tag guesttag">Гость до {me.guest_until.slice(8, 10)}.{me.guest_until.slice(5, 7)}</span>}
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}

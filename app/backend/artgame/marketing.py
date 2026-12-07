@@ -567,7 +567,14 @@ def ideas(p: dict = Depends(active)):
     _mkt(p)
     with db.pool.connection() as conn:
         rows = conn.execute("""SELECT i.*, pe.full_name AS author, o.title AS object_title, r.title AS rubric,
-                                      se.title AS series, who.full_name AS person FROM mkt_ideas i
+                                      se.title AS series, who.full_name AS person,
+                                      sh.id AS shoot_id, sh.shoot_date, sh.status AS shoot_status, sh.drive_folder,
+                                      (SELECT string_agg(c.full_name, ', ') FROM people c WHERE c.id = ANY(sh.on_cam)) AS on_cam,
+                                      (SELECT count(*) FROM files f WHERE f.kind='src' AND f.status='ready' AND sh.folder_name IS NOT NULL
+                                              AND f.src_folder=sh.folder_name) AS shot_files
+                               FROM mkt_ideas i
+                               LEFT JOIN LATERAL (SELECT * FROM mkt_shoots s WHERE s.idea_id=i.id AND s.status<>'cancelled'
+                                                  ORDER BY s.shoot_date DESC, s.id DESC LIMIT 1) sh ON true
                                JOIN people pe ON pe.id=i.author_id LEFT JOIN objects o ON o.id=i.object_id LEFT JOIN mkt_rubrics r ON r.id=i.rubric_id
                                LEFT JOIN mkt_series se ON se.id=i.series_id LEFT JOIN people who ON who.id=i.person_id
                                ORDER BY i.status IN ('done','dropped'), i.status<>'pending', i.updated_at DESC LIMIT 300""").fetchall()

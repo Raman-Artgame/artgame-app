@@ -1037,11 +1037,7 @@ function Ideas({ can }) {
     <div className="seg">{can && <button onClick={() => setEdit({ series_id: only })}>+ Идея</button>}{can && <button className="ghost" onClick={() => setGen({ series_id: only || sr?.items?.[0]?.id })}>⚡ Сгенерировать сценарий</button>}</div>
     {only && <p className="small muted">Показаны идеи рубрики «{sr.items.find(x => x.id === only)?.title}». <a onClick={() => setOnly(null)}>Показать все</a></p>}
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="muted small">Идей пока нет.</p> :
-      items.map(x => <div key={x.id} className="mktidea" onClick={() => (can || d.head) && setEdit(x)}>
-        <b>{x.title}</b> <span className={'badge ' + IST[x.status][1]}>{IST[x.status][0]}</span>
-        <div className="small muted">{d.kinds[x.kind]}{x.series ? ` · ${x.series}` : ''}{x.person ? ` · в кадре ${x.person}` : ''}{x.rubric ? ` · ${x.rubric}` : ''}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''} · {x.author}</div>
-        {x.status === 'rejected' && x.review_note && <p className="small why">HEAD: {x.review_note}</p>}
-        {x.text && <p className="small mktclip">{x.text}</p>}</div>)}
+      <IdeaSections items={items} d={d} open={x => (can || d.head) && setEdit(x)} />}
     {gen && <ScenarioGen start={gen} sr={sr} onClose={() => setGen(null)} onTake={x => { setGen(null); setEdit(x) }} onSaved={load} />}
     {ser && <SeriesSheet x={ser} people={sr.people} onClose={() => setSer(null)} onSaved={() => { setSer(null); load() }} />}
     {edit && <IdeaEditor x={edit} d={d} sr={sr} can={can} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load() }} />}
@@ -1104,6 +1100,36 @@ function Trends({ can, onTaken }) {
   </div>
 }
 
+// HEAD 07.12: «то что реально выбрали — просто списком по рубрике; утвердили и снимают — в выполнение; журнал того, что отсняли;
+// без механических действий». Статусы меняются сами: выбрали → у HEAD → утвердил → «В работе»; первый исходник в папке съёмки → «Отснято».
+const ISEC = [['pick', 'Выбрано · ждёт HEAD', ['pending']], ['work', 'В работе', ['approved', 'work']], ['done', 'Отснято', ['done']],
+  ['draft', 'Черновики и сгенерированное', ['new', 'rejected', 'dropped']]]
+const idm = v => v ? new Date(v).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
+function IdeaSections({ items, d, open }) {
+  const [drafts, setDrafts] = useState(() => { try { return localStorage.getItem('mkt.drafts') !== '0' } catch { return true } })
+  const flip = () => { setDrafts(!drafts); try { localStorage.setItem('mkt.drafts', drafts ? '0' : '1') } catch {} }
+  return ISEC.map(([k, t, sts]) => {
+    const xs = items.filter(x => sts.includes(x.status))
+    if (!xs.length && k !== 'work') return null
+    const hide = k === 'draft' && !drafts
+    const by = {}
+    xs.forEach(x => { const g = x.series || x.rubric || 'Без рубрики'; (by[g] = by[g] || []).push(x) })
+    return <div key={k} className={'isec isec-' + k}>
+      <h3 className="isech" onClick={() => k === 'draft' && flip()}>{t} <span className="muted small">{xs.length}{k === 'draft' ? (drafts ? ' ▴' : ' ▾') : ''}</span></h3>
+      {!xs.length ? <p className="muted small">Пока пусто. Утверждённые сценарии появятся здесь сами.</p> : !hide && Object.entries(by).map(([g, ys]) => <div key={g} className="isecg">
+        <div className="small muted isecr">{g}</div>
+        {ys.map(x => <div key={x.id} className="mktidea irow" onClick={() => open(x)}>
+          <b>{x.title}</b>
+          <span className="small muted">{x.person ? `в кадре ${x.person}` : ''}{x.object_title ? ` · ${x.object_title}` : ''}</span>
+          <span className="small irst">{k === 'done' ? `${idm(x.shoot_date)}${x.shot_files ? ` · файлов ${x.shot_files}` : ''}${x.on_cam ? ` · ${x.on_cam}` : ''} `
+            : k === 'work' && x.shoot_date ? `съёмка ${idm(x.shoot_date)} ` : ''}<span className={'badge ' + IST[x.status][1]}>{IST[x.status][0]}</span></span>
+          {k === 'done' && x.drive_folder && <a className="small" href={`https://drive.google.com/drive/folders/${x.drive_folder}`} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>Материал ↗</a>}
+          {x.status === 'rejected' && x.review_note && <span className="small why">HEAD: {x.review_note}</span>}
+        </div>)}</div>)}
+    </div>
+  })
+}
+
 // Генератор сценария (HEAD 03.12): рубрика + человек + объект (или не на объекте) → сценарий; «Ещё вариант» — другой
 function ScenarioGen({ start, sr, onClose, onTake, onSaved }) {
   const [b, setB] = useState({ series_id: start.series_id || '', person_id: '', object_id: '', hint: '' })
@@ -1154,7 +1180,7 @@ function ScenarioGen({ start, sr, onClose, onTake, onSaved }) {
     {!out && <button disabled={busy || !b.series_id || left === 0} onClick={() => go(false)}>{busy ? 'Пишу сценарий… 1–2 минуты, можно не ждать: он сам ляжет в «Идеи»' : 'Сгенерировать'}</button>}
     {msg && <p className="small why">{msg}</p>}
     {out && <div className="scen">
-      <p className="small ok">✓ Сохранён в «Идеи» черновиком — найдёшь в списке ниже</p>
+      <p className="small ok">✓ Сохранён в «Черновики». Понравился — «Выбрать этот», уйдёт HEAD.</p>
       <h3>{out.title}</h3>
       {out.pillar && <p className="small"><span className="pill">{out.pillar}</span> {out.why}</p>}
       <p><b>Зацепка, первые 3 с:</b> {out.hook}</p>
@@ -1164,7 +1190,9 @@ function ScenarioGen({ start, sr, onClose, onTake, onSaved }) {
       <p><b>Звук:</b> {out.sound}</p>
       <p><b>Призыв:</b> {out.cta}</p>
       <p className="small muted"><b>Советы:</b> {out.tips}</p>
-      <div className="seg"><button onClick={() => onTake({ id: out.idea_id, title: out.title, text: out.text, kind: 'reels', status: 'new', series_id: out.series_id, person_id: out.person_id, object_id: out.object_id })}>Открыть идею</button>
+      <div className="seg">{out.idea_id && <button onClick={async () => { setBusy(true); try { const r = await api(`/mkt/ideas/${out.idea_id}/submit`, { method: 'POST' }); setMsg(r.status === 'approved' ? '✓ Утверждено — в «В работе»' : '✓ Выбрано — ушло HEAD на утверждение'); setOut({ ...out, picked: true }); onSaved && onSaved() } catch (e) { setMsg(e.message) } setBusy(false) }}
+          disabled={busy || out.picked}>{out.picked ? '✓ Выбрано' : '✓ Выбрать этот'}</button>}
+        <button className="ghost" onClick={() => onTake({ id: out.idea_id, title: out.title, text: out.text, kind: 'reels', status: 'new', series_id: out.series_id, person_id: out.person_id, object_id: out.object_id })}>Поправить текст</button>
         <button className="ghost" disabled={busy || left === 0} onClick={() => go(true)}>{busy ? 'Пишу…' : 'Ещё вариант'}</button>
         <button className="ghost" disabled={busy || left === 0} onClick={() => setNope(nope === null ? '' : null)}>👎 Не то</button></div>
       {nope !== null && <div className="scnope"><input autoFocus placeholder="Что не так: скучно, не про нас, сложно снять…" maxLength={300} value={nope} onChange={e => setNope(e.target.value)} />
