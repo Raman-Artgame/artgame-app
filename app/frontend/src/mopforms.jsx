@@ -284,7 +284,7 @@ export async function openContract(id) {
   document.body.appendChild(a); a.click(); a.remove()
 }
 
-const C_STATUS = { draft: 'черновик', sent: 'у HEAD на утверждении', approved: '✓ утвердил HEAD — можно отправлять клиенту', returned: '↩ HEAD вернул' }
+const C_STATUS = { draft: 'черновик', sent: 'у HEAD на утверждении', approved: '✓ утвердил HEAD — можно отправлять клиенту', returned: '↩ Вернули на доработку' }
 
 // Помощник по договору (HEAD 04.12): условия словами → договор собран, пустое — жёлтым, дальше — HEAD на утверждение
 function ContractHelper({ d }) {

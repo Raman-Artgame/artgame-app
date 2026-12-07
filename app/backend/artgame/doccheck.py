@@ -88,7 +88,11 @@ def expected(p: dict, deal_id: int, kind: str, page: dict | None = None) -> dict
             req = bx.requisites(d.get("COMPANY_ID"))
         except Exception:  # noqa: BLE001 — реквизиты не прочитались: клиента не сверяем
             req = None
-    return {"deal": deal_id, "kind": kind, "myco": myco, "vat": vat, "total": total, "total_why": why,
+    try:
+        area = float(str(d.get(bx.AREA) or 0).replace(",", ".") or 0)
+    except ValueError:
+        area = 0.0
+    return {"deal": deal_id, "kind": kind, "myco": myco, "vat": vat, "total": total, "total_why": why, "area": area,
             "client_bin": requisites.digits((req or {}).get("cbin")), "client_name": (req or {}).get("cname") or "",
             "artamonov_until": _artamonov_until() if myco == ARTAMONOV else None}
 
@@ -169,9 +173,21 @@ def _costs(text: str) -> list[float]:
     """Все суммы после «Стоимость Работ …» (п. 3.1, ТЗ п. 7) — без цены за 1 кв. м."""
     out = []
     for m in re.finditer(r"Стоимост\w*\s+Работ[^.;\n]{0,40}?(\d{1,3}(?:[\s\u00a0]\d{3})+|\d{4,})(?:[.,]\d{1,2})?\s*(?:\(|тенге|тг|₸)", text, re.I):
-        if not re.search(r"кв\.?\s*м|м²|за\s*1", text[m.start():m.end()], re.I):
+        if not re.search(r"кв\.?\s*м|м²|за\s*1", text[m.start():m.end() + 25], re.I):
             out.append(_num(m.group(1)))
     return out
+
+
+def _rate_only(notes: str, total: float, costs: list, area: float) -> bool:
+    """Заметка Claude про суммы не подтверждается: все числа в ней — итог, площадь или цена за м², которая × площадь = итог;
+    либо в тексте договора все «Стоимость Работ» равны итогу."""
+    if not re.search(r"итог|стоимост|сумм|расход", notes, re.I):
+        return False
+    if costs and all(abs(c - total) <= TOL for c in costs):
+        return True
+    nums = {_num(x) for x in re.findall(r"\d{1,3}(?:[\s\u00a0]\d{3})+|\d{4,}", notes)}
+    other = [n for n in nums if abs(n - total) > TOL and not (area and abs(n * area - total) <= max(TOL, total * 0.001))]
+    return bool(nums) and not other
 
 
 # ---------- сверка ----------
@@ -265,8 +281,8 @@ def compare(exp: dict, f: dict, today: date | None = None) -> list[dict]:
             add(True, f"№ договора = № сделки {exp['deal']}")
     notes = str(f.get("notes") or "").strip()
     costs = f.get("_costs") or []
-    if notes and total and costs and all(abs(c - total) <= TOL for c in costs) and re.search(r"итог|стоимост|сумм", notes, re.I):
-        notes = ""   # заметка Claude о «разных итогах» не подтверждается текстом: все «Стоимость Работ» = итог (1757, HEAD 06.12)
+    if notes and total and _rate_only(notes, total, costs, float(exp.get("area") or 0)):
+        notes = ""   # заметка Claude о «разных итогах» — это цена за м² × площадь = итог (1757, HEAD 06–07.12)
     if notes:
         add(False, "Claude заметил: " + notes[:300])
     return out
