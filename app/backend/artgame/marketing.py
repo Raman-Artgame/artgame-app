@@ -649,60 +649,90 @@ def shoots(ym: str | None = None, p: dict = Depends(active)):
 
 
 PLACES = {"object": "Объект", "studio": "Студия", "workshop": "Мастерская", "street": "Улица", "photostudio": "Фотостудия", "other": "Другое"}
-HINTS = {"before": ("Скоро старт", "Сними стену «до»: общий план и детали, пока она пустая."),
-         "start": ("Только начали", "Сними первые линии и команду за работой."),
-         "process": ("Идёт работа", "Сними процесс: руки, краску, таймлапс."),
-         "final": ("Работа сдана", "Сними финал: общий план, детали, отзыв клиента.")}
+# HEAD 07.12: «все проекты по месяцам, и завершённые, и в процессе, с подсказками, что именно там снять».
+HINTS = {"before": ("Скоро старт", "«До»: общий план пустой стены, детали, пространство с людьми. Сними эскиз на фоне стены, потом склеим «эскиз → стена»."),
+         "start": ("Только начали", "Первые линии и разметка по эскизу, команда у стены, художник коротко рассказывает, что будет."),
+         "process": ("Идёт работа", "Процесс: руки и кисть крупно, краска, таймлапс с одной точки, художник за работой, пара слов на камеру."),
+         "pause": ("Пауза в сменах", "Сними, что уже готово, детали крупно. Спроси ГИП, когда следующая смена, и приезжай на процесс."),
+         "final": ("Только сдали", "«После»: общий план и детали, сравнение с эскизом и с «до», отзыв клиента, люди в пространстве."),
+         "after": ("Сдан", "Вернуться: как живёт стена, гости и сотрудники в пространстве, отзыв клиента спустя время, рилс «до / после».")}
+STAGE_GROUP = {"before": "before", "start": "work", "process": "work", "pause": "work", "final": "done", "after": "done"}
+
+
+def shoot_stage(done_on, shifts: int, first, last, today: date) -> str:
+    """Этап проекта для подсказки «что снять»: сдан → «после», нет смен → «до», иначе процесс по дате смен."""
+    if done_on:
+        return "final" if (today - done_on).days <= 14 else "after"
+    if not shifts:
+        return "before"
+    if (today - first).days <= 3:
+        return "start"
+    return "process" if (today - last).days <= 7 else "pause"
+
+
+def object_hint(conn, oid: int) -> dict | None:
+    """Строка «что снять» в карточке проекта у маркетинга — та же логика, что на доске «Съёмки»."""
+    r = conn.execute("""SELECT o.done_on, (SELECT count(*) FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') AS n,
+                               (SELECT min(started_at) FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') AS first_at,
+                               (SELECT max(started_at) FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') AS last_at
+                        FROM objects o WHERE o.id=%s""", (oid,)).fetchone()
+    if not r:
+        return None
+    k = shoot_stage(r["done_on"], r["n"], r["first_at"] and r["first_at"].date(), r["last_at"] and r["last_at"].date(), date.today())
+    return {"why": k, "label": HINTS[k][0], "what": HINTS[k][1]}
 
 
 @router.get("/mkt/hints")
-def shoot_hints(p: dict = Depends(active)):
-    """«Что снять на этой неделе» (HEAD 14.11: видеограф всегда знает, что и где снимать).
+def shoot_hints(ym: str | None = None, city: str = "", stage: str = "", p: dict = Depends(active)):
+    """Доска «Съёмки»: все проекты месяца (HEAD 07.12) — в работе и сданные, с подсказкой, что снять на этом этапе.
 
-    Берём проекты на «Выполнении»: ещё без смен — «до»; первые смены — старт; смены за 3 дня — процесс; сдан за 7 дней — финал.
-    Не подсказываем, если клиент запретил публикацию или съёмка по объекту уже стоит (или была за последние 5 дней)."""
+    Проект в месяце: была рабочая смена в этом месяце, или сдан в этом месяце, или (текущий месяц) сейчас на «Выполнении».
+    Клиент запретил публикацию — карточка есть, но с пометкой и без кнопки. Уже стоящая съёмка показывается датой."""
     _mkt(p)
+    from .mktlib import cover_sql
     from .sync_objects import WORK
+    today = date.today()
+    cur = today.strftime("%Y-%m")
+    ym = ym if ym and re.fullmatch(r"\d{4}-\d{2}", ym) else cur
+    t0 = date(int(ym[:4]), int(ym[5:]), 1)
+    t1 = date(t0.year + (t0.month == 12), t0.month % 12 + 1, 1)
     with db.pool.connection() as conn:
-        from .mktlib import cover_sql
         rows = conn.execute(
             f"""SELECT o.id, o.title, o.city, o.address, o.publish_ok, o.done_on, concat_ws(', ', g.full_name, g2.full_name) AS gip,
                       sh.first_at, sh.last_at, coalesce(sh.n, 0) AS shifts,
-                      (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready') AS media,
+                      (SELECT count(*) FROM files f WHERE f.object_id=o.id AND f.kind='media' AND f.status='ready' AND f.mkt_hidden_at IS NULL) AS media,
+                      (SELECT json_build_object('date', m.shoot_date, 'status', m.status) FROM mkt_shoots m WHERE m.object_id=o.id AND m.status<>'cancelled'
+                       ORDER BY m.shoot_date DESC LIMIT 1) AS shoot,
                       {cover_sql()} AS cover_id
                FROM objects o LEFT JOIN people g ON g.id=o.gip_person_id LEFT JOIN people g2 ON g2.id=o.gip2_person_id
                LEFT JOIN LATERAL (SELECT min(started_at) AS first_at, max(started_at) AS last_at, count(*) AS n
                                   FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled') sh ON true
-               WHERE o.id<>0 AND o.status='active' AND o.bitrix_stage=%s AND o.closed_at IS NULL AND o.publish_ok IS DISTINCT FROM false
-                 AND NOT EXISTS (SELECT 1 FROM mkt_shoots m WHERE m.object_id=o.id AND m.status<>'cancelled'
-                                 AND m.shoot_date >= current_date - 5)
-               ORDER BY o.id DESC""", (WORK,)).fetchall()
+               WHERE o.id<>0 AND o.status IN ('active','done')
+                 AND (EXISTS (SELECT 1 FROM shifts s WHERE s.object_id=o.id AND s.kind='work' AND s.status<>'cancelled'
+                              AND s.started_at >= %(t0)s AND s.started_at < %(t1)s)
+                      OR (o.done_on >= %(t0)s AND o.done_on < %(t1)s)
+                      OR (%(cur)s AND o.status='active' AND o.bitrix_stage=%(work)s AND o.closed_at IS NULL AND o.done_on IS NULL))
+               ORDER BY o.id DESC""", {"t0": t0, "t1": t1, "cur": ym == cur, "work": WORK}).fetchall()
         ideas = conn.execute("""SELECT i.id, i.title, i.kind FROM mkt_ideas i WHERE i.status='new'
                                 AND NOT EXISTS (SELECT 1 FROM mkt_shoots m WHERE m.idea_id=i.id AND m.status<>'cancelled')
                                 ORDER BY i.updated_at DESC LIMIT 5""").fetchall()
-    today = date.today()
-    out = []
+    out, cities, counts = [], set(), {"before": 0, "work": 0, "done": 0}
     for r in rows:
-        last = r["last_at"].date() if r["last_at"] else None
-        first = r["first_at"].date() if r["first_at"] else None
-        if r["done_on"] and (today - r["done_on"]).days <= 7:
-            k = "final"
-        elif r["done_on"]:
+        k = shoot_stage(r["done_on"], r["shifts"], r["first_at"] and r["first_at"].date(), r["last_at"] and r["last_at"].date(), today)
+        if r["city"]:
+            cities.add(r["city"])
+        if city and r["city"] != city:
             continue
-        elif not r["shifts"]:
-            k = "before"
-        elif (today - first).days <= 3:
-            k = "start"
-        elif (today - last).days <= 3:
-            k = "process"
-        else:
+        counts[STAGE_GROUP[k]] += 1
+        if stage and STAGE_GROUP[k] != stage:
             continue
         out.append({"object_id": r["id"], "title": r["title"], "city": r["city"], "address": r["address"], "gip": r["gip"],
-                    "why": k, "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"], 
-                    "cover": sign(r["cover_id"], "thumb") if r["cover_id"] else None})
-    order = {"final": 0, "start": 1, "before": 2, "process": 3}
-    out.sort(key=lambda x: (order[x["why"]], x["media"]))
-    return {"items": out[:12], "ideas": ideas}
+                    "why": k, "group": STAGE_GROUP[k], "label": HINTS[k][0], "what": HINTS[k][1], "media": r["media"],
+                    "no_publish": r["publish_ok"] is False, "done_on": str(r["done_on"]) if r["done_on"] else None,
+                    "shoot": r["shoot"], "cover": sign(r["cover_id"], "thumb") if r["cover_id"] else None})
+    order = {"start": 0, "process": 1, "final": 2, "before": 3, "pause": 4, "after": 5}
+    out.sort(key=lambda x: (x["no_publish"], order[x["why"]], x["media"]))
+    return {"ym": ym, "items": out, "ideas": ideas, "cities": sorted(cities), "counts": counts}
 
 
 @router.post("/mkt/shoots")

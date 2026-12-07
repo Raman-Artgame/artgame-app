@@ -178,7 +178,12 @@ def obj_shoots(oid: int, p: dict = Depends(active)):
                                       a.full_name AS author, c.full_name AS confirmed_name
                                FROM mkt_shoots s JOIN people a ON a.id=s.author_id LEFT JOIN people c ON c.id=s.confirmed_by
                                WHERE s.object_id=%s AND s.status<>'cancelled' ORDER BY s.shoot_date DESC, s.id DESC""", (oid,)).fetchall()
-    return {"items": rows, "can_propose": p["role_code"] in MKT, "can_confirm": confirm, "gip": bool(o["gip_person_id"] or o["gip2_person_id"])}
+        hint = None
+        if p["role_code"] in MKT:   # HEAD 07.12: у маркетинга в карточке — что снять на этом этапе (та же подсказка, что на доске «Съёмки»)
+            from .marketing import object_hint
+            hint = object_hint(conn, oid)
+    return {"items": rows, "can_propose": p["role_code"] in MKT, "can_confirm": confirm, "gip": bool(o["gip_person_id"] or o["gip2_person_id"]),
+            "hint": hint}
 
 
 @router.post("/objects/{oid}/shoots")

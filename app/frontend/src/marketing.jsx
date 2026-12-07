@@ -1337,8 +1337,9 @@ function Shoots({ can }) {
   const [edit, setEdit] = useState(null)
   const [hints, setHints] = useState(null)
   const [plan, setPlan] = useState(null)   // подсказка, по которой предлагаем съёмку
-  const loadHints = () => api('/mkt/hints').then(setHints, () => setHints(null))
-  useEffect(() => { loadHints() }, [])
+  const [hf, setHf] = useState({ city: '', stage: '' })   // HEAD 07.12: все проекты месяца, фильтр город / этап
+  const loadHints = () => api(`/mkt/hints?ym=${ym}&city=${encodeURIComponent(hf.city)}&stage=${hf.stage}`).then(setHints, () => setHints(null))
+  useEffect(() => { loadHints() }, [ym, hf.city, hf.stage])
   // неделя может захватить два месяца — грузим оба
   const yms = view === 'week' ? [...new Set([0, 6].map(i => { const t = new Date(wk); t.setDate(t.getDate() + i); return iso(t).slice(0, 7) }))] : [ym]
   const load = () => Promise.all(yms.map(m => api(`/mkt/shoots?ym=${m}`))).then(rs => setD({ ...rs[0], items: rs.flatMap(r => r.items) }),
@@ -1351,15 +1352,23 @@ function Shoots({ can }) {
   return <>
     <div className="seg shview"><button className={view === 'board' ? '' : 'ghost'} onClick={() => setView('board')}>▦ Доска</button>
       <button className={view === 'week' ? '' : 'ghost'} onClick={() => setView('week')}>📅 Неделя</button></div>
-    {view === 'board' && hints && (hints.items.length > 0 || hints.ideas.length > 0) && <div className="card mkthints"><h3>Объекты: что снять сейчас</h3>
-      <p className="small muted">Проекты в работе. Съёмку на объекте подтверждает ГИП.</p>
-      <div className="objgrid">{hints.items.map(x => <div key={x.object_id} className="objcard">
+    {view === 'board' && hints && <div className="card mkthints"><h3>Проекты месяца: что снять</h3>
+      <div className="mktmonth"><button className="ghost mini" aria-label="Прошлый месяц" onClick={() => setYm(shift(ym, -1))}>‹</button>
+        <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
+      <div className="chips">{[['', 'Все', (hints.counts?.before || 0) + (hints.counts?.work || 0) + (hints.counts?.done || 0)], ['before', 'Скоро старт', hints.counts?.before], ['work', 'В работе', hints.counts?.work], ['done', 'Сданы', hints.counts?.done]].map(([k, t, n]) =>
+        <button key={k} className={hf.stage === k ? 'on' : ''} onClick={() => setHf({ ...hf, stage: k })}>{t} {n || 0}</button>)}
+        {hints.cities?.length > 1 && <select aria-label="Город" value={hf.city} onChange={e => setHf({ ...hf, city: e.target.value })}><option value="">Все города</option>
+          {hints.cities.map(c => <option key={c} value={c}>{c}</option>)}</select>}</div>
+      <p className="small muted">Все проекты месяца: в работе и сданные. Подсказка — что снять на этом этапе. Съёмку на объекте подтверждает ГИП.</p>
+      {!hints.items.length && <p className="small muted">В этом месяце проектов нет.</p>}
+      <div className="objgrid">{hints.items.map(x => <div key={x.object_id} className={'objcard' + (x.no_publish ? ' dim' : '')}>
         <div className="objcover" style={x.cover ? { backgroundImage: `url(${x.cover})` } : null}>
-          <span className={'badge ' + (x.why === 'final' ? 'hot' : x.why === 'process' ? '' : 'warn')}>{x.label}</span></div>
+          <span className={'badge ' + (x.why === 'final' ? 'hot' : x.group === 'work' ? '' : x.group === 'done' ? 'ok' : 'warn')}>{x.label}</span></div>
         <div className="objin"><b>№{x.object_id} {x.title}</b>
-          <div className="small muted">{[x.city, x.gip && `ГИП ${x.gip}`].filter(Boolean).join(' · ')}</div>
-          <div className="small">{x.what}</div>
-          {can && <button className="mini" onClick={() => setPlan(x)}>Предложить съёмку</button>}</div></div>)}</div>
+          <div className="small muted">{[x.city, x.gip && `ГИП ${x.gip}`, x.done_on && `сдан ${day(x.done_on)}`, x.media ? `в «Медиа»: ${x.media}` : 'в «Медиа» пусто'].filter(Boolean).join(' · ')}</div>
+          {x.no_publish ? <div className="small why">Клиент против публикации: снимать только для себя.</div> : <div className="small">{x.what}</div>}
+          {x.shoot && <div className="small muted">Съёмка {day(x.shoot.date)}{x.shoot.status === 'proposed' ? ' · ждёт ГИП' : x.shoot.status === 'done' ? ' · снято' : ''}</div>}
+          {can && !x.no_publish && <button className="mini" onClick={() => setPlan(x)}>{x.shoot ? 'Ещё съёмка' : 'Предложить съёмку'}</button>}</div></div>)}</div>
       {hints.ideas.length > 0 && <><div className="small muted mkthsub">Идеи без съёмки</div>
         {hints.ideas.map(i => <div key={i.id} className="mkthint"><div><b>{i.title}</b></div>
           {can && <button className="mini ghost" onClick={() => setEdit({ title: i.title, idea_id: i.id })}>В график</button>}</div>)}</>}
