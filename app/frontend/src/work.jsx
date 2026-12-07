@@ -10,6 +10,7 @@ import { CamLabel } from './camera.jsx'
 import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
 import { FbFiles } from './feedback.jsx'
+import { ProdReview } from './production.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
@@ -1003,7 +1004,8 @@ export function Review({ focus }) {
   const [hs, setHs] = useState({})   // звёзды HEAD до ✓: { path: stars } — Главным и Про обязательно (HEAD 12.11)
   const notes = useRef({})            // комментарий — без перерисовки, чтобы поле не теряло фокус
   const [rp, setRp] = useState({})   // HEAD 03.12: тип работы в обращении «ошибка в смене» — { appealId: role }
-  useEffect(() => { load(); loadPays() }, [])
+  const [prodN, setProdN] = useState(0)   // HEAD 07.12: «В Продакшн» — ждут решения (загрузки, кадры из отчётов, подбор Claude)
+  useEffect(() => { load(); loadPays(); api('/media?scope=review').then(x => setProdN(x.items.length), () => setProdN(null)) }, [])
   if (!r) return <div className="card muted">Загрузка…</div>
   const cur = r.curator
   const apps = r.appeals || []
@@ -1080,11 +1082,14 @@ export function Review({ focus }) {
       {r.expenses.length ? r.expenses.map(x => <Item key={x.id} k="expense" x={x}>{expLine(x)}</Item>) : <p className="muted">Всё проверено</p>}</div>
   </>
   const secs = [['all', 'Всё', r.shifts.length + apps.length + (pays?.length || 0) + r.expenses.length], ['shifts', 'Смены', r.shifts.length],
-    ...(apps.length ? [['appeals', 'Правки', apps.length]] : []), ...(pays ? [['pays', 'Оплаты', pays.length]] : []), ['expenses', 'Расходы', r.expenses.length]]
+    ...(apps.length ? [['appeals', 'Правки', apps.length]] : []), ...(pays ? [['pays', 'Оплаты', pays.length]] : []), ['expenses', 'Расходы', r.expenses.length], ...(prodN !== null ? [['prod', 'В Продакшн', prodN]] : [])]
   const on = k => sec === 'all' || sec === k
   return <>
     <div className="card revsec"><div className="segf">{secs.map(([k, t, n]) =>
       <button key={k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>{t}{n ? <span className="cnt"> {n}</span> : null}</button>)}</div></div>
+    {sec === 'prod' && <ProdReview />}
+    {sec === 'all' && prodN > 0 && <div className="card row"><div><b>В Продакшн — ждут решения: {prodN}</b><br /><span className="small muted">загрузки, кадры из отчётов, подбор Claude</span></div>
+      <button className="mini" onClick={() => setSec('prod')}>Открыть</button></div>}
     {on('shifts') && <div className="card"><h2>Смены на утверждение</h2>
       {good > 0 && <button className="mini" onClick={bulk}>Утвердить все с оценкой 4–5★ · {good}</button>}
       {r.shifts.length ? groups(r.shifts, 'shift', shiftLine) : <p className="muted">Всё проверено</p>}

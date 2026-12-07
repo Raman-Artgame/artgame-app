@@ -17,11 +17,16 @@ LIBRARY = {"lead_designer", "marketer", "head"}   # медиатека для м
 
 SQL = """SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city
          FROM files f JOIN people pe ON pe.id=f.uploaded_by JOIN objects o ON o.id=f.object_id
-         WHERE f.kind='media' AND f.status='ready' AND {cond} ORDER BY {order} LIMIT {limit}"""
+         WHERE f.kind IN ({kinds}) AND f.status='ready' AND {cond} ORDER BY {order} LIMIT {limit}"""
+
+
+def mtype(f: dict) -> str:
+    """Тип для «Продакшн»: у кадров из отчётов смен (kind photo) media_type нет — по mime."""
+    return f.get("media_type") or ("video" if (f.get("mime") or "").startswith("video/") else "photo")
 
 
 def _out(f: dict) -> dict:
-    return {**links(f), "object_title": f["object_title"], "object_city": f["object_city"], "reviewed_at": f["reviewed_at"],
+    return {**links(f), "media_type": mtype(f), "from_shift": f.get("kind") == "photo", "object_title": f["object_title"], "object_city": f["object_city"], "reviewed_at": f["reviewed_at"],
             "ai_desc": (f.get("ai_tags") or {}).get("desc"), "ai_stage": (f.get("ai_tags") or {}).get("stage")}
 
 
@@ -54,7 +59,9 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
         # очередь HEAD — целыми проектами (автоотбор кладёт сотни файлов разом, HEAD 04.12)
         order, limit = ("f.object_id DESC, f.media_type='video', (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id", 600) if scope == "review" \
             else ("f.created_at DESC", 200)
-        rows = conn.execute(SQL.format(cond=cond, order=order, limit=limit), args).fetchall()
+        # HEAD 07.12: в ленту «В Продакшн» идут и кадры из отчётов смен (kind photo), предложенные бригадой или Claude
+        kinds = "'media','photo'" if scope == "review" else "'media'"
+        rows = conn.execute(SQL.format(cond=cond, order=order, limit=limit, kinds=kinds), args).fetchall()
         v = {}
         if scope == "mine":
             from . import constants as consts
@@ -77,17 +84,17 @@ AUTO_NOTE = "Предложил Claude"
 
 def autopick_one(conn, oid: int) -> int:
     have = conn.execute("""SELECT count(*) FILTER (WHERE review='approved') AS ok, count(*) FILTER (WHERE review='pending') AS wait
-                           FROM files WHERE object_id=%s AND kind='media' AND status='ready'""", (oid,)).fetchone()
+                           FROM files WHERE object_id=%s AND kind IN ('media','photo') AND status='ready'""", (oid,)).fetchone()
     need = PICK_TOTAL - have["ok"] - have["wait"]
     if need <= 0:
         return 0
-    rows = conn.execute("""SELECT id, media_type, ai_tags FROM files
-                           WHERE object_id=%s AND kind='media' AND status='ready' AND review IS NULL AND drive_id IS NOT NULL
-                             AND coalesce(media_type,'photo') IN ('photo','video')
+    rows = conn.execute("""SELECT id, media_type, mime, ai_tags FROM files
+                           WHERE object_id=%s AND kind IN ('media','photo') AND status='ready' AND review IS NULL AND drive_id IS NOT NULL
+                             AND coalesce(media_type,'photo') IN ('photo','video')   -- HEAD 07.12: и лучшее из отчётов смен
                              AND (ai_tags->>'project')='true' AND (ai_tags->>'ok')='true' AND coalesce((ai_tags->>'nice')::int,0) >= 3
                            ORDER BY (ai_tags->>'nice')::int DESC, created_at DESC, id""", (oid,)).fetchall()
     st = lambda r: (r["ai_tags"] or {}).get("stage")
-    photos = [r for r in rows if (r["media_type"] or "photo") == "photo"]
+    photos = [r for r in rows if mtype(r) == "photo"]
     after = [r for r in photos if st(r) in ("после", "готово") and int(r["ai_tags"]["nice"]) >= 4]
     pick, shots = [], set()
     for r in after:                      # разные ракурсы: сначала по одному на тип кадра
@@ -97,7 +104,7 @@ def autopick_one(conn, oid: int) -> int:
     before = next((r for r in photos if st(r) == "до"), None)
     if before and pick:                  # пара до/после — только если есть «после»
         pick.append(before)
-    video = next((r for r in rows if r["media_type"] == "video" and int(r["ai_tags"]["nice"]) >= 4), None)
+    video = next((r for r in rows if mtype(r) == "video" and int(r["ai_tags"]["nice"]) >= 4), None)
     if video:
         pick.append(video)
     pick = pick[:need]
@@ -116,7 +123,7 @@ def media_autopick(p: dict = Depends(active)):
     n, objs = 0, 0
     with db.pool.connection() as conn:
         ids = [r["id"] for r in conn.execute("""SELECT DISTINCT object_id AS id FROM files
-                                                WHERE kind='media' AND status='ready' AND review IS NULL AND object_id > 0""").fetchall()]
+                                                WHERE kind IN ('media','photo') AND status='ready' AND review IS NULL AND object_id > 0""").fetchall()]
     for oid in ids:
         with db.pool.connection() as conn, conn.transaction():
             k = autopick_one(conn, oid)
@@ -129,6 +136,29 @@ class ReviewIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+def approve(conn, f: dict, p: dict, via: str = "review") -> str | None:
+    """В «Продакшн»: копия в «МЕДИА / Продакшн / Фото|Видео» (рилс уже лежит в «МЕДИА / Рилс» — второй копии нет),
+    review=approved; продакшн пришёл — лестница куратору стоп. Звать внутри транзакции, f — строка files FOR UPDATE."""
+    if f["review"] == "approved":
+        return f.get("prod_drive_id")
+    mt = mtype(f)
+    if mt == "reels":
+        prod_id = f["drive_id"]
+    else:
+        obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
+        try:
+            d = drive.Drive()
+            prod_id = d.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", d, mt), drive.with_ext(f["name"], f["mime"]))
+        except Exception as ex:
+            raise drive.fail(ex)
+    conn.execute("""UPDATE files SET review='approved', reviewed_by=%s, reviewed_at=now(), prod_drive_id=%s WHERE id=%s""",
+                 (p["id"], prod_id, f["id"]))
+    db.audit(conn, p["id"], "media_review", "files", f["id"], {"approve": True, "type": mt, "via": via})
+    from . import prodladder
+    prodladder.arrived(conn, f["object_id"])
+    return prod_id
+
+
 @router.post("/media/{file_id}/review")
 def media_review(file_id: int, b: ReviewIn, p: dict = Depends(active)):
     if p["role_code"] != "head":
@@ -136,28 +166,48 @@ def media_review(file_id: int, b: ReviewIn, p: dict = Depends(active)):
     if not b.approve and not (b.note or "").strip():
         raise HTTPException(400, "reason required")
     with db.pool.connection() as conn, conn.transaction():
-        f = conn.execute("SELECT * FROM files WHERE id=%s AND kind='media' AND status='ready' FOR UPDATE", (file_id,)).fetchone()
+        f = conn.execute("SELECT * FROM files WHERE id=%s AND kind IN ('media','photo') AND status='ready' FOR UPDATE", (file_id,)).fetchone()
         if not f:
             raise HTTPException(404)
         if f["review"] != "pending":
             raise HTTPException(409, "уже решено")
-        prod_id = None
-        if b.approve and f["media_type"] == "reels":
-            prod_id = f["drive_id"]   # рилс уже лежит в «МЕДИА / Рилс» — второй копии не делаем
-        elif b.approve:
-            obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
-            try:
-                d = drive.Drive()
-                prod_id = d.copy(f["drive_id"], drive.folder_of(conn, obj, "prod", d, f["media_type"]), drive.with_ext(f["name"], f["mime"]))
-            except Exception as ex:
-                raise drive.fail(ex)
-        conn.execute("""UPDATE files SET review=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s, prod_drive_id=%s WHERE id=%s""",
-                     ("approved" if b.approve else "rejected", p["id"], b.note, prod_id, file_id))
-        db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": b.approve, "type": f["media_type"], "note": b.note})
-        if not b.approve and f["object_id"]:   # 06.12: HEAD вернул, и продакшна не осталось — лестница куратору снова идёт
-            from . import prodladder
-            prodladder.recheck(conn, f["object_id"])
+        if b.approve:
+            approve(conn, f, p)
+            if b.note:
+                conn.execute("UPDATE files SET review_note=%s WHERE id=%s", (b.note, file_id))
+        else:
+            # кадр из отчёта смены «Нет» — просто не в Продакшн (в отчёте остаётся); загрузку в «Продакшн» — «вернул»
+            conn.execute("""UPDATE files SET review=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s WHERE id=%s""",
+                         ("rejected", p["id"], b.note, file_id))
+            db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": False, "type": mtype(f), "note": b.note})
+            if f["object_id"]:   # 06.12: HEAD вернул, и продакшна не осталось — лестница куратору снова идёт
+                from . import prodladder
+                prodladder.recheck(conn, f["object_id"])
     return {"ok": True}
+
+
+@router.post("/files/{file_id}/to-prod")
+def to_prod(file_id: int, p: dict = Depends(active)):
+    """HEAD 07.12 «что-то из отчётов может пойти в продакшн — где утверждать?»: ★ на любом фото или видео объекта
+    (отчёты смен, видео, загрузки). HEAD — сразу в «Продакшн»; Главный, Про, Мастер печати, куратор ГИП объекта —
+    «Предложил …» в ленту «В Продакшн» у HEAD в «Проверке»."""
+    with db.pool.connection() as conn, conn.transaction():
+        f = conn.execute("""SELECT * FROM files WHERE id=%s AND kind IN ('media','photo') AND status='ready' AND drive_id IS NOT NULL
+                            AND (coalesce(mime,'') LIKE 'image/%%' OR coalesce(mime,'') LIKE 'video/%%' OR kind='media') FOR UPDATE""",
+                         (file_id,)).fetchone()
+        if not f:
+            raise HTTPException(404, "нет такого фото или видео")
+        if p["role_code"] == "head" and not p.get("_view_as"):
+            approve(conn, f, p, via="star")
+            return {"ok": True, "review": "approved"}
+        if not (can_prod(p) or db.is_gip(conn, f["object_id"], p["id"])) or p.get("_view_as"):
+            raise HTTPException(403, "предлагают в Продакшн Главный, Про, Мастер печати и куратор ГИП объекта")
+        if f["review"] in ("approved", "pending"):
+            return {"ok": True, "review": f["review"]}
+        conn.execute("UPDATE files SET review='pending', review_note=%s, reviewed_by=NULL, reviewed_at=NULL WHERE id=%s",
+                     (f"Предложил(а) {p['full_name']}", file_id))
+        db.audit(conn, p["id"], "prod_suggest", "files", file_id, {"object": f["object_id"]})
+    return {"ok": True, "review": "pending"}
 
 
 def reels_accruals(conn, v: dict, t0, t1) -> tuple[dict, list[str]]:
