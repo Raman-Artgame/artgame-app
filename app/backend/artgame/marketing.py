@@ -5,7 +5,7 @@
 Неутверждённую публикацию отметить вышедшей нельзя. Ничего не удаляем: «Отменить» = status cancelled.
 """
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -174,8 +174,13 @@ def posts(ym: str | None = None, status: str | None = None, p: dict = Depends(ac
             recs = mktcal.recs(items, norms, pillars, t0, t1)
             gap_days = [(a + timedelta(days=i)).isoformat() for a, b in mktcal.gaps(items, t0, t1, date.today()) for i in range((b - a).days + 1)]
         to_check = conn.execute("SELECT count(*) AS n FROM mkt_posts WHERE status='check'").fetchone()["n"]
+        shoots = [] if status else conn.execute(   # HEAD 07.12: «всё должно попадать в контент-план, и съёмки» — один общий календарь
+            """SELECT s.id, s.shoot_date, s.at_time, s.title, s.status, s.object_id, o.title AS object_title
+               FROM mkt_shoots s LEFT JOIN objects o ON o.id=s.object_id
+               WHERE s.status<>'cancelled' AND s.shoot_date >= %s AND s.shoot_date < %s ORDER BY s.shoot_date, s.at_time NULLS LAST, s.id""",
+            (t0, t1)).fetchall()
     n = {s: sum(1 for x in items if x["status"] == s) for s in ("draft", "check", "pending", "approved", "rejected", "published")}
-    return {"items": items, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "recs": recs, "gaps": gap_days, "to_check": to_check}
+    return {"items": items, "shoots": shoots, "counts": n, "channels": CHANNELS, "kinds": KINDS, "norms": norms, "pillars": pillars, "recs": recs, "gaps": gap_days, "to_check": to_check}
 
 
 class PostIn(BaseModel):
@@ -192,6 +197,8 @@ class PostIn(BaseModel):
     pillar: str | None = None                                             # столп контента (Книга бренда); пусто — по рубрике
     code: str | None = Field(default=None, max_length=30)                 # кодовое слово для заявок («Напишите «ЛОФТ»», mktsrc)
     person_id: int | None = None                                          # кто в кадре (HEAD 03.12)
+    out: bool = False                                                     # «+ Уже вышло» (HEAD 07.12): внести задним числом, сразу «Вышло»
+    url: str | None = Field(default=None, max_length=500)                 # ссылка на вышедший пост (для «Уже вышло»)
 
 
 def _check(conn, b: PostIn, p: dict | None = None, own: int | None = None):
@@ -226,6 +233,8 @@ def _check(conn, b: PostIn, p: dict | None = None, own: int | None = None):
 @router.post("/mkt/posts")
 def post_add(b: PostIn, p: dict = Depends(active)):
     _job(p, POST_JOBS, "публикации")
+    if b.out:
+        return _post_out(b, p)
     with db.pool.connection() as conn, conn.transaction():
         _check(conn, b, p)
         r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar, code, person_id, author_id)
@@ -233,6 +242,34 @@ def post_add(b: PostIn, p: dict = Depends(active)):
                          (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
                           b.pillar or None, b.code, b.person_id, p["id"])).fetchone()
         db.audit(conn, p["id"], "mkt_post_add", "mkt_posts", r["id"], {"title": b.title})
+        return _out(conn, _get(conn, r["id"]))
+
+
+def _post_out(b: PostIn, p: dict) -> dict:
+    """«+ Уже вышло» (HEAD 07.12: «чёткая картина месяца с 1 декабря»): то, что уже выложили, вносится задним числом —
+    сразу «Вышло», без утверждения, с пометкой. Файлы, загруженные тут, ложатся в «03 ВЫШЛО / ГГГГ / ММ» тем же правилом."""
+    from .mktstats import ig_code
+    if not b.plan_date or b.plan_date > date.today():
+        raise HTTPException(400, "укажи, когда вышло (сегодня или раньше)")
+    url = (b.url or "").strip() or None
+    if url and not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "ссылка должна начинаться с https://")
+    with db.pool.connection() as conn, conn.transaction():
+        _check(conn, b, p)
+        key = lambda u: ig_code(u) or (u or "").rstrip("/").lower()   # noqa: E731 — у сторис нет кода поста, сверяем ссылку целиком
+        if url and any(key(r["url"]) == key(url) for r in conn.execute(
+                "SELECT url FROM mkt_posts WHERE url IS NOT NULL AND status <> 'cancelled'")):
+            raise HTTPException(409, "этот пост уже есть в плане")
+        r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, file_ids, src_ids, draft_ids, object_id, rubric_id, pillar,
+                                                   code, person_id, author_id, status, url, published_at, review_note)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'published',%s,%s,'внесено задним числом') RETURNING id""",
+                         (b.title.strip(), b.channel, b.kind, b.plan_date, b.caption, b.file_ids, b.src_ids, b.draft_ids, b.object_id, b.rubric_id,
+                          b.pillar or None, b.code, b.person_id, p["id"], url,
+                          datetime.combine(b.plan_date, time(12), timezone(timedelta(hours=5))))).fetchone()
+        db.audit(conn, p["id"], "mkt_post_out", "mkt_posts", r["id"], {"title": b.title, "date": str(b.plan_date)})
+    if b.file_ids:
+        file_finals(r["id"])
+    with db.pool.connection() as conn:
         return _out(conn, _get(conn, r["id"]))
 
 

@@ -9,7 +9,9 @@
 SMM жмёт «Вышло» руками, как раньше. Сторис API отдаёт только 24 часа — их не сверяем.
 """
 import re
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
+
+TZ5 = timezone(timedelta(hours=5))
 
 from . import db
 
@@ -75,3 +77,38 @@ def link(today: date | None = None) -> list[int]:
         except Exception as ex:  # noqa: BLE001
             print("mktauto notify:", str(ex)[:120])
     return done
+
+
+def import_ig(today: date | None = None) -> list[int]:
+    """HEAD 07.12 «чёткая картина месяца»: посты и рилс Instagram с начала месяца, которых нет в плане, встают в него сами
+    как «Вышло» (пометка «из Instagram, само»). Не трогаем пост, к которому рядом (±2 дня) есть своя утверждённая или
+    ждущая публикация того же формата — её свяжет link(). Сторис API за прошлые дни не отдаёт — их вносят «+ Уже вышло»."""
+    from .mktstats import ig_code
+    today = today or date.today()
+    since = today.replace(day=1) if today.day > 3 else (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    added = []
+    with db.pool.connection() as conn, conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('mkt_import_ig'))")
+        used = {ig_code(r["url"]) for r in conn.execute("SELECT url FROM mkt_posts WHERE url IS NOT NULL AND status <> 'cancelled'")}
+        open_posts = conn.execute("""SELECT kind, plan_date FROM mkt_posts WHERE channel='instagram' AND status IN ('approved','pending','check')
+                                     AND plan_date >= %s""", (since - timedelta(days=WIN),)).fetchall()
+        head = conn.execute("SELECT id FROM people WHERE role_code='head' AND status='active' ORDER BY id LIMIT 1").fetchone()
+        if not head:
+            return added
+        for m in conn.execute("""SELECT id, kind, media_type, permalink, caption, posted_at FROM mkt_ig_media
+                                 WHERE posted_at >= %s AND coalesce(kind,'') <> 'STORY' ORDER BY posted_at""", (since,)).fetchall():
+            k = _kind(m)
+            if not k or not m["permalink"] or ig_code(m["permalink"]) in used:
+                continue
+            day = m["posted_at"].astimezone(TZ5).date()
+            if any(o["kind"] == k and abs((o["plan_date"] - day).days) <= WIN for o in open_posts):
+                continue
+            first = re.split(r"[\n.!?]", m["caption"] or "")[0].strip()[:80] or {"reels": "Рилс", "post": "Пост", "carousel": "Карусель"}[k]
+            r = conn.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, url, published_at, author_id, review_note)
+                                VALUES (%s,'instagram',%s,%s,%s,'published',%s,%s,%s,'из Instagram, само') RETURNING id""",
+                             (first, k, day, m["caption"], m["permalink"], m["posted_at"], head["id"])).fetchone()
+            used.add(ig_code(m["permalink"]))
+            added.append(r["id"])
+        if added:
+            db.audit(conn, None, "mkt_import_ig", "mkt_posts", None, {"n": len(added)})
+    return added

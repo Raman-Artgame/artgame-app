@@ -252,7 +252,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await shot(v, 'mkt-22-video-hint-new')
   await v.locator('.sheetbox').getByRole('button', { name: 'Предложить ГИП' }).click()
   await v.locator('.objcard', { hasText: 'Школа №12' }).getByText('ждёт ГИП').waitFor()   // проект остаётся на доске, видна дата съёмки
-  await v.getByText('10:00 · Скоро старт: Школа №12').waitFor()
+  await v.getByText('10:00 · Скоро старт: Школа №12').first().waitFor()   // и «на этой неделе», и в списке месяца
   await v.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   await v.getByText('Объём месяца по договору').waitFor()
   assert.strictEqual(await v.getByRole('button', { name: '+ Публикация' }).count(), 0)
