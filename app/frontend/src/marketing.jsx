@@ -74,14 +74,15 @@ export function Marketing({ me, pending }) {
   return <>
     <div className="card dark prodhead"><span className="kick">Маркетинг{JOB[job] ? ` · ${JOB[job]}` : ''}</span>
       <h2>{head ? 'Публикации и материал' : job === 'video' ? 'Что и где снимать' : job === 'target' ? 'Реклама' : 'Контент-план'}</h2>
-      <p className="small muted">{head ? 'Каждая публикация выходит только после твоего «Утверждаю». Ниже — что ждёт решения и план месяца.' : ABOUT[job] || ABOUT.smm}</p>
+      {head ? <p className="small muted">Каждая публикация выходит только после твоего «Утверждаю».</p>
+        : <details className="mkthow"><summary className="small">Как тут работать</summary><p className="small muted">{ABOUT[job] || ABOUT.smm}</p></details>}
     </div>
     <div className="segf mktnav">
       {head && <button className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>На утверждение{pending ? <span>{pending}</span> : null}</button>}
       {job === 'lead' && <button className={view === 'check' ? 'on' : ''} onClick={() => setView('check')}>Проверка{toCheck ? <span>{toCheck}</span> : null}</button>}
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
-    {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
+    {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads head={head} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
       view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={dt => setEdit(dt ? { plan_date: dt } : {})} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
@@ -222,17 +223,17 @@ function AdChannels() {
 
 // «Реклама» целиком (HEAD 24.11: «чтобы у меня всегда была статистика по всем процессам и рекомендации у таргетолога»):
 // сверху подсказки «антислив», ниже — площадки, кампании Meta или отчёт за неделю/месяц.
-function Ads() {
+function Ads({ head }) {
   const [tab, setTab] = useState('ch')
   return <>
-    <AdHints />
+    <AdHints head={head} />
     <div className="chips adtabs">{[['ch', 'Площадки'], ['camp', 'Кампании'], ['rep', 'Отчёт']].map(([k, t]) =>
       <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
     {tab === 'ch' ? <AdChannels /> : tab === 'camp' ? <AdCampaigns /> : <AdReport />}
   </>
 }
 
-function AdHints() {
+function AdHints({ head }) {
   const [d, setD] = useState(null)
   const [msg, setMsg] = useState('')
   const load = () => api('/mkt/adstats?days=7').then(setD, () => setD(null))
@@ -246,7 +247,7 @@ function AdHints() {
       <p className="small why">Что сделать: {h.advice}</p>
       {d.can_edit && <button className="ghost mini" onClick={() => api(`/mkt/adhints/${h.id}/done`, { method: 'POST', body: {} }).then(load, e => setMsg(e.message))}>Сделано</button>}
     </div>)}
-    {d.missing.length > 0 && <p className="small muted">{d.missing.length === 5 ? 'Подсказки пока молчат' : 'Часть подсказок молчит'}: в листе «Значения» не заданы {d.missing.map(m => m.what).join('; ')}.</p>}
+    {head && d.missing.length > 0 && <p className="small muted">{d.missing.length === 5 ? 'Подсказки пока молчат' : 'Часть подсказок молчит'}: в листе «Значения» не заданы {d.missing.map(m => m.what).join('; ')}.</p>}
     {msg && <p className="small why">{msg}</p>}
   </div>
 }

@@ -973,7 +973,9 @@ button.pchatbtn:hover { background: var(--hotbg); }
 .mktcap { white-space: pre-wrap; background: var(--alt); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
 .mktfiles { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
 .mktfiles .mthumb { width: 64px; height: 64px; padding: 0; }
-.segf.mktnav { overflow-x: auto; scrollbar-width: none; }
+.segf.mktnav { overflow-x: auto; scrollbar-width: none; position: sticky; top: 0; z-index: 5; }
+/* 07.12: шапка «Маркетинга» короче — вкладки на первом экране телефона, описание по кнопке */
+.mkthow { margin-top: 6px; } .mkthow summary { cursor: pointer; color: var(--muted); } .mkthow p { margin: 6px 0 0; }
 .segf.mktnav button { flex: 1 0 auto; padding: 9px 10px; }
 .mktidea { padding: 10px 0; border-top: 1px solid var(--line2); cursor: pointer; }
 .mktidea .badge { vertical-align: 1px; }
