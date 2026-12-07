@@ -122,14 +122,13 @@ def sync_ads(conn, since: date, until: date) -> dict:
 
 
 def to_kzt(conn) -> float | None:
-    """Кабинет в долларах: расход → тенге по курсу HEAD из «Значений» (mkt.usd_rate). Курса нет — строки остаются в долларах,
-    и «Реклама» показывает кампании в долларах (HEAD 25.11: «можно оставить и так в долларах, без конвертации»)."""
-    from . import constants
-    rate = constants.latest(conn).get("mkt.usd_rate")
-    if not isinstance(rate, (int, float)) or rate <= 0:
+    """Кабинет в долларах: расход → тенге по курсу (mkt.usd_rate из «Значений», иначе Нацбанк). Доллары остаются в spend_src —
+    «Реклама» показывает обе валюты. Курса нет совсем — строки остаются в долларах."""
+    rate = ads.usd_rate(conn)[0]          # HEAD 07.12: нет курса в «Значениях» — курс Нацбанка на день
+    if not rate:
         return None
     for t in ("mkt_meta_day", "mkt_meta_ad_day"):
-        conn.execute(f"UPDATE {t} SET spend_src=spend, currency_src='USD', spend=round(spend * %s, 2), currency='KZT' WHERE currency='USD'", (rate,))
+        conn.execute(f"UPDATE {t} SET spend_src=spend, currency_src='USD', spend=round(spend * %s::numeric, 2), currency='KZT' WHERE currency='USD'", (rate,))
     return float(rate)
 
 
@@ -318,6 +317,7 @@ def summary(conn, ym: str) -> dict:
                           WHERE posted_at >= now() - interval '30 days' ORDER BY views DESC NULLS LAST, posted_at DESC LIMIT 5""").fetchall()
     return {"on": bool(token()), "last": json.loads(last["value"]) if last else None,
             "ads": [{**a, "spend": float(a["spend"]), "upto": str(a["upto"])} for a in ad],
+            "rate_src": ads.usd_rate(conn)[1] if any(a["usd"] for a in ad) else "",
             "manual": bool(ch and ch["source"] == "manual" and ad),     # за месяц стоит ручной расход — Meta его не заменила
             "ig": {"followers": fol["followers"] if fol else None, "delta7": (fol["followers"] - was["followers"]) if fol and was else None,
                    "week": {k: (int(wk[k]) if wk[k] is not None else None) for k in ("reach", "views", "profile_views", "interactions", "days")},

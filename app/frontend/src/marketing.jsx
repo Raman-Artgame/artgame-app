@@ -187,6 +187,7 @@ function Shelf({ k, sources, onBack }) {
 
 // «Реклама» (HEAD 14.11): по каждой площадке — расход, заявки, сделки, цена заявки; что работает, а что сливает бюджет.
 const tg = n => Math.round(n || 0).toLocaleString('ru-RU') + ' ₸'
+const usd = n => '$' + (+n || 0).toLocaleString('ru-RU', { maximumFractionDigits: n >= 100 ? 0 : 2 })
 const VERDICT = { works: ['работает', 'ok'], weak: ['заявки есть, сделок нет', 'warn'], burns: ['сливает бюджет', 'hot'] }
 function AdChannels() {
   const [ym, setYm] = useState(ymNow())
@@ -201,12 +202,13 @@ function AdChannels() {
       <b>{monthName(ym)}</b><button className="ghost mini" aria-label="Следующий месяц" onClick={() => setYm(shift(ym, 1))}>›</button></div>
     {!d ? <p className="muted">Загрузка…</p> : <>
       {d.err && <p className="small why">{d.err}</p>}
-      <div className="mstats mkt4 mkt2"><div><b>{tg(d.total.spend)}</b><span>расход за месяц</span></div><div><b>{d.total.leads}</b><span>заявок всего</span></div></div>
+      <div className="mstats mkt4 mkt2"><div><b>{tg(d.total.spend)}</b><span>расход за месяц{d.total.spend_usd ? ` · ${usd(d.total.spend_usd)}` : ''}</span></div><div><b>{d.total.leads}</b><span>заявок всего</span></div></div>
+      {d.rate && <p className="small muted">Курс: $1 = {d.rate.toLocaleString('ru-RU')} ₸, {d.rate_src}.</p>}
       {d.unknown.leads > 0 && <p className="small why">Без площадки: {d.unknown.leads} из {d.total.leads} заявок. МОП отмечает «Откуда клиент» в лиде, а со своих ссылок площадка ставится сама.</p>}
       {d.can_edit && !d.wa_phone && <p className="small muted">Чтобы площадки считались сами, укажи номер WhatsApp для заявок. <a onClick={() => setPhone('')}>Указать</a></p>}
       {d.items.map(x => <div key={x.id} className="mktad" onClick={() => d.can_edit && setEdit(x)}>
         <div className="mktadh"><b>{x.title}</b>{VERDICT[x.verdict] && <span className={'badge ' + VERDICT[x.verdict][1]}>{VERDICT[x.verdict][0]}</span>}</div>
-        <div className="mktadn"><div><b>{x.paid ? tg(x.spend) : '—'}</b><span>расход</span></div><div><b>{x.leads}</b><span>заявки</span></div>
+        <div className="mktadn"><div><b>{x.paid ? tg(x.spend) : '—'}</b><span>расход{x.paid && x.spend_usd ? ` · ${usd(x.spend_usd)}` : ''}</span></div><div><b>{x.leads}</b><span>заявки</span></div>
           <div><b>{x.deals}</b><span>сделки</span></div><div><b>{x.cpl ? tg(x.cpl) : '—'}</b><span>цена заявки</span></div></div>
         {x.won > 0 && <div className="small muted">Выиграно: {x.won} на {tg(x.won_sum)}</div>}
         {x.paid && !x.spend && d.can_edit && <div className="small muted">Расход не внесён. Нажми, чтобы внести.</div>}
@@ -342,7 +344,7 @@ function MetaBox({ ym, onChange }) {
     {(m.last?.errors || []).map((e, i) => <p key={i} className="small why">{e}</p>)}
     {kzt && <><div className="mktadn"><div><b>{tg(kzt.spend)}</b><span>расход в Meta</span></div><div><b>{num(kzt.impressions)}</b><span>показы</span></div>
       <div><b>{num(kzt.clicks)}</b><span>клики</span></div><div><b>{kzt.clicks ? tg(kzt.spend / kzt.clicks) : '—'}</b><span>цена клика</span></div></div>
-      <p className="small muted">За {monthName(ym)}, данные по {kzt.upto.slice(8)}-е число.{kzt.usd ? ` В кабинете $${kzt.usd.toLocaleString('ru-RU')}, в тенге по курсу из «Значений».` : ''}</p></>}
+      <p className="small muted">За {monthName(ym)}, данные по {kzt.upto.slice(8)}-е число.{kzt.usd ? ` В кабинете ${usd(kzt.usd)}, в тенге по курсу ${m.rate_src || 'Нацбанка'}.` : ''}</p></>}
     {other.map(a => <p key={a.currency} className="small why">Кабинет в валюте {a.currency || '?'}: {a.spend.toLocaleString('ru-RU')} {a.currency}. В расход площадки в тенге не входит: внеси его за месяц в «Таргет Instagram».</p>)}
     {m.manual && <p className="small why">За этот месяц расход «Таргет Instagram» внесён руками, Meta его не меняет.
       {m.can_edit && <> <a onClick={() => run(`/mkt/meta/take?ym=${ym}`, 'Расход взят из Meta.')}>Взять из Meta</a></>}</p>}
@@ -377,13 +379,13 @@ function AdLabels({ channel, onMsg }) {
 }
 
 function AdSheet({ x, ym, onClose, onSaved }) {
-  const [b, setB] = useState({ title: x.title || '', phrase: x.phrase || '', paid: x.paid !== false, active: x.active !== false, amount: x.spend ? String(x.spend) : '' })
+  const [b, setB] = useState({ title: x.title || '', phrase: x.phrase || '', paid: x.paid !== false, active: x.active !== false, amount: x.spend ? String(Math.round(x.spend)) : '', cur: 'KZT' })
   const [msg, setMsg] = useState('')
   const save = async () => {
     if (b.title.trim().length < 2) return setMsg('Назови площадку.')
     try {
       const r = await api(x.id ? `/mkt/channels/${x.id}` : '/mkt/channels', { method: 'POST', body: { title: b.title, phrase: b.phrase || null, paid: b.paid, active: b.active } })
-      if (b.paid && b.amount !== '' && +b.amount !== (x.spend || 0)) await api('/mkt/spend', { method: 'POST', body: { channel_id: r.id, ym, amount: +b.amount || 0 } })
+      if (b.paid && b.amount !== '' && (b.cur === 'USD' || +b.amount !== Math.round(x.spend || 0))) await api('/mkt/spend', { method: 'POST', body: { channel_id: r.id, ym, amount: +b.amount || 0, currency: b.cur } })
       onSaved()
     } catch (e) { setMsg(e.message) }
   }
@@ -391,8 +393,11 @@ function AdSheet({ x, ym, onClose, onSaved }) {
     <label className="muted small">Название</label>
     <input value={b.title} placeholder="Например: Крыша.kz" onChange={e => setB({ ...b, title: e.target.value })} />
     <label className="small muted check"><input type="checkbox" checked={b.paid} onChange={e => setB({ ...b, paid: e.target.checked })} /> Платная площадка</label>
-    {b.paid && <><label className="muted small">Расход за {monthName(ym)}, ₸</label>
-      <input inputMode="numeric" placeholder="0" value={b.amount} onChange={e => setB({ ...b, amount: e.target.value.replace(/[^\d]/g, '') })} /></>}
+    {b.paid && <><label className="muted small">Расход за {monthName(ym)}</label>
+      <div className="chips">{[['KZT', '₸ тенге'], ['USD', '$ доллары']].map(([k, t]) => <button key={k} className={b.cur === k ? 'on' : ''} onClick={() => setB({ ...b, cur: k, amount: '' })}>{t}</button>)}</div>
+      <input inputMode="decimal" placeholder={b.cur === 'USD' ? 'Сумма в $' : 'Сумма в ₸'} value={b.amount} onChange={e => setB({ ...b, amount: e.target.value.replace(',', '.').replace(b.cur === 'USD' ? /[^\d.]/g : /[^\d]/g, '') })} />
+      {b.cur === 'USD' && <p className="small muted">Переведу в тенге по курсу Нацбанка на сегодня, в списке будут видны обе суммы.</p>}
+      {x.spend_note && <p className="small muted">{x.spend_note}</p>}</>}
     <label className="muted small">Первая фраза клиента в ссылке</label>
     <textarea rows={2} placeholder="Здравствуйте! Пишу с …" value={b.phrase} onChange={e => setB({ ...b, phrase: e.target.value })} />
     {x.link && <><label className="muted small">Ссылка для объявления</label><p className="mktcap mktlink">{x.link}</p>

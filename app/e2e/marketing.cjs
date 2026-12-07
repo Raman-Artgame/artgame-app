@@ -284,11 +284,13 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await t.locator('.adlabels input').fill('Кафе, декабрь')
   await t.locator('.adlabels > .seg').getByRole('button', { name: '+' }).click()
   await t.locator('.adlabel').getByText('Пишу с OLX. Реклама №1.').waitFor()
-  await t.locator('.sheetbox input[inputmode=numeric]').fill('30000')
+  await t.locator('.sheetbox').getByPlaceholder('Сумма в ₸').fill('30000')
   await shot(t, 'mkt-27-ads-new')
   await t.locator('.sheetbox').getByRole('button', { name: 'Сохранить' }).click()
   await t.locator('.mktad', { hasText: 'OLX' }).getByText('30 000 ₸').waitFor()
   await t.locator('.mktad', { hasText: 'OLX' }).getByText('сливает бюджет').waitFor()
+  await t.locator('.mktad', { hasText: 'OLX' }).getByText('расход · $63,83').waitFor()   // HEAD 07.12: обе валюты, курс Нацбанка
+  await t.getByText('Курс: $1 = 470 ₸').waitFor()
   await noScroll(t); await shot(t, 'mkt-28-ads')
   // Meta и Instagram (HEAD 24.11): ночной сбор положил расход кабинета и статистику — блок под площадками
   const ymd = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10)
