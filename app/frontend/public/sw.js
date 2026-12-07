@@ -21,7 +21,7 @@ self.addEventListener('install', e => {
         await Promise.all(urls.map(u => c.add(u).catch(() => {})))
       }
     } catch { /* без сети установимся при следующем открытии */ }
-    for (const u of ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']) await c.add(u).catch(() => {})
+    for (const u of ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/icon-maskable-192.png', '/icon-maskable-512.png', '/apple-touch-icon.png', '/favicon-32.png']) await c.add(u).catch(() => {})
     self.skipWaiting()
   })())
 })

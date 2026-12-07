@@ -2461,3 +2461,8 @@ body.web .partywrap { max-width: 760px; }
 .tkpd .tkrow:first-of-type { border-top: 0; }
 .tkpd .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .tkstats { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; }
+.installhint { display: flex; align-items: center; gap: 12px; margin: 8px 0 14px; padding: 12px; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line); }
+.installhint img { width: 48px; height: 48px; border-radius: 12px; flex: none; }
+.installhint div { flex: 1; }
+.installhint p { margin: 4px 0 0; }
+.installhint button { width: auto; flex: none; }
