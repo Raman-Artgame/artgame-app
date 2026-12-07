@@ -109,7 +109,14 @@ STATE = f"""CASE WHEN EXISTS (SELECT 1 FROM mkt_posts m WHERE m.status='publishe
                  ELSE 'free' END"""
 # откуда материал (HEAD 03.12, «Медиа» галереей): проекты · рубрики 02 · вышло 03 · бренд 01
 SRC = {"proj": "f.kind='media'", "rub": "f.kind='src' AND coalesce(f.src_folder,'') NOT LIKE '01 БРЕНД%%'",
-       "out": "f.kind='pub'", "brand": "f.kind='src' AND f.src_folder LIKE '01 БРЕНД%%'"}
+       "out": "f.kind='pub'", "brand": "f.kind='src' AND f.src_folder LIKE '01 БРЕНД%%'", "shift": "f.kind='photo'"}
+# HEAD 07.12 «отдельная история с отчётами — там больше всего живого материала для сторис»: фото и видео смен — только в «Живое со смен»,
+# в остальные разделы, обложки и Threads не попадают. Отменённые смены (не тот объект) не показываем.
+LIVE = """f.kind='photo' AND f.object_id<>0 AND NOT EXISTS (SELECT 1 FROM shifts s LEFT JOIN shift_photos sp ON sp.shift_id=s.id
+          WHERE s.status='cancelled' AND (s.photo_before=f.id OR s.photo_after=f.id OR sp.file_id=f.id))
+          AND NOT EXISTS (SELECT 1 FROM shift_videos sv JOIN shifts s ON s.id=sv.shift_id WHERE sv.file_id=f.id AND s.status='cancelled')"""
+ALL_KINDS = "f.kind IN ('src','pub','media','photo')"
+MTYPE = "coalesce(f.media_type, CASE WHEN f.mime LIKE 'video/%%' THEN 'video' ELSE 'photo' END)"
 VID = "CASE WHEN f.kind='pub' OR f.media_type='reels' THEN 'ready' ELSE 'raw' END"   # сырое / готовое
 
 
@@ -122,7 +129,10 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
     Поиск — по названию файла, проекту, городу, папке. state: free | work | out; vid: raw | ready."""
     if p["role_code"] not in ("marketer", "head", "lead_designer"):
         raise HTTPException(403, "медиатека — у Главного дизайнера, маркетинга и HEAD")
-    cond, args = ["f.status='ready'", "(f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))"], []
+    hidden = src == "hidden" and p["role_code"] == "head"
+    cond, args = ["f.status='ready'", LIVE if src == "shift" else ALL_KINDS if hidden else
+                  "(f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))",
+                  "f.mkt_hidden_at IS NOT NULL" if hidden else "f.mkt_hidden_at IS NULL"], []
     if src in SRC:
         cond.append(SRC[src])
     if state in ("free", "work", "out"):
@@ -132,7 +142,7 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
     if best:
         cond.append("f.review='approved'")
     if type in TYPES:
-        cond.append("coalesce(f.media_type, 'photo')=%s"); args.append(type)
+        cond.append(f"{MTYPE}=%s"); args.append(type)
     if year:
         cond.append("extract(year FROM f.created_at AT TIME ZONE 'Asia/Almaty')=%s"); args.append(year)
     if city:
@@ -141,7 +151,7 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
         cond.append("f.object_id=%s"); args.append(object_id)
     if sub or cat:   # категория проекта из сделки — только материал с объектов, исходники рубрик сюда не попадают
         ids = deals_in(SUB, sub) if sub else deals_in(CAT, cat)
-        cond.append("f.kind='media' AND f.object_id = ANY(%s)"); args.append(ids)
+        cond.append("f.kind IN ('media','photo') AND f.object_id = ANY(%s)"); args.append(ids)
     if tag:
         cond.append("EXISTS (SELECT 1 FROM file_tags t WHERE t.file_id=f.id AND t.rubric_id=%s)"); args.append(tag)
     if stage in ("до", "процесс", "после", "готово", "брак"):     # автометки Haiku (HEAD 03.12)
@@ -165,17 +175,37 @@ def library(type: str | None = None, best: bool = False, q: str | None = None, y
                                      array_agg(DISTINCT o.city) FILTER (WHERE o.city IS NOT NULL AND o.city <> '' AND f.kind='media') AS cities
                               FROM files f JOIN objects o ON o.id=f.object_id WHERE f.status='ready' AND f.kind IN ('media','src','pub')""").fetchone()
         rub = rubrics(conn)
-        base = "f.status='ready' AND (f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))"
-        cnt = conn.execute(f"SELECT {', '.join(f'count(*) FILTER (WHERE {c}) AS {k}' for k, c in SRC.items())}, count(*) AS total "
-                           f"FROM files f WHERE {base}").fetchone()
+        base = "f.status='ready' AND f.mkt_hidden_at IS NULL AND (f.kind IN ('src','pub') OR (f.kind='media' AND f.review IS DISTINCT FROM 'rejected'))"
+        cnt = dict(conn.execute(f"SELECT {', '.join(f'count(*) FILTER (WHERE {c}) AS {k}' for k, c in SRC.items() if k != 'shift')}, count(*) AS total "
+                                f"FROM files f WHERE {base}").fetchone())
+        cnt["shift"] = conn.execute(f"SELECT count(*) AS n FROM files f WHERE f.status='ready' AND f.mkt_hidden_at IS NULL AND {LIVE}").fetchone()["n"]
+        if p["role_code"] == "head":
+            cnt["hidden"] = conn.execute(f"SELECT count(*) AS n FROM files f WHERE f.status='ready' AND f.mkt_hidden_at IS NOT NULL AND {ALL_KINDS}").fetchone()["n"]
         last = conn.execute("SELECT value FROM mkt_settings WHERE key='media_sync'").fetchone()
-    return {"items": [{**links(f), "object_title": f["object_title"] if f["kind"] == "media" else None, "object_city": f["object_city"],
+    return {"items": [{**links(f), "object_title": f["object_title"] if f["kind"] in ("media", "photo") else None, "object_city": f["object_city"],
                        "tags": f["tags"], "src_folder": f["src_folder"], "state": f["state"], "vid": f["vid"],
                        "ai": f["ai_tags"] if f.get("ai_tags") and not f["ai_tags"].get("none") else None,
                        "drive_url": f"https://drive.google.com/file/d/{f['drive_id']}/view" if f.get("drive_id") else None} for f in rows],
-            "counts": dict(cnt), "last_sync": json.loads(last["value"]) if last else None,
+            "counts": cnt, "last_sync": json.loads(last["value"]) if last else None,
             "years": sorted(fac["years"] or [], reverse=True), "cities": sorted(fac["cities"] or []), "rubrics": rub,
-            "cats": categories(), "can_tag": p["role_code"] in ("marketer", "head"), "more": more}
+            "cats": categories(), "can_tag": p["role_code"] in ("marketer", "head"), "can_hide": p["role_code"] == "head", "more": more}
+
+
+class HideIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+    hide: bool = True
+
+
+@router.post("/mkt/files/hide")
+def files_hide(b: HideIn, p: dict = Depends(active)):
+    """HEAD 07.12: скрыть хлам из «Медиа» (и вернуть). Файл на Диске и в проекте остаётся, подтяжка его не возвращает."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "скрывает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        n = conn.execute(f"""UPDATE files f SET mkt_hidden_at = CASE WHEN %s THEN now() END, mkt_hidden_by = CASE WHEN %s THEN %s::bigint END
+                             WHERE f.id = ANY(%s) AND {ALL_KINDS}""", (b.hide, b.hide, p["id"], b.ids)).rowcount
+        db.audit(conn, p["id"], "mkt_files_hide" if b.hide else "mkt_files_unhide", "files", None, {"ids": b.ids[:50], "n": n})
+    return {"n": n}
 
 
 class TagsIn(BaseModel):

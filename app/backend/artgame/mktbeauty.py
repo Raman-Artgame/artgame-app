@@ -26,7 +26,7 @@ RATE_IN_PICK = 16       # сколько неоценённых досмотре
 REUSE_DAYS = 120        # кадр не повторяем в Threads 4 месяца
 
 # Жёсткий фильтр: готовая стена на объекте по автометкам, HEAD её не отклонял, объект показывать можно.
-HARD = f"""f.kind='media' AND f.status='ready' AND f.mime LIKE 'image/%%' AND {PROJECT_ONLY}
+HARD = f"""f.kind='media' AND f.status='ready' AND f.mkt_hidden_at IS NULL AND f.mime LIKE 'image/%%' AND {PROJECT_ONLY}
            AND f.review IS DISTINCT FROM 'rejected' AND coalesce(f.ai_tags->>'ok', 'true') <> 'false'
            AND f.ai_tags->>'stage' = 'после'
            AND coalesce(f.ai_tags->>'shot', '') NOT IN ('эскиз', 'картина', 'команда', 'люди в кадре', 'экран или документ')
