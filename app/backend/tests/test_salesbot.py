@@ -454,3 +454,18 @@ def test_instagram_comment_quote_and_wz_error_are_ours(env, monkeypatch):
     assert [m["who"] for m in p["msgs"] if m["who"] != "system"] == ["client", "out", "out"] and p["msgs"][-2]["text"] == "🥰🙏"
     sb.tag_bot(p["msgs"], ["[коммент 0db6] 🥰🙏"])
     assert p["msgs"][-2]["who"] == "bot"
+
+
+def test_instagram_voice_is_audio(client, monkeypatch):
+    """Ануар 08.12: голосовые Instagram через Ваззап — mp3, type=audio, isvoicenote=false: это голосовое, его расшифровываем
+    и даём прослушать в приложении по подписанной ссылке."""
+    from artgame import replydraft, voice
+    h = hist([("system", WZ, t(30, 21)), ("client", "", t(30, 21, 40), [52419])], line="5")
+    h["files"] = {"52419": {"id": 52419, "type": "audio", "extension": "mp3", "isvoicenote": False, "urldownload": "https://x/f.mp3"}}
+    p = sb.parse(h)
+    assert p["msgs"][-1]["audio"] == [52419] and p["audio"][52419]["ext"] == "mp3"
+    monkeypatch.setattr(voice, "DOWNLOAD", lambda fid, url="": b"ID3" + b"\0" * 20)
+    u = replydraft.voice_link(52419)
+    r = client.get(u)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert client.get(u.replace("sig=", "sig=0")).status_code == 403

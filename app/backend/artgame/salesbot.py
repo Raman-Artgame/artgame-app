@@ -146,7 +146,8 @@ def parse(hist: dict) -> dict:
     msgs, wz, files, audio = [], None, {}, {}
     for f in chats._vals(hist.get("files")):
         if isinstance(f, dict):
-            files[str(f.get("id"))] = kind = "audio" if f.get("isvoicenote") else (f.get("type") or "file")
+            # голосовые Instagram через Ваззап приходят mp3 с type=audio и isvoicenote=false (Ануар 08.12: не расшифровывались)
+            files[str(f.get("id"))] = kind = "audio" if f.get("isvoicenote") or f.get("type") == "audio" else (f.get("type") or "file")
             if kind == "audio" and str(f.get("id") or "").isdigit():
                 audio[int(f["id"])] = {"url": f.get("urldownload") or f.get("urlDownload") or "",
                                        "ext": str(f.get("extension") or "ogg").lower()[:5]}

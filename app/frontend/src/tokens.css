@@ -2505,3 +2505,6 @@ body.web .partywrap { max-width: 760px; }
 .adbrief { margin: 8px 0; }
 .adrev { background: var(--alt); border-radius: var(--r2, 10px); padding: 10px 12px; margin: 6px 0; }
 .adrev ul { margin: 4px 0 4px 18px; padding: 0; }
+
+/* Голосовое клиента в «Что ответить» (Ануар 08.12) */
+.rmsg .raudio { display: block; width: 100%; max-width: 320px; height: 36px; margin-top: 4px; }
