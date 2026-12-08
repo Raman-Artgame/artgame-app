@@ -621,7 +621,8 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             if c["person_id"]:
                 conn.execute("UPDATE people SET guest_until=%s, updated_at=now() WHERE id=%s AND role_code<>'head'",
                              (date.today() + timedelta(days=GUEST_DAYS), c["person_id"]))
-            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
+            # hired_at — дата прихода, её не трогаем: от неё считаются смены гостевой недели (HEAD 08.12, Гюзаль: «0 смен», а смены были)
+            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
             db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": "hired", "to": "guest"})
             staff_g = bool(c["staff_at"])
             c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()

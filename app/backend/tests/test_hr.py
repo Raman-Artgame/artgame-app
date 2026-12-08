@@ -383,6 +383,17 @@ def test_guest_week(client, monkeypatch):
     u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
     assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"] and cleared == ["87771234567"]
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"]
+    # HEAD 08.12 (Гюзаль: «0 смен», а смены есть): откат к гостю не стирает дату прихода, смены недели видны
+    with db.pool.connection() as conn:
+        k = conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=(SELECT id FROM people WHERE tg_id=7777)
+                            AND status IN ('submitted','approved')""").fetchone()["n"]
+        assert k > 0 and conn.execute("SELECT hired_at FROM candidates WHERE id=%s", (cid,)).fetchone()["hired_at"]
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["guest"]["shifts"] == k
+    with db.pool.connection() as conn:   # старые карточки, где откат уже стёр дату, — тоже не 0
+        conn.execute("UPDATE candidates SET hired_at=NULL WHERE id=%s", (cid,))
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["guest"]["shifts"] == k
+    pipe = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == cid)["pipe"]
+    assert "смены закрыты" not in pipe["now"] and "(0 смен)" not in pipe["now"]
     ex = client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()
     assert ex["sent"] and ex["text"].startswith("Предыдущее сообщение отправлено по ошибке")   # HEAD 01.12 «добавь»
     assert not client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()["text"].startswith("Предыдущее")   # один раз
