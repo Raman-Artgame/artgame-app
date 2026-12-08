@@ -98,7 +98,7 @@ def pulse(p: dict = Depends(require_head)):
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
     return {"contracts": contracts, "kp_sums": kp_sums, "folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
-            "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "trial_done": hr["trial_done"], "co_new": hr["co_new"], "interview_late": hr["interview_late"], "noapp": hr["noapp"]}, "feedback": feedback, "script_props": script_props, "dm": dm,
+            "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "trial_done": hr["trial_done"], "co_new": hr["co_new"], "interview_late": hr["interview_late"], "noapp": hr["noapp"], "agree_late": hr.get("agree_late", 0)}, "feedback": feedback, "script_props": script_props, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
 
 

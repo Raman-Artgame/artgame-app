@@ -6,10 +6,16 @@ const assert = require('assert')
 // «Команда» по отделам (HEAD 11.11): раскрыть отдел и человека
 const person = async (h, name) => {
   const r = h.locator('.person', { hasText: name }).first()
-  await h.locator('.dept').first().waitFor()
+  // HEAD 08.12: карточка человека на весь экран — вернуться к списку, если открыт другой
+  if (await h.locator('.tmcard').count() && !(await h.locator('.tmcard', { hasText: name }).count())) await h.locator('.tmback').click()
+  if (!(await h.locator('.tmcard').count())) await h.locator('.dept').first().waitFor()
   if (!(await r.locator('.pedit').count())) {
-    if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
-    await h.locator('.prow', { hasText: name }).first().click()
+    if (!(await h.locator('.tmcard').count())) {
+      if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
+      await h.locator('.prow', { hasText: name }).first().click()
+      await h.locator('.tmcard').waitFor()
+    }
+    if (!(await r.locator('.pedit').count())) await h.locator('.tmset .tmhead').click()   // «Настройки HEAD» внизу карточки
   }
   await r.locator('.pedit').waitFor()
   return r

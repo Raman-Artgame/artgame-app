@@ -105,6 +105,7 @@ export function Pulse({ me, pulse, go }) {
     // HEAD 03.12: «ждут ответа» видно и без новых анкет; собеседование без итога; принят, а в приложение не вошёл
     (p.hr?.new || p.hr?.waiting) && { k: 'people:hr', t: p.hr.new ? `Новые кандидаты: ${p.hr.new}` : `Кандидаты ждут ответа: ${p.hr.waiting}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
     p.hr?.interview_late && { k: 'people:hr', t: `Собеседование без итога: ${p.hr.interview_late}`, s: 'Команда → Кандидаты · пробная, резерв или отказ', hot: true },
+    p.hr?.agree_late && { k: 'people:hr', t: `Договорённости с кандидатами просрочены: ${p.hr.agree_late}`, s: 'Команда → Кандидаты → карточка → «Договорились»', hot: true },
     p.hr?.noapp && { k: 'people:hr', t: `Приняты, но не вошли в приложение: ${p.hr.noapp}`, s: 'Отправь вход ещё раз из карточки кандидата', hot: true },
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
     p.catalogs && { k: 'design:cat', t: `Каталоги дизайна на утверждение: ${p.catalogs}`, s: 'утвердить или вернуть' },

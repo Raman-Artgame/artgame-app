@@ -74,3 +74,11 @@ body.hjpage { background: var(--bg); color: var(--text); }
 .hjlink { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; width: auto; }
 .hjother { display: flex; flex-direction: column; gap: 8px; }
 .hjother textarea { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 12px; background: var(--alt); color: var(--text); border: 1px solid var(--line); font: inherit; font-size: 15px; }
+/* путь кандидата по шагам (HEAD 08.12) */
+.hjpath { list-style: none; display: flex; gap: 4px; padding: 0; margin: 0 0 14px; }
+.hjpath li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); text-align: center; line-height: 1.2; }
+.hjpath li i { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; background: var(--alt); border: 1px solid var(--line); }
+.hjpath li.done i { background: var(--okbg); color: var(--ok); border-color: transparent; }
+.hjpath li.now i { background: var(--accent); color: #fff; border-color: transparent; } .hjpath li.now { color: var(--text); font-weight: 700; }
+.hjtodo { margin-top: 14px; padding: 12px; border-radius: 12px; background: var(--warnbg); color: var(--warn); font-size: 14px; }
+.hjtodo p { margin: 4px 0 0; color: var(--text); }

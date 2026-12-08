@@ -37,6 +37,7 @@ const shots = process.env.SHOTS || '/var/tmp'
   await gleb.getByText(/имя: нет имени или фамилии отдельно/).waitFor()
   await p.locator('.person', { hasText: 'Малика Сейтова' }).locator('.nick', { hasText: 'Mali' }).waitFor()
   await gleb.locator('.prow').click()
+  await p.locator('.tmset .tmhead').click()   // HEAD 08.12: настройки — внизу карточки
   await gleb.getByLabel('Имя', { exact: true }).fill('глеб')
   await gleb.getByLabel('Фамилия').fill('ФОКИН')
   await gleb.getByLabel('Никнейм').fill('Foks')

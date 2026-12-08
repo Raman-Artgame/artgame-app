@@ -61,6 +61,7 @@ async function tab(p, name) {
   const pr = h.locator('.prow', { hasText: 'Әсел' }).first()
   if (!await pr.isVisible().catch(() => false)) await h.locator('.head', { hasText: 'Роспись' }).first().click()
   await pr.click()
+  await h.locator('.tmset .tmhead').click()   // HEAD 08.12: настройки — внизу карточки
   const inp = h.locator('input[placeholder="по ставкам роли"]'); await inp.waitFor()
   await inp.fill('1200'); await inp.blur(); await h.waitForTimeout(800)
   await inp.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/komanda-stavka-chas.png` })

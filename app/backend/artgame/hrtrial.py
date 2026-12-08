@@ -350,6 +350,12 @@ def for_candidate(conn, c: dict) -> dict:
         return {"step": "meet", "day": c["meet_on"] and c["meet_on"].isoformat()}
     if s == "hired":
         return {"step": "hired", "phone": c["phone"]}
+    # HEAD 08.12 «что видит человек»: гость раньше видел «анкета у нас» — теперь гостевая неделя и как войти; «Связались» — свой шаг
+    if s == "guest":
+        return {"step": "guest", "phone": c["phone"], "first_on": c.get("guest_first_on") and c["guest_first_on"].isoformat(),
+                "first_note": c.get("guest_first_note")}
+    if s == "talk":
+        return {"step": "talk"}
     return {"step": "base" if s in ("reserve", "rejected") else "got"}
 
 
