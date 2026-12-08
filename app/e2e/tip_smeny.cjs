@@ -21,6 +21,17 @@ async function page(b, id) {
   await p.goto('http://127.0.0.1:4173/')
   return p
 }
+// анкета «Мои данные» при первом входе (если её просят) — заполнить и войти
+async function profile(p, first, last, tel) {
+  const an = p.locator('.card.profile')
+  if (!await an.getByRole('button', { name: 'Сохранить' }).waitFor({ timeout: 5000 }).then(() => true, () => false)) return
+  await an.locator('input').nth(0).fill(first); await an.locator('input').nth(1).fill(last)
+  await an.locator('input[type=date]').fill('1999-05-01')
+  await an.locator('input[inputmode=tel]').first().fill('+7 701 000 00 ' + tel)
+  await an.getByRole('button', { name: 'Астана' }).click()
+  await an.getByRole('button', { name: 'Сохранить' }).click()
+  await p.waitForTimeout(800); await p.reload()
+}
 async function tab(p, name) {
   const nav = p.locator('nav')
   const btn = nav.getByRole('button', { name, exact: true })
@@ -38,6 +49,17 @@ async function tab(p, name) {
   psql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, role_code, started_at, ended_at, status, work_done)
         VALUES (gen_random_uuid(), ${ar.id}, 731, 'mural', 'support', '2026-11-23 09:00+05', '2026-11-23 19:00+05', 'approved', 'печать стены')`)
   const a = await page(b, 6400)
+  await profile(a, 'Арслан', 'Бектемир', '64')
+  // HEAD 08.12: оператор принтера со второй ролью саппорта — «Начать смену» сразу в «Печати»; выбрал саппорта — «Роспись», назад — снова «Печать»
+  await tab(a, 'Смена')
+  await a.getByRole('heading', { name: 'Начать смену' }).waitFor()
+  const seg = a.locator('.card .segf').first()
+  assert.strictEqual(await seg.locator('button.on').innerText(), 'Печать')
+  await a.locator('.chips').getByRole('button', { name: 'Саппорт' }).click()
+  assert.strictEqual(await seg.locator('button.on').innerText(), 'Роспись')
+  await a.locator('.chips').getByRole('button', { name: 'Оператор печати' }).click()
+  assert.strictEqual(await seg.locator('button.on').innerText(), 'Печать')
+  await a.locator('.card', { has: a.getByRole('heading', { name: 'Начать смену' }) }).screenshot({ path: `${shots}/tip-0-start-pechat.png` })
   await tab(a, 'Кабинет')
   await a.getByRole('heading', { name: 'Мои смены' }).scrollIntoViewIfNeeded()
   await a.locator('a.fixlink', { hasText: 'Ошибка? Обращение' }).first().click()
@@ -56,7 +78,7 @@ async function tab(p, name) {
         VALUES (gen_random_uuid(), ${ar.id}, 731, 'mural', 'support', '2026-11-30 10:30+05', '2026-11-30 23:50+05', 'approved', 'напечатал два рисунка') RETURNING id`).split('\n')[0]
   const ap = await call(6400, '/appeals', { client_uid: require('crypto').randomUUID(), kind: 'shift_fix', target_id: +sid, hours: 13.3, why: 'Записал как роспись+супорт?' })
   assert.ok(!ap.data.role)
-  const h = await page(b, 1000); h.on('pageerror', e => console.log('PAGEERR', e.message))
+  const h = await page(b, 1000); h.on('pageerror', e => console.log('PAGEERR', e.message)); await profile(h, 'Раман', 'HEAD', '10')
   await tab(h, 'Проверка')
   const row = h.locator('.row', { hasText: 'Записал как роспись+супорт?' })
   await h.getByText('Записал как роспись+супорт?').first().waitFor().catch(() => 0); await h.screenshot({ path: `${shots}/tip-dbg.png`, fullPage: true })
