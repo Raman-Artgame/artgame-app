@@ -489,7 +489,9 @@ def move(cid: int, b: MoveIn, p: dict = Depends(active)):
 
 def evaluators(conn) -> list[list]:
     return [[r["id"], r["full_name"]] for r in conn.execute(
-        "SELECT id, full_name FROM people WHERE status='active' AND role_code = ANY(%s) ORDER BY full_name", (list(EVALUATORS),))]
+        # HEAD 08.12 «почему Анны нет»: оценивать может и тот, у кого галочка «Может быть куратором ГИП» или вторая роль Главного/Про (Анна — МОП)
+        """SELECT id, full_name FROM people WHERE status='active'
+             AND (role_code = ANY(%(r)s) OR can_gip OR extra_roles && %(r)s::text[]) ORDER BY full_name""", {"r": list(EVALUATORS)})]
 
 
 def objects(conn) -> list[dict]:
