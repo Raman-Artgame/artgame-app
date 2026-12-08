@@ -70,7 +70,7 @@ async function tab(p, name) {
   const h = await open(b, 1000)
   await h.evaluate(() => sessionStorage.setItem('artgame.team.v', 'team'))
   await tab(h, 'Команда')
-  await h.locator('.dept .head', { hasText: 'Роспись' }).click()
+  await h.locator('.dept .head', { hasText: 'Саппорты' }).click()   // HEAD 08.12: саппорты — отдельный отдел
   await h.locator('.prow', { hasText: 'Али Сейтов' }).click()
   await h.getByRole('button', { name: /Досье/ }).click()
   await h.locator('.ds .dshead').waitFor()

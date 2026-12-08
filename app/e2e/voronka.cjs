@@ -128,8 +128,8 @@ async function apply(name, phone, dir = 'art', city = 'Алматы', extra = {}
   assert.ok(pe && pe.guest_until && pe.newbie, JSON.stringify(pe))
   await tab(h, 'Команда')
   await h.locator('.hrtabs button', { hasText: 'Команда' }).click()
-  await h.locator('.dept', { hasText: 'Роспись' }).getByText('Тестова (гость)').waitFor()   // и в свёрнутом отделе видно
-  await h.locator('.dept .head', { hasText: 'Роспись' }).click()
+  await h.locator('.dept', { hasText: 'Саппорты' }).getByText('Тестова (гость)').waitFor()   // и в свёрнутом отделе видно (саппорт — отдельный отдел, HEAD 08.12)
+  await h.locator('.dept .head', { hasText: 'Саппорты' }).click()
   await h.locator('.prow', { hasText: 'Тестова' }).waitFor()
   assert.ok((await h.locator('.prow', { hasText: 'Тестова' }).innerText()).includes('гость до'))
   await h.locator('.prow', { hasText: 'Тестова' }).scrollIntoViewIfNeeded()
