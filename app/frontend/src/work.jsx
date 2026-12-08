@@ -14,6 +14,9 @@ import { ProdReview } from './production.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
+// HEAD 08.12 (Арслан Бектемир): зона смены — по роли. Зоны идут по алфавиту (mural раньше print), и оператор принтера
+// с второй ролью саппорта начинал смену в «Росписи»: этапы и норма как у художника. Роль печати → «Печать», остальные → «Роспись».
+const zoneOf = (d, role) => { const z = PRINT_ROLES.includes(role) ? 'print' : 'mural'; return d.zones.includes(z) ? z : d.zones[0] }
 const ROLE_T = { support: 'Саппорт', artist: 'Художник', artist_pro: 'Художник Про', lead_artist: 'Главный художник',
   print_operator: 'Оператор печати', print_master: 'Мастер печати' }
 const ST = { open: 'идёт', submitted: 'на проверке', approved: 'принято', rejected: 'отказ', cancelled: 'отменено' }
@@ -230,7 +233,7 @@ const tday = () => { const t = new Date(); return new Date(t - t.getTimezoneOffs
 function PastShift({ d, done }) {
   const b = d.backfill
   const [open, setOpen] = useState(false)
-  const [v, set] = useState({ object_id: '', zone_code: d.zones[0], day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: '' })
+  const [v, set] = useState({ object_id: '', zone_code: zoneOf(d, d.role), day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: '' })
   const shop = !!v.workshop   // мастерская без проекта (печать, HEAD 09.11)
   const [pics, setPics] = useState([])     // сколько угодно фото из галереи (HEAD 09.11)
   const [busy, setBusy] = useState(false)
@@ -386,7 +389,7 @@ function StartShift(props) {
 
 function StartObject({ d, onStarted, onRoad }) {
   const objs = d.objects.filter(o => o.id)
-  const [v, set] = useState({ object_id: objs[0]?.id, zone_code: d.zones[0], own: null })
+  const [v, set] = useState({ object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), own: null })
   // HEAD 03.12: по каждой стене — фото общим планом + видео «до» (или «Не могу снять»); стена 1 — фото «до» самой смены
   const [walls, setWalls] = useState([{}])
   const photo = walls[0].photo || ''
@@ -446,7 +449,7 @@ function StartObject({ d, onStarted, onRoad }) {
         <b>№{o.id}</b> {o.title}{o.city ? <span> · {o.city}</span> : null}</button>)}</div>
       {d.zones.length > 1 && <div className="segf">{d.zones.map(z => <button key={z} className={v.zone_code === z ? 'on' : ''} onClick={() => set({ ...v, zone_code: z, role: null })}>{ZONE[z]}</button>)}</div>}
       {roles.length > 1 && <><label className="muted">Роль на смене — по ней ставка</label>
-        <div className="chips">{roles.map(r => <button key={r} className={role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{ROLE_T[r] || r}</button>)}</div>
+        <div className="chips">{roles.map(r => <button key={r} className={role === r ? 'on' : ''} onClick={() => set({ ...v, role: r, zone_code: zoneOf(d, r) })}>{ROLE_T[r] || r}</button>)}</div>
         {role === auto && <p className="small muted">Подставлено по объекту: {ZONE[v.zone_code]}.</p>}</>}
     </div>
     <Promo id={obj.id} zone={v.zone_code} compact={false} onData={setCond} role={role} />
@@ -872,7 +875,7 @@ function FixAppeal({ k, x, done, roles = [] }) {
 function LateAppeal({ d, done, close }) {
   const [kind, setKind] = useState('shift_late')
   const objs = d.backfill?.objects?.length ? d.backfill.objects : d.objects.filter(o => o.id)
-  const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: d.zones[0], start_time: '09:00', hours: '10', area_m2: '', work_done: '',
+  const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), start_time: '09:00', hours: '10', area_m2: '', work_done: '',
     workshop: '', amount: '', category: d.categories[0]?.code, paid_by: 'own', note: '' })
   const [why, setWhy] = useState('')
   const [pic, setPic] = useState(null)

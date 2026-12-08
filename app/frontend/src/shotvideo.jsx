@@ -37,17 +37,62 @@ const duration = url => new Promise(ok => {
   setTimeout(() => ok(null), 5000)
 })
 
+// HEAD 08.12 (Арслан Уразалинов: видео 22 МБ не брало, обрезал — «меньше 8 с», 40 минут сжимал на сторонних сайтах):
+// большое видео из галереи телефон сам пережимает — проигрывает его в фоне и записывает заново 720p, ~1,2 Мбит/с, первые
+// VIDEO_MAX секунд (20 с ≈ 3 МБ). Человеку ничего обрезать и сжимать не надо. Не вышло (старый телефон) — честная просьба.
+export const shrink = (file, onSec) => new Promise((ok, no) => {
+  const url = URL.createObjectURL(file), v = document.createElement('video')
+  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'
+  v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none'
+  document.body.appendChild(v)
+  let rec, raf, done = false
+  const end = err => { if (done) return; done = true; cancelAnimationFrame(raf); clearTimeout(guard); v.pause(); v.remove(); URL.revokeObjectURL(url); err && no(err) }
+  const guard = setTimeout(() => end(new Error('timeout')), (VIDEO_MAX + 25) * 1000)
+  v.onerror = () => end(new Error('video'))
+  v.onloadedmetadata = async () => {
+    try {
+      const k = Math.min(1, 1280 / Math.max(v.videoWidth || 1280, v.videoHeight || 720))
+      const c = document.createElement('canvas'); c.width = Math.round((v.videoWidth || 1280) * k / 2) * 2; c.height = Math.round((v.videoHeight || 720) * k / 2) * 2
+      const g = c.getContext('2d'), mime = pickMime(), chunks = []
+      rec = new MediaRecorder(c.captureStream(25), { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 1_200_000 })
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data)
+      rec.onstop = () => { const b = new Blob(chunks, { type: (rec.mimeType || mime || 'video/mp4').split(';')[0] }); end(); b.size ? ok(b) : no(new Error('empty')) }
+      const limit = Math.min(isFinite(v.duration) ? v.duration : VIDEO_MAX, VIDEO_MAX)
+      const draw = () => {
+        g.drawImage(v, 0, 0, c.width, c.height)
+        onSec?.(Math.min(Math.floor(v.currentTime), Math.floor(limit)), Math.round(limit))
+        if (v.currentTime >= limit || v.ended) return rec.state === 'recording' && rec.stop()
+        raf = requestAnimationFrame(draw)
+      }
+      v.onended = () => rec.state === 'recording' && rec.stop()
+      await v.play()
+      g.drawImage(v, 0, 0, c.width, c.height); rec.start(500); draw()
+    } catch (e) { end(e) }
+  }
+  v.src = url
+})
+
 export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(null)   // сжатие большого видео: [секунд готово, всего]
   const label = title || (tag === 'after' ? 'Снять видео «после»' : 'Снять видео «до»') + (optional ? ' · по желанию' : ` · от ${VIDEO_SEC} с`)
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
-    if (f.size > MAX_FILE) return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ). Обрежь до 10–15 секунд (в галерее «Изменить») или сними здесь, в приложении.`)
     const url = URL.createObjectURL(f), sec = await duration(url)
     if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return setErr(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
+    if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
+      URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
+      try {
+        const b = await shrink(f, (n, all) => setBusy([n, all]))
+        setBusy(null); return set({ data: await toData(b), url: URL.createObjectURL(b) })
+      } catch {
+        setBusy(null)
+        return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ), а этот телефон не смог его сжать. Сними видео здесь, кнопкой выше — оно само будет нужного размера.`)
+      }
+    }
     setErr(''); set({ data: await toData(f), url })
   }
   if (value?.data) return <div className="vsnap done">
@@ -60,6 +105,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
       : <label className={'btnlike vbtn' + (optional ? ' ghost' : '')}>🎬 {label}<input type="file" accept="video/*" capture="environment" hidden onChange={fromFile} /></label>}
     {/* HEAD 05.12: «Не могу прикрепить» — снял обычной камерой телефона, а прикрепить было некуда: теперь можно из галереи */}
     <label className="small vgal"><a>🖼 Или выбрать готовое видео из галереи</a><input type="file" accept="video/*" hidden onChange={fromFile} /></label>
+    {busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
     {err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy"><input autoFocus value={why} onChange={e => setWhy(e.target.value)} placeholder="Почему? Например: камера не открывается" />
