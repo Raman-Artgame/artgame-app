@@ -180,7 +180,8 @@ function Main({ me, onMe, web, logout }) {
   const t = useToday(sales)
   const pulse = usePulse(isHead)
   const unread = useUnread(tab)   // «Диалог с HEAD» (09.11): цифра на вкладке «HEAD» / «Сообщения»
-  const counts = { chat: unread, ...(t ? { today: t.queue.hot.length + t.queue.today.length, leads: [...t.queue.hot, ...t.queue.today].filter(x => x.entity === 'lead').length } : {}),
+  // HEAD 08.12 «47 на Ещё»: у HEAD цифры только того, что ждёт его самого. Лиды и «Сегодня» — очередь МОП, у HEAD без цифры.
+  const counts = { chat: unread, ...(t && !isHead ? { today: t.queue.hot.length + t.queue.today.length, leads: [...t.queue.hot, ...t.queue.today].filter(x => x.entity === 'lead').length } : {}),
     ...(pulse ? { mkt: +(pulse.posts || 0), review: +pulse.review.shifts + +pulse.review.expenses + +(pulse.review.appeals || 0) + +(pulse.review.payments || 0), people: pulse.pending.length, closing: +(pulse.closing || 0) } : {}) }
   const mop = ['mop', 'mop_vip'].includes(me.role_code)
   const carp = me.role_code === 'carpenter'
@@ -212,7 +213,11 @@ function Main({ me, onMe, web, logout }) {
   // HEAD 09.11 («кабинет — хаос, много дублей»): внизу 5 главных + «Ещё». Без Смены, Расхода, Кабинета, Места, Сбора и «Сегодня» —
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
-  const HEAD_MORE = ['tools', 'tabel', 'chat', 'closing', 'people', 'mkt', 'prod', 'design', 'leads', 'cats', 'study', 'scripts', 'journal']   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
+  // HEAD 08.12: «Ещё» — две группы. Работа — где HEAD что-то решает; Справочники — посмотреть и найти.
+  const HEAD_WORK = ['chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel']
+  const HEAD_REF = ['tools', 'leads', 'cats', 'study', 'scripts', 'journal']
+  const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
+  const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
   const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
@@ -233,7 +238,7 @@ function Main({ me, onMe, web, logout }) {
   if (tab === 'tools' && mopPlace) return <>
     <div className="toolspage"><OfflineBox places={places} /><ToolsDeal place={mopPlace} openDeal={openDeal} />
       <Places key="tools" list={[mopPlace]} mode="tools" /></div>
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
   if (tab === 'place' || tab === 'study') return <>
     {me.roles?.length > 1 && <div className="wrap"><RoleSwitch me={me} /></div>}
@@ -246,7 +251,7 @@ function Main({ me, onMe, web, logout }) {
       mode="" opts={tab === 'study' ? { mop: STUDY.mop() } : {}}
       extra={tab === 'study' ? [mopPlace && { code: 'mopbook', title: 'Учебник МОП', render: () => <Study place={mopPlace} isHead /> },
         dzPlace && { code: 'dzbook', title: 'Учебник дизайнера', render: () => <Study code="dz" place={dzPlace} isHead /> }].filter(Boolean) : []} />}
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
   return <>
     <div className="wrap" data-tab={tab}>
@@ -268,7 +273,7 @@ function Main({ me, onMe, web, logout }) {
         tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
         tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
 }
 
@@ -480,7 +485,7 @@ const ICON = {
 const Icon = ({ k }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON[k] || ICON.more} /></svg>
 const MAX = 6   // кнопок в меню без листа «Ещё»
 // scroll (HEAD 08.11, у всех): все кнопки внизу одной лентой без «Ещё», лента листается пальцем; открытая вкладка — в поле зрения.
-function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
+function Nav({ tabs, tab, setTab, counts = {}, scroll, groups }) {
   const [more, setMore] = useState(false)
   const wide = useWide()
   const fold = !scroll && !wide && tabs.length > MAX
@@ -507,7 +512,9 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   }, [on, tabs.length, tab, JSON.stringify(counts)])
   return <>
     {more && <div className="sheet" onClick={() => setMore(false)}><div className="sheetbox" onClick={e => e.stopPropagation()}>
-      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
+      {(groups ? groups.map(([g, keys]) => [g, rest.filter(([k]) => keys.includes(k))]).filter(([, l]) => l.length) : [[null, rest]]).map(([g, list]) => <React.Fragment key={g || '-'}>
+        {g && <h4 className="sheetgrp">{g}</h4>}
+        {list.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}</React.Fragment>)}
     </div></div>}
     <div className="navspace" aria-hidden="true" />{/* место под панель: она закреплена у нижнего края (HEAD 09.11: «везде прыгает») */}
     {on && edge.l && <div className="navhint l" aria-hidden="true">‹</div>}

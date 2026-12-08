@@ -85,6 +85,7 @@ nav .cnt { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px;
 .sheetbox button.on { background: var(--dark); color: #fff; }
 .sheetbox svg { width: 20px; height: 20px; }
 .sheetbox::before { content: ''; grid-column: 1 / -1; width: 40px; height: 4px; border-radius: 99px; background: var(--line); margin: 0 auto 6px; }
+.sheetbox .sheetgrp { grid-column: 1 / -1; margin: 6px 2px 0; font: 600 12px Onest, Inter, system-ui; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }   /* «Ещё» у HEAD: Работа / Справочники (HEAD 08.12) */
 .modal { display: block; grid-template-columns: none; padding: 10px 18px calc(20px + env(safe-area-inset-bottom)); }
 .modal::before { display: block; }
 .modal .mhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 10px; }
@@ -394,6 +395,15 @@ button.catitem b { white-space: nowrap; text-align: right; font-weight: 600; }
 .pulse-kpi button span { font-size: 12px; color: var(--dark-muted); font-weight: 600; }
 .pulse-kpi button.hot { background: var(--accent); border-color: var(--accent); }
 .pulse-kpi button.hot span { color: #fff; opacity: .85; }
+/* Пульт на телефоне (HEAD 08.12): строка-итог вместо трёх плиток и две быстрые кнопки */
+.pulse-line { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: -4px 0 12px; }
+.pulse-line button, .card.dark .pulse-line button { width: auto; min-height: 0; display: inline-block; text-align: left; background: none; border: 0; padding: 0; box-shadow: none; color: var(--dark-muted); font: inherit; font-weight: 600; cursor: pointer; }
+.pulse-line button b { color: var(--dark-text); font-weight: 800; margin-left: 2px; }
+.pulse-line button.hot, .pulse-line button.hot b { color: var(--accent2); }
+.pulse-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.pulse-acts .on { background: var(--accent); border-color: var(--accent); }
+.fbbare { padding: 4px 0 10px; }
+.billsdue .row.bill { flex-wrap: wrap; }
 .teamgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 6px 0; }
 .teamgrid > div { display: flex; flex-direction: column; padding: 10px 12px; background: var(--alt); border-radius: var(--r2); }
 .teamgrid b { font-size: 20px; }
