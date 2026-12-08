@@ -5,6 +5,7 @@ import { DossierBtn, Radar } from './dossier.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
+import { InviteHub } from './invite.jsx'
 import { DesignKpd } from './designday.jsx'
 import { WheelChart, WheelForm, WheelLegend } from './team.jsx'
 
@@ -15,7 +16,6 @@ const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['intervie
 const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', guest: 'Гостевая неделя', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
 const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Маркетинг' }
 const MKT_JOBS = [['all', 'Руководитель — видит всё'], ['smm', 'Контент и публикации'], ['stories', 'Сторис и баннеры'], ['target', 'Таргет'], ['video', 'Съёмка']]
-const SRC = [['instagram', 'Instagram'], ['threads', 'Threads'], ['olx', 'OLX'], ['hh', 'hh.kz'], ['friend', 'от друзей']]
 const days = iso => Math.floor((Date.now() - new Date(iso)) / 864e5)
 const ago = iso => { const d = days(iso); return d < 1 ? 'сегодня' : d === 1 ? 'вчера' : `${d} дн.` }
 const wa = (c, text) => `https://wa.me/7${c.phone.slice(1)}?text=${encodeURIComponent(text)}`
@@ -113,13 +113,10 @@ export function Candidates({ onCount }) {
     <div className="card hrhead">
       <div className="hrrow"><h2>Кандидаты</h2><div className="hrrow">
         <button className="mini" onClick={() => setInv(inv ? null : {})}>{inv ? 'Закрыть' : 'Пригласить сразу'}</button>
-        <button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки-вакансии'}</button></div></div>
+        <button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки для приглашения'}</button></div></div>
       {inv && <Invite b={b} done={id => { setInv(null); load(); setOpen(id) }} />}
       <p className="muted small">Анкета по ссылке без входа. Новые — ответить за 2 дня{b.waiting ? <>, <b className="hrhot">ждут дольше: {b.waiting}</b></> : null}.</p>
-      {links && <div className="hrlinks">{Object.entries(b.links).map(([d, path]) => <div key={d} className="hrlink">
-        <b>{b.dirs[d]}</b><div className="hrsrc">{SRC.map(([s, t]) => { const url = `${location.origin}${path}&src=${s}`
-          return <Copy key={s} text={url} label={t} /> })}</div></div>)}
-        <p className="muted small">Ссылка с меткой показывает, откуда пришёл человек.</p></div>}
+      {links && <InviteHub Invite={Invite} onInvited={id => { setLinks(false); load(); setOpen(id) }} />}
     </div>
     <div className="hrpipebar">
       <div className="segf hrview">{[['pipe', 'Воронка'], ['stages', 'По этапам']].map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => pickView(k)}>{t}</button>)}</div>
