@@ -38,9 +38,11 @@ export function Places() {
       {d.platforms.filter(p => p.kind === k).map(p => <div key={p.key} className="plplat">
         <div className="plph"><b>{p.title}</b>{p.hot ? <span className="badge hot">горит {p.hot}</span> : null}{p.off ? <span className="badge">неактивно {p.off}</span> : null}
           {p.url && <a className="small" href={p.url} target="_blank" rel="noreferrer">кабинет ↗</a>}</div>
+        {p.items.some(i => i.stats_at) && <p className="small muted">Цифры из кабинета за всю жизнь объявления: просмотры, показы телефона, сообщения, избранное. Сверху — кто чаще давал телефон.</p>}
         {!p.items.length ? <p className="small muted">Нет объявлений{k !== 'social' ? ' — нас тут не видят' : ''}.</p> : p.items.map(x => <div key={x.id} className={'plrow st-' + x.state}>
           <div className="plmain" onClick={() => setEdit(x)}><span>{x.title}{x.city ? <span className="muted"> · {x.city}</span> : null}</span>
             <span className="small muted">{left(x)}{x.code ? ` · «${x.code}» → заявок ${x.leads}` : ''}{x.owner ? ` · ${x.owner}` : ''}</span>
+            {x.stats_at && <span className="small plstat">👁 {x.views} · ☎ {x.phones} · ✉ {x.msgs} · ♡ {x.favs}{x.views ? ` · ${Math.round(x.phones * 100 / x.views)} тел. на 100 просм.` : ''}{x.promo ? ` · ${x.promo}${x.promo_cost ? ' ' + Math.round(x.promo_cost).toLocaleString('ru-RU') + ' ₸' : ''}` : ''}</span>}
             {x.check_status && <span className={'small ' + (x.check_status === 'active' ? 'muted' : 'why')}>проверка: {x.check_status === 'active' ? 'активно' : x.check_status === 'inactive' ? 'НЕ активно' : 'не смог открыть'}{x.check_note ? ` — ${x.check_note}` : ''}</span>}</div>
           <div className="plbtns">{x.state !== 'ok' && <button className="mini" onClick={() => act(`/mkt/places/listings/${x.id}/renewed`)}>Продлил</button>}
             {x.url && <a className="ghost mini btnlike" href={x.url} target="_blank" rel="noreferrer">↗</a>}</div>

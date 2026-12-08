@@ -85,7 +85,7 @@ def places(p: dict = Depends(active)):
                                       (SELECT count(*) FROM mkt_lead_src s JOIN mkt_posts mp ON mp.id=s.post_id
                                        WHERE l.code IS NOT NULL AND lower(mp.code)=lower(l.code)) AS leads
                                FROM mkt_listings l LEFT JOIN people pe ON pe.id=l.owner_id
-                               WHERE l.status<>'removed' AND l.platform = ANY(%s) ORDER BY l.active_until NULLS LAST, l.id""", (keys,)).fetchall()
+                               WHERE l.status<>'removed' AND l.platform = ANY(%s) ORDER BY l.phones DESC NULLS LAST, l.active_until NULLS LAST, l.id""", (keys,)).fetchall()
         hour = _get(conn, "places_hour", HOUR_DEF)
         team = conn.execute("""SELECT id, full_name, mkt_job, mkt_places FROM people WHERE status='active' AND role_code='marketer'
                                ORDER BY full_name""").fetchall() if m is None else []
@@ -178,6 +178,56 @@ def listing_status(lid: int, b: StatusIn, p: dict = Depends(active)):
         conn.execute("UPDATE mkt_listings SET status=%s, updated_at=now() WHERE id=%s", (b.status, lid))   # «убрать» — не удаляем, статус
         db.audit(conn, p["id"], "mkt_listing_status", "mkt_listings", lid, {"status": b.status})
     return {"ok": True}
+
+
+class StatRow(BaseModel):
+    ext_id: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=2, max_length=200)
+    city: str | None = Field(default=None, max_length=60)
+    url: str | None = Field(default=None, max_length=500)
+    status: str = "active"                 # active | paused | expired — как в кабинете площадки
+    views: int = Field(default=0, ge=0)
+    phones: int = Field(default=0, ge=0)
+    msgs: int = Field(default=0, ge=0)
+    favs: int = Field(default=0, ge=0)
+    promo: str | None = Field(default=None, max_length=80)
+    promo_cost: float | None = Field(default=None, ge=0)
+
+
+class ImportIn(BaseModel):
+    platform: str
+    rows: list[StatRow] = Field(max_length=500)
+
+
+def stat_import(conn, platform: str, rows: list[StatRow], by: int | None) -> dict:
+    """Цифры из кабинета площадки: по ext_id обновляем, нового — заводим. Срок «активно до», кодовое слово и владельца не трогаем."""
+    new = upd = 0
+    for r in rows:
+        st = r.status if r.status in ("active", "paused", "expired") else "expired"
+        old = conn.execute("SELECT id FROM mkt_listings WHERE platform=%s AND ext_id=%s", (platform, r.ext_id)).fetchone()
+        vals = (r.views, r.phones, r.msgs, r.favs, r.promo, r.promo_cost)
+        if old:
+            conn.execute("""UPDATE mkt_listings SET title=%s, city=coalesce(%s, city), url=coalesce(%s, url), status=%s,
+                            views=%s, phones=%s, msgs=%s, favs=%s, promo=coalesce(%s, promo), promo_cost=coalesce(%s, promo_cost),
+                            stats_at=now(), updated_at=now() WHERE id=%s""", (r.title, r.city, r.url, st, *vals, old["id"]))
+            upd += 1
+        else:
+            conn.execute("""INSERT INTO mkt_listings (platform, title, url, city, status, ext_id, views, phones, msgs, favs, promo, promo_cost,
+                                                     stats_at, owner_id, created_by)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),%s,%s)""",
+                         (platform, r.title, r.url, r.city, st, r.ext_id, *vals, by, by))
+            new += 1
+    db.audit(conn, by, "mkt_listing_import", "mkt_platforms", None, {"platform": platform, "new": new, "upd": upd})
+    return {"new": new, "updated": upd}
+
+
+@router.post("/mkt/places/import")
+def listing_import(b: ImportIn, p: dict = Depends(active)):
+    _can(p, b.platform)
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM mkt_platforms WHERE key=%s", (b.platform,)).fetchone():
+            raise HTTPException(400, "нет такой площадки")
+        return stat_import(conn, b.platform, b.rows, p["id"])
 
 
 class HourIn(BaseModel):
@@ -291,7 +341,10 @@ def review(conn, today: date) -> list[str]:
     if soon:
         out.append("⏳ Истекает за неделю: " + "; ".join(f"{r['ptitle']} «{r['title']}» {r['active_until']:%d.%m}" for r in soon))
     if off:
-        out.append("⛔ Неактивно: " + "; ".join(f"{r['ptitle']} «{r['title']}»" for r in off) + " — продлить или убрать")
+        off.sort(key=lambda r: -(r.get("phones") or 0))    # сверху — те, что давали звонки
+        more = f" и ещё {len(off) - 8}" if len(off) > 8 else ""
+        out.append("⛔ Неактивно: " + "; ".join(f"{r['ptitle']} «{r['title']}»" + (f" (☎ {r['phones']})" if r.get("phones") else "")
+                                             for r in off[:8]) + more + " — продлить или убрать")
     old = [r for r in rows if r["status"] == "active" and r["code"] and not r["leads30"] and r["created_at"] < datetime.now(timezone.utc) - timedelta(days=30)]
     if old:
         out.append("🤷 Без заявок 30 дней: " + "; ".join(f"{r['ptitle']} «{r['title']}»" for r in old) + " — обновить фото и текст или убрать")
