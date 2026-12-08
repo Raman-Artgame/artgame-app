@@ -36,8 +36,10 @@ export const countOf = marks => ({ marked: marks.filter(m => m.marked_at).length
 
 // Наставник и HEAD: «Путь команды» — у кого сколько, что ждёт подтверждения.
 const WHO = 'Подтверждают: саппортов и художников — Главный и Про, Главных — Про, операторов — Мастер печати, дизайнеров — Главный дизайнер, остальных — HEAD.'
-export function TeamPath({ head }) {
+// HEAD 08.12: у HEAD «Путь команды» не первым блоком — внизу «Команды» и свёрнут, раскрывается по нажатию
+export function TeamPath({ head, fold }) {
   const [list, setList] = useState(null)
+  const [shut, setShut] = useState(!!fold)
   const [open, setOpen] = useState(null)
   const [v, setV] = useState({})
   useEffect(() => { api('/grow/team').then(d => setList(d.people), () => setList([])); api('/work/dict').then(d => setV(d.grow || {}), () => {}) }, [])
@@ -59,8 +61,11 @@ export function TeamPath({ head }) {
     const d = await api('/grow/confirm', { method: 'POST', body: { person_id: x.id, path: x.path, idx, ok, note, exam_on } })
     setList(list.map(y => y.id === x.id ? { ...y, marks: d.marks, print_exam_on: exam(x, idx) ? (ok ? exam_on : null) : y.print_exam_on } : y))
   }
+  if (shut) return <div className="card teampath tpfold" onClick={() => setShut(false)}>
+    <div className="tphead"><div><h2>Путь команды</h2><p className="small muted">{wait ? `Ждут подтверждения: ${wait}` : 'Всё отмеченное подтверждено'}</p></div>
+      <span className="muted">▾</span></div></div>
   return <div className="card teampath">
-    <span className="tag">Мой путь</span><h2>Путь команды</h2>
+    <div className="tphead" onClick={fold ? () => setShut(true) : undefined}><div><span className="tag">Мой путь</span><h2>Путь команды</h2></div>{fold && <span className="muted">▴</span>}</div>
     <p className="small muted">{wait ? `Ждут подтверждения: ${wait}` : 'Всё отмеченное подтверждено'}</p>
     {list.map(x => { const g = GROW[x.path]; if (!g) return null
       const c = countOf(x.marks), n = g.check.length, on = open === x.id

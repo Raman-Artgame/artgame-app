@@ -41,7 +41,8 @@ export function People({ ROLE, ZONE, openViewAs, rulesOf }) {
   </>
 }
 
-const DEPTS = [['HEAD', ['head']], ['Роспись', ['lead_artist', 'artist_pro', 'artist', 'support']], ['Печать', ['print_master', 'print_operator']],
+// HEAD 08.12: Саппорты — отдельным блоком, не вместе с художниками
+const DEPTS = [['HEAD', ['head']], ['Роспись', ['lead_artist', 'artist_pro', 'artist']], ['Саппорты', ['support']], ['Печать', ['print_master', 'print_operator']],
   ['Дизайн', ['lead_designer', 'designer_asst']], ['Продажи', ['mop_vip', 'mop']], ['Маркетинг', ['marketer']], ['Плотники', ['carpenter']]]
 const RANK = Object.fromEntries(DEPTS.flatMap(([, r]) => r).map((r, i) => [r, i]))
 
