@@ -21,6 +21,7 @@ const sql = q => execSync(`psql ${DB} -qAtc "${q}"`).toString().trim()
     (2105,'Анна Тарапата','mop','active',now()), (2106,'Глеб Дизайнов','lead_designer','active',now())
     ON CONFLICT (tg_id) DO NOTHING`)
   sql(`UPDATE people SET status='active', role_code='head' WHERE tg_id=1000`)
+  sql(`UPDATE people SET photo_later='2099-01-01' WHERE photo_at IS NULL AND photo_later IS NULL`)   // селфи при входе (HEAD 08.12) — не в этом тесте
   // миграция 163 ещё раз — уже с людьми: из саппортов зовёт только Алю и Индиру
   sql('DELETE FROM team_party')
   execSync(`psql ${DB} -q -f ${BE}/migrations/163_team_party.sql`)
