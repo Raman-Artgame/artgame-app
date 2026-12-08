@@ -206,7 +206,8 @@ def _row(r: dict) -> dict:
     if r.get("status") == "Работал раньше" and not r.get("head_status"):
         r["why"] = None
     r.pop("head_status_at", None)
-    r["unverified"] = bool(r.get("added_by") and not r.get("verified_at"))
+    r["unverified"] = bool((r.get("added_by") or str(r.get("key") or "").startswith("form:")) and not r.get("verified_at"))
+    r["by_form"] = str(r.get("key") or "").startswith("form:")
     if r.get("grp") == "app":
         if not r.get("reliable") and not r.get("reliable_why"):
             r["reliable"], r["reliable_why"] = "ok", "сейчас в приложении"   # саппорт в приложении — надёжный (HEAD 28.11)
@@ -348,7 +349,7 @@ VIEWS = {"worked": "(person_id IS NOT NULL OR coalesce(worked, status IN ('В к
          "strong": "(rating >= 4 AND coalesce(st,'') NOT IN ('Не приглашать','Уволен'))",
          "call": "(st IN ('Пригласить','Резерв','Работал раньше') AND coalesce(reliable,'') <> 'risk' AND phone <> '')",
          "no": "(st IN ('Не приглашать','Не актуален','Уволен') OR reliable='risk')",
-         "unverified": "(added_by IS NOT NULL AND verified_at IS NULL)",
+         "unverified": "((added_by IS NOT NULL OR key LIKE 'form:%%') AND verified_at IS NULL)",
          "need": "(need AND form_asked_at IS NULL)", "asked": "(need AND form_asked_at IS NOT NULL)"}
 
 
@@ -518,6 +519,54 @@ def add_co(b: CoIn, p: dict = Depends(current_person)):
         return one_row(conn, tid)
 
 
+# Анкета подрядчика по ссылке (HEAD 08.12 «ссылки для разных категорий»): /?job=co&src=… без входа.
+# Попадает в каталог «Не проверен» (key 'form:…' — HEAD может убрать), HEAD — сообщение в Telegram.
+CO_HOUR_LIMIT = 20
+
+
+@router.get("/co/form")
+def co_form():
+    with db.pool.connection() as conn:
+        cats = [x["category"] for x in conn.execute("""SELECT category, count(*) FROM talent WHERE kind='contractor' AND category IS NOT NULL
+                                                       GROUP BY 1 ORDER BY 2 DESC LIMIT 12""").fetchall()]
+    return {"categories": list(dict.fromkeys([*CATEGORIES[:-1], *cats, "Другое"]))}
+
+
+class CoApplyIn(CoIn):
+    price: str = Field(default="", max_length=200)
+    src: str = Field(default="", max_length=40)
+
+
+@router.post("/co/apply")
+def co_apply(b: CoApplyIn):
+    ph = hr_sheets.phone(b.phone)
+    if not re.fullmatch(r"8\d{10}", ph or ""):
+        raise HTTPException(422, "Телефон — 11 цифр, например 8 777 123 45 67")
+    with db.pool.connection() as conn, conn.transaction():
+        if conn.execute("SELECT count(*) AS n FROM talent WHERE key LIKE 'form:%%' AND created_at > now() - interval '1 hour'").fetchone()["n"] >= CO_HOUR_LIMIT:
+            raise HTTPException(429, "Слишком много заявок за час. Попробуйте чуть позже.")
+        dup = conn.execute("SELECT id FROM talent WHERE kind='contractor' AND phone=%s", (ph,)).fetchone()
+        note = " · ".join(x for x in [b.comment.strip(), f"цены: {b.price.strip()}" if b.price.strip() else "",
+                                      f"анкета по ссылке{' (' + b.src.strip() + ')' if b.src.strip() else ''}"] if x)
+        if dup:   # уже в каталоге — дописываем, вторую строку не заводим
+            conn.execute("""UPDATE talent SET service=coalesce(nullif(%s,''), service), portfolio=coalesce(nullif(%s,''), portfolio),
+                            comment=concat_ws(' · ', comment, %s) WHERE id=%s""", (b.service.strip(), b.link.strip(), note, dup["id"]))
+            db.audit(conn, None, "talent_co_form_again", "talent", dup["id"], {"name": b.name})
+            return {"ok": True}
+        tid = conn.execute("""INSERT INTO talent (kind, sheet, name, phone, city, status, category, service, portfolio, comment, key)
+                              VALUES ('contractor', 'Подрядчики', %s, %s, %s, 'Не проверен', %s, %s, %s, %s, %s) RETURNING id""",
+                           (b.name.strip(), ph, b.city.strip() or None, b.category.strip(), b.service.strip() or None,
+                            b.link.strip() or None, note, "form:" + ph)).fetchone()["id"]
+        db.audit(conn, None, "talent_co_form", "talent", tid, {"name": b.name, "src": b.src})
+    from . import notify
+    from .config import settings
+    try:
+        notify.SEND(settings.head_tg_id, f"Новый подрядчик по анкете: «{b.name.strip()}» ({b.category}). Проверь: Команда → Подрядчики.")
+    except Exception as e:  # noqa: BLE001
+        print("co form notify:", e)
+    return {"ok": True}
+
+
 @router.post("/co/{tid:int}/verify")
 def verify_co(tid: int, ok: bool = True, p: dict = Depends(require_head)):
     """HEAD: подтвердить подрядчика от команды («Новый») или убрать из каталога."""
@@ -528,7 +577,7 @@ def verify_co(tid: int, ok: bool = True, p: dict = Depends(require_head)):
         if ok:
             conn.execute("UPDATE talent SET verified_at=now(), status=CASE WHEN status='Не проверен' THEN 'Новый' ELSE status END WHERE id=%s", (tid,))
         else:
-            conn.execute("DELETE FROM talent WHERE id=%s AND added_by IS NOT NULL", (tid,))
+            conn.execute("DELETE FROM talent WHERE id=%s AND (added_by IS NOT NULL OR key LIKE 'form:%%')", (tid,))
         db.audit(conn, p["id"], "talent_co_verify", "talent", tid, {"ok": ok})
         return one_row(conn, tid) if ok else {"ok": True, "removed": tid}
 

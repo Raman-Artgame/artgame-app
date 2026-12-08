@@ -33,7 +33,7 @@ import { FileLinks } from './objects.jsx'
 import { Closing } from './closing.jsx'
 import { ClientBriefPage } from './brief.jsx'
 import { Catalogs } from './catalogs.jsx'
-import { JobPage, CandStatus } from './hrform.jsx'
+import { JobPage, CandStatus, CoJobPage } from './hrform.jsx'
 import { TeamTabs } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox, GuestTerms } from './hrtrial.jsx'
@@ -525,4 +525,4 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
 const qs = new URLSearchParams(location.search)
 const briefToken = qs.get('brief'), job = qs.get('job'), meToken = qs.get('me')   // ?me= — личная страница кандидата (HEAD 28.11)
 registerSW()   // работа без сети (HEAD 04.12): копия приложения, Расчёта, КП и каталогов на устройстве
-createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)
+createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job === 'co' ? <CoJobPage src={qs.get('src')} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)

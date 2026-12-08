@@ -228,3 +228,39 @@ export function CandStatus({ token, inline }) {
   if (s.step === 'base') return box(<><h1>{hi}спасибо за анкету</h1><p className="hjmuted">Сейчас позвать не можем, но анкета осталась у нас. Когда появится место, напишем.</p></>)
   return box(<><h1>{hi}анкета у нас</h1><p className="hjmuted">Посмотрим работы и ответим {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>{tg}</>)
 }
+
+// Анкета подрядчика по ссылке (HEAD 08.12): /?job=co&src=… — без входа; попадает в «Подрядчики» с меткой «проверь».
+const CO_Q = [['name', 'Название или имя', 'ИП «Печать Плюс» или Алексей'], ['phone', 'Телефон', '8 777 123 45 67'], ['city', 'Город', 'Астана'],
+  ['service', 'Что делаете', 'широкоформатная печать, плёнка, монтаж'], ['price', 'Цены — ориентир', 'от 3 500 за м², выезд по городу бесплатно'],
+  ['link', 'Работы: Instagram, сайт или 2ГИС', 'instagram.com/…'], ['comment', 'Что ещё важно', 'сроки, минимальный заказ, по каким городам']]
+export function CoJobPage({ src }) {
+  const [cats, setCats] = useState(null)
+  const [a, setA] = useState(() => mem('artgame.job.co') || {})
+  const [state, setState] = useState(''), [err, setErr] = useState('')
+  useEffect(() => { document.body.classList.add('hjpage'); document.title = 'ARTGAME — анкета подрядчика'
+    fetch('/api/hr/base/co/form').then(r => r.ok ? r.json() : Promise.reject()).then(j => setCats(j.categories), () => setCats([])) }, [])
+  useEffect(() => { mem('artgame.job.co', a) }, [a])
+  const Top = <div className="hjtop"><b className="hjlogo">ARTGAME</b></div>
+  if (state === 'done') return <div className="hj">{Top}<div className="hjcard hjdone"><div className="hjok">✓</div><h1>Спасибо!</h1>
+    <p>Вы в нашем каталоге подрядчиков. Когда будет проект под вашу работу — напишем в WhatsApp.</p></div></div>
+  const ok = (a.name || '').trim().length >= 2 && a.category && (a.phone || '').replace(/\D/g, '').length >= 10
+  const send = async () => { setState('busy'); setErr('')
+    try { const r = await fetch('/api/hr/base/co/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...Object.fromEntries(CO_Q.map(([k]) => [k, (a[k] || '').trim()])), category: a.category, src: src || '' }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Не отправилось — проверьте телефон и попробуйте ещё раз')
+      setState('done') } catch (e) { setErr(e.message); setState('') } }
+  return <div className="hj">{Top}
+    <div className="hjcard">
+      <div><h1>Анкета подрядчика</h1><p className="hjmuted">ARTGAME — роспись и оформление стен по Казахстану. Собираем каталог надёжных подрядчиков. 2 минуты.</p></div>
+      <div className="hjq"><h3>Чем занимаетесь</h3><div className="hjchips">{(cats || []).map(c =>
+        <button key={c} className={a.category === c ? 'on' : ''} onClick={() => setA({ ...a, category: c })}>{c}</button>)}</div></div>
+      {CO_Q.map(([k, q, ph]) => <div key={k} className="hjq"><h3>{q}</h3>
+        {k === 'comment' || k === 'service'
+          ? <textarea className="hjin" rows={2} value={a[k] || ''} placeholder={ph} maxLength={k === 'comment' ? 600 : 200} onChange={e => setA({ ...a, [k]: e.target.value })} />
+          : <input className="hjin" value={a[k] || ''} placeholder={ph} inputMode={k === 'phone' ? 'tel' : undefined} maxLength={k === 'link' ? 300 : 120} onChange={e => setA({ ...a, [k]: e.target.value })} />}</div>)}
+      {err && <p className="hjfail">{err}</p>}
+    </div>
+    <div className="hjnav"><button className="hjgo" disabled={!ok || state === 'busy'} onClick={send}>{state === 'busy' ? 'Отправляю…' : 'Отправить'}</button></div>
+  </div>
+}
