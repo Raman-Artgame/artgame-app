@@ -54,6 +54,10 @@ async function tab(p, name) {
   await tab(h, 'Проверка')
   await h.locator('.revsec button', { hasText: 'Расходы' }).click()
   let row = h.locator('.row', { hasText: 'кисти Косшы' }).first(); await row.waitFor()
+  // HEAD 08.12: дата траты и чек крупной кнопкой
+  await row.locator('a.receiptbtn', { hasText: 'Открыть чек' }).waitFor()
+  assert.match(await row.locator('.expday').textContent(), /\d+ [а-я]+/)
+  await row.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/rashod-data-chek.png` })
   await row.getByText('Перенести на другой проект').click()
   await row.locator('.objsearch input').fill('косшы')
   await row.locator('.movelist button', { hasText: '№1711' }).click()

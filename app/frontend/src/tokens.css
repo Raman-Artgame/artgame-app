@@ -2508,3 +2508,8 @@ body.web .partywrap { max-width: 760px; }
 
 /* Голосовое клиента в «Что ответить» (Ануар 08.12) */
 .rmsg .raudio { display: block; width: 100%; max-width: 320px; height: 36px; margin-top: 4px; }
+/* HEAD 08.12: «Проверка → Расходы» — дата траты и чек крупной кнопкой */
+.expday { color: var(--text, #fff); font-weight: 600; }
+.receiptbtn, .row a.receiptbtn { display: flex; width: fit-content; align-items: center; gap: 6px; margin: 8px 0 2px; padding: 8px 14px; border-radius: 10px;
+  font-size: 16px; font-weight: 700; color: var(--text); border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); text-decoration: none; }
+.receiptbtn.none { color: #ff6b6b; border-color: #ff6b6b; background: color-mix(in srgb, #ff6b6b 12%, transparent); }
