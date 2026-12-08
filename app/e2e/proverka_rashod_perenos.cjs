@@ -53,7 +53,7 @@ async function tab(p, name) {
   const h = await open(b, 1000)
   await tab(h, 'Проверка')
   await h.locator('.revsec button', { hasText: 'Расходы' }).click()
-  let row = h.locator('.row', { hasText: 'кисти Косшы' }).first(); await row.waitFor()
+  let row = h.locator('.expcard', { hasText: 'кисти Косшы' }).first(); await row.waitFor()
   // HEAD 08.12: дата траты и чек крупной кнопкой
   await row.locator('a.receiptbtn', { hasText: 'Открыть чек' }).waitFor()
   assert.match(await row.locator('.expday').textContent(), /\d+ [а-я]+/)
@@ -64,11 +64,27 @@ async function tab(p, name) {
   await row.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/rashod-perenos-1-vybor.png` })
   await row.getByRole('button', { name: 'Перенести расход' }).click()
   await h.getByText(/Перенесено: №1711/).waitFor()
-  row = h.locator('.row', { hasText: 'кисти Косшы' }).first()
+  row = h.locator('.expcard', { hasText: 'кисти Косшы' }).first()
   await row.getByText(/↪ перенесён: №1690 · КАЛЛИГРАФИЯ ДОРАБОТКА → №1711 · ШКОЛА КОСШЫ · Раман HEAD/).waitFor()
   assert.match(await row.textContent(), /ШКОЛА КОСШЫ/)
   await row.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/rashod-perenos-2-gotovo.png` })
   assert.equal(psql(`SELECT object_id FROM expenses WHERE id=${e1.id}`), '1711')
+
+  // HEAD 08.12: «утвердить пачкой всё, что проверил бот» — только ✓ бота, траты с ⚠ остаются
+  const e3 = await call(6600, '/expenses', { client_uid: uid(), object_id: 1711, zone_code: 'mural', category: 'paint', amount: 1500, paid_by: 'own', receipt: RECEIPT, note: 'валик' })
+  const e4 = await call(6600, '/expenses', { client_uid: uid(), object_id: 1711, zone_code: 'mural', category: 'paint', amount: 900, paid_by: 'own', receipt: RECEIPT, note: 'скотч' })
+  psql(`INSERT INTO expense_receipt_checks (expense_id, status, checked_at) VALUES (${e1.id}, 'ok', now()), (${e3.id}, 'ok', now())`)
+  psql(`INSERT INTO expense_receipt_checks (expense_id, status, flags, checked_at) VALUES (${e4.id}, 'warn', jsonb_build_array(jsonb_build_object('code', 'amount', 'text', 'На чеке 600 ₸, вписано 900 ₸')), now())`)
+  await tab(h, 'Пульт'); await tab(h, 'Проверка')
+  await h.locator('.revsec button', { hasText: 'Расходы' }).click()
+  const bulk = h.locator('button.bulkexp'); await bulk.waitFor()
+  assert.match(await bulk.textContent(), /2 на 3\s600/)
+  await h.locator('.expcard', { hasText: 'скотч' }).getByText(/На чеке 600/).waitFor()
+  await h.screenshot({ path: `${shots}/rashod-kartochki.png`, fullPage: true })
+  await bulk.click()
+  await h.locator('.expcard', { hasText: 'валик' }).waitFor({ state: 'detached' })
+  assert.equal(psql(`SELECT string_agg(status, ',' ORDER BY id) FROM expenses WHERE id IN (${e1.id}, ${e3.id}, ${e4.id})`), 'approved,approved,submitted')
+  await h.screenshot({ path: `${shots}/rashod-posle-pachki.png` })
 
   // Правки: обращение Маликова — перенос прямо в карточке, потом ✓
   await h.locator('.revsec button', { hasText: 'Правки' }).click()

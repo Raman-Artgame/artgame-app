@@ -2513,3 +2513,17 @@ body.web .partywrap { max-width: 760px; }
 .receiptbtn, .row a.receiptbtn { display: flex; width: fit-content; align-items: center; gap: 6px; margin: 8px 0 2px; padding: 8px 14px; border-radius: 10px;
   font-size: 16px; font-weight: 700; color: var(--text); border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); text-decoration: none; }
 .receiptbtn.none { color: #ff6b6b; border-color: #ff6b6b; background: color-mix(in srgb, #ff6b6b 12%, transparent); }
+/* HEAD 08.12: расход на утверждение — карточкой */
+.expcard { border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 10px 0; background: var(--alt); }
+.expcard.warn { border-color: #ff6b6b; }
+.exptop { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.exptop .receiptbtn { margin: 0; flex-shrink: 0; }
+.expamt { font-size: 24px; font-weight: 800; line-height: 1.1; }
+.expwho { margin-top: 10px; }
+.expchips { margin: 6px 0 2px; }
+.expchips span { padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.expnote { margin: 6px 0; padding: 8px 10px; border-left: 3px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 14px; white-space: pre-wrap; }
+.expok { color: var(--ok); margin: 4px 0; }
+.expact { display: flex; gap: 8px; margin-top: 10px; }
+.expact button { flex: 1; }
+.bulkexp { width: 100%; margin: 6px 0 4px; }

@@ -1186,6 +1186,24 @@ def rate(kind: str, item_id: int, b: RateIn, p: dict = Depends(active)):
     return {"ok": True}
 
 
+@router.post("/review/expenses/bulk")
+def review_expenses_bulk(p: dict = Depends(active)):
+    """HEAD 08.12: «все чеки, что проверены ботом, — утвердить пачкой». Только траты на проверке, где бот сказал «чек верный»
+    (✓, без ⚠) и у куратора нет вопроса. Остальные — по одной."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "утверждает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        rows = conn.execute("""UPDATE expenses e SET status='approved', checked_by=%s, checked_at=now(),
+                                 payout_status = CASE WHEN paid_by='own' THEN 'to_pay' ELSE payout_status END
+                               FROM expense_receipt_checks c
+                               WHERE c.expense_id=e.id AND c.status='ok' AND e.status='submitted' AND e.receipt_file_id IS NOT NULL
+                                 AND e.cur_ok IS DISTINCT FROM false
+                               RETURNING e.id, e.amount""", (p["id"],)).fetchall()
+        for r in rows:
+            db.audit(conn, p["id"], "expense_approved", "expenses", r["id"], {"bulk": "receipt_ok"})
+    return {"ok": True, "approved": len(rows), "sum": round(sum(float(r["amount"]) for r in rows), 2)}
+
+
 class BulkIn(BaseModel):
     min_stars: int = Field(default=4, ge=1, le=5)
 
