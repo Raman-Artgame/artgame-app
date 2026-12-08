@@ -409,6 +409,7 @@ def board(p: dict = Depends(require_head)):
         from . import hrpipe, hrtrial   # «Воронка» (HEAD 03.12): что сейчас, кто ведёт, застрял ли
         rows = conn.execute(hrpipe.PIPE_SQL.replace("SELECT c.*,", """SELECT c.*, (SELECT min(f.id) FROM candidate_files f
                             WHERE f.cand_id=c.id AND f.kind='photo' AND f.drive_id<>'') AS th,""", 1) + " ORDER BY c.stage_at DESC LIMIT 500").fetchall()
+        rows = hrpipe.with_onboard(conn, rows)
         invited = hrpipe.invited(conn)
         evals, objs = hrtrial.evaluators(conn), hrtrial.objects(conn)
     items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"]), "pipe": hrpipe.state(r)} for r in rows]

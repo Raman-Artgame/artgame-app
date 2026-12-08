@@ -100,8 +100,12 @@ def _state(c: dict, now: datetime | None = None) -> dict:
         if not c["person_id"]:
             return {"now": "Гость ещё не вошёл в приложение", "who": head,
                     "hot": bool(c["hired_at"] and now - c["hired_at"] > timedelta(hours=NOAPP_HOURS)), "days": days}
+        # HEAD 08.12 (Гюзаль: «всю неделю работала, а смен 0»): пока знакомство не пройдено, смену открыть нельзя — видно сразу
+        ob = " — знакомство не пройдено, смены были закрыты" if c.get("ob_left") else ""
         if c.get("guest_asked_at"):
-            return {"now": f"Гостевая неделя закончилась ({c.get('guest_shifts') or 0} смен) — реши", "who": head, "hot": True, "days": days}
+            return {"now": f"Гостевая неделя закончилась ({c.get('guest_shifts') or 0} смен){ob} — реши", "who": head, "hot": True, "days": days}
+        if ob:
+            return {"now": "Не прошёл знакомство (правила, ТБ, соглашение) — смены закрыты", "who": head, "hot": True, "days": days}
         if not c["trial_by"]:
             return {"now": "У гостя нет куратора — выбери", "who": who, "hot": True, "days": days}
         if not c.get("guest_first_on"):
@@ -117,7 +121,18 @@ def _state(c: dict, now: datetime | None = None) -> dict:
 
 
 def rows(conn) -> list[dict]:
-    return conn.execute(PIPE_SQL + " ORDER BY c.stage_at DESC LIMIT 500").fetchall()
+    return with_onboard(conn, conn.execute(PIPE_SQL + " ORDER BY c.stage_at DESC LIMIT 500").fetchall())
+
+
+def with_onboard(conn, rs: list[dict]) -> list[dict]:
+    """Гостю, который вошёл в приложение, — сколько шагов знакомства не пройдено (ob_left). Без них смены закрыты (work.check_zone)."""
+    from .onboard import pending
+    for r in rs:
+        r["ob_left"] = 0
+        if r["stage"] == "guest" and r["person_id"]:
+            pe = conn.execute("SELECT * FROM people WHERE id=%s", (r["person_id"],)).fetchone()
+            r["ob_left"] = len(pending(conn, pe)) if pe else 0
+    return rs
 
 
 def invited(conn) -> list[dict]:
@@ -259,6 +274,25 @@ def tick(conn, now: datetime | None = None) -> dict:
                                       f"тел. {c['phone']}. Отправь вход ещё раз: карточка кандидата → Telegram или WhatsApp.")
         conn.execute("UPDATE candidates SET noapp_sent_at=now() WHERE id=%s", (c["id"],))
         n["noapp"] = n.get("noapp", 0) + 1
+    # HEAD 08.12: гость вошёл, а знакомство не прошёл сутки — смены закрыты. Один раз: человеку в бот, HEAD и куратору — кто и почему
+    from .onboard import pending
+    for c in conn.execute("""SELECT c.id, c.full_name, c.person_id, g.tg_id AS gip_tg FROM candidates c
+                             JOIN people pe ON pe.id=c.person_id LEFT JOIN people g ON g.id=c.trial_by
+                             WHERE c.stage='guest' AND pe.status='active' AND pe.onboard_from < %s
+                               AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action='hr_ob_nag' AND a.entity='candidates'
+                                               AND a.entity_id=c.id::text)""", (now - timedelta(hours=NOAPP_HOURS),)).fetchall():
+        pe = conn.execute("SELECT * FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+        if not pending(conn, pe):
+            continue
+        to_staff(pe["tg_id"], "📜 Чтобы отмечать смены в ARTGAME, пройди знакомство: правила роли, ТБ и соглашение. "
+                              "Открой приложение — это пара минут. Без этого смены не записываются и не оплачиваются.")
+        msg = (f"Гость {c['full_name']} сутки не проходит знакомство в приложении — смены у него закрыты и не записываются. "
+               "Бот ему напомнил. Проследи, чтобы прошёл до следующего выхода.")
+        to_staff(settings.head_tg_id, msg)
+        if c["gip_tg"]:
+            to_staff(c["gip_tg"], msg)
+        db.audit(conn, None, "hr_ob_nag", "candidates", c["id"], {"left": pending(conn, pe)})
+        n["ob_nag"] = n.get("ob_nag", 0) + 1
     return n
 
 

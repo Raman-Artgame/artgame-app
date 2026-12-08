@@ -93,6 +93,21 @@ def test_noapp_signal_and_team_marks(client, monkeypatch):
             hr.on_register(conn, me["id"], "87010001122")
     row = next(x for x in client.get("/api/people", headers=hdr(1000)).json() if x["full_name"] == "Гость Тест")
     assert row["guest_until"] and row["newbie"] and row["onboard_left"] >= 1
+    # HEAD 08.12 (Гюзаль): гость вошёл, но знакомство не прошёл — смены закрыты; видно в воронке и карточке, сигнал один раз
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert c["pipe"]["now"].startswith("Не прошёл знакомство") and c["pipe"]["hot"]
+    card = client.get(f"/api/hr/candidates/{g['id']}", headers=hdr(1000)).json()
+    assert card["onboard"] and not card["onboard"]["done"] and card["guest"]["shifts"] == 0
+    sent.clear()
+    with db.pool.connection() as conn:
+        assert not hrpipe.tick(conn).get("ob_nag")   # меньше суток — молчим
+        conn.execute("UPDATE people SET onboard_from=now() - interval '30 hours' WHERE tg_id=3003")
+        assert hrpipe.tick(conn)["ob_nag"] == 1 and not hrpipe.tick(conn).get("ob_nag")
+    assert any("пройди знакомство" in t for t in sent) and any("смены у него закрыты" in t for t in sent)
+    with db.pool.connection() as conn:   # неделя кончилась с 0 сменами — в строке видна причина
+        conn.execute("UPDATE candidates SET guest_asked_at=now() WHERE id=%s", (g["id"],))
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert "знакомство не пройдено" in c["pipe"]["now"]
 
 
 def test_state_text():

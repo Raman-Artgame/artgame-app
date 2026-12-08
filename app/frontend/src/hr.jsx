@@ -397,6 +397,12 @@ function GuestStart({ c, go }) {
     <p className="small muted">Через 7 дней или 3 смены — рекомендация куратора, решаешь ты.</p></div>
 }
 
+function ObAsk({ pid }) {
+  const [msg, setMsg] = useState('')
+  const ask = () => { setMsg('Отправляю…'); api(`/onboard/send/${pid}`, { method: 'POST', body: {} }).then(r => setMsg(r.sent ? 'Отправлено в бот ✓' : 'Запрошено ✓ · бот не написал: нет Telegram'), e => setMsg(e.message)) }
+  return <div className="hrrow"><button className="mini" onClick={ask}>📜 Попросить пройти знакомство</button>{msg && <span className="small muted"> {msg}</span>}</div>
+}
+
 function GuestBlock({ c, save, setAct }) {
   const g = c.guest
   const [msg, setMsg] = useState('')
@@ -409,7 +415,9 @@ function GuestBlock({ c, save, setAct }) {
   const sentAt = c.guest_info_at && new Date(c.guest_info_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   return <div className={'card hrguest' + (g.asked ? ' late' : '')}><h3>Гостевая неделя{until ? ` до ${until}` : ''}</h3>
     {!g.in_app ? <p className="small hrerr">Ещё не вошёл в приложение. Бот уже пригласил его; если нет Telegram — кнопки вверху карточки.</p> :
-      <p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}.</p>}
+      <><p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}.</p>
+      {/* HEAD 08.12 (Гюзаль): без знакомства смену открыть нельзя — видно прямо здесь, и кнопка попросить */}
+      {c.onboard && !c.onboard.done && <><OnboardStatus ob={c.onboard} /><ObAsk pid={c.person_id} /></>}</>}
     {/* HEAD 03.12: у гостя всегда есть куратор — выбрать или сменить */}
     <div className={'hrgcur' + (g.curator ? '' : ' none')}><span className="small">Куратор: <b>{g.curator || 'не назначен'}</b></span>
       <select aria-label="Куратор гостя" value="" onChange={e => e.target.value && save({ trial_by: +e.target.value })}>
