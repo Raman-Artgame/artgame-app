@@ -74,6 +74,9 @@ def detect(p: dict, v: dict, now: datetime) -> dict | None:
     talk = [m for m in p["msgs"] if m["who"] in ("client", "out", "bot")]
     if not talk:
         return None
+    cl = [m for m in talk if m["who"] == "client"]
+    if cl and all(m.get("comment") for m in cl):
+        return None   # только комментарии под постами: бот ответил под комментарием, в директ не пишем (HEAD 08.12)
     day0 = _day0(v, now)
     last_client = next((m["text"] for m in reversed(talk) if m["who"] == "client" and m["text"]), "")
     wait = waiting_since(p["msgs"])

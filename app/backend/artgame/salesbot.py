@@ -162,7 +162,7 @@ def parse(hist: dict) -> dict:
                 wz = {"chatType": hit.group(1), "chatId": hit.group(2), "channelId": hit.group(3)}
         else:
             u = users.get(sid) or {}
-            client = (u.get("connector") or u.get("type") == "extranet") and not text.startswith(chats.OUT_MARK)
+            client = (u.get("connector") or u.get("type") == "extranet") and not chats.is_out(text)
             who = "client" if client else "out"
         params = m.get("params") if isinstance(m.get("params"), dict) else {}
         fids = params.get("fileId") or []
@@ -208,7 +208,8 @@ def with_history(p: dict) -> dict:
 
 
 def clean(text: str) -> str:
-    t = re.sub(r"^\s*=== Исходящее сообщение[^\n]*?===\s*", "", text)   # «…, автор: Битрикс24 (Имя) ===» целиком
+    t = text.split(chats.WZ_SYS)[0]                                     # отказ Ваззапа — наш текст до него
+    t = re.sub(r"^[\s\S]*?=== Исходящее сообщение[^\n]*?===\s*", "", t)   # «…, автор: Битрикс24 (Имя) ===» и цитата «>>…» перед ним
     t = t.replace(chats.OUT_MARK, "").strip(" =\n")
     t = re.sub(r"\[/?(?:b|i|u|s|br|url[^\]]*|user[^\]]*)\]", "", t, flags=re.I)
     return t.strip()
@@ -220,9 +221,10 @@ def _norm(s: str) -> str:
 
 def tag_bot(msgs: list, bot_texts: list[str]) -> None:
     """Наши сообщения приходят в Битрикс исходящими от Ваззапа — узнаём их по тексту и помечаем who=bot."""
-    mine = {_norm(t) for t in bot_texts if t}
+    key = lambda x: _norm(x) or (x or "").strip()   # ответ смайликами под комментарием — сравниваем как есть
+    mine = {key(re.sub(r"^\[коммент [^\]]*\] ", "", t)) for t in bot_texts if t}
     for m in msgs:
-        if m["who"] == "out" and _norm(m["text"]) in mine:
+        if m["who"] == "out" and key(m["text"]) in mine:
             m["who"] = "bot"
 
 

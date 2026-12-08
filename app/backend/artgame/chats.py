@@ -16,6 +16,14 @@ DAYS = 3            # открытые диалоги, где что-то был
 MAX_DIALOGS = 40    # сколько диалогов читаем за один раз (каждый — отдельный запрос, кеш 2 мин)
 ENTITY = {"1": "lead", "2": "deal"}
 OUT_MARK = "=== Исходящее сообщение"   # Wazzup так помечает то, что менеджер отправил с телефона
+WZ_SYS = "=== SYSTEM WZ ==="              # Ваззап: наше сообщение не ушло (напр. закрыто 7-дневное окно директа)
+
+
+def is_out(text) -> bool:
+    """Сообщение от «клиента» в Битриксе, которое на деле наше: отправлено с телефона (в т.ч. ответ под комментарием
+    с цитатой «>>…» — метка не в начале) или отказ Ваззапа о недоставке нашего сообщения (HEAD 08.12)."""
+    t = str(text or "")
+    return OUT_MARK in t or WZ_SYS in t
 
 
 def _dt(s: str):
@@ -46,7 +54,7 @@ def last_client_wait(hist: dict) -> datetime | None:
         if sid == "0":                       # системные: «начал работу с диалогом», «создан лид»
             continue
         u = users.get(sid) or {}
-        client = (u.get("connector") or u.get("type") == "extranet") and not str(m.get("text") or "").startswith(OUT_MARK)
+        client = (u.get("connector") or u.get("type") == "extranet") and not is_out(m.get("text"))
         if not client:
             break                            # последнее слово за менеджером
         waiting = _dt(m.get("date")) or waiting   # идём назад до первого неотвеченного
@@ -65,7 +73,7 @@ def first_client_text(hist) -> str:
     for m in msgs:
         u = users.get(str(m.get("senderid") or "0")) or {}
         text = str(m.get("text") or "")
-        if (u.get("connector") or u.get("type") == "extranet") and not text.startswith(OUT_MARK):
+        if (u.get("connector") or u.get("type") == "extranet") and not is_out(text):
             return text
     return ""
 
