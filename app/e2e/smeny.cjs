@@ -54,8 +54,13 @@ async function tab(p, name) {
   const { p: h } = await page(b, 1000, 'HEAD')
   await tab(h, 'Команда')
   const row = h.locator('.person', { hasText: 'Дана' })
-  await row.getByText('ждёт роли').waitFor()
-  await row.locator('select').selectOption('artist')
+  await row.getByText('ждёт роли').first().waitFor()
+  // HEAD 08.12: карточка на весь экран, роль — в «Настройках HEAD» внизу
+  if (!(await row.locator('select').count())) {
+    if (!(await h.locator('.tmcard').count())) { await h.locator('.prow', { hasText: 'Дана' }).first().click(); await h.locator('.tmcard').waitFor() }
+    if (!(await h.locator('.tmcard select').count())) await h.locator('.tmset .tmhead').click()
+  }
+  await h.locator('.person', { hasText: 'Дана' }).last().locator('select').first().selectOption('artist')
   // зона роли ставится сама (08.11): «Роспись» уже включена, кликать не нужно
   await h.waitForFunction(() => [...document.querySelectorAll('.person')].find(r => r.textContent.includes('Дана'))
     ?.querySelector('.zones button:not(.ghost)')?.textContent === 'Роспись')
