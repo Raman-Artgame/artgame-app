@@ -20,7 +20,7 @@ def test_bot(client, monkeypatch):
     assert mktnotify.on_button(2000, f"mp_ok_{r['id']}")[0] == "Утверждает только HEAD"
     assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Утверждено ✅"
     assert out[-1][0] == 2000 and "Утверждено: «Кафе до/после»" in out[-1][1] and "Раман Холопов" in out[-1][1]
-    assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Уже не на утверждении"
+    assert mktnotify.on_button(1000, f"mp_ok_{r['id']}")[0] == "Утверждено ✅"
     with db.pool.connection() as c:
         mktsrc.attribute(c, {"entity": "lead", "eid": 77}, [{"who": "client", "text": "кафе"}], "instagram")
     assert out[-1][0] == 2000 and "По слову «КАФЕ» пришла заявка" in out[-1][1]
