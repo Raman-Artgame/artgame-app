@@ -312,8 +312,10 @@ def _move(post_id: int, p: dict, frm: tuple, to: str, sets: str = "", args: tupl
         r = _get(conn, post_id, lock=True)
         if own:
             _own(p, r)
+        if r["status"] == to and to != "pending":   # HEAD 08.12: уже утверждено (в боте или с другого экрана) — не ошибка
+            return {**_out(conn, r), "already": True}
         if r["status"] not in frm:
-            raise HTTPException(409, "уже не на этом шаге")
+            raise HTTPException(409, f"Публикация уже не ждёт этого шага: сейчас «{STATUS_RU.get(r['status'], r['status'])}». Список обновлён.")
         conn.execute(f"UPDATE mkt_posts SET status=%s, updated_at=now(){sets} WHERE id=%s", (to, *args, post_id))
         db.audit(conn, p["id"], action or f"mkt_post_{to}", "mkt_posts", post_id, data or {})
         out = _out(conn, _get(conn, post_id))
@@ -377,6 +379,8 @@ def post_review(post_id: int, b: ReviewIn, p: dict = Depends(active)):
         raise HTTPException(400, "reason required")
     out = _move(post_id, p, ("pending",), "approved" if b.approve else "rejected",
                 ", reviewed_by=%s, reviewed_at=now(), review_note=%s", (p["id"], b.note), "mkt_post_review", {"approve": b.approve, "note": b.note})
+    if out.get("already"):
+        return out
     if b.approve and out.get("kind") == "ad":
         out["ad_saved"] = save_ad_creatives(post_id)
     if b.approve:
