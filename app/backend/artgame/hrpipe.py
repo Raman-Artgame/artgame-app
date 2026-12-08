@@ -25,7 +25,7 @@ INVITED_DAYS = 30      # «позвали — не заполнили» пока
 LIVE = ("new", "talk", "interview", "trial", "guest")
 
 PIPE_SQL = """SELECT c.*, g.full_name AS by_name, pe.guest_until, pe.status AS person_status,
-                     (SELECT count(*) FROM shifts s WHERE s.person_id=c.person_id AND s.started_at >= c.hired_at
+                     (SELECT count(*) FROM shifts s WHERE s.person_id=c.person_id AND s.started_at >= coalesce(c.hired_at, '-infinity')
                         AND s.status IN ('submitted','approved')) AS guest_shifts
               FROM candidates c LEFT JOIN people g ON g.id=c.trial_by LEFT JOIN people pe ON pe.id=c.person_id"""
 
@@ -101,7 +101,7 @@ def _state(c: dict, now: datetime | None = None) -> dict:
             return {"now": "Гость ещё не вошёл в приложение", "who": head,
                     "hot": bool(c["hired_at"] and now - c["hired_at"] > timedelta(hours=NOAPP_HOURS)), "days": days}
         # HEAD 08.12 (Гюзаль: «всю неделю работала, а смен 0»): пока знакомство не пройдено, смену открыть нельзя — видно сразу
-        ob = " — знакомство не пройдено, смены были закрыты" if c.get("ob_left") else ""
+        ob = " — знакомство не пройдено, смены были закрыты" if c.get("ob_left") and not c.get("guest_shifts") else ""
         if c.get("guest_asked_at"):
             return {"now": f"Гостевая неделя закончилась ({c.get('guest_shifts') or 0} смен){ob} — реши", "who": head, "hot": True, "days": days}
         if ob:

@@ -359,7 +359,8 @@ GUEST_COMMENT_MIN = 60
 
 
 def guest_shifts(conn, pid: int, since) -> int:
-    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= %s
+    # since пустой (старое «Отменить решение» стирало дату прихода) — все смены человека, а не 0 (HEAD 08.12, Гюзаль)
+    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= coalesce(%s::timestamptz, '-infinity')
                            AND status IN ('submitted', 'approved')""", (pid, since)).fetchone()["n"]
 
 
