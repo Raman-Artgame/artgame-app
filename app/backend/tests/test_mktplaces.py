@@ -42,3 +42,24 @@ def test_places(client, monkeypatch):
     assert "Час площадок" in hour and "Неактивно: OLX.kz «Роспись стен Астана»" in hour and "Нас нет на:" in hour and "2ГИС" in hour
     assert mktplaces.hour_tick(at) == 0
     assert client.post(f"/api/mkt/places/listings/{lid}/status", json={"status": "removed"}, headers=hdr(2700)).json()["ok"]
+
+
+def test_olx_stats_import(client):
+    """HEAD 08.12: статистика OLX из кабинета (через браузер) — в «Площадки»: по ID обновляем, сортировка по показам телефона."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    rows = [{"ext_id": "389459454", "title": "Роспись стен в Шымкенте", "city": "Шымкент", "status": "expired",
+             "views": 2462, "phones": 328, "msgs": 0, "favs": 8, "promo": "Турбо до 27.11", "promo_cost": 1960},
+            {"ext_id": "402379875", "title": "Печать на стене Астана", "city": "Астана", "status": "expired", "views": 105, "phones": 16, "msgs": 1}]
+    assert client.post("/api/mkt/places/import", json={"platform": "olx", "rows": rows}, headers=hdr(1000)).json() == {"new": 2, "updated": 0}
+    rows[1]["views"] = 120
+    assert client.post("/api/mkt/places/import", json={"platform": "olx", "rows": rows}, headers=hdr(1000)).json() == {"new": 0, "updated": 2}
+    olx = [p for p in client.get("/api/mkt/places", headers=hdr(1000)).json()["platforms"] if p["key"] == "olx"][0]
+    mine = [i for i in olx["items"] if i["ext_id"]]
+    assert [i["ext_id"] for i in mine] == ["389459454", "402379875"] and mine[1]["views"] == 120 and mine[0]["promo_cost"] == 1960
+    assert all(i["state"] == "off" for i in mine)
+    with db.pool.connection() as conn:
+        txt = " ".join(mktplaces.review(conn, date.today()))
+    assert "☎ 328" in txt
+    k = client.post("/api/register", json={"full_name": "Кристина Ханцо"}, headers=hdr(2700)).json()["id"]
+    client.post(f"/api/people/{k}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "lead"}, headers=hdr(1000))
+    assert client.post("/api/mkt/places/import", json={"platform": "olx", "rows": rows}, headers=hdr(2700)).status_code == 403
