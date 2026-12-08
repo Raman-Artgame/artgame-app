@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { GROW } from './duties.js'
+import { WheelForm } from './team.jsx'
 
 // Сотрудник: отметки пути code. Отметки, поставленные до 11.11 в телефоне, переносятся на сервер один раз.
 const cache = {}
@@ -42,6 +43,7 @@ export function TeamPath({ head, fold }) {
   const [shut, setShut] = useState(!!fold)
   const [open, setOpen] = useState(null)
   const [v, setV] = useState({})
+  const [rate, setRate] = useState(null)
   useEffect(() => { api('/grow/team').then(d => setList(d.people), () => setList([])); api('/work/dict').then(d => setV(d.grow || {}), () => {}) }, [])
   if (!list || (!list.length && !head)) return null
   const wait = list.reduce((s, x) => s + x.marks.filter(m => m.marked_at && !m.confirmed_at).length, 0)
@@ -74,6 +76,9 @@ export function TeamPath({ head, fold }) {
           <div><b>{x.full_name}</b><p className="small muted">{g.step}{x.acting_role ? ' · и.о.' : ''}</p></div>
           <div className="tpnum"><b>{c.conf}/{n}</b>{c.marked - c.conf > 0 && <span className="small">ждёт {c.marked - c.conf}</span>}</div></div>
         <div className="tpbar"><i style={{ width: `${100 * c.conf / n}%` }} /><i className="w" style={{ width: `${100 * (c.marked - c.conf) / n}%` }} /></div>
+        {/* HEAD 08.12: колесо баланса — наставник оценивает 12 пунктов и пишет отзыв; видно в карточке человека */}
+        {on && !head && (rate === x.id ? <WheelForm personId={x.id} done={() => setRate(null)} cancel={() => setRate(null)} />
+          : <button className="ghost mini" onClick={() => setRate(x.id)}>Оценить: колесо баланса</button>)}
         {on && g.check.map((it, i) => { const m = markOf(x.marks, i), [lab, cls] = markLabel(m), t = Array.isArray(it) ? it[0] : it
           return <div key={i} className={'tpitem ' + cls}><span>{i + 1}</span><div>{t.replace(/\{([a-z0-9_.]+)\}/g, (_, k) => v[k] != null && v[k] !== '' ? String(v[k]).replace('.', ',') : '…')}
             {Array.isArray(it) && it[1] && <p className="small muted">Как подтверждаем: {it[1]}</p>}

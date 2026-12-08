@@ -180,3 +180,13 @@
 /* надёжность по фактам (HEAD 28.11) */
 .tbrely { display: block; font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere; color: var(--muted); }
 .tbrely.risk { color: var(--hot); } .tbrely.ok { color: var(--ok); }
+/* связь из строки (HEAD 08.12): написать, позвать, ответ */
+.tbquick { padding: 0 12px 12px; }
+.tbqbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.tbqbtns .btn, .tbqbtns button { width: auto; margin: 0; }
+.tbcontact { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.tbcontact b { font-size: 12px; } .tbcontact .rp-yes { color: var(--ok); } .tbcontact .rp-no { color: var(--hot); } .tbcontact .rp-silent { color: var(--warn); }
+.tbrep { display: flex; gap: 4px; } .tbrep button { width: auto; padding: 5px 9px; font-size: 12px; }
+.tbcall { margin-top: 10px; padding: 12px; border-radius: 12px; background: var(--alt); border: 1px solid var(--line2); }
+.tbcall label { margin-top: 6px; }
+.tbpre { white-space: pre-wrap; background: var(--surface); border-radius: 10px; padding: 10px; margin: 8px 0; color: var(--text); }

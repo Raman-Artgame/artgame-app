@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import './hrtrial.css'
+import { WheelSliders } from './team.jsx'
 
 const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
 
@@ -176,9 +177,8 @@ function TrialForm({ id, close }) {
 
     {/* HEAD 01.12 «по колесу баланса… чтобы карта человека рисовалась»: 12 пунктов по 1–5 */}
     <div className="card"><h3>Колесо баланса</h3><p className="small muted">Каждый пункт от 1 до 10: 1–4 — плохо, 5–7 — нормально, 8–10 — отлично. Из них рисуется карта человека.</p>
-      {c.wheel.map(([k, t, hint]) => <div key={k} className="tritem trwheel"><p><b>{t}</b> <span className="muted small">· {hint}</span></p>
-        <div className="trnum">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <button key={n} type="button" className={'n' + n + (v.wheel[k] === n ? ' on' : '')}
-          onClick={() => setV({ ...v, wheel: { ...v.wheel, [k]: n } })}>{n}</button>)}</div></div>)}</div>
+      {/* HEAD 08.12: ползунки вместо кнопок 1–10 */}
+      <WheelSliders items={c.wheel} value={v.wheel} set={w => setV({ ...v, wheel: w })} /></div>
 
     <div className="card"><h3>Итог: подходит человек?</h3>
       <div className="trseg big">{Object.entries(c.verdicts).map(([m, mt]) => <button key={m} type="button" className={(v.verdict === m ? 'on ' : '') + m}

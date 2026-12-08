@@ -365,6 +365,8 @@ async def _profile_done(request, call_next):
     if request.url.path == "/api/register":
         with _db.pool.connection() as c:
             c.execute("UPDATE people SET profile_at=now() WHERE profile_at IS NULL AND tg_id <> 8800")
+            # селфи при входе (HEAD 08.12) не мешает старым тестам: просим только у 8810 (e2e/komanda_0812.cjs)
+            c.execute("UPDATE people SET photo_later='2099-01-01' WHERE photo_at IS NULL AND photo_later IS NULL AND tg_id <> 8810")
     return resp
 
 
