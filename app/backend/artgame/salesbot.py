@@ -169,6 +169,8 @@ def parse(hist: dict) -> dict:
         kinds = [files.get(str(i), "file") for i in fids]
         msgs.append({"id": int(m["id"]) if str(m.get("id") or "").isdigit() else 0, "at": chats._dt(m.get("date")),
                      "who": who, "text": clean(text), "files": kinds,
+                     "comment": who == "client" and text.lstrip().startswith("Комментарий к"),
+                     "mid": str((params.get("connectorMid") or [""])[0] or ""),
                      "audio": [int(i) for i in fids if str(i).isdigit() and int(i) in audio]})
     msgs.sort(key=lambda x: (x["at"] or datetime.min.replace(tzinfo=timezone.utc), x["id"]))
     name = next((u.get("name") for u in users.values() if u.get("connector")), "") or ""
@@ -450,7 +452,7 @@ SYSTEM = """Ты — ассистент студии росписи ARTGAME (К�
 - Не дезинформируй (HEAD 03.12: «по делу и не дезинформировал»): цены, сроки, условия, гарантию, адреса, что входит в работу и что мы умеем — говори ТОЛЬКО то, что есть в этих правилах, скриптах, шпаргалке и блоке «Сейчас». Чего там нет — не придумывай и не угадывай: handover=true, клиенту «уточню у менеджера, он ответит КОГДА», в reason — чего не хватило. Не обещай за менеджера (сроки, скидки, бесплатный эскиз, выезд). Отвечай на то, что клиент спросил, коротко, без воды.
 - Цифры (ЦЕНА, ВЫЕЗД) — ориентир, а не окончательная цена (HEAD 03.12: «значения использовать мягко»): всегда «от», «ориентировочно», «в среднем» и добавляй, что точную сумму менеджер посчитает после фото, размеров или замера — по факту она бывает другой (сложность рисунка, высота, поверхность, сроки). Не называй итоговую сумму и не складывай свои расчёты.
 - Голосовые клиента расшифрованы автоматически: текст с пометкой «(голосовое)». Расшифровка может быть с ошибками — отвечай по сути; если смысл неясен, переспроси одну деталь. Если пришло [audio] без расшифровки — поблагодари и попроси коротко написать главное текстом (город, что хотите сделать), голосовые послушает менеджер. Не делай вид, что прослушал.
-- Комментарий к посту или реакция без вопроса (эмодзи, «красиво», «вау») — это тёплый интерес, reply НЕ пустой: коротко поблагодари и спроси, что хотели бы у себя (роспись, печать, картина) и для какого помещения; дай ссылку РАБОТЫ.
+- Реакция в директ без вопроса (эмодзи, «красиво», «вау») — тёплый интерес, reply НЕ пустой: коротко поблагодари и спроси, что хотели бы у себя (роспись, печать, картина) и для какого помещения; дай ссылку РАБОТЫ. Комментарии под постами сюда не приходят — на них бот отвечает сам смайликом под комментарием.
 - Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
 - Если клиент уже получил финал и пишет «спасибо/ок» — reply пустой.
 Ответ — JSON по схеме. В facts — только то, что клиент прямо сказал."""
@@ -598,6 +600,34 @@ def wz_send(wz: dict, text: str) -> None:
 SEND_CLIENT = wz_send   # тесты подменяют
 
 
+def wz_comment(wz: dict, text: str, ref: str) -> None:
+    """Ответ ПОД комментарием к посту (публично): цитата комментария по id сообщения Ваззапа (refMessageId)."""
+    r = httpx.post("https://api.wazzup24.com/v3/message", timeout=30,
+                   headers={"Authorization": f"Bearer {settings.wazzup_key}"},
+                   json={"channelId": wz["channelId"], "chatType": wz["chatType"], "chatId": wz["chatId"], "text": text,
+                         "refMessageId": ref})
+    if r.status_code >= 300:
+        raise RuntimeError(f"Ваззап {r.status_code}: {r.text[:150]}")
+
+
+SEND_COMMENT = wz_comment   # тесты подменяют
+
+
+def comment_reply(text: str) -> str:
+    """Короткий ответ в комментариях смайликами по контексту (HEAD 08.12: «смайликами что-то в контексте»). Без директа."""
+    t = re.sub(r"^\s*Комментарий к посту:\s*", "", text or "", flags=re.I).strip()
+    low = t.lower()
+    if "?" in t or re.search(r"сколько|цен|стоим|как заказ|можно|есть ли|у вас|где вы|делаете", low):
+        return "Спасибо за интерес! 🙌 Напишите нам в директ — всё подскажем 🎨"
+    if re.search(r"🔥|огонь|топ|круто|класс|супер|💪", low):
+        return "🔥🙌"
+    if re.search(r"❤|😍|🥰|💖|💕|красив|кайф|нрав|обожа|восторг|wow|вау", low):
+        return "🥰🙏"
+    if re.search(r"👏|браво|молодц|талант", low):
+        return "🙏✨"
+    return "🙏🎨"
+
+
 def tg(tg_id: int | None, text: str, rows: list | None = None) -> bool:
     if not tg_id:
         return False
@@ -725,6 +755,28 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         return done
     channel = LINES.get(line, "")
     p = parse(hist)
+    # INSTAGRAM, только комментарии к постам (HEAD 08.12): в директ не пишем, отвечаем под комментарием смайликами по
+    # контексту — один раз на комментарий. Полный ответ бота — только когда клиент сам написал в директ.
+    cl = [m for m in p["msgs"] if m["who"] == "client"]
+    if (line == "5" or (p["wz"] or {}).get("chatType") == "instagram") and cl and all(m.get("comment") for m in cl):
+        done_c = {r["text"] for r in conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s", (d["sid"],)).fetchall()}
+        for m in cl[-3:]:
+            key = f"[коммент {m['mid'] or m['id']}] "
+            if not m["mid"] or any(x.startswith(key) for x in done_c) or not p["wz"]:
+                continue
+            txt, ok, err = comment_reply(m["text"]), False, None
+            if settings.wazzup_key and settings.salesbot_send:
+                try:
+                    SEND_COMMENT(p["wz"], txt, m["mid"])
+                    ok = True
+                except Exception as ex:  # noqa: BLE001
+                    err = str(ex)[:300]
+            else:
+                err = "нет ключа Ваззапа" if not settings.wazzup_key else "отправка выключена"
+            conn.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent, error) VALUES (%s,%s,%s,%s,%s)",
+                         (d["sid"], now, key + txt, ok, err))
+            done.append("comment:sent" if ok else "comment:draft")
+        return done
     try:   # голосовые клиента → текст (бот — oneshot-служба, расшифровка здесь, API только читает готовое)
         voice.fill(conn, p["msgs"], p["audio"], live=True)
     except Exception as ex:  # noqa: BLE001 — без расшифровки бот просит написать текстом

@@ -415,3 +415,19 @@ def test_hold_after_night_handover(env):
               ("client", "такую примерно 1.60 × 90", t(30, 12, 11))])
     assert "hold:sent" in go(h, t(30, 13, 15), sid=9100, v=on)
     assert sent[-1][1].startswith("Спасибо, сообщение получили")
+
+
+def test_instagram_comment_reply_under_comment_not_direct(env, monkeypatch):
+    """HEAD 08.12: на комментарии — смайликом под комментарием, в директ не пишем; полный ответ — только если клиент написал в директ."""
+    tgs, sent = env
+    pub = []
+    monkeypatch.setattr(sb, "SEND_COMMENT", lambda wz, text, ref: pub.append((ref, text)))
+    ig = WZ.replace("whatsapp/77001112233", "instagram/artlover")
+    h = hist([("system", ig, t(30, 21)), ("client", "Комментарий к [URL=https://instagram.com/p/x]посту[/URL]:\n🔥🔥", t(30, 21, 40))], line="5")
+    h["message"]["2"]["params"] = {"connectorMid": ["c0ffee-1"]}
+    assert go(h, t(30, 21, 42)) == ["comment:sent"]
+    assert pub == [("c0ffee-1", "🔥🙌")] and not sent        # публично под комментарием, директ пустой
+    assert go(h, t(30, 21, 50)) == [] and len(pub) == 1      # на тот же комментарий — один раз
+    assert "директ" in sb.comment_reply("Комментарий к посту:\nСколько стоит такое?")
+    h["message"]["3"] = {"id": "3", "senderid": "1717", "date": t(30, 21, 55).isoformat(), "text": "Здравствуйте, сколько стоит роспись?", "params": []}
+    assert go(h, t(30, 21, 58)) == ["sent"] and len(sent) == 1   # написал в директ — обычный ответ бота
