@@ -84,6 +84,7 @@ async function tab(p, name) {
   assert.equal(ex, 'approved/2100/1700')
   // Пульт → «Расходы» → «+ На проект»: проект поиском, сумма, сразу «принято»
   await h.locator('nav button').first().click()
+  if (!await h.locator('.spendcard').count()) await h.getByRole('button', { name: '+ Расход' }).click()   // телефон: по кнопке в шапке (HEAD 08.12)
   const sc = h.locator('.spendcard'); await sc.waitFor()
   await sc.getByRole('button', { name: '+ На проект' }).click()
   await sc.locator('.objsearch input').fill('школа')

@@ -224,7 +224,7 @@ async function closeStep(p) {
   const by = h.locator('.qrow', { hasText: 'Закрыты мимо вас в Битриксе: 1' })
   assert.match(await by.locator('.why').textContent(), /№ 1720 · принять или вернуть/)
   assert.ok(await h.locator('.qrow.hot', { hasText: 'Закрыты мимо вас' }).count(), 'закрытая мимо паспорта — красным')
-  assert.ok(!(await h.locator('.pulse-kpi button').first().getAttribute('class')).includes('hot'), '«0 на проверке» не красным')
+  assert.ok(!(await h.locator('.pulse-line button, .pulse-kpi button').first().getAttribute('class')).includes('hot'), '«0 на проверке» не красным')
   await fits(h, 'Пульт HEAD')
   await shot(h, 'close-head-pulse')
   await ask.click()
