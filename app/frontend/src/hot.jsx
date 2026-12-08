@@ -7,16 +7,21 @@ import { api } from './api.js'
 const CH = { whatsapp: 'WhatsApp', instagram: 'Instagram' }
 const ago = m => m < 60 ? `${m} мин` : m < 1440 ? `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, '0')} мин` : `${Math.floor(m / 1440)} дн.`
 
-export function HotStrip({ canTake = true, onOpen }) {
+export function HotStrip({ canTake = true, onOpen, fold = false }) {
   const [items, setItems] = useState([])
+  const [open, setOpen] = useState(!fold)   // HEAD 08.12: у HEAD — одна строка внизу Пульта, раскрывается нажатием (это работа МОП)
   const [note, setNote] = useState('')
   const load = () => api('/hot').then(r => setItems(r.items || []), () => {})
   useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t) }, [])
   if (!items.length) return null
   const act = (x, what) => api(`/hot/${x.sid}/${what}`, { method: 'POST' })
     .then(r => { setNote(r.msg || ''); setTimeout(() => setNote(''), 5000); load() }, e => setNote(e.message))
+  const longest = Math.max(...items.map(x => x.mins || 0))
+  if (!open) return <div className="card qrow hotfold" role="button" onClick={() => setOpen(true)}>
+    <div className="qmain"><b>🔥 Клиент ждёт: {items.length}</b><div className="small muted">дольше всех — {ago(longest)} · отвечают МОП · нажмите — список</div></div>
+    <span className="muted">▾</span></div>
   return <div className="card hotstrip">
-    <h3>🔥 Клиент ждёт <span className="small">{items.length}</span></h3>
+    <h3 role={fold ? 'button' : undefined} onClick={fold ? () => setOpen(false) : undefined}>🔥 Клиент ждёт <span className="small">{items.length}</span>{fold && <span className="muted small"> ▴</span>}</h3>
     {note && <p className="small ok">{note}</p>}
     {items.map(x => <div key={x.sid} className="hotrow">
       <div className="hotmain" onClick={() => onOpen && onOpen(x)}>
