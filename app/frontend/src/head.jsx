@@ -105,6 +105,7 @@ export function Pulse({ me, pulse, go }) {
     // HEAD 03.12: «ждут ответа» видно и без новых анкет; собеседование без итога; принят, а в приложение не вошёл
     (p.hr?.new || p.hr?.waiting) && { k: 'people:hr', t: p.hr.new ? `Новые кандидаты: ${p.hr.new}` : `Кандидаты ждут ответа: ${p.hr.waiting}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
     p.hr?.interview_late && { k: 'people:hr', t: `Собеседование без итога: ${p.hr.interview_late}`, s: 'Команда → Кандидаты · пробная, резерв или отказ', hot: true },
+    p.hr?.agree_late && { k: 'people:hr', t: `Договорённости с кандидатами просрочены: ${p.hr.agree_late}`, s: 'Команда → Кандидаты → карточка → «Договорились»', hot: true },
     p.hr?.noapp && { k: 'people:hr', t: `Приняты, но не вошли в приложение: ${p.hr.noapp}`, s: 'Отправь вход ещё раз из карточки кандидата', hot: true },
     p.pending.length && { k: 'people', t: `Ждут роли: ${p.pending.length}`, s: p.pending.map(x => x.full_name).join(', '), hot: true, red: true },
     p.catalogs && { k: 'design:cat', t: `Каталоги дизайна на утверждение: ${p.catalogs}`, s: 'утвердить или вернуть' },
@@ -279,11 +280,12 @@ export function Pulse({ me, pulse, go }) {
     </div>
   // «Отдел продаж» (HEAD 28.11): свёрнутая рубрика сразу после «Ждёт вашего решения»
   const deskC = <><SalesDesk go={go} /><HeadXTasks /></>   // доп. задания (HEAD 05.12)
-  const hotC = <HotStrip canTake={false} />   // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»)
-  if (wide) return <>{heroC}{hotC}
-    <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}</div></div></>
+  // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»). HEAD 08.12 «это больше мопам нужно»: у HEAD — внизу Пульта одной свёрнутой строкой
+  const hotC = <HotStrip canTake={false} fold onOpen={x => go((x.entity === 'lead' ? 'lead:' : 'deal:') + x.id)} />
+  if (wide) return <>{heroC}
+    <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}{fbC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}{hotC}</div></div></>
   // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — ниже; рубрика продаж — сразу после решений (HEAD 28.11)
-  return <>{heroC}{hotC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}
+  return <>{heroC}{asksC}{deskC}{spendC}{dmC}{salesC}{fbC}{moneyC}{todayC}{teamC}{hotC}
   </>
 }
 

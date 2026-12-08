@@ -1027,6 +1027,7 @@ def review_list(p: dict = Depends(active)):
         for e in out["expenses"]:   # трата отдела продаж: вместо «Офис / без объекта» — статья и сделка
             c = cats.get(e["category"]) or {}
             e["category_title"] = c.get("title", e["category"])
+            e["movable"] = c.get("article") not in ("stock", "canvas", "sales")   # HEAD 08.12: перенести на другой проект
             if c.get("article") in ("stock", "canvas"):
                 fl = flags.get(e["id"])
                 tail = (" · " + ", ".join(fl)) if fl else (" · сверх лимита" if e.get("over_limit") else "")
@@ -1034,6 +1035,8 @@ def review_list(p: dict = Depends(active)):
             if c.get("article") == "sales":
                 e["object_title"] = "Отдел продаж · " + e["category_title"] + (f" · сделка № {e['deal_id']}" if e.get("deal_id") else "") + (" · сверх лимита" if e.get("over_limit") else "")
         out["expenses"] = [with_receipt(e) for e in out["expenses"]]
+        from .shiftmove import attach_moves   # HEAD 08.12: расход перенесли на другой проект — кто и когда
+        attach_moves(conn, out["expenses"])
         out["shifts"] = more_photos(conn, [shop_title(photos(x)) for x in out["shifts"]])
         from . import photocheck   # HEAD 03.12: ⚠ у смены, если с фото что-то не так
         photocheck.attach(conn, out["shifts"])
@@ -1181,6 +1184,24 @@ def rate(kind: str, item_id: int, b: RateIn, p: dict = Depends(active)):
             conn.execute("UPDATE expenses SET cur_by=%s, cur_at=now(), cur_ok=%s, cur_note=%s WHERE id=%s", (p["id"], b.ok, note, item_id))
         db.audit(conn, p["id"], f"{kind}_rate", t, item_id, {"stars": b.stars, "ok": b.ok, "note": note})
     return {"ok": True}
+
+
+@router.post("/review/expenses/bulk")
+def review_expenses_bulk(p: dict = Depends(active)):
+    """HEAD 08.12: «все чеки, что проверены ботом, — утвердить пачкой». Только траты на проверке, где бот сказал «чек верный»
+    (✓, без ⚠) и у куратора нет вопроса. Остальные — по одной."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "утверждает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        rows = conn.execute("""UPDATE expenses e SET status='approved', checked_by=%s, checked_at=now(),
+                                 payout_status = CASE WHEN paid_by='own' THEN 'to_pay' ELSE payout_status END
+                               FROM expense_receipt_checks c
+                               WHERE c.expense_id=e.id AND c.status='ok' AND e.status='submitted' AND e.receipt_file_id IS NOT NULL
+                                 AND e.cur_ok IS DISTINCT FROM false
+                               RETURNING e.id, e.amount""", (p["id"],)).fetchall()
+        for r in rows:
+            db.audit(conn, p["id"], "expense_approved", "expenses", r["id"], {"bulk": "receipt_ok"})
+    return {"ok": True, "approved": len(rows), "sum": round(sum(float(r["amount"]) for r in rows), 2)}
 
 
 class BulkIn(BaseModel):

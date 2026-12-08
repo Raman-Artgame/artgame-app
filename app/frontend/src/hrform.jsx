@@ -179,11 +179,18 @@ export function CandStatus({ token, inline }) {
   // кнопка бота: без неё бот не может написать первым (правило Telegram)
   const tg = j && !j.bot && <a className="hjtg" href={tgLink(token)} target="_blank" rel="noreferrer">Получать ответы в Telegram</a>
   if (inline && (!s || s.step === 'got')) return null   // на «Спасибо» Telegram — отдельным шагом сверху (TgStep)
-  const box = body => inline ? <div className="hjcard hjme">{body}</div> :
+  let box = body => inline ? <div className="hjcard hjme">{body}</div> :
     <div className="hj"><div className="hjtop"><b className="hjlogo">ARTGAME</b></div><div className="hjcard hjme">{body}</div></div>
   if (j === undefined) return inline ? null : <div className="hj"><p className="hjmuted">…</p></div>
   if (!s) return box(<h2>Ссылка не работает. Напиши нам в WhatsApp.</h2>)
   const hi = j.name ? `${j.name}, ` : ''
+  // HEAD 08.12 «что видит человек»: путь по шагам — где он сейчас и что дальше; что ждём от него («Договорились»)
+  const STEPS = [['got', 'Анкета'], ['talk', 'Разговор'], ['trial', 'Пробный день'], ['guest', 'Гостевая неделя'], ['hired', 'В команде']]
+  const at = { got: 0, talk: 1, meet: 1, trial: 2, guest: 3, hired: 4 }[s.step]
+  const path = at != null && <ol className="hjpath">{STEPS.map(([k, t], i) => <li key={k} className={i < at ? 'done' : i === at ? 'now' : ''}><i>{i < at ? '✓' : i + 1}</i><span>{t}</span></li>)}</ol>
+  const todo = j.todo?.length > 0 && <div className="hjtodo"><b>Договорились — от тебя:</b>{j.todo.map((x, i) => <p key={i}>{x.text}{x.due_on ? ` · до ${fmtDay(x.due_on)}` : ''}</p>)}</div>
+  const box0 = box
+  box = body => box0(<>{path}{body}{todo}</>)
   if (s.step === 'trial' && s.state !== 'ok') return box(<>
     <span className="hjtag">Пробный день</span>
     <h1>{hi}{s.state === 'wait' ? 'день выбран' : 'выбери день для пробной смены'}</h1>
@@ -212,6 +219,48 @@ export function CandStatus({ token, inline }) {
     <p className="hjmuted">Время и место пришлём {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>{tg}</>)
   if (s.step === 'hired') return box(<><span className="hjtag">Ты в команде</span><h1>{hi}добро пожаловать в ARTGAME</h1>
     <p className="hjmuted">Открой бот ARTGAME в Telegram, нажми «Старт», потом «ARTGAME» внизу и введи имя и этот номер: {s.phone}. Дальше приложение покажет правила и первые шаги.</p></>)
+  if (s.step === 'guest') return box(<><span className="hjtag">Гостевая неделя</span><h1>{hi}ждём тебя на объекте</h1>
+    {s.first_on && <div className="hjrows"><div><span>Первый выход</span><b>{fmtDay(s.first_on)}</b></div>{s.first_note && <div><span>Что знать</span><b>{s.first_note}</b></div>}</div>}
+    <p className="hjmuted">Неделю работаешь с куратором. Чтобы смены записывались и оплачивались, войди в приложение: открой бот ARTGAME в Telegram, нажми «Старт», потом «ARTGAME» внизу и введи имя и этот номер: {s.phone}. Приложение покажет правила, ТБ и первые шаги.</p>
+    <a className="hjtg" href={`https://t.me/${BOT}`} target="_blank" rel="noreferrer">Открыть бот ARTGAME</a></>)
+  if (s.step === 'talk') return box(<><span className="hjtag">Разговор</span><h1>{hi}мы на связи</h1>
+    <p className="hjmuted">Анкету посмотрели. Следующий шаг — короткий разговор или сразу пробный день. Напишем {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>{tg}</>)
   if (s.step === 'base') return box(<><h1>{hi}спасибо за анкету</h1><p className="hjmuted">Сейчас позвать не можем, но анкета осталась у нас. Когда появится место, напишем.</p></>)
   return box(<><h1>{hi}анкета у нас</h1><p className="hjmuted">Посмотрим работы и ответим {j.bot ? 'в Telegram' : 'в WhatsApp'}.</p>{tg}</>)
+}
+
+// Анкета подрядчика по ссылке (HEAD 08.12): /?job=co&src=… — без входа; попадает в «Подрядчики» с меткой «проверь».
+const CO_Q = [['name', 'Название или имя', 'ИП «Печать Плюс» или Алексей'], ['phone', 'Телефон', '8 777 123 45 67'], ['city', 'Город', 'Астана'],
+  ['service', 'Что делаете', 'широкоформатная печать, плёнка, монтаж'], ['price', 'Цены — ориентир', 'от 3 500 за м², выезд по городу бесплатно'],
+  ['link', 'Работы: Instagram, сайт или 2ГИС', 'instagram.com/…'], ['comment', 'Что ещё важно', 'сроки, минимальный заказ, по каким городам']]
+export function CoJobPage({ src }) {
+  const [cats, setCats] = useState(null)
+  const [a, setA] = useState(() => mem('artgame.job.co') || {})
+  const [state, setState] = useState(''), [err, setErr] = useState('')
+  useEffect(() => { document.body.classList.add('hjpage'); document.title = 'ARTGAME — анкета подрядчика'
+    fetch('/api/hr/base/co/form').then(r => r.ok ? r.json() : Promise.reject()).then(j => setCats(j.categories), () => setCats([])) }, [])
+  useEffect(() => { mem('artgame.job.co', a) }, [a])
+  const Top = <div className="hjtop"><b className="hjlogo">ARTGAME</b></div>
+  if (state === 'done') return <div className="hj">{Top}<div className="hjcard hjdone"><div className="hjok">✓</div><h1>Спасибо!</h1>
+    <p>Вы в нашем каталоге подрядчиков. Когда будет проект под вашу работу — напишем в WhatsApp.</p></div></div>
+  const ok = (a.name || '').trim().length >= 2 && a.category && (a.phone || '').replace(/\D/g, '').length >= 10
+  const send = async () => { setState('busy'); setErr('')
+    try { const r = await fetch('/api/hr/base/co/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...Object.fromEntries(CO_Q.map(([k]) => [k, (a[k] || '').trim()])), category: a.category, src: src || '' }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : 'Не отправилось — проверьте телефон и попробуйте ещё раз')
+      setState('done') } catch (e) { setErr(e.message); setState('') } }
+  return <div className="hj">{Top}
+    <div className="hjcard">
+      <div><h1>Анкета подрядчика</h1><p className="hjmuted">ARTGAME — роспись и оформление стен по Казахстану. Собираем каталог надёжных подрядчиков. 2 минуты.</p></div>
+      <div className="hjq"><h3>Чем занимаетесь</h3><div className="hjchips">{(cats || []).map(c =>
+        <button key={c} className={a.category === c ? 'on' : ''} onClick={() => setA({ ...a, category: c })}>{c}</button>)}</div></div>
+      {CO_Q.map(([k, q, ph]) => <div key={k} className="hjq"><h3>{q}</h3>
+        {k === 'comment' || k === 'service'
+          ? <textarea className="hjin" rows={2} value={a[k] || ''} placeholder={ph} maxLength={k === 'comment' ? 600 : 200} onChange={e => setA({ ...a, [k]: e.target.value })} />
+          : <input className="hjin" value={a[k] || ''} placeholder={ph} inputMode={k === 'phone' ? 'tel' : undefined} maxLength={k === 'link' ? 300 : 120} onChange={e => setA({ ...a, [k]: e.target.value })} />}</div>)}
+      {err && <p className="hjfail">{err}</p>}
+    </div>
+    <div className="hjnav"><button className="hjgo" disabled={!ok || state === 'busy'} onClick={send}>{state === 'busy' ? 'Отправляю…' : 'Отправить'}</button></div>
+  </div>
 }

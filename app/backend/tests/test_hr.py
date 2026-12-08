@@ -119,7 +119,7 @@ def test_candidate_path(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Кто-то", "phone": "87000000000"}, headers=hdr(7778))
     assert client.get("/api/me", headers=hdr(7778)).json()["status"] == "pending"
     p = client.get("/api/head/pulse", headers=hdr(1000)).json()
-    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0, "interview_late": 0, "noapp": 0}
+    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0, "interview_late": 0, "noapp": 0, "agree_late": 0}
 
     # знакомство (HEAD 26.11): принятый сначала читает правила роли и ТБ и принимает соглашение — до этого смены закрыты
     assert me["onboard"] == ["duties", "safety", "nda"]

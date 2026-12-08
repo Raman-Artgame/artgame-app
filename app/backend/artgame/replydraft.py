@@ -134,7 +134,8 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
         "channel": channel,
         "chat": bool(chat_id),
         "waiting_min": int((now - wait).total_seconds() // 60) if wait else 0,
-        "last": [{"who": who[m["who"]], "text": m["text"] or " ".join(f"[{k}]" for k in m["files"]), "at": m["at"].isoformat() if m["at"] else None}
+        "last": [{"who": who[m["who"]], "text": m["text"] or ("" if m.get("audio") else " ".join(f"[{k}]" for k in m["files"])),
+                  "at": m["at"].isoformat() if m["at"] else None, "audio": [voice_link(i) for i in m.get("audio") or []]}
                  for m in shown],
         "can_send": bool(settings.reply_send and chat_id and bxw.enabled()),
     }
@@ -171,6 +172,42 @@ def api_draft(entity: str, eid: int, fresh: int = 0, p: dict = Depends(active)):
 
 class SendIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+# Прослушать голосовое клиента прямо в приложении (Ануар 08.12: «не могу прослушать голосовые в инсте»).
+# Ссылка подписана и живёт 12 часов, как у файлов проекта; файл берём из Битрикса тем же вебхуком (disk.file.get).
+def voice_link(fid: int) -> str:
+    import hashlib
+    import hmac
+    from .files import TTL, _key
+    exp = int(time.time() + TTL)
+    sig = hmac.new(_key(), f"bxvoice:{fid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+    return f"/api/bx/voice/{fid}?exp={exp}&sig={sig}"
+
+
+AUDIO_MIME = {"mp3": "audio/mpeg", "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/ogg", "m4a": "audio/mp4", "mp4": "audio/mp4",
+              "aac": "audio/aac", "wav": "audio/wav", "webm": "audio/webm"}
+
+
+@router.get("/bx/voice/{fid}")
+def api_voice(fid: int, exp: int, sig: str):
+    import hashlib
+    import hmac
+
+    from fastapi import Response
+    from .files import _key
+    good = hmac.new(_key(), f"bxvoice:{fid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+    if exp < time.time() or not hmac.compare_digest(good, sig):
+        raise HTTPException(403, "Ссылка устарела — откройте карточку ещё раз")
+    try:
+        data = voice.DOWNLOAD(fid)
+    except Exception as ex:  # noqa: BLE001
+        raise HTTPException(502, f"Битрикс не отдал голосовое: {str(ex)[:160]}")
+    head = data[:12]
+    mime = ("audio/mpeg" if head[:3] == b"ID3" or head[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2") else
+            "audio/ogg" if head[:4] == b"OggS" else "audio/mp4" if head[4:8] == b"ftyp" else
+            "audio/webm" if head[:4] == b"\x1a\x45\xdf\xa3" else "audio/wav" if head[:4] == b"RIFF" else "audio/mpeg")
+    return Response(data, media_type=mime, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/bx/reply/{entity}/{eid}/send")
@@ -210,4 +247,5 @@ def api_send(entity: str, eid: int, body: SendIn, p: dict = Depends(active)):
     if err:
         raise HTTPException(502, f"Битрикс не принял сообщение: {err}. Скопируйте текст и отправьте в Битриксе")
     bx.read("imopenlines.session.history.get", {"SESSION_ID": sid}, fresh=True)   # «Сегодня» сразу увидит ответ
-    return {"ok": True}
+    taken = entity == "lead" and leads.take(eid, p["full_name"], "ответил клиенту", person_id=p["id"])
+    return {"ok": True, "taken": bool(taken)}

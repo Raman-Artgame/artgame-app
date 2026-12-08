@@ -59,6 +59,7 @@ async function openDept(p, name) {   // плашка отдела: нижнее 
   await tab(h, 'Команда')
   await openDept(h, 'Дизайн')
   await h.locator('.person', { hasText: 'Глеб Фокин' }).locator('.prow').click()
+  await h.locator('.tmset .tmhead').click()   // HEAD 08.12: настройки — внизу карточки
   await h.getByRole('button', { name: 'Правила игры и оплата' }).click()
   const pay = h.locator('.person', { hasText: 'Глеб Фокин' }).locator('.card.duty.payrules')
   await pay.locator('.payex-total').waitFor()
@@ -86,6 +87,7 @@ async function openDept(p, name) {   // плашка отдела: нижнее 
   await tab(pc, 'Команда')
   await openDept(pc, 'Дизайн')
   await pc.locator('.person', { hasText: 'Глеб Фокин' }).locator('.prow').click()
+  await pc.locator('.tmset .tmhead').click()
   await pc.getByRole('button', { name: 'Правила игры и оплата' }).click()
   await pc.locator('.card.duty.payrules .payex-total').waitFor()
   await fits(pc, 'HEAD на компьютере')

@@ -33,6 +33,38 @@ def statuses() -> dict:
     return out
 
 
+# «Взято в работу» само (Ануар, «да» HEAD 08.12): МОП ответил клиенту — из приложения (итог звонка, «Отправить клиенту»)
+# или в переписке Битрикса — лид из «Новый лид» уходит в «Взято в работу». Только вперёд и только из «Новый лид».
+FRESH_LEAD = "UC_93GBZP"
+
+
+def taken_status() -> str | None:
+    """ID стадии «Взято в работу» по названию (в Битриксе — UC_CNPAQ4); нет такой стадии — ничего не двигаем."""
+    return next((k for k, x in statuses().items() if x["name"].strip().lower() == "взято в работу"), None)
+
+
+def take(lead_id: int, who: str, why: str, lead: dict | None = None, person_id: int | None = None) -> bool:
+    """Лид в «Новый лид» → «Взято в работу» + строка в ленту и журнал. Остальные стадии не трогаем."""
+    if not bxw.enabled():
+        return False
+    try:
+        lead = lead or (bx.read("crm.lead.get", {"id": int(lead_id)}, fresh=True) or {}).get("result") or {}
+        to = taken_status()
+        if not to or str(lead.get("STATUS_ID") or "") != FRESH_LEAD:
+            return False
+        bxw.CALL("crm.lead.update", {"id": int(lead_id), "fields": {"STATUS_ID": to}, "params": {"REGISTER_SONET_EVENT": "Y"}})
+        bxw.CALL("crm.timeline.comment.add", {"fields": {"ENTITY_ID": int(lead_id), "ENTITY_TYPE": "lead",
+                                                         "COMMENT": f"{who} (приложение): лид взят в работу — {why}"}})
+        bx._cache.clear()
+        ok = True
+    except Exception as ex:  # noqa: BLE001 — стадия не главное: итог звонка и ответ уже записаны
+        print("lead take:", str(ex)[:200])
+        ok = False
+    with db.pool.connection() as conn:
+        db.audit(conn, person_id, "bx_write", "lead", int(lead_id), {"what": "взято в работу", "why": why, "bx": "ok" if ok else "error"})
+    return ok
+
+
 def source_names() -> dict:
     """«Откуда клиент» лида: CALL → «Звонок», WhatsApp, Instagram… — в списке лидов рядом с городом (HEAD 25.11)."""
     try:
@@ -500,6 +532,8 @@ def api_call(entity: str, eid: int, body: CallIn, p: dict = Depends(active)):
             raise HTTPException(502, r["error"])
     else:
         r = lwrite(p, eid, "итог звонка", None, note)
+        if take(eid, p["full_name"], "итог звонка: " + RESULTS[body.result], person_id=p["id"]):
+            r["taken"] = True
     if body.next:
         r.update(remind(p, ent, eid, body.next, note))
     return r

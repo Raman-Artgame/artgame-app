@@ -5,7 +5,7 @@ import { api, testAs, uuid, viewAs } from './api.js'
 import { clearFailed, draftDel, draftGet, draftPut, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
-import { MoveShift } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
 import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
@@ -946,6 +946,7 @@ export function Appeals({ reload }) {
   </div>
 }
 
+const EXP_STAGE = { rated: 'Проверил куратор', direct: 'Без куратора', late: 'Куратор не успел за 24 ч', wait: 'Ждут куратора' }
 const STAGE = { rated: 'Оценил куратор', direct: 'Смены кураторов и без куратора', late: 'Без оценки: куратор не успел за 24 ч', wait: 'Ждут оценки куратора' }
 // HEAD 03.12: проверка фото-отчёта (повторы + Claude). Ничего не блокирует — подсказка куратору и HEAD
 // HEAD 05.12: лимит такси в день (taxi.day_max в «Значениях»): сколько осталось на сегодня; сверх — только с «да» HEAD
@@ -1053,27 +1054,63 @@ export function Review({ focus }) {
       {k === 'shift' && <ProgressFix x={x} done={load} />}
       {k === 'shift' && <FixShift x={x} done={load} />}
       {!cur && k === 'shift' && x.kind !== 'road' && x.object_id != null ? <MoveShift s={x} from={x.object_id} onMoved={load} /> : null}
+      {k === 'expense' && <Moves moves={x.moves} />}
+      {!cur && k === 'expense' && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
       {cur && <RateBox path={`/${k}/${x.id}/rate`} stars={k === 'shift'} done={load} />}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/${k}/${x.id}/review`, true, x.need_stars)}>✓</button><button className="ghost" onClick={() => decide(`/${k}/${x.id}/review`, false)}>✕</button></div>}
   </div>
+  // HEAD 08.12: расход — карточкой, а не сплошным текстом: сумма крупно, дата, чек кнопкой, проверка бота и куратора, решение
+  const ExpCard = ({ x }) => {
+    const c = x.receipt_check
+    const cat = x.category_title && !(x.object_title || '').includes(x.category_title) ? x.category_title : null
+    return <div className={'expcard' + (c?.status === 'warn' ? ' warn' : '')}>
+      <div className="exptop">
+        <div><div className="expamt">{money(x.amount)}</div>
+          <div className="small"><b className="expday">{expDay(x)}</b>{x.backfill && <span className="tag draft">задним числом</span>}</div></div>
+        {x.receipt_url ? <a className="receiptbtn" href={x.receipt_url} target="_blank" rel="noreferrer">🧾 Открыть чек</a> : <span className="receiptbtn none">Без чека</span>}
+      </div>
+      <div className="expwho"><b>{x.person_name}</b>{x.person_guest && <span className="tag guesttag">Гость</span>} · {x.object_title}</div>
+      <div className="chips expchips">{cat && <span>{cat}</span>}<span>{x.paid_by === 'own' ? 'свои деньги' : 'деньги компании'}</span></div>
+      {x.note && <div className="expnote">{x.note}</div>}
+      {c?.status === 'ok' ? <div className="small expok">✓ Бот: чек верный</div> : <ReceiptCheck c={c} />}
+      {cur ? null : <CurMark x={x} />}
+      <Moves moves={x.moves} />
+      {!cur && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
+      {cur ? <RateBox path={`/expense/${x.id}/rate`} done={load} />
+        : <div className="expact"><button onClick={() => decide(`/expense/${x.id}/review`, true)}>✓ Утвердить</button>
+          <button className="ghost" onClick={() => decide(`/expense/${x.id}/review`, false)}>✕ Отклонить</button></div>}
+    </div>
+  }
+  // HEAD 08.12: «все чеки, что проверены ботом, — утвердить пачкой» (✓ бота и без вопроса куратора)
+  const botOk = r.expenses.filter(x => x.receipt_check?.status === 'ok' && x.receipt_url && x.cur_ok !== false)
+  const botSum = botOk.reduce((a, x) => a + +x.amount, 0)
+  const bulkExp = () => confirm(`Утвердить ${botOk.length} расходов на ${money(botSum)}? Это траты, где бот проверил чек и всё сошлось. Траты с ⚠ — отдельно, по одной.`) &&
+    api('/review/expenses/bulk', { method: 'POST' }).then(load, e => alert(e.message))
   const Appeal = ({ a }) => <div className="row">
     <div><b>{a.person_name}</b><AppealView a={a} />
       {cur ? <RateBox path={`/appeals/${a.id}/rate`} stars={a.kind === 'shift_late'} done={load} /> : <CurMark x={a} />}
       {!cur && a.kind === 'shift_late' && !a.cur_at && <HeadStars path={`/appeals/${a.id}/decide`} need={a.need_stars} />}
       {!cur && a.roles?.length > 1 && <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
         <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
+      <Moves moves={a.moves} />
+      {!cur && (a.kind === 'expense_fix' || a.kind === 'expense_late') && <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />}
       {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>
   const shiftLine = x => <>{when(x.started_at, x.ended_at)}{x.area_m2 ? ` · ${+x.area_m2} м²` : ''} · {ZONE[x.zone_code]}{x.plan_m2 ? ` · ${x.zone_code === 'print' ? 'план' : 'норма'} ${m2(x.plan_m2)} м²` : ''}{x.kpd != null ? ` · КПД ${pct(x.kpd)}` : ''}{x.printer ? ` · ${x.printer}` : ''}</>
-  const expLine = x => <>{money(x.amount)}{x.category_title && !(x.object_title || '').includes(x.category_title) ? ' · ' + x.category_title : ''} · {x.paid_by === 'own' ? 'свои' : 'компании'}{x.note ? ' · ' + x.note : ''}{x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</>
+  // HEAD 08.12: у расхода — дата траты; чек — крупной заметной кнопкой, сразу открывает
+  const expDay = x => new Date(x.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const expLine = x => <><b className="expday">{expDay(x)}</b> · {money(x.amount)}{x.category_title && !(x.object_title || '').includes(x.category_title) ? ' · ' + x.category_title : ''} · {x.paid_by === 'own' ? 'свои' : 'компании'}{x.note ? ' · ' + x.note : ''}
+    {x.receipt_url ? <a className="receiptbtn" href={x.receipt_url} target="_blank" rel="noreferrer">🧾 Открыть чек</a> : <span className="receiptbtn none">Без чека</span>}</>
   // HEAD: по этапам; «ждут куратора» — свёрнуто внизу, но утвердить можно и сразу
   const groups = (list, k, line) => {
     const by = st => list.filter(x => x.stage === st).sort((a, b) => (b.cur_stars || 0) - (a.cur_stars || 0))
-    return <>{['rated', 'direct', 'late'].map(st => by(st).length ? <div key={st}><h3 className="small muted stagehd">{STAGE[st]} · {by(st).length}</h3>
-      {by(st).map(x => <Item key={x.id} k={k} x={x}>{line(x)}</Item>)}</div> : null)}
-      {by('wait').length ? <details className="how"><summary className="small muted">{STAGE.wait} · {by('wait').length}</summary>
-        {by('wait').map(x => <Item key={x.id} k={k} x={x}>{line(x)}</Item>)}</details> : null}</>
+    const one = x => k === 'expense' ? <ExpCard key={x.id} x={x} /> : <Item key={x.id} k={k} x={x}>{line(x)}</Item>
+    const L = k === 'expense' ? EXP_STAGE : STAGE
+    return <>{['rated', 'direct', 'late'].map(st => by(st).length ? <div key={st}><h3 className="small muted stagehd">{L[st]} · {by(st).length}</h3>
+      {by(st).map(one)}</div> : null)}
+      {by('wait').length ? <details className="how"><summary className="small muted">{L.wait} · {by('wait').length}</summary>
+        {by('wait').map(one)}</details> : null}</>
   }
   if (cur) return <>
     <div className="card"><p className="small muted">Ты ставишь оценку и комментарий, утверждает HEAD. Не оценишь за 24 ч — запись уйдёт к HEAD без оценки.
@@ -1082,7 +1119,7 @@ export function Review({ focus }) {
       {r.shifts.length ? r.shifts.map(x => <Item key={x.id} k="shift" x={x}>{shiftLine(x)}</Item>) : <p className="muted">Всё оценено</p>}</div>
     {apps.length > 0 && <div className="card"><h2>Обращения</h2>{apps.map(a => <Appeal key={a.id} a={a} />)}</div>}
     <div className="card"><h2>Проверить расходы</h2>
-      {r.expenses.length ? r.expenses.map(x => <Item key={x.id} k="expense" x={x}>{expLine(x)}</Item>) : <p className="muted">Всё проверено</p>}</div>
+      {r.expenses.length ? r.expenses.map(x => <ExpCard key={x.id} x={x} />) : <p className="muted">Всё проверено</p>}</div>
   </>
   const secs = [['all', 'Всё', r.shifts.length + apps.length + (pays?.length || 0) + r.expenses.length], ['shifts', 'Смены', r.shifts.length],
     ...(apps.length ? [['appeals', 'Правки', apps.length]] : []), ...(pays ? [['pays', 'Оплаты', pays.length]] : []), ['expenses', 'Расходы', r.expenses.length], ...(prodN !== null ? [['prod', 'В Продакшн', prodN]] : [])]
@@ -1107,6 +1144,7 @@ export function Review({ focus }) {
       <p className="small muted">✓ — деньги пришли, сумма и чек совпадают с выпиской. ✕ — ошибка: оплата отменяется, итог сделки в Битриксе пересчитается.</p>
     </div>}
     {on('expenses') && <div className="card"><h2>Расходы на утверждение</h2>
+      {botOk.length > 0 && <button className="mini bulkexp" onClick={bulkExp}>✓ Утвердить проверенные ботом · {botOk.length} на {money(botSum)}</button>}
       {r.expenses.length ? groups(r.expenses, 'expense', expLine) : <p className="muted">Всё проверено</p>}
     </div>}
   </>

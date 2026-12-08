@@ -299,7 +299,7 @@ def reply(u: dict, ctx: dict, p: dict, f: dict, v: dict, channel: str, now: date
 def from_dialog(res: dict) -> list:
     """im.dialog.messages.get → сообщения в формате salesbot.parse (who: client | out | system)."""
     users = {str(u.get("id")): u for u in (res.get("users") or []) if isinstance(u, dict)}
-    files = {str(fl.get("id")): "audio" if fl.get("isVoiceNote") or fl.get("isvoicenote") else (fl.get("type") or "file")
+    files = {str(fl.get("id")): "audio" if fl.get("isVoiceNote") or fl.get("isvoicenote") or fl.get("type") == "audio" else (fl.get("type") or "file")
              for fl in (res.get("files") or []) if isinstance(fl, dict)}
     out = []
     for m in res.get("messages") or []:

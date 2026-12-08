@@ -123,3 +123,17 @@ def test_state_text():
     s = hrpipe.state({**base, "stage": "trial", "trial_by": 5, "by_name": "Алина", "trial_reviewed_at": now, "trial_verdict": "take"})
     assert s == {"now": "Пробная оценена: брать — реши", "who": "Алина", "wait": "head", "hot": True, "days": 0}
     assert hrpipe.state({**base, "stage": "reserve", "reason": "уехал"})["now"] == "В резерве: уехал"
+
+
+def test_evaluators_include_can_gip_and_extra_role(client):
+    """HEAD 08.12: Анна (МОП, галочка куратора ГИП) — в «Кто оценивает» пробную."""
+    from artgame import hrtrial
+    client.post("/api/register", json={"full_name": "Анна Тарапата"}, headers=hdr(5101))
+    client.post("/api/register", json={"full_name": "Ира Вторая"}, headers=hdr(5102))
+    client.post("/api/register", json={"full_name": "Оля МОП"}, headers=hdr(5103))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='mop', can_gip=true WHERE tg_id=5101")
+        c.execute("UPDATE people SET status='active', role_code='mop', extra_roles='{lead_artist}' WHERE tg_id=5102")
+        c.execute("UPDATE people SET status='active', role_code='mop' WHERE tg_id=5103")
+        names = [n for _, n in hrtrial.evaluators(c)]
+    assert "Анна Тарапата" in names and "Ира Вторая" in names and "Оля МОП" not in names

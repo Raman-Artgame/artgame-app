@@ -8,7 +8,7 @@ import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
 import { DoneBox } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
-import { MoveShift } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
 import { TalentBase } from './hrbase.jsx'
 
@@ -625,7 +625,9 @@ function History({ id, mine, head }) {
       <StatusMark status={s.status} /></div>)}</>}
     {h.expenses.length > 0 && <><h3>Расходы · {money(h.spent)}</h3>{h.expenses.map(e => <div key={e.id} className="row">
       <div><b>{money(e.amount)}</b> · {e.category} · {e.full_name}<br /><span className="small muted">{dt(e.created_at)}{e.note ? ' · ' + e.note : ''}</span>
-        {e.receipt_url && <a href={e.receipt_url} target="_blank" rel="noreferrer"> чек</a>}</div>
+        {e.receipt_url && <a href={e.receipt_url} target="_blank" rel="noreferrer"> чек</a>}
+        <Moves moves={e.moves} />
+        {head && <MoveExpense path={`/expenses/${e.id}/move`} from={id} onMoved={load} />}</div>
       <StatusMark status={e.status} /></div>)}</>}
   </div>
 }

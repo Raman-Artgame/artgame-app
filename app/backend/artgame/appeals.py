@@ -277,6 +277,12 @@ def review_appeals(conn, p: dict) -> list[dict]:
         a = out(conn, a)
         if a["kind"] == "shift_fix":   # HEAD 03.12: тип работы можно поставить прямо при утверждении — у кого несколько ролей
             a.update(role_pick(conn, a))
+        if a["kind"] == "expense_fix":   # HEAD 08.12: расход перенесён на другой проект — откуда, кто, когда
+            from .shiftmove import moves_of
+            a["moves"] = moves_of(conn, [a["target_id"]]).get(a["target_id"], [])
+        elif a["kind"] == "expense_late":
+            from .shiftmove import moves_of
+            a["moves"] = moves_of(conn, [a["id"]], "appeal_move", "appeals").get(a["id"], [])
         a["stage"] = stage_of(a)
         a["closed"] = is_closed(a["day"])
         a["need_stars"] = a["kind"] == "shift_late" and not a.get("cur_at") and a.get("eff_role") in STAR_ROLES

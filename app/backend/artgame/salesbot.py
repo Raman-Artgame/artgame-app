@@ -146,7 +146,8 @@ def parse(hist: dict) -> dict:
     msgs, wz, files, audio = [], None, {}, {}
     for f in chats._vals(hist.get("files")):
         if isinstance(f, dict):
-            files[str(f.get("id"))] = kind = "audio" if f.get("isvoicenote") else (f.get("type") or "file")
+            # голосовые Instagram через Ваззап приходят mp3 с type=audio и isvoicenote=false (Ануар 08.12: не расшифровывались)
+            files[str(f.get("id"))] = kind = "audio" if f.get("isvoicenote") or f.get("type") == "audio" else (f.get("type") or "file")
             if kind == "audio" and str(f.get("id") or "").isdigit():
                 audio[int(f["id"])] = {"url": f.get("urldownload") or f.get("urlDownload") or "",
                                        "ext": str(f.get("extension") or "ogg").lower()[:5]}
@@ -1058,6 +1059,28 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     return done
 
 
+def take_answered(conn, ds: list, hists: dict) -> list[int]:
+    """Лиды, где клиенту уже ответил человек (не бот), из «Новый лид» → «Взято в работу»."""
+    from . import leads
+    done = []
+    for d in ds:
+        if d["entity"] != "lead" or d["sid"] not in hists:
+            continue
+        msgs = parse(hists[d["sid"]])["msgs"]
+        if not any(m["who"] == "out" for m in msgs):
+            continue
+        sent = [r["text"] for r in conn.execute("SELECT text FROM salesbot_msgs WHERE session_id=%s AND sent", (d["sid"],)).fetchall()]
+        tag_bot(msgs, sent)
+        if not any(m["who"] == "out" for m in msgs):
+            continue   # писал только бот — лид не взят человеком
+        lead = (bx.read("crm.lead.get", {"id": d["eid"]}) or {}).get("result") or {}
+        if str(lead.get("STATUS_ID") or "") != leads.FRESH_LEAD:
+            continue
+        if leads.take(d["eid"], "МОП", "ответил клиенту в переписке", lead=lead):
+            done.append(d["eid"])
+    return done
+
+
 def run(now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     v = vals()
@@ -1095,6 +1118,12 @@ def run(now: datetime | None = None) -> dict:
         else:
             # HEAD 03.12: «отключаем пока что, пишет даже тем, с кем идёт диалог» — бот молчит, но «горит» МОП работает всегда
             out["off"] = True
+        try:   # МОП написал клиенту в Битриксе — лид «Взято в работу» (Ануар, «да» HEAD 08.12); работает и при выключенном боте
+            t = take_answered(conn, ds, hists)
+            if t:
+                out["taken"] = t
+        except Exception as ex:  # noqa: BLE001
+            print("salesbot take:", str(ex)[:200])
         from . import hot
         try:
             out["hot"] = hot.run(conn, ds, hists, v, now)

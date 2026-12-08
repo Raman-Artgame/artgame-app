@@ -28,11 +28,12 @@ import { Study } from './study.jsx'
 import { ScriptBook } from './steplines.jsx'
 import './tokens.css'
 import { MyData, ProfileForm } from './profile.jsx'
+import { MyWheel, SelfieAsk, SelfieCard } from './team.jsx'
 import { FileLinks } from './objects.jsx'
 import { Closing } from './closing.jsx'
 import { ClientBriefPage } from './brief.jsx'
 import { Catalogs } from './catalogs.jsx'
-import { JobPage, CandStatus } from './hrform.jsx'
+import { JobPage, CandStatus, CoJobPage } from './hrform.jsx'
 import { TeamTabs } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox, GuestTerms } from './hrtrial.jsx'
@@ -78,6 +79,8 @@ function App() {
     return <Onboard me={me} onDone={load}
       docText={doc => JSON.stringify(doc === 'duties' ? [DUTIES[r], POLICY] : ['safety', PRINT.has(r)])}
       renderDoc={doc => doc === 'duties' ? <Duty d={DUTIES[r]} code={r} me={me} /> : <Safety print={PRINT.has(r)} />} /> }
+  // селфи (HEAD 08.12 «всем при следующем входе прикрепить фото»): один экран, можно «Позже» — спросим завтра
+  if (me.photo_ask && !me._view_as) return <SelfieAsk me={me} onDone={load} />
   // праздник команды (HEAD 04.12): красный баннер с таймером — на самом верху, над всем, закрыть нельзя
   return <><PartyBanner key={me.id} /><NewVersionBar /><NetBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
     <TrialInbox me={me}>{/* пробный день кандидата у оценщика (HEAD 28.11) */}
@@ -261,9 +264,9 @@ function Main({ me, onMe, web, logout }) {
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
         tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && isHead ? <Tabel /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
-        tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
-        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
-        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
+        tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
+        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
+        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
   </>
@@ -522,4 +525,4 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
 const qs = new URLSearchParams(location.search)
 const briefToken = qs.get('brief'), job = qs.get('job'), meToken = qs.get('me')   // ?me= — личная страница кандидата (HEAD 28.11)
 registerSW()   // работа без сети (HEAD 04.12): копия приложения, Расчёта, КП и каталогов на устройстве
-createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)
+createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job === 'co' ? <CoJobPage src={qs.get('src')} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)

@@ -454,3 +454,42 @@ def test_instagram_comment_quote_and_wz_error_are_ours(env, monkeypatch):
     assert [m["who"] for m in p["msgs"] if m["who"] != "system"] == ["client", "out", "out"] and p["msgs"][-2]["text"] == "🥰🙏"
     sb.tag_bot(p["msgs"], ["[коммент 0db6] 🥰🙏"])
     assert p["msgs"][-2]["who"] == "bot"
+
+
+def test_instagram_voice_is_audio(client, monkeypatch):
+    """Ануар 08.12: голосовые Instagram через Ваззап — mp3, type=audio, isvoicenote=false: это голосовое, его расшифровываем
+    и даём прослушать в приложении по подписанной ссылке."""
+    from artgame import replydraft, voice
+    h = hist([("system", WZ, t(30, 21)), ("client", "", t(30, 21, 40), [52419])], line="5")
+    h["files"] = {"52419": {"id": 52419, "type": "audio", "extension": "mp3", "isvoicenote": False, "urldownload": "https://x/f.mp3"}}
+    p = sb.parse(h)
+    assert p["msgs"][-1]["audio"] == [52419] and p["audio"][52419]["ext"] == "mp3"
+    monkeypatch.setattr(voice, "DOWNLOAD", lambda fid, url="": b"ID3" + b"\0" * 20)
+    u = replydraft.voice_link(52419)
+    r = client.get(u)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert client.get(u.replace("sig=", "sig=0")).status_code == 403
+
+
+def test_lead_taken_when_human_answered(client, monkeypatch):
+    """Ануар, «да» HEAD 08.12: МОП ответил клиенту в переписке — лид «Новый лид» → «Взято в работу»; ответ бота не считается."""
+    from artgame import bx, bxw, db, leads
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/k/")
+    st = {"501": "UC_93GBZP", "502": "UC_93GBZP", "503": "UC_JFOWOG"}
+    def read(method, params, **kw):
+        if method == "crm.status.list":
+            return {"result": [{"STATUS_ID": "UC_93GBZP", "NAME": "Новый лид"}, {"STATUS_ID": "UC_CNPAQ4", "NAME": "Взято в работу"},
+                               {"STATUS_ID": "UC_JFOWOG", "NAME": "Связаться, указано когда"}]}
+        return {"result": {"ID": str(params["id"]), "STATUS_ID": st[str(params["id"])]}}
+    calls = []
+    monkeypatch.setattr(bx, "read", read)
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: calls.append((m, p)) or {"result": True})
+    human = hist([("system", WZ, t(30, 11)), ("client", "Роспись", t(30, 11, 5)), ("mop", "Здравствуйте! Какой город?", t(30, 11, 9))])
+    botonly = hist([("system", WZ, t(30, 11)), ("client", "Роспись", t(30, 11, 5)), ("mop", "В каком городе ваш объект?", t(30, 11, 6))])
+    ds = [{"sid": 1, "entity": "lead", "eid": 501}, {"sid": 2, "entity": "lead", "eid": 502}, {"sid": 3, "entity": "lead", "eid": 503}]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent) VALUES (2, now(), 'В каком городе ваш объект?', true)")
+        assert sb.take_answered(c, ds, {1: human, 2: botonly, 3: human}) == [501]
+    upd = [p for m, p in calls if m == "crm.lead.update"]
+    assert upd == [{"id": 501, "fields": {"STATUS_ID": "UC_CNPAQ4"}, "params": {"REGISTER_SONET_EVENT": "Y"}}]

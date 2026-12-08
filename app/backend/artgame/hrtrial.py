@@ -350,6 +350,12 @@ def for_candidate(conn, c: dict) -> dict:
         return {"step": "meet", "day": c["meet_on"] and c["meet_on"].isoformat()}
     if s == "hired":
         return {"step": "hired", "phone": c["phone"]}
+    # HEAD 08.12 «что видит человек»: гость раньше видел «анкета у нас» — теперь гостевая неделя и как войти; «Связались» — свой шаг
+    if s == "guest":
+        return {"step": "guest", "phone": c["phone"], "first_on": c.get("guest_first_on") and c["guest_first_on"].isoformat(),
+                "first_note": c.get("guest_first_note")}
+    if s == "talk":
+        return {"step": "talk"}
     return {"step": "base" if s in ("reserve", "rejected") else "got"}
 
 
@@ -483,7 +489,9 @@ def move(cid: int, b: MoveIn, p: dict = Depends(active)):
 
 def evaluators(conn) -> list[list]:
     return [[r["id"], r["full_name"]] for r in conn.execute(
-        "SELECT id, full_name FROM people WHERE status='active' AND role_code = ANY(%s) ORDER BY full_name", (list(EVALUATORS),))]
+        # HEAD 08.12 «почему Анны нет»: оценивать может и тот, у кого галочка «Может быть куратором ГИП» или вторая роль Главного/Про (Анна — МОП)
+        """SELECT id, full_name FROM people WHERE status='active'
+             AND (role_code = ANY(%(r)s) OR can_gip OR extra_roles && %(r)s::text[]) ORDER BY full_name""", {"r": list(EVALUATORS)})]
 
 
 def objects(conn) -> list[dict]:

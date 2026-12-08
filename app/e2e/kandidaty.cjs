@@ -249,9 +249,9 @@ async function tab(p, name) {
   await fits(g, 'карточка пробного дня'); await g.screenshot({ path: `${shots}/trial-1-kartochka.png` })
   await g.locator('.trcard').click()
   // колесо баланса 1–10 и «Следующий выход» (HEAD 01.12) — подробно в probnaya.cjs
-  await g.locator('.trwheel').first().waitFor()
+  await g.locator('.tmsl').first().waitFor()
   await g.locator('.trstars button').nth(3).click()
-  for (let i = 0; i < 12; i++) await g.locator('.trwheel').nth(i).locator('.trnum button').nth(i === 2 ? 5 : 7).click()
+  for (let i = 0; i < 12; i++) await g.locator('.tmsl input').nth(i).fill(String(i === 2 ? 6 : 8))   // ползунки (HEAD 08.12)
   await g.getByRole('button', { name: 'Брать', exact: true }).click()
   await g.locator('.trnext').getByRole('button', { name: 'Пока нет' }).click()
   await g.locator('.trform textarea').fill('Пришёл в 9:05, сразу включился в подготовку. Проклейку делал аккуратно, но медленно. Валиком красит ровно, кисть держит уверенно. Указания понимает с первого раза, ТБ соблюдал. Брать саппортом.')
