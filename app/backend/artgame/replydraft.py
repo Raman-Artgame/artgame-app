@@ -247,4 +247,5 @@ def api_send(entity: str, eid: int, body: SendIn, p: dict = Depends(active)):
     if err:
         raise HTTPException(502, f"Битрикс не принял сообщение: {err}. Скопируйте текст и отправьте в Битриксе")
     bx.read("imopenlines.session.history.get", {"SESSION_ID": sid}, fresh=True)   # «Сегодня» сразу увидит ответ
-    return {"ok": True}
+    taken = entity == "lead" and leads.take(eid, p["full_name"], "ответил клиенту", person_id=p["id"])
+    return {"ok": True, "taken": bool(taken)}

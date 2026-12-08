@@ -469,3 +469,27 @@ def test_instagram_voice_is_audio(client, monkeypatch):
     r = client.get(u)
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
     assert client.get(u.replace("sig=", "sig=0")).status_code == 403
+
+
+def test_lead_taken_when_human_answered(client, monkeypatch):
+    """Ануар, «да» HEAD 08.12: МОП ответил клиенту в переписке — лид «Новый лид» → «Взято в работу»; ответ бота не считается."""
+    from artgame import bx, bxw, db, leads
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "bitrix_webhook", "https://x/rest/1/k/")
+    st = {"501": "UC_93GBZP", "502": "UC_93GBZP", "503": "UC_JFOWOG"}
+    def read(method, params, **kw):
+        if method == "crm.status.list":
+            return {"result": [{"STATUS_ID": "UC_93GBZP", "NAME": "Новый лид"}, {"STATUS_ID": "UC_CNPAQ4", "NAME": "Взято в работу"},
+                               {"STATUS_ID": "UC_JFOWOG", "NAME": "Связаться, указано когда"}]}
+        return {"result": {"ID": str(params["id"]), "STATUS_ID": st[str(params["id"])]}}
+    calls = []
+    monkeypatch.setattr(bx, "read", read)
+    monkeypatch.setattr(bxw, "CALL", lambda m, p: calls.append((m, p)) or {"result": True})
+    human = hist([("system", WZ, t(30, 11)), ("client", "Роспись", t(30, 11, 5)), ("mop", "Здравствуйте! Какой город?", t(30, 11, 9))])
+    botonly = hist([("system", WZ, t(30, 11)), ("client", "Роспись", t(30, 11, 5)), ("mop", "В каком городе ваш объект?", t(30, 11, 6))])
+    ds = [{"sid": 1, "entity": "lead", "eid": 501}, {"sid": 2, "entity": "lead", "eid": 502}, {"sid": 3, "entity": "lead", "eid": 503}]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent) VALUES (2, now(), 'В каком городе ваш объект?', true)")
+        assert sb.take_answered(c, ds, {1: human, 2: botonly, 3: human}) == [501]
+    upd = [p for m, p in calls if m == "crm.lead.update"]
+    assert upd == [{"id": 501, "fields": {"STATUS_ID": "UC_CNPAQ4"}, "params": {"REGISTER_SONET_EVENT": "Y"}}]
