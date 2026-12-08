@@ -5,7 +5,7 @@ import { api, testAs, uuid, viewAs } from './api.js'
 import { clearFailed, draftDel, draftGet, draftPut, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
-import { MoveShift } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
 import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
@@ -1050,6 +1050,8 @@ export function Review({ focus }) {
       {k === 'shift' && <ProgressFix x={x} done={load} />}
       {k === 'shift' && <FixShift x={x} done={load} />}
       {!cur && k === 'shift' && x.kind !== 'road' && x.object_id != null ? <MoveShift s={x} from={x.object_id} onMoved={load} /> : null}
+      {k === 'expense' && <Moves moves={x.moves} />}
+      {!cur && k === 'expense' && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
       {cur && <RateBox path={`/${k}/${x.id}/rate`} stars={k === 'shift'} done={load} />}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/${k}/${x.id}/review`, true, x.need_stars)}>✓</button><button className="ghost" onClick={() => decide(`/${k}/${x.id}/review`, false)}>✕</button></div>}
   </div>
@@ -1059,6 +1061,8 @@ export function Review({ focus }) {
       {!cur && a.kind === 'shift_late' && !a.cur_at && <HeadStars path={`/appeals/${a.id}/decide`} need={a.need_stars} />}
       {!cur && a.roles?.length > 1 && <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
         <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
+      <Moves moves={a.moves} />
+      {!cur && (a.kind === 'expense_fix' || a.kind === 'expense_late') && <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />}
       {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>

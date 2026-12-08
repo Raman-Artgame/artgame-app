@@ -138,6 +138,8 @@ def history(oid: int, p: dict = Depends(active)):
             """SELECT e.id, pe.full_name, c.title AS category, e.amount, e.paid_by, e.note, e.status, e.created_at, e.backfill, e.receipt_file_id
                FROM expenses e JOIN people pe ON pe.id=e.person_id LEFT JOIN expense_categories c ON c.code=e.category
                WHERE e.object_id=%s AND e.status <> 'cancelled' ORDER BY e.created_at DESC""", (oid,)).fetchall()]
+        from .shiftmove import attach_moves   # HEAD 08.12: перенос расхода на другой проект — в истории
+        attach_moves(conn, exps)
     people = {}
     for s in shifts:
         if s["status"] == "rejected":

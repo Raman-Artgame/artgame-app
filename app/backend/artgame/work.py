@@ -1027,6 +1027,7 @@ def review_list(p: dict = Depends(active)):
         for e in out["expenses"]:   # трата отдела продаж: вместо «Офис / без объекта» — статья и сделка
             c = cats.get(e["category"]) or {}
             e["category_title"] = c.get("title", e["category"])
+            e["movable"] = c.get("article") not in ("stock", "canvas", "sales")   # HEAD 08.12: перенести на другой проект
             if c.get("article") in ("stock", "canvas"):
                 fl = flags.get(e["id"])
                 tail = (" · " + ", ".join(fl)) if fl else (" · сверх лимита" if e.get("over_limit") else "")
@@ -1034,6 +1035,8 @@ def review_list(p: dict = Depends(active)):
             if c.get("article") == "sales":
                 e["object_title"] = "Отдел продаж · " + e["category_title"] + (f" · сделка № {e['deal_id']}" if e.get("deal_id") else "") + (" · сверх лимита" if e.get("over_limit") else "")
         out["expenses"] = [with_receipt(e) for e in out["expenses"]]
+        from .shiftmove import attach_moves   # HEAD 08.12: расход перенесли на другой проект — кто и когда
+        attach_moves(conn, out["expenses"])
         out["shifts"] = more_photos(conn, [shop_title(photos(x)) for x in out["shifts"]])
         from . import photocheck   # HEAD 03.12: ⚠ у смены, если с фото что-то не так
         photocheck.attach(conn, out["shifts"])

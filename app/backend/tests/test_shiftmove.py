@@ -74,3 +74,61 @@ def test_cancelled_shift_photos_hidden(client, team, monkeypatch):  # noqa: F811
     assert len(client.get("/api/objects/731/files?kind=photo", headers=hdr(1000)).json()) == 1
     assert client.post(f"/api/shift/{s['id']}/cancel", headers=hdr(5000)).status_code == 200
     assert client.get("/api/objects/731/files?kind=photo", headers=hdr(1000)).json() == []
+
+
+def test_move_expense(client, team, monkeypatch):  # noqa: F811
+    """HEAD 08.12 (Маликов): расход записан не на тот проект — HEAD кнопкой переносит расход и чек; история — кто, когда, откуда, куда.
+    По обращению «ошибка в расходе» — тоже: обращение показывает новый проект, после ✓ расход остаётся на нём."""
+    from artgame import drive
+    monkeypatch.setattr(drive, "Drive", Moving)
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, status) VALUES (1711, 'Школа Косшы', 'Косшы', 'UC_AV00QK', 'active')")
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, status, closed_at) VALUES (736, 'Закрытый', 'Астана', 'WON', 'done', now())")
+    e = client.post("/api/expenses", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural", "category": "paint",
+                                           "amount": 3640, "paid_by": "own", "receipt": JPEG, "note": "краска"}, headers=hdr(5000)).json()
+    assert client.post(f"/api/expenses/{e['id']}/move", json={"object_id": 1711}, headers=hdr(5000)).status_code == 403   # только HEAD
+    assert client.post(f"/api/expenses/{e['id']}/move", json={"object_id": 731}, headers=hdr(1000)).status_code == 400
+    assert client.post(f"/api/expenses/{e['id']}/move", json={"object_id": 736}, headers=hdr(1000)).status_code == 409
+    rv = client.get("/api/review", headers=hdr(1000)).json()["expenses"]
+    assert rv[0]["movable"] and rv[0]["moves"] == []
+    with db.pool.connection() as c:   # чек лежит в «РАСХОДЫ ЧЕКИ» старой сделки
+        drv = c.execute("SELECT f.drive_id FROM files f JOIN expenses e ON e.receipt_file_id=f.id WHERE e.id=%s", (e["id"],)).fetchone()["drive_id"]
+    FakeDrive.store[drv] = {"parents": ["deal-731-receipt"]}
+    r = client.post(f"/api/expenses/{e['id']}/move", json={"object_id": 1711}, headers=hdr(1000)).json()
+    assert r["object_title"] == "Школа Косшы" and r["moves"][0]["from"] == 731 and r["moves"][0]["to_title"] == "Школа Косшы"
+    assert r["moves"][0]["by"] == "HEAD"
+    with db.pool.connection() as c:
+        x = c.execute("SELECT object_id, amount, status, receipt_file_id FROM expenses WHERE id=%s", (e["id"],)).fetchone()
+        assert x["object_id"] == 1711 and float(x["amount"]) == 3640 and x["status"] == "submitted"
+        f = c.execute("SELECT object_id, drive_id FROM files WHERE id=%s", (x["receipt_file_id"],)).fetchone()
+        assert f["object_id"] == 1711
+    assert "deal-1711" in FakeDrive.store[f["drive_id"]]["parents"][0]
+    rv = client.get("/api/review", headers=hdr(1000)).json()["expenses"]
+    assert rv[0]["object_title"] == "Школа Косшы" and rv[0]["moves"][0]["from_title"] == "Кафе"
+    h = client.get("/api/objects/1711/history", headers=hdr(1000)).json()
+    assert h["expenses"][0]["moves"][0]["from"] == 731
+
+    # отклонённый расход + обращение «ошибка в расходе» (как у Маликова): HEAD переносит прямо из обращения, потом ✓
+    client.post(f"/api/expense/{e['id']}/review", json={"approve": False, "reason": "не тот объект"}, headers=hdr(1000))
+    a = client.post("/api/appeals", json={"client_uid": str(uuid.uuid4()), "kind": "expense_fix", "target_id": e["id"],
+                                          "why": "выбралась не та, расход на другой"}, headers=hdr(5000)).json()
+    assert client.post(f"/api/appeals/{a['id']}/move", json={"object_id": 731}, headers=hdr(5000)).status_code == 403
+    client.post(f"/api/appeals/{a['id']}/move", json={"object_id": 731}, headers=hdr(1000))
+    ap = [y for y in client.get("/api/review", headers=hdr(1000)).json()["appeals"] if y["id"] == a["id"]][0]
+    assert ap["object_title"] == "Кафе" and len(ap["moves"]) == 2
+    assert client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()["ok"]
+    with db.pool.connection() as c:
+        x = c.execute("SELECT object_id, status FROM expenses WHERE id=%s", (e["id"],)).fetchone()
+        assert x == {"object_id": 731, "status": "approved"}
+        assert c.execute("SELECT count(*) AS n FROM audit_log WHERE action='expense_move'").fetchone()["n"] == 2
+
+    # «не внёс расход»: расхода ещё нет — переносим обращение, расход появится сразу на нужном проекте
+    b = client.post("/api/appeals", json={"client_uid": str(uuid.uuid4()), "kind": "expense_late", "day": _today().isoformat(), "object_id": 731,
+                                          "zone_code": "mural", "category": "paint", "amount": 500, "receipt": JPEG, "note": "кисти",
+                                          "why": "забыл внести вовремя"}, headers=hdr(5000)).json()
+    client.post(f"/api/appeals/{b['id']}/move", json={"object_id": 1711}, headers=hdr(1000))
+    ap = [y for y in client.get("/api/review", headers=hdr(1000)).json()["appeals"] if y["id"] == b["id"]][0]
+    assert ap["object_title"] == "Школа Косшы" and ap["moves"][0]["from_title"] == "Кафе"
+    r = client.post(f"/api/appeals/{b['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()
+    with db.pool.connection() as c:
+        assert c.execute("SELECT object_id FROM expenses WHERE id=%s", (r["result_id"],)).fetchone()["object_id"] == 1711
