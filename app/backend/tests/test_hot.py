@@ -149,3 +149,12 @@ def test_owner_old_leads_and_deals_untouched(tg):
         assert c.execute("SELECT how FROM hot_owner WHERE session_id=8402").fetchone()["how"] == "none"
         hot.run(c, [{"sid": 8403, "entity": "deal", "eid": 900, "bx_user": 15}], {8403: hist([("client", "Здравствуйте", t(30, 12))])}, V, t(30, 12, 2))
     assert bx == []
+
+
+def test_comment_only_not_hot():
+    """HEAD 08.12: комментарий под постом — бот ответил смайликом под ним, МОП это не «горит»."""
+    from datetime import datetime, timezone
+    from artgame import hot
+    now = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
+    p = {"msgs": [{"who": "client", "comment": True, "text": "😍", "at": datetime(2026, 12, 8, 4, 0, tzinfo=timezone.utc)}]}
+    assert hot.detect(p, {}, now) is None

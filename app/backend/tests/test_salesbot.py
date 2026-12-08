@@ -431,3 +431,26 @@ def test_instagram_comment_reply_under_comment_not_direct(env, monkeypatch):
     assert "директ" in sb.comment_reply("Комментарий к посту:\nСколько стоит такое?")
     h["message"]["3"] = {"id": "3", "senderid": "1717", "date": t(30, 21, 55).isoformat(), "text": "Здравствуйте, сколько стоит роспись?", "params": []}
     assert go(h, t(30, 21, 58)) == ["sent"] and len(sent) == 1   # написал в директ — обычный ответ бота
+
+
+def test_instagram_comment_quote_and_wz_error_are_ours(env, monkeypatch):
+    """Лид 6963 (08.12): ответ под комментарием приходит в Битрикс как «>>😍… === Исходящее», а отказ Ваззапа
+    «=== SYSTEM WZ === 7-дневное окно закрыто» — от имени клиента. Это наши сообщения: бот не пишет в директ, «горит» не загорается."""
+    from artgame import chats
+    tgs, sent = env
+    pub = []
+    monkeypatch.setattr(sb, "SEND_COMMENT", lambda wz, text, ref: pub.append((ref, text)))
+    ig = WZ.replace("whatsapp/77001112233", "instagram/solar")
+    h = hist([("system", ig, t(30, 21)), ("client", "Комментарий к [URL=https://instagram.com/p/x]посту[/URL]:\n😍😍😍", t(30, 21, 36))], line="5")
+    h["message"]["2"]["params"] = {"connectorMid": ["0db6"]}
+    assert go(h, t(30, 21, 40)) == ["comment:sent"] and pub[-1] == ("0db6", "🥰🙏")
+    h["message"]["3"] = {"id": "3", "senderid": "1717", "date": t(30, 21, 41).isoformat(), "params": [],
+                         "text": ">>😍😍😍\n \n \n=== Исходящее сообщение, автор: Телефон ===\n🥰🙏"}
+    h["message"]["4"] = {"id": "4", "senderid": "1717", "date": t(30, 21, 45).isoformat(), "params": [],
+                         "text": "Спасибо!\n\n=== SYSTEM WZ === 7-дневное диалоговое окно закрыто."}
+    assert go(h, t(30, 21, 50)) == [] and not sent and len(pub) == 1
+    assert chats.last_client_wait(h) is None
+    p = sb.parse(h)
+    assert [m["who"] for m in p["msgs"] if m["who"] != "system"] == ["client", "out", "out"] and p["msgs"][-2]["text"] == "🥰🙏"
+    sb.tag_bot(p["msgs"], ["[коммент 0db6] 🥰🙏"])
+    assert p["msgs"][-2]["who"] == "bot"
