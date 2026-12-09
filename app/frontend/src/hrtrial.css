@@ -55,3 +55,14 @@
 .trguest p { margin: 0; }
 .trguest a { color: var(--accent2); }
 .trterms { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+/* анкета кандидата у куратора (HEAD 09.12) */
+.trpeek { display: flex; flex-direction: column; gap: 10px; }
+.trpeek .trpeekbtn { width: 100%; }
+.trpics.all { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.trpics.all img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: zoom-in; }
+.trqa h4 { margin: 4px 0 6px; font-size: 14px; }
+.trqarow { display: grid; grid-template-columns: 42% 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.trqarow span { color: var(--muted); }
+.trqarow b { font-weight: 600; overflow-wrap: anywhere; }
+.trbig { position: fixed; inset: 0; background: rgba(0,0,0,.88); z-index: 90; display: grid; place-items: center; padding: 16px; }
+.trbig img { max-width: 100%; max-height: 100%; border-radius: 10px; }

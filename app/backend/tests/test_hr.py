@@ -231,6 +231,11 @@ def test_trial_day_review(client, monkeypatch):
     # куратор ГИП подтверждает с временем и местом — кандидат получает приглашение с телефоном куратора
     mine = client.get("/api/hr/trials", headers=hdr(2001)).json()["items"]
     assert [x["state"] for x in mine] == ["wait"] and mine[0]["phone"] == "87771234567"
+    # HEAD 09.12: куратор видит анкету целиком (без желаемого дохода); чужой — нет
+    cc = client.get(f"/api/hr/trials/{cid}/cand", headers=hdr(2001)).json()
+    assert cc["full_name"] == "Садыкова Айгерим" and cc["qa"] and "photos" in cc
+    assert "300 000" not in str(cc) and "Расписала 3 кафе" == cc["resume_text"]
+    assert client.get(f"/api/hr/trials/{cid}/cand", headers=hdr(5555)).status_code in (403, 404)
     assert client.post(f"/api/hr/trials/{cid}/confirm", json={"day": tmr, "time": "9:30"}, headers=hdr(5555)).status_code in (403, 404)
     r = client.post(f"/api/hr/trials/{cid}/confirm", json={"day": tmr, "time": "09:30", "place": "ТРЦ Mega, вход 3", "bring": "рабочую одежду"},
                     headers=hdr(2001)).json()

@@ -237,6 +237,12 @@ async function tab(p, name) {
   await g.locator('.trcard.wait').waitFor()
   await fits(g, 'подтвердить день'); await g.screenshot({ path: `${shots}/trial-1-podtverdit.png` })
   await g.locator('.trcard').click()
+  // HEAD 09.12 (Анна: «не видно её портфолио»): куратор открывает анкету и работы кандидата
+  await g.getByRole('button', { name: /Анкета и работы кандидата/ }).click()
+  await g.locator('.trpeek .trqa').first().waitFor()
+  assert.ok(await g.locator('.trpeek .trpics.all img').count() >= 1 || (await g.locator('.trpeek').textContent()).includes('Фото работ не прикрепил'), 'фото работ или честно «не прикрепил»')
+  assert.ok(!(await g.locator('.trpeek').textContent()).includes('зарабатывать'), 'доход — только у HEAD')
+  await fits(g, 'анкета у куратора'); await g.locator('.trpeek').screenshot({ path: `${shots}/trial-0-anketa-kuratoru.png` })
   await g.locator('.trconf input').nth(2).fill('ТРЦ Mega, вход 3, у охраны')
   await g.locator('.trconf input').nth(3).fill('Рабочая одежда')
   await fits(g, 'форма подтверждения'); await g.screenshot({ path: `${shots}/trial-1b-podtverdit-forma.png`, fullPage: true })
