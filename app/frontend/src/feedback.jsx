@@ -82,11 +82,11 @@ export function Feedback() {
 }
 
 // В «Пульте» HEAD: новые и в работе — ответить, взять в работу, закрыть.
-export function FeedbackInbox({ items, reload }) {
+export function FeedbackInbox({ items, reload, bare }) {   // bare — внутри строки «Обращения» на Пульте (HEAD 08.12), без своей карточки
   const [ans, setAns] = useState({})
   if (!items?.length) return null
   const act = (id, body) => api(`/feedback/${id}`, { method: 'POST', body }).then(reload, e => alert(e.message))
-  return <div className="card fb"><h3>Обращения · {items.length}</h3>
+  return <div className={bare ? 'fb fbbare' : 'card fb'}>{!bare && <h3>Обращения · {items.length}</h3>}
     {items.map(f => <div key={f.id} className="fbrow">
       <div className="small muted">{KT[f.kind]} · {f.full_name}{f.role_title ? ' · ' + f.role_title : ''} · {dm(f.created_at)}{f.place ? ' · ' + f.place : ''}</div>
       <div>{f.text}</div>

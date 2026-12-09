@@ -120,7 +120,7 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   const ask = h.locator('.qrow', { hasText: 'Оплаты клиентов на сверку: 1' })
   await ask.waitFor()
   assert.match(await ask.textContent(), /на 300\s000\s₸ · сверить чек и выписку/)
-  assert.match(await h.locator('.pulse-kpi').textContent(), /1на проверке/)
+  assert.match(await h.locator('.pulse-line, .pulse-kpi').first().textContent(), /на проверке 1|1на проверке/)   // телефон — строка-итог (HEAD 08.12)
   await fits(h, 'пульс HEAD')
   await h.screenshot({ path: `${shots}/head-pulse-pay.png` })
   await ask.click()

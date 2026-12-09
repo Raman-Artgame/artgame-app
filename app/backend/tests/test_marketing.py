@@ -47,6 +47,10 @@ def test_post_needs_head_approval(client, team):
     client.post(f"/api/mkt/posts/{p['id']}/submit", headers=hdr(2000))
     assert client.post(f"/api/mkt/posts/{p['id']}/review", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
     assert client.post(f"/api/mkt/posts/{p['id']}", json={"title": "x"}, headers=hdr(2000)).status_code == 409   # утверждённое не правим
+    again = client.post(f"/api/mkt/posts/{p['id']}/review", json={"approve": True}, headers=hdr(1000))   # HEAD 08.12: второе «Утверждаю» — не ошибка
+    assert again.status_code == 200 and again.json()["status"] == "approved" and again.json()["already"]
+    no = client.post(f"/api/mkt/posts/{p['id']}/review", json={"approve": False, "note": "x"}, headers=hdr(1000))
+    assert no.status_code == 409 and "утверждено" in no.json()["detail"]
     assert client.post(f"/api/mkt/posts/{p['id']}/published", json={"url": "ftp://x"}, headers=hdr(2000)).status_code == 400
     d = client.post(f"/api/mkt/posts/{p['id']}/published", json={"url": "https://instagram.com/p/1"}, headers=hdr(2000)).json()
     assert d["status"] == "published" and d["url"].endswith("/p/1")

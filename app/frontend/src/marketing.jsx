@@ -479,7 +479,8 @@ function Review({ onOpen, lead }) {
   const sameDay = d.items.filter(y => y.plan_date === x.plan_date).length
   const go = k => { setI(Math.max(0, Math.min(n - 1, k))); setFi(0); setBack(false); setNote(''); setMsg(''); setDel(false) }
   const drop = ids => { const items = d.items.filter(y => !ids.includes(y.id)); setD({ ...d, items }); setI(v => Math.max(0, Math.min(v, items.length - 1))); setFi(0); setBack(false); setNote(''); setMsg(''); setDel(false); window.dispatchEvent(new Event('artgame:pulse')) }
-  const review = body => api(`/mkt/posts/${x.id}/${lead ? 'check' : 'review'}`, { method: 'POST', body }).then(() => drop([x.id]), e => setMsg(e.message))
+  const stale = e => { if (e.status === 409) { load(); setI(0); setFi(0); setBack(false) } setMsg(e.message) }   // HEAD 08.12: шаг уже другой — список обновляем, а не стоим
+  const review = body => api(`/mkt/posts/${x.id}/${lead ? 'check' : 'review'}`, { method: 'POST', body }).then(() => drop([x.id]), stale)
   const remove = () => api(`/mkt/posts/${x.id}/cancel`, { method: 'POST', body: {} }).then(() => drop([x.id]), e => setMsg(e.message))
   const all = () => api('/mkt/review_day', { method: 'POST', body: { plan_date: x.plan_date } })
     .then(() => drop(d.items.filter(y => y.plan_date === x.plan_date).map(y => y.id)), e => setMsg(e.message))
