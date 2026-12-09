@@ -695,6 +695,7 @@ export function Mine() {
   }, [])
   if (!m) return <><QueueStatus /><div className="card muted">{err ? <>Мои смены и расходы не загрузились: {err} <button className="ghost mini" onClick={load}>Повторить</button></> : 'Загрузка…'}</div></>
   const cancel = (k, id) => api(`/${k}/${id}/cancel`, { method: 'POST' }).then(load)
+  const restore = (k, id) => api(`/${k}/${id}/restore`, { method: 'POST' }).then(r => { setNote(r.status === 'open' ? 'Смена снова идёт — закончи её как обычно.' : 'Вернул — снова на проверке.'); load() }).catch(e => setNote(e.message || 'Не получилось вернуть'))
   return <>
     <QueueStatus />
     {failed().length > 0 && <div className="card"><h3>Не принято сервером</h3>
@@ -718,6 +719,7 @@ export function Mine() {
           {['submitted', 'approved', 'rejected'].includes(s.status) && <FixAppeal k="shift" x={s} roles={m.roles} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={s.status} />
         {s.status === 'submitted' && <a onClick={() => cancel('shift', s.id)}>отменить</a>}
+        {s.status === 'cancelled' && <a onClick={() => restore('shift', s.id)}>вернуть</a>}
       </div>) : <p className="muted">Пока нет</p>}
     </div>
     <div className="card"><h2>Мои расходы</h2>
@@ -730,6 +732,7 @@ export function Mine() {
           {['submitted', 'approved', 'rejected'].includes(e.status) && <FixAppeal k="expense" x={e} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={e.status} />
         {e.status === 'submitted' && <a onClick={() => cancel('expense', e.id)}>отменить</a>}
+        {e.status === 'cancelled' && <a onClick={() => restore('expense', e.id)}>вернуть</a>}
       </div>) : <p className="muted">Пока нет</p>}
     </div>
   </>
