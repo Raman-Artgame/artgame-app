@@ -975,12 +975,39 @@ def cancel(kind: str, item_id: int, p: dict = Depends(active)):
     if not t:
         raise HTTPException(404)
     with db.pool.connection() as conn, conn.transaction():
-        row = conn.execute(f"UPDATE {t} SET status='cancelled' WHERE id=%s AND person_id=%s AND status IN ('submitted','open') RETURNING id",
+        row = conn.execute(f"SELECT status FROM {t} WHERE id=%s AND person_id=%s AND status IN ('submitted','open') FOR UPDATE",
                            (item_id, p["id"])).fetchone()
         if not row:
             raise HTTPException(409, "not cancellable")
-        db.audit(conn, p["id"], f"{kind}_cancel", t, item_id)
+        conn.execute(f"UPDATE {t} SET status='cancelled' WHERE id=%s", (item_id,))
+        db.audit(conn, p["id"], f"{kind}_cancel", t, item_id, {"from": row["status"]})
     return {"ok": True}
+
+
+RESTORE_DAYS = 3
+
+
+@router.post("/{kind}/{item_id}/restore")
+def restore(kind: str, item_id: int, p: dict = Depends(active)):
+    """Вернуть свою случайно отменённую запись (HEAD 09.12, Кука): в течение 3 дней после отмены,
+    в то состояние, что было до неё (идущая смена — снова идёт, на проверке — снова на проверку)."""
+    t = TABLE.get(kind)
+    if not t:
+        raise HTTPException(404)
+    with db.pool.connection() as conn, conn.transaction():
+        row = conn.execute(f"SELECT * FROM {t} WHERE id=%s AND person_id=%s AND status='cancelled' FOR UPDATE",
+                           (item_id, p["id"])).fetchone()
+        a = row and conn.execute("""SELECT data FROM audit_log WHERE action=%s AND entity=%s AND entity_id=%s
+                                    AND at > now() - make_interval(days => %s) ORDER BY at DESC LIMIT 1""",
+                                 (f"{kind}_cancel", t, str(item_id), RESTORE_DAYS)).fetchone()
+        if not a:
+            raise HTTPException(409, f"Вернуть можно только свою запись, отменённую сам(а) за последние {RESTORE_DAYS} дня")
+        to = (a["data"] or {}).get("from") or ("open" if kind == "shift" and not row["ended_at"] else "submitted")
+        if to == "open" and conn.execute("SELECT 1 FROM shifts WHERE person_id=%s AND status='open'", (p["id"],)).fetchone():
+            raise HTTPException(409, "Сейчас идёт другая смена — сначала закончи её")
+        conn.execute(f"UPDATE {t} SET status=%s WHERE id=%s", (to, item_id))
+        db.audit(conn, p["id"], f"{kind}_restore", t, item_id, {"to": to})
+    return {"ok": True, "status": to}
 
 
 def review_filter(p: dict) -> tuple[str, list]:

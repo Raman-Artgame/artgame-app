@@ -11,7 +11,7 @@ from .work import READY_SQL, SHOP_SQL
 
 router = APIRouter(prefix="/api")
 
-FEED = ("deal_open", "place_download", "shift_add", "shift_start", "shift_finish", "media_review", "expense_add", "shift_cancel", "expense_cancel",
+FEED = ("deal_open", "place_download", "shift_add", "shift_start", "shift_finish", "media_review", "expense_add", "shift_cancel", "expense_cancel", "shift_restore", "expense_restore",
         "bx_write", "place_doc_set", "file_add", "register", "feedback_add")
 
 
