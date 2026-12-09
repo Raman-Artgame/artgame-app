@@ -1149,13 +1149,15 @@ class RateIn(BaseModel):
 
 
 def check_rate(kind: str, b: RateIn) -> str | None:
-    """Оценка куратора: смене — звёзды (1–2 — с комментарием), расходу — «верно / есть вопрос» (вопрос — с комментарием)."""
+    """Оценка куратора: смене — звёзды (1–2 и 5 — с комментарием), расходу — «верно / есть вопрос» (вопрос — с комментарием)."""
     note = (b.note or "").strip() or None
     if kind in ("shift", "shift_late"):
         if not b.stars:
             raise HTTPException(400, "Поставь оценку от 1 до 5 звёзд")
         if b.stars <= 2 and not note:
             raise HTTPException(400, "Оценка 1–2 — напиши, что не так")
+        if b.stars == 5 and not note:   # HEAD 09.12: кураторы ставят всем 5★ — за пятёрку объясняют (HEAD сюда не попадает)
+            raise HTTPException(400, "Оценка 5★ — напиши, за что такая высокая оценка")
     else:
         if b.ok is None:
             raise HTTPException(400, "Отметь: верно или есть вопрос")

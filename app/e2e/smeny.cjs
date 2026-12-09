@@ -219,6 +219,9 @@ async function tab(p, name) {
   await l.getByText('Дана').first().waitFor()
   assert.strictEqual(await l.getByRole('button', { name: '✓', exact: true }).count(), 0, 'куратор не утверждает')
   await l.locator('.starpick').first().getByRole('button', { name: '5 из 5' }).click()
+  // HEAD 09.12: 5★ от куратора — только с объяснением «за что»
+  assert.ok(await l.locator('.ratebox').first().getByRole('button', { name: 'Оценить' }).isDisabled(), '5★ без комментария не отправить')
+  assert.match(await l.locator('.ratebox textarea').first().getAttribute('placeholder'), /за что 5★/)
   await l.locator('.ratebox textarea').first().fill('Чисто, по эскизу')
   await l.screenshot({ path: `${shots}/3-proverka.png`, fullPage: true })
   // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 9 (с фото стены 2 и доп. «до»)», стрелки и клавиши

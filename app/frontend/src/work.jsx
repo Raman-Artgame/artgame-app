@@ -799,7 +799,8 @@ export function CurMark({ x }) {
 function RateBox({ path, stars, done }) {
   const [v, set] = useState({ stars: 0, ok: null, note: '' })
   const [err, setErr] = useState('')
-  const need = stars ? v.stars > 0 && v.stars <= 2 : v.ok === false
+  // HEAD 09.12: «ребята ставят всем 5★ — завышено»: куратор при 5★ пишет, за что (у HEAD своя проверка — его не спрашиваем)
+  const need = stars ? v.stars > 0 && (v.stars <= 2 || v.stars === 5) : v.ok === false
   const can = (stars ? v.stars > 0 : v.ok !== null) && (!need || v.note.trim())
   const send = () => api(path, { method: 'POST', body: stars ? { stars: v.stars, note: v.note } : { ok: v.ok, note: v.note } }).then(done, e => setErr(e.message))
   return <div className="ratebox">
@@ -808,7 +809,7 @@ function RateBox({ path, stars, done }) {
       : <div className="segf"><button className={v.ok === true ? 'on' : ''} onClick={() => set({ ...v, ok: true })}>✓ Верно</button>
         <button className={v.ok === false ? 'on' : ''} onClick={() => set({ ...v, ok: false })}>⚠ Есть вопрос</button></div>}
     <textarea value={v.note} onChange={e => set({ ...v, note: e.target.value })} rows={2}
-      placeholder={need ? 'Обязательно: что не так' : 'Комментарий для HEAD (по желанию)'} />
+      placeholder={need ? (v.stars === 5 ? 'Обязательно: за что 5★ — что было лучше обычного' : 'Обязательно: что не так') : 'Комментарий для HEAD (по желанию)'} />
     {err && <p className="small why">{err}</p>}
     <button className="mini" disabled={!can} onClick={send}>Оценить</button>
   </div>

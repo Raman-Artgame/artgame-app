@@ -41,12 +41,12 @@ def test_shift_flow(client):
     # мастер печати не видит роспись, главный художник видит
     assert client.get("/api/review", headers=hdr(4000)).json()["shifts"] == []
     assert [x["id"] for x in client.get("/api/review", headers=hdr(3000)).json()["shifts"]] == [s1["id"]]
-    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5}, headers=hdr(4000)).status_code == 403
+    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(4000)).status_code == 403
     # HEAD 11.11: куратор оценивает (1–2 — с комментарием), утверждает только HEAD
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": True}, headers=hdr(3000)).status_code == 403
     assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 2}, headers=hdr(3000)).status_code == 400
     assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 2, "note": "грязно"}, headers=hdr(3000)).json()["ok"]
-    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5}, headers=hdr(3000)).status_code == 403   # второй раз — нет
+    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(3000)).status_code == 403   # второй раз — нет
     # отказ без причины — нельзя
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": False}, headers=hdr(1000)).status_code == 400
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
