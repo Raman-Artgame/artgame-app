@@ -34,7 +34,7 @@ import { Closing } from './closing.jsx'
 import { ClientBriefPage } from './brief.jsx'
 import { Catalogs } from './catalogs.jsx'
 import { JobPage, CandStatus, CoJobPage } from './hrform.jsx'
-import { TeamTabs } from './hr.jsx'
+import { TeamTabs, LeadTeam } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox, GuestTerms } from './hrtrial.jsx'
 import { GipToday } from './gip.jsx'
@@ -189,7 +189,7 @@ function Main({ me, onMe, web, logout }) {
   // Проверка · Проекты · Учёба · Кабинет (у кого что есть). Склад — внутри «Расхода». «Мои» → «Кабинет».
   const worker = art || PRINT.has(role)
   const pays = me.pays && role !== 'head' ? [['pays', 'Оплаты']] : []   // «Вносит оплаты клиентов» (HEAD 10.11): любая сделка
-  const tabs = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
+  const tabs0 = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
@@ -209,6 +209,8 @@ function Main({ me, onMe, web, logout }) {
     ...(CHECKERS.has(me.role_code) ? [['review', 'Проверка']] : []),
     ...(KIT.has(role) ? [['kit', 'Сбор']] : []),
     ...(role === 'head' ? [['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
+  // HEAD 09.12: «Команда» у руководителей среднего звена (Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП) — перед «Чатом»
+  const tabs = me.team_lead && !isHead && !me.guest_until ? (i => i < 0 ? [...tabs0, ['people', 'Команда']] : [...tabs0.slice(0, i), ['people', 'Команда'], ...tabs0.slice(i)])(tabs0.findIndex(x => x[0] === 'chat')) : tabs0
   // Кабинет HEAD (08.11): Пульт · Проверка · Сделки · Финансы · Команда, остальное — в «Ещё», там же «Смотреть как».
   // HEAD 09.11 («кабинет — хаос, много дублей»): внизу 5 главных + «Ещё». Без Смены, Расхода, Кабинета, Места, Сбора и «Сегодня» —
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
@@ -263,7 +265,7 @@ function Main({ me, onMe, web, logout }) {
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
       {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
-        tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
+        tab === 'people' && !isHead ? <LeadTeam me={me} ROLE={ROLE} /> : tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :

@@ -269,7 +269,7 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
     if kind not in ("person", "contractor"):
         raise HTTPException(400, "kind: person или contractor")
     with db.pool.connection() as conn:
-        _can(conn, p, kind)
+        _can(conn, p, kind, lead_ok=True)
     w, a = ["kind=%s", "grp <> 'staff'"], [kind]
     if q.strip():
         for word in q.lower().split()[:5]:
@@ -317,6 +317,7 @@ def search(q: str = "", kind: str = "person", sheet: str = "", city: str = "", s
         k = x["sheet"] if kind == "person" else x["category"]
         if k:
             by_sheet[k] = by_sheet.get(k, 0) + x["n"]
+    items = [for_viewer(p, x) for x in items]
     return {"items": items, "total": sm["total"], "staff_hidden": staff, "summary": dict(sm), "by_status": by_status, "by_sheet": by_sheet, "sheets": agg("sheet") if kind == "person" else agg("category"), "statuses": agg("status"),
             "cities": [c for c, _ in sorted(cities.items(), key=lambda x: -x[1])][:12],
             "synced_at": last and last["at"] and last["at"].isoformat()}
@@ -368,8 +369,25 @@ def can_co(conn, p: dict) -> bool:
     return p["role_code"] == "head" or bool(roles & CO_ROLES) or is_curator(conn, p)
 
 
-def _can(conn, p: dict, kind: str) -> None:
+def _lead(p: dict) -> bool:
+    from .team import is_lead
+    return is_lead(p)
+
+
+# HEAD 09.12: руководители среднего звена ходят по базе людей и зовут на проект — без статусов, оценок HEAD, комментариев и приёма
+LEAD_HIDE = ("comment", "rating_quote", "head_status_note", "age", "worked_note")
+
+
+def for_viewer(p: dict, r: dict) -> dict:
+    if p["role_code"] == "head" or r.get("kind") != "person":
+        return r
+    return {k: v for k, v in r.items() if k not in LEAD_HIDE}
+
+
+def _can(conn, p: dict, kind: str, lead_ok: bool = False) -> None:
     head = p["role_code"] == "head" and p["status"] == "active"
+    if lead_ok and kind == "person" and _lead(p):
+        return
     if not head and not (kind == "contractor" and can_co(conn, p)):
         raise HTTPException(403, "База людей — только HEAD; подрядчики — HEAD, кураторы ГИП, Главные, Про и МОП")
 
@@ -661,7 +679,7 @@ def contact(tid: int, b: ContactIn, p: dict = Depends(current_person)):
         t = conn.execute("SELECT id, kind FROM talent WHERE id=%s", (tid,)).fetchone()
         if not t:
             raise HTTPException(404, "Нет такой записи")
-        _can(conn, p, t["kind"])
+        _can(conn, p, t["kind"], lead_ok=b.kind in ("msg", "project"))
         if (t["kind"] == "contractor") != (b.kind == "co_call"):
             raise HTTPException(400, "Подрядчика зовут кнопкой «Позвать»")
         if b.kind in ("project", "co_call") and not b.object_id:
@@ -669,7 +687,7 @@ def contact(tid: int, b: ContactIn, p: dict = Depends(current_person)):
         conn.execute("""INSERT INTO talent_contacts (talent_id, kind, object_id, day, note, price, by_id)
                         VALUES (%s,%s,%s,%s,%s,%s,%s)""", (tid, b.kind, b.object_id, b.day, b.note.strip() or None, b.price.strip() or None, p["id"]))
         db.audit(conn, p["id"], "talent_contact", "talent", tid, {"kind": b.kind, "object_id": b.object_id})
-        return one_row(conn, tid)
+        return for_viewer(p, one_row(conn, tid))
 
 
 class ReplyIn(BaseModel):
@@ -683,10 +701,10 @@ def contact_reply(cid: int, b: ReplyIn, p: dict = Depends(current_person)):
         c = conn.execute("SELECT c.talent_id, t.kind FROM talent_contacts c JOIN talent t ON t.id=c.talent_id WHERE c.id=%s", (cid,)).fetchone()
         if not c:
             raise HTTPException(404, "Нет такой отметки")
-        _can(conn, p, c["kind"])
+        _can(conn, p, c["kind"], lead_ok=True)
         conn.execute("UPDATE talent_contacts SET reply=%s, reply_at=now(), price=coalesce(nullif(%s,''), price) WHERE id=%s", (b.reply, b.price.strip(), cid))
         db.audit(conn, p["id"], "talent_reply", "talent", c["talent_id"], {"reply": b.reply})
-        return one_row(conn, c["talent_id"])
+        return for_viewer(p, one_row(conn, c["talent_id"]))
 
 
 @router.get("/{tid:int}/contacts")
@@ -695,7 +713,7 @@ def contacts(tid: int, p: dict = Depends(current_person)):
         t = conn.execute("SELECT kind FROM talent WHERE id=%s", (tid,)).fetchone()
         if not t:
             raise HTTPException(404, "Нет такой записи")
-        _can(conn, p, t["kind"])
+        _can(conn, p, t["kind"], lead_ok=True)
         rs = conn.execute("""SELECT c.*, o.title AS object, b.full_name AS by FROM talent_contacts c LEFT JOIN objects o ON o.id=c.object_id
                              LEFT JOIN people b ON b.id=c.by_id WHERE c.talent_id=%s ORDER BY c.at DESC LIMIT 30""", (tid,)).fetchall()
         return {"items": [_contact_out(c) for c in rs]}

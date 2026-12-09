@@ -132,6 +132,22 @@ def _mine(conn, cid: int, p: dict) -> dict:
     return c
 
 
+STAGE_T = {"talk": "Разговор", "interview": "Собеседование", "trial": "Пробный день", "guest": "Гостевая неделя"}
+
+
+@router.get("/all")
+def all_mine(p: dict = Depends(active)):
+    """«Мои кандидаты» (HEAD 09.12): все, кого ведёт этот куратор, — с этапом; анкета — по кнопке."""
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT c.*, o.title AS object FROM candidates c LEFT JOIN objects o ON o.id=c.trial_object
+                               WHERE c.trial_by=%s AND c.stage = ANY(%s) ORDER BY coalesce(c.trial_on, c.guest_first_on, c.stage_at::date)""",
+                            (p["id"], list(STAGE_T))).fetchall()
+    return {"items": [{"id": c["id"], "full_name": c["full_name"], "dir_title": ((hr_forms.FORMS.get(c["dir"]) or {}).get("title") or ["", ""])[0],
+                       "stage": STAGE_T[c["stage"]], "trial_on": c["trial_on"] and c["trial_on"].isoformat(),
+                       "guest_first_on": c["guest_first_on"] and c["guest_first_on"].isoformat(), "object": c["object"], "phone": c["phone"],
+                       "done": bool(c["trial_reviewed_at"])} for c in rows]}
+
+
 @router.get("/{cid}")
 def card(cid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:

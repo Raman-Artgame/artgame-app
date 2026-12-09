@@ -88,9 +88,46 @@ def photo(pid: int, exp: int, sig: str, v: int = 0):
     return Response(d, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
 
 
+# ---------- «Команда» у руководителей среднего звена (HEAD 09.12, «да») ----------
+LEAD_ROLES = RATERS - {"head"}
+
+
+def is_lead(p: dict) -> bool:
+    """Главные, Про, мастер печати, ведущий дизайнер (и второй ролью) и все с галочкой «Может быть куратором ГИП». Гость — нет."""
+    if p.get("status") != "active" or p.get("guest_until") or p.get("role_code") == "head":
+        return False
+    return bool({p.get("role_code"), *(p.get("extra_roles") or [])} & LEAD_ROLES) or bool(p.get("can_gip"))
+
+
+def need_lead(p: dict) -> None:
+    if not (p.get("role_code") == "head" or is_lead(p)):
+        raise HTTPException(403, "«Команда» — у HEAD и руководителей: Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП")
+
+
+@router.get("/team/people")
+def team_people(p: dict = Depends(active)):
+    """Лица команды без ставок, допусков и личных данных: имя, роль, фото, телефон для связи, метки."""
+    need_lead(p)
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT p.id, p.full_name, p.nickname, p.role_code, p.extra_roles, p.acting_role, p.city, p.phone, p.tg_username,
+                                      p.can_gip, p.guest_until, p.photo_at, p.created_at AS since,
+                                      (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at
+                               FROM people p WHERE p.status='active' AND p.role_code IS NOT NULL AND p.role_code <> 'head'
+                               ORDER BY p.full_name""").fetchall()
+    out = []
+    for r in rows:
+        r = dict(r)
+        r["photo_url"] = photo_url(r["id"], r.pop("photo_at"))
+        r["newbie"] = bool(r["hired_at"] and (date.today() - r["hired_at"].date()).days <= 30) if r["hired_at"] else False
+        for k in ("since", "hired_at", "guest_until"):
+            r[k] = r[k] and r[k].isoformat()
+        out.append(r)
+    return {"items": out}
+
+
 # ---------- колесо баланса ----------
 def can_rate(p: dict) -> bool:
-    return p["role_code"] in RATERS or bool(p.get("can_gip"))
+    return p["role_code"] in RATERS or bool(p.get("can_gip")) or is_lead(p)
 
 
 def layers(conn, person_ids: list[int], cand_ids: list[int] | None = None) -> dict | None:

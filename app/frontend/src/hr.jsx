@@ -7,7 +7,8 @@ import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
 import { InviteHub } from './invite.jsx'
 import { DesignKpd } from './designday.jsx'
-import { WheelChart, WheelForm, WheelLegend } from './team.jsx'
+import { WheelChart, WheelForm, WheelLegend, Avatar, PersonCard } from './team.jsx'
+import { CandPeek } from './hrtrial.jsx'
 
 // «Команда → Кандидаты» (HEAD 26.11 «отдел HR»): анкеты по ссылке-вакансии, шаги до «Принять», подсказка уровня по ответам.
 // Видит только HEAD. Строка в «Базе кандидатов» и «Сотрудниках» пишется сервером сама (hr_sheets.py).
@@ -72,6 +73,53 @@ function TgBtn({ c, text: given, label }) {
 
 // из «Базы» «На пробную» (HEAD 08.12): открыть созданную карточку во вкладке «Кандидаты»
 const openCand = id => { try { sessionStorage.setItem('artgame.cand.open', String(id)) } catch { /* */ } window.dispatchEvent(new CustomEvent('artgame:team-tab', { detail: 'hr' })) }
+// «Команда» у руководителей среднего звена (HEAD 09.12, «да»): люди и карточки без настроек, база с «Позвать на проект»,
+// подрядчики, «Мои кандидаты». Ставки, роли, приём, статусы и воронка — только у HEAD.
+const LEAD_DEPTS = [['Роспись', ['lead_artist', 'artist_pro', 'artist']], ['Саппорты', ['support']], ['Печать', ['print_master', 'print_operator']],
+  ['Дизайн', ['lead_designer', 'designer_asst']], ['Продажи', ['mop_vip', 'mop']], ['Маркетинг', ['marketer']], ['Плотники', ['carpenter']]]
+export function LeadTeam({ me, ROLE }) {
+  const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.lead.v') || 'team' } catch { return 'team' } })
+  const pick = x => { setV(x); try { sessionStorage.setItem('artgame.lead.v', x) } catch { /* */ } }
+  const TABS = [['team', 'Команда'], ['base', 'База'], ['co', 'Подрядчики'], ['mine', 'Мои кандидаты']]
+  return <>
+    <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {v === 'base' ? <TalentBase key="lp" kind="person" head={false} lead /> : v === 'co' ? <TalentBase key="lc" kind="contractor" head={false} /> :
+      v === 'mine' ? <MyCands /> : <LeadPeople me={me} ROLE={ROLE} />}
+  </>
+}
+
+function LeadPeople({ me, ROLE }) {
+  const [l, setL] = useState(null), [err, setErr] = useState(''), [card, setCard] = useState(null), [q, setQ] = useState('')
+  useEffect(() => { api('/team/people').then(x => setL(x.items), e => setErr(e.message)) }, [])
+  if (!l) return <div className="card muted">{err || 'Загрузка…'}</div>
+  const cur = card && l.find(x => x.id === card)
+  if (cur) return <PersonCard p={cur} ROLE={ROLE} lead close={() => setCard(null)} />
+  const qq = q.trim().toLowerCase()
+  const f = qq ? l.filter(p => (p.full_name + ' ' + (p.nickname || '')).toLowerCase().includes(qq)) : l
+  return <>
+    <div className="card"><h2>Команда · {l.length}</h2><p className="small muted">Открой человека — связь, проекты, отзывы, колесо баланса. Оценить можно прямо в карточке.</p>
+      <input className="hrsearch" type="search" placeholder="Поиск по имени" value={q} onChange={e => setQ(e.target.value)} /></div>
+    {LEAD_DEPTS.map(([t, roles]) => { const g = f.filter(p => roles.includes(p.role_code)); return g.length > 0 && <div key={t} className="card dept">
+      <h3>{t} <span className="tag">{g.length}</span></h3>
+      <div className="tmgrid">{g.map(p => <div key={p.id} className="person"><button className="prow tmface" onClick={() => setCard(p.id)}>
+        <Avatar p={p} size={64} /><b>{p.full_name}</b>{p.nickname && <span className="nick r">{p.nickname}</span>}<span className="r">{ROLE[p.role_code] || ''}</span>
+        {p.guest_until && <i className="m">гость</i>}{!p.guest_until && p.newbie && <i className="m">новичок</i>}</button></div>)}</div></div> })}
+  </>
+}
+
+function MyCands() {
+  const [l, setL] = useState(null), [err, setErr] = useState('')
+  useEffect(() => { api('/hr/trials/all').then(x => setL(x.items), e => setErr(e.message)) }, [])
+  if (!l) return <div className="card muted">{err || 'Загрузка…'}</div>
+  if (!l.length) return <div className="card"><h3>Мои кандидаты</h3><p className="small muted">Сейчас ты никого не ведёшь. Когда HEAD назначит тебя куратором пробного дня или гостевой недели, человек появится здесь.</p></div>
+  const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
+  return l.map(c => <div key={c.id} className="card mycand"><span className="tag">{c.stage}{c.trial_on ? ` · ${dd(c.trial_on)}` : ''}{c.done ? ' · оценено' : ''}</span>
+    <h3>{c.full_name}</h3><p className="small muted">{c.dir_title}{c.object ? ` · ${c.object}` : ''}</p>
+    {c.phone && <div className="row0"><a className="btn ghost mini" href={`tel:+7${c.phone.slice(1)}`}>Позвонить</a>
+      <a className="btn ghost mini" href={`https://wa.me/7${c.phone.slice(1)}`} target="_blank" rel="noreferrer">WhatsApp</a></div>}
+    <CandPeek id={c.id} /></div>)
+}
+
 export function TeamTabs({ children }) {
   const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.team.v') || 'team' } catch { return 'team' } })
   const [n, setN] = useState(0)

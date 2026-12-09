@@ -138,7 +138,7 @@ export function MyWheel({ me }) {
 
 // ---------- карточка сотрудника на весь экран ----------
 const RING = { head: 'gold', lead_artist: 'gold', artist_pro: 'gold', print_master: 'gold', lead_designer: 'gold' }
-export function PersonCard({ p, ROLE, close, settings, path, openSettings }) {
+export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead }) {
   const [d, setD] = useState(null), [err, setErr] = useState('')
   const [rate, setRate] = useState(false), [set, setSet] = useState(!!openSettings), [all, setAll] = useState(false)
   const [notes, setNotes] = useState([])
@@ -176,7 +176,7 @@ export function PersonCard({ p, ROLE, close, settings, path, openSettings }) {
         <div className="tmtiles">
           <div><b>{w.shifts}</b><span>смен</span></div><div><b>{d.projects.length}</b><span>проектов</span></div>
           <div><b>{d.stars ?? '—'}</b><span>оценка</span></div><div><b>{w.hours || 0}</b><span>часов</span></div></div>
-        <div className="tmds"><DossierBtn q={{ person: p.id }} label="Досье: анкета, база, все оценки" /></div>
+        {!lead && <div className="tmds"><DossierBtn q={{ person: p.id }} label="Досье: анкета, база, все оценки" /></div>}
         {w.last && <p className="small muted tmlast">Последняя смена {d2(w.last)}{w.wait ? ` · на проверке ${w.wait}` : ''}{w.rejected ? ` · отклонено ${w.rejected}` : ''}</p>}
 
         <section className="card tmsec">

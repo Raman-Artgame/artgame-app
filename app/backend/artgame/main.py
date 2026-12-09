@@ -225,7 +225,7 @@ def register(body: RegisterIn, user: dict = Depends(tg_user)):
 @app.get("/api/me")
 def me(p: dict = Depends(current_person)):
     # селфи (HEAD 08.12): ссылка на своё фото и «попросить при входе»
-    return {**p, "photo_url": team.photo_url(p["id"], p.get("photo_at")), "photo_ask": team.photo_ask(p)}
+    return {**p, "photo_url": team.photo_url(p["id"], p.get("photo_at")), "photo_ask": team.photo_ask(p), "team_lead": team.is_lead(p)}
 
 
 class ProfileIn(BaseModel):

@@ -8,7 +8,7 @@ candidates.person_id) и показывает одной карточкой: к�
 from fastapi import APIRouter, Depends, HTTPException
 
 from . import db, hr_sheets
-from .deps import require_head
+from .work import active
 
 router = APIRouter(prefix="/api/hr/dossier")
 
@@ -213,11 +213,23 @@ def _reliable(conn, ids: dict, base: list[dict]) -> dict:
 
 
 @router.get("")
-def dossier(talent: int | None = None, cand: int | None = None, person: int | None = None, p: dict = Depends(require_head)):
+def dossier(talent: int | None = None, cand: int | None = None, person: int | None = None, p: dict = Depends(active)):
+    head = p["role_code"] == "head"
+    if not head:
+        # HEAD 09.12: руководитель среднего звена открывает карточку сотрудника — работа, проекты, отзывы, колесо.
+        # Без базы кандидатов, заметок HEAD, анкет и журнала решений.
+        from .team import need_lead
+        need_lead(p)
+        if not person or talent or cand:
+            raise HTTPException(403, "Досье целиком — только у HEAD")
     if not (talent or cand or person):
         raise HTTPException(400, "Кого открыть?")
     with db.pool.connection() as conn:
         ids = resolve(conn, talent, cand, person)
         if not (ids["talent"] or ids["cand"] or ids["person"]):
             raise HTTPException(404, "Такого человека нет")
-        return build(conn, ids)
+        d = build(conn, ids)
+    if not head:
+        d = {**d, "base": [], "cands": [], "offers": {}, "events": [], "accounts": 1,
+             "reliable": {"value": (d.get("reliable") or {}).get("value"), "why": (d.get("reliable") or {}).get("why"), "facts": []}}
+    return d

@@ -24,7 +24,7 @@ const STATUSES = ['В команде', 'Работаем', 'Работал ра�
 const STC = { 'В команде': 'ok', Работаем: 'ok', Пригласить: 'go', Резерв: 'mid', Новый: 'mid', 'Не актуален': 'off', 'Не приглашать': 'no', 'Работал раньше': 'past', Уволен: 'no' }
 const WHO_PEOPLE = ['support', 'art', 'print', 'mop', 'design', 'video']
 const DIRK = { Художники: 'art', Продажи: 'mop', 'Помощник принтера': 'print', Видеографы: 'video', Дизайнеры: 'design' }
-export function TalentBase({ kind = 'person', head = true, Invite }) {
+export function TalentBase({ kind = 'person', head = true, lead = false, Invite }) {
   const [b, setB] = useState(null)
   const [q, setQ] = useState('')
   const [f, setF] = useState({ sheet: '', city: '', status: '', view: '', min: 0, worked: false, risk: true })
@@ -88,14 +88,14 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
       !co && r.grp && r.grp !== arr[i - 1]?.grp && <h3 key={'g' + r.grp} className="tbgrp">{GRP[r.grp]}
       <span className="muted small"> · {items.filter(x => x.grp === r.grp).length}</span></h3>,
       co && (r.category || 'Другое') !== (arr[i - 1] && (arr[i - 1].category || 'Другое')) && <h3 key={'c' + (r.category || '')} className="tbgrp">{r.category || 'Другое'}
-      <span className="muted small"> · {items.filter(x => (x.category || 'Другое') === (r.category || 'Другое')).length}</span></h3>, <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
+      <span className="muted small"> · {items.filter(x => (x.category || 'Другое') === (r.category || 'Другое')).length}</span></h3>, <Row key={r.id} r={r} co={co} head={head} lead={lead} open={open === r.id}
       toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} meta={meta}
       drop={id => setB(x => ({ ...x, items: x.items.filter(y => y.id !== id), total: x.total - 1 }))} needView={f.view === 'need'} />])}</div>
     {items.length >= 300 && <p className="muted small tbcap">Показаны первые 300 — уточни поиск.</p>}
   </div>
 }
 
-function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needView }) {
+function Row({ r, co, head, lead, open, toggle, upd, Invite, reload, meta, drop, needView }) {
   const [err, setErr] = useState('')
   const [rate, setRate] = useState(null)
   const save = body => api(`/hr/base/${r.id}`, { method: 'POST', body }).then(upd, e => setErr(e.message))
@@ -123,7 +123,7 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
         {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
-    {r.phone && !no && <Quick r={r} co={co} head={head} meta={meta} upd={upd} Invite={Invite} reload={reload} />}
+    {r.phone && !no && <Quick r={r} co={co} head={head} lead={lead} meta={meta} upd={upd} Invite={Invite} reload={reload} />}
     {head && r.need && (needView || open) && <AskForm r={r} upd={x => needView ? drop(x.id) : upd(x)} />}
     {head && r.unverified && <div className="tbverify"><span className="small muted">{r.by_form ? 'Пришёл по анкете — проверь контакт' : 'Добавили из команды — проверь контакт'}</span>
       <button className="mini" onClick={() => api(`/hr/base/co/${r.id}/verify`, { method: 'POST' }).then(x => { upd(x); reload?.() }, e => setErr(e.message))}>✓ Подтвердить</button>
@@ -134,7 +134,7 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
       {r.age && <p className="tbline"><span>Возраст</span><b>{r.age}</b></p>}
       {r.last_contact && <p className="tbline"><span>Последний контакт</span><b>{r.last_contact}</b></p>}
       {r.phone && <p className="tbline"><span>Телефон</span><b>{fmt(r.phone)}</b></p>}
-      {r.comment ? <p className="tbcomment">{r.comment}</p> : <p className="muted small">Комментария в базе нет.</p>}
+      {r.comment ? <p className="tbcomment">{r.comment}</p> : !lead && <p className="muted small">Комментария в базе нет.</p>}
       {r.portfolio && /^https?:/.test(r.portfolio) && <a className="tblink" href={r.portfolio} target="_blank" rel="noreferrer">{co ? 'Сайт / ссылка' : 'Портфолио'} ↗</a>}
       {(r.phone || (head && !co)) && <div className="tbact">
         {head && !co && <DossierBtn q={{ talent: r.id }} />}
@@ -298,7 +298,7 @@ function textFor(r, co, f, meta) {
 }
 const p7b = ph => ph && ph.length === 11 ? '7' + ph.slice(1) : ''
 const REPLY = [['yes', 'Согласился'], ['no', 'Отказался'], ['silent', 'Молчит']]
-function Quick({ r, co, head, meta, upd, Invite, reload }) {
+function Quick({ r, co, head, lead, meta, upd, Invite, reload }) {
   const [f, setF] = useState(null), [inv, setInv] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState('')
   const c = r.contact
   const log = body => api(`/hr/base/${r.id}/contact`, { method: 'POST', body }).then(upd, e => setErr(e.message))
@@ -308,7 +308,7 @@ function Quick({ r, co, head, meta, upd, Invite, reload }) {
     log(body); setF(null) }
   const reply = x => api(`/hr/base/contact/${c.id}/reply`, { method: 'POST', body: { reply: x } }).then(upd, e => setErr(e.message))
   const quick = co ? null : { kind: 'msg' }
-  const canAct = co || head
+  const canAct = co || head || lead
   if (!canAct) return null
   return <div className="tbquick" onClick={e => e.stopPropagation()}>
     {c && <p className="tbcontact"><span>{c.kind_t}{c.object ? ` · ${c.object}` : ''}{c.day ? ` · ${c.day.slice(8, 10)}.${c.day.slice(5, 7)}` : ''} · {new Date(c.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}{c.by ? ` · ${c.by.split(' ')[0]}` : ''}</span>
@@ -316,7 +316,7 @@ function Quick({ r, co, head, meta, upd, Invite, reload }) {
     <div className="tbqbtns">
       {!co && <><a className="btn ghost mini" href={`https://wa.me/${p7b(r.phone)}?text=${encodeURIComponent(textFor(r, co, quick, meta))}`} target="_blank" rel="noreferrer" onClick={() => log(quick)}>WhatsApp</a>
         <a className="btn ghost mini" href={`https://t.me/+${p7b(r.phone)}`} target="_blank" rel="noreferrer" onClick={() => { try { navigator.clipboard?.writeText(textFor(r, co, quick, meta)) } catch { /* */ } setMsg('Текст скопирован — вставь в чат'); log(quick) }}>Telegram</a></>}
-      {co ? <button className="mini" onClick={() => setF(f ? null : { kind: 'co_call', object_id: '', day: '', note: '' })}>Позвать</button> : head && !r.person_id && <>
+      {co ? <button className="mini" onClick={() => setF(f ? null : { kind: 'co_call', object_id: '', day: '', note: '' })}>Позвать</button> : (head || lead) && !r.person_id && <>
         <button className="mini" onClick={() => { setInv(null); setF(f ? null : { kind: 'project', object_id: '', day: '', note: '' }) }}>Позвать на проект</button>
         {Invite && <button className="ghost mini" onClick={() => { setF(null); setInv(inv === 'trial' ? null : 'trial') }}>На пробную</button>}
         {Invite && <button className="ghost mini" onClick={() => { setF(null); setInv(inv === 'team' ? null : 'team') }}>В команду</button>}</>}
