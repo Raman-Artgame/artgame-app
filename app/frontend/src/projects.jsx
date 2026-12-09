@@ -6,7 +6,7 @@ import { Skeleton, cleanTitle, money } from './crm.jsx'
 import { Gallery, ProdTips } from './objects.jsx'
 import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
-import { DoneBox } from './closing.jsx'
+import { DoneBox, WallsLine, normText } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
 import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
@@ -127,7 +127,7 @@ function ProdBox({ id, me }) {
   const [busy, setBusy] = useState('')
   const load = () => api(`/objects/${id}/prod-wait`).then(setX, () => setX(null))
   const uq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { setBusy(PROD_ROLES.has(me?.role_code) ? '' : 'Загруженное ждёт подтверждения куратора ГИП.'); load() } })
-  useEffect(() => { load() }, [id])
+  useEffect(() => { load(); window.addEventListener('artgame:prod', load); return () => window.removeEventListener('artgame:prod', load) }, [id])
   if (!x) return null
   const st = x.state || {}
   const senior = PROD_ROLES.has(me?.role_code)   // их загрузка подтверждения не ждёт; вне ожидания грузят во вкладке «Продакшн»
@@ -139,7 +139,8 @@ function ProdBox({ id, me }) {
   return <div className="card prodbox">
     <h3>Продакшн</h3>
     {st.waiting && <p className={'small' + (st.late ? ' prodwarn' : '')}><b>Ждём продакшн · {Math.floor(st.hours)} ч после сдачи</b>{st.gip ? ` · куратор ГИП ${st.gip}` : ''}
-      {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки.</>}</p>}
+      {st.norm && <><br />Норма: {normText(st.norm)}</>}
+      {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки нормы.</>}</p>}
     {!st.waiting && up && <p className="small muted">Фото и видео готового объекта: загрузить может любой из бригады, куратор ГИП подтверждает.</p>}
     {up && <div className="seg snapbtns">
       <label className="btnlike">📷 Фото в Продакшн<input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label>
@@ -272,7 +273,9 @@ function PromoLine({ id }) {
   if (!d) return null
   const set = ok => api(`/objects/${id}/publish`, { method: 'POST', body: { ok } }).then(r => setD({ ...d, publish: r.publish }))
   return <div className="promo">
-    <span className="small">В Продакшн: фото {d.photo} · видео {d.video} · рилс {d.reels}{d.wait ? ` · ждут HEAD ${d.wait}` : ''}</span>
+    <span className="small">Утверждено в Продакшн: фото {d.photo} · видео {d.video} · рилс {d.reels}{d.wait ? ` · ждут HEAD ${d.wait}` : ''}</span>
+    {d.norm && <span className={'small ' + (d.norm.ok ? 'ok' : 'why')}>Норма по стенам{d.wait ? " (с ждущими HEAD)" : ""}: {normText(d.norm)}</span>}
+    {d.norm && <WallsLine id={id} n={d.norm} can={d.can_walls} onDone={n => { setD({ ...d, norm: n }); window.dispatchEvent(new Event('artgame:prod')) }} />}
     <span className="small">Клиент на публикацию: <b className={d.publish === false ? 'why' : 'ok'}>{PUB[d.publish]}</b></span>
     {d.can_set && <div className="chips">{[[null, 'Можно'], [false, 'Нельзя']].map(([v, t]) =>
       <button key={t} className={(d.publish === false) === (v === false) ? 'on' : 'ghost'} onClick={() => set(v)}>{t}</button>)}</div>}

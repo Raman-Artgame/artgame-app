@@ -264,7 +264,10 @@ def gip_today(p: dict = Depends(active)):
             if gip_wait:
                 todo.append({"key": "prod_ok", "hot": True, "text": f"Подтверди продакшн от бригады: {gip_wait}"})
             if o["done_on"] and not pr["has"] and not gip_wait:
-                todo.append({"key": "prod", "hot": True, "text": "Работы сданы, продакшна нет — загрузи фото и видео"})
+                from .prodladder import short
+                left = short(pr.get("norm")) if (pr["photo"] or pr["video"] or pr["reels"]) else ""   # 09.12: норма по стенам
+                todo.append({"key": "prod", "hot": True, "text": f"Работы сданы, продакшна не хватает — ещё {left}" if left
+                             else "Работы сданы, продакшна нет — загрузи фото и видео"})
             handed = not o["done_on"] and conn.execute(
                 "SELECT 1 FROM shifts WHERE object_id=%s AND status IN ('submitted','approved') AND ',' || stage || ',' LIKE '%%,handover,%%' LIMIT 1",
                 (oid,)).fetchone()

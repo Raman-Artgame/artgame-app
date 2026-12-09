@@ -2539,3 +2539,5 @@ body.web .partywrap { max-width: 760px; }
 .expact { display: flex; gap: 8px; margin-top: 10px; }
 .expact button { flex: 1; }
 .bulkexp { width: 100%; margin: 6px 0 4px; }
+.wallsline .linkbtn { text-decoration: underline; }
+.wallsline .donerow { display: inline-flex; gap: 6px; margin-left: 6px; vertical-align: middle; }

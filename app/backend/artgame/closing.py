@@ -479,7 +479,9 @@ def prod_state(conn, oid: int) -> dict:
                                count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' END)='video') AS video, count(*) FILTER (WHERE media_type='reels') AS reels,
                                count(*) FILTER (WHERE review='pending') AS wait, count(*) FILTER (WHERE review='approved') AS approved
                         FROM files WHERE object_id=%s AND {PROD_WHERE}""", (oid,)).fetchone()   # загрузку бригады сначала подтверждает куратор (30.11)
-    return {**r, "has": bool(r["photo"] or r["video"] or r["reels"])}
+    from . import prodladder   # HEAD 09.12: норма по стенам — «есть продакшн», когда набрана норма (ключей нет — любой файл)
+    n = prodladder.norm(conn, oid, {"photo": r["photo"], "video": (r["video"] or 0) + (r["reels"] or 0)})
+    return {**r, "has": n["ok"] if n else bool(r["photo"] or r["video"] or r["reels"]), "norm": n}
 
 
 @router.post("/objects/{oid}/done")

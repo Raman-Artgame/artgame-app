@@ -14,6 +14,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import db
@@ -34,9 +35,61 @@ def _num(v: dict, k: str) -> float | None:
     return float(x) if isinstance(x, (int, float)) and x > 0 else None
 
 
+# HEAD 09.12: норма продакшна по размеру проекта — на каждую стену prod.wall.photos фото и prod.wall.videos видео.
+# Ключей в «Значениях» нет — как раньше: засчитывается любой файл продакшна.
+K_WALL_PH, K_WALL_VI = "prod.wall.photos", "prod.wall.videos"
+COUNTS = f"""SELECT count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' ELSE 'photo' END)='photo') AS photo,
+                    count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' END) IN ('video','reels')) AS video
+             FROM files WHERE object_id=%s AND {PROD_WHERE}"""
+
+
+def walls(conn, oid: int) -> dict:
+    """Сколько стен на объекте. Само: самый большой номер стены в отчётах смен (видео и фото «ещё стен») или число утверждённых
+    эскизов — что больше, не меньше 1. Поправку (objects.walls) ставит куратор ГИП, МОП или HEAD — она главнее."""
+    r = conn.execute("""SELECT o.walls AS manual, pe.full_name AS manual_by,
+             greatest((SELECT max(v.wall) FROM shift_videos v JOIN shifts s ON s.id=v.shift_id WHERE s.object_id=o.id AND s.status<>'cancelled'),
+                      (SELECT max(sp.wall) FROM shift_photos sp JOIN shifts s ON s.id=sp.shift_id WHERE s.object_id=o.id AND s.status<>'cancelled')) AS shifts,
+             (SELECT count(*) FROM files WHERE object_id=o.id AND kind='design' AND approved_at IS NOT NULL AND status='ready') AS sketches
+           FROM objects o LEFT JOIN people pe ON pe.id=o.walls_by WHERE o.id=%s""", (oid,)).fetchone()
+    if not r:
+        return {"n": 1, "auto": 1, "manual": None, "from": ""}
+    auto = max(r["shifts"] or 0, r["sketches"] or 0, 1)
+    src = ("по отчётам смен" if (r["shifts"] or 0) >= (r["sketches"] or 0) and r["shifts"] else
+           "по утверждённым эскизам" if r["sketches"] else "пока не видно — считаем 1")
+    return {"n": r["manual"] or auto, "auto": auto, "manual": r["manual"], "by": r["manual_by"] or "", "from": src}
+
+
+def norm(conn, oid: int, got: dict | None = None) -> dict | None:
+    """Норма продакшна объекта: стены × ключи. got — уже посчитанные photo/video (иначе считаем). None — ключей нет."""
+    v = consts.latest(conn)
+    ph, vi = _num(v, K_WALL_PH), _num(v, K_WALL_VI)
+    if not ph and not vi:
+        return None
+    w = walls(conn, oid)
+    got = got if got is not None else conn.execute(COUNTS, (oid,)).fetchone()
+    need_ph, need_vi = round(w["n"] * (ph or 0)), round(w["n"] * (vi or 0))
+    photo, video = int(got["photo"] or 0), int(got["video"] or 0)
+    return {"walls": w["n"], "walls_auto": w["auto"], "walls_manual": w["manual"], "walls_by": w.get("by", ""), "walls_from": w["from"],
+            "photo": photo, "video": video, "need_photo": need_ph, "need_video": need_vi,
+            "left_photo": max(0, need_ph - photo), "left_video": max(0, need_vi - video),
+            "ok": photo >= need_ph and video >= need_vi and (photo + video) > 0}
+
+
 def has(conn, oid: int) -> bool:
-    """Продакшн есть: загружено (не возвращено HEAD) и не ждёт подтверждения куратора."""
+    """Продакшн есть: загружено (не возвращено HEAD), не ждёт подтверждения куратора и — если норма в «Значениях» есть —
+    набрана норма по стенам (09.12)."""
+    n = norm(conn, oid)
+    if n is not None:
+        return n["ok"]
     return bool(conn.execute(HAS, (oid,)).fetchone())
+
+
+def short(n: dict | None) -> str:
+    """«ещё 3 фото и 1 видео» — чего не хватает до нормы."""
+    if not n:
+        return ""
+    x = [f"{n['left_photo']} фото" if n["left_photo"] else "", f"{n['left_video']} видео" if n["left_video"] else ""]
+    return " и ".join(t for t in x if t)
 
 
 def team(conn, oid: int) -> list[int]:
@@ -111,7 +164,7 @@ def state(conn, oid: int, now: datetime | None = None) -> dict:
     wait = conn.execute("""SELECT count(*) AS n FROM files WHERE object_id=%s AND kind='media' AND status='ready' AND gip_ok=false""",
                         (oid,)).fetchone()["n"]
     return {"waiting": True, "hours": round(hours, 1), "gip": o["gip"] or "", "frozen": bool(o["prod_frozen_at"]),
-            "late": bool(rep and hours >= rep), "wait_gip": wait}
+            "late": bool(rep and hours >= rep), "wait_gip": wait, "norm": norm(conn, oid)}
 
 
 # ---------- лестница (notify, раз в час) ----------
@@ -121,7 +174,18 @@ TIPS = ("Как снять: уберите мусор и включите вес
         "видео-проход 15–30 сек вертикально, без зума. Оригиналы, не через WhatsApp.")
 
 
-def _msg(t: str, step: int, h: dict) -> str:
+def _need(n: dict | None) -> str:
+    if not n:
+        return ""
+    return (f" Норма: {n['need_photo']} фото и {n['need_video']} видео ({n['walls']} стен × по {n['need_photo'] // max(n['walls'], 1)} фото и "
+            f"{n['need_video'] // max(n['walls'], 1)} видео), есть {n['photo']} и {n['video']} — ещё {short(n)}.")
+
+
+def _msg(t: str, step: int, h: dict, n: dict | None = None) -> str:
+    return _msg0(t, step, h) + _need(n)
+
+
+def _msg0(t: str, step: int, h: dict) -> str:
     if step == 0:
         return (f"📸 {t}: работы сданы — загрузите продакшн: фото и видео готового объекта («Продакшн» → «Загрузить»). "
                 "Загрузить может любой из бригады, ты подтверждаешь." + (f" Успеете за {h['bonus']:g} ч — бонус всей бригаде." if h.get("bonus") else "")
@@ -181,8 +245,9 @@ def run(send, title, now: datetime | None = None) -> int:
                                          + (", ".join(r["full_name"] for r in conn.execute("SELECT full_name FROM people WHERE id = ANY(%s)",
                                                                                          ([g["id"] for g in gips],)).fetchall()) or "не назначен")
                                          + (f". Через {h['freeze'] - h['head']:g} ч заморозим начисления за его смены на объекте." if h["freeze"] else "."))
+                nn = norm(conn, o["id"])
                 for g in gips:
-                    send(g["tg_id"], _msg(t, {0: 0, 1: 1, 2: 1, 3: 3}[step], h))   # на шаге HEAD куратору — повтор
+                    send(g["tg_id"], _msg(t, {0: 0, 1: 1, 2: 1, 3: 3}[step], h, nn))   # на шаге HEAD куратору — повтор
             except Exception as ex:  # noqa: BLE001
                 print(f"prod {o['id']}: telegram {ex}")
             for s in due:
@@ -216,4 +281,25 @@ def prod_wait(oid: int, p: dict = Depends(active)):
                                WHERE f.object_id=%s AND f.kind='media' AND f.status='ready' AND f.gip_ok=false ORDER BY f.created_at""", (oid,)).fetchall()
         can = p["role_code"] == "head" or db.is_gip(conn, oid, p["id"])
         crew = bool(conn.execute("SELECT 1 FROM object_crew WHERE object_id=%s AND person_id=%s", (oid, p["id"])).fetchone())
-        return {"files": rows, "can_ok": can and not p.get("_view_as"), "can_upload": crew or can, "state": state(conn, oid)}
+        from .closing import _can_done
+        return {"files": rows, "can_ok": can and not p.get("_view_as"), "can_upload": crew or can, "state": state(conn, oid),
+                "norm": norm(conn, oid), "can_walls": _can_done(conn, p, oid)}
+
+
+class WallsIn(BaseModel):
+    n: int | None = Field(default=None, ge=1, le=99)   # пусто — снова считать самим
+
+
+@router.post("/objects/{oid}/walls")
+def set_walls(oid: int, b: WallsIn, p: dict = Depends(active)):
+    """HEAD 09.12 «А кто заполняет количество стен?» — приложение само; поправляют куратор ГИП, МОП и HEAD."""
+    from .closing import _can_done
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM objects WHERE id=%s AND id<>0", (oid,)).fetchone():
+            raise HTTPException(404, "Нет такого проекта")
+        if not _can_done(conn, p, oid):
+            raise HTTPException(403, "число стен поправляют куратор ГИП объекта, МОП и HEAD")
+        conn.execute("UPDATE objects SET walls=%s, walls_by=%s WHERE id=%s", (b.n, p["id"] if b.n else None, oid))
+        db.audit(conn, p["id"], "obj_walls", "objects", oid, {"n": b.n})
+        arrived(conn, oid)   # меньше стен — норма могла набраться
+        return {"norm": norm(conn, oid)}
