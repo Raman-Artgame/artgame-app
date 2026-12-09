@@ -77,12 +77,18 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(null)   // сжатие большого видео: [секунд готово, всего]
+  // HEAD 09.12 («правда не загружалось или обманывает?»): неудачные попытки копим и сами дописываем к причине «Не могу снять» —
+  // проверяющий видит, пытался ли человек и что ответило приложение, а не только его слова
+  const tries = useRef([])
+  const fault = m => { tries.current.push(m.replace(/\s*(Обрежь|Сними|Разреши|Нажми|попробуй).*$/i, '').trim()); setErr(m) }
+  const proof = () => { const t = tries.current
+    return t.length ? ` · приложение: попыток ${t.length}, последняя — «${t[t.length - 1]}»` : ' · приложение: попыток снять или выбрать видео не было' }
   const label = title || (tag === 'after' ? 'Снять видео «после»' : 'Снять видео «до»') + (optional ? ' · по желанию' : ` · от ${VIDEO_SEC} с`)
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
     const url = URL.createObjectURL(f), sec = await duration(url)
-    if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return setErr(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
+    if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return fault(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
     if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
       URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
       try {
@@ -90,7 +96,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
         setBusy(null); return set({ data: await toData(b), url: URL.createObjectURL(b) })
       } catch {
         setBusy(null)
-        return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ), а этот телефон не смог его сжать. Сними видео здесь, кнопкой выше — оно само будет нужного размера.`)
+        return fault(`Видео большое (${Math.round(f.size / 1048576)} МБ), а этот телефон не смог его сжать. Сними видео здесь, кнопкой выше — оно само будет нужного размера.`)
       }
     }
     setErr(''); set({ data: await toData(f), url })
@@ -109,9 +115,9 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
     {err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy"><input autoFocus value={why} onChange={e => setWhy(e.target.value)} placeholder="Почему? Например: камера не открывается" />
-        <button className="mini" disabled={why.trim().length < 3} onClick={() => set({ reason: why.trim() })}>Ок</button></div>}
+        <button className="mini" disabled={why.trim().length < 3} onClick={() => set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></div>}
     {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); set({ data: await toData(b), url: URL.createObjectURL(b) }) }}
-      fail={m => { setOpen(false); setErr(m) }} />}
+      fail={m => { setOpen(false); fault(m) }} />}
   </div>
 }
 
