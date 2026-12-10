@@ -149,6 +149,8 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
   const [busy, setBusy] = useState('')
   const [open, setOpen] = useState(null)
   const [all, setAll] = useState(false)
+  const [up, setUp] = useState(null)      // Малика 10.12: эскиз грузится — видно ход, повторно нажать нельзя
+  const [gone, setGone] = useState(0)     // «✕» → «Убрать?» — лишний (дублированный) эскиз в архив
   const load = () => (kind === 'media' ? api(`/media?scope=object&object_id=${obj.id}`).then(r => r.items) :
     kind === 'video' ? api(`/media?scope=object&type=video&object_id=${obj.id}`).then(r => r.items) : api(`/objects/${obj.id}/files?kind=${kind}`))
     .then(setList, () => setList([]))
@@ -172,10 +174,26 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
   }
   const addBig = async (file, k = kind, extra = {}) => {
     try {
-      await uploadBig(obj.id, k, file, p => setBusy(`${file.name}: ${Math.round(p * 100)}%`), extra)
+      const r = await uploadBig(obj.id, k, file, p => setBusy(`${file.name}: ${Math.round(p * 100)}%`), extra)
       setBusy(k === 'media' ? 'Видео загружено — HEAD посмотрит и лучшее отправит в «Продакшн».' : ''); load()
+      return r
     } catch (e) { setBusy(`Не загрузилось: ${e.message}. Нужна сеть, попробуй ещё раз.`) }
   }
+  // Эскизы пачкой: по одному, с полоской «2 из 3 · 45%»; пока идёт — кнопка заблокирована. Тот же файл второй раз сервер не добавит.
+  const addSketches = async fs => {
+    const msg = []
+    for (const [i, f] of fs.entries()) {
+      setUp({ i: i + 1, n: fs.length, name: f.name, pct: 0 })
+      try {
+        const r = await uploadBig(obj.id, kind, f, p => setUp({ i: i + 1, n: fs.length, name: f.name, pct: Math.round(p * 100) }))
+        msg.push(r?.dup ? `«${f.name}» уже есть — второй раз не добавлен.` : `«${f.name}» загружен ✓`)
+      } catch (e) { msg.push(`«${f.name}» не загрузился: ${e.message}. Нужна сеть, попробуй ещё раз.`) }
+      load()
+    }
+    setUp(null); setBusy(msg.join(' '))
+  }
+  const canDrop = f => kind === 'design' && canBig && !me._view_as && !f.approved_at && (f.uploaded_by === me.id || ['head', 'lead_designer'].includes(me.role_code))
+  const drop = f => api(`/files/${f.id}/archive`, { method: 'POST' }).then(() => { setGone(0); setBusy(`«${f.name}» убран. На Диске файл остался.`); load() }, e => { setGone(0); setBusy(e.message) })
   // HEAD 07.12: «в продакшн загружать сразу много видео» — видео пачкой, очередью с полосками (upq.jsx)
   // своя очередь у «Видео» и у «Продакшн» (07.12: загрузка из «Видео» показывалась и во вкладке «Продакшн» — HEAD путался)
   const vq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { window.dispatchEvent(new Event('artgame:prod')); setBusy(me.role_code === 'head' ? 'Видео загружены и сразу в «Продакшн».' : 'Видео загружены. Лучшее отметь ★ — HEAD решит в «Проверке».'); load() } })
@@ -193,9 +211,13 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
     {kind === 'photo' && <div className="seg snapbtns"><CamLabel multi className="btnlike" onFiles={addPhotos}>📷 Снять фото с объекта</CamLabel>
       <label className="btnlike ghost">🖼 Из галереи
       <input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && addPhotos(f) }} /></label></div>}
-    {canBig && <label className="photo"><span>⬆ Загрузить {kind === 'design' ? 'эскизы или файлы в печать' : 'файл'}</span>
+    {canBig && <label className={'photo' + (up ? ' upbusy' : '')} aria-disabled={!!up}>
+      <span>{up ? `⏳ Загружаю${up.n > 1 ? ` ${up.i} из ${up.n}` : ''}: ${up.name} · ${up.pct}%` : `⬆ Загрузить ${kind === 'design' ? 'эскизы или файлы в печать' : 'файл'}`}</span>
+      {up && <span className="bar upbar"><i style={{ width: up.pct + '%' }} /></span>}
       {/* HEAD 26.11: эскизы пачкой — на крупном объекте стен много */}
-      <input type="file" hidden multiple={kind === 'design'} onChange={async e => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) await addBig(f) }} /></label>}
+      <input type="file" hidden disabled={!!up} multiple={kind === 'design'} onChange={async e => { const fs = [...e.target.files]; e.target.value = ''; if (!fs.length || up) return
+        if (kind === 'design') await addSketches(fs); else { setUp({ i: 1, n: 1, name: fs[0].name, pct: 0 }); try { await addBig(fs[0]) } finally { setUp(null) } } }} /></label>}
+    {up && <p className="small muted">Не закрывай приложение и не нажимай ещё раз — файл грузится.</p>}
     {canVideo && <label className="photo"><span>🎥 Загрузить видео с объекта (можно сразу много)</span>
       <input type="file" accept="video/*" multiple hidden onChange={e => { const fs = [...e.target.files]; e.target.value = ''; fs.length && vq.add(fs.map(f => ({ file: f, obj: obj.id, type: 'video', err: isVid(f) ? '' : 'это не видео' }))) }} /></label>}
     {canVideo && <UpList uq={vq} />}
@@ -216,10 +238,14 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
         <button className="mthumb" onClick={() => setOpen(f)}><Thumb f={f} /></button>
         <div className="mbody"><a onClick={() => setOpen(f)}><b>{f.media_type === 'reels' ? '🎬 ' : f.media_type === 'video' ? '▶ ' : ''}{f.name}</b></a>{kind === 'design' && (f.approved_at || /утвержд/i.test(f.note || '')) && <i className="okmark small"> ✓ в работу</i>}<br />
           <span className="muted small">{f.size ? size(f.size) + ' · ' : ''}{f.by} · {new Date(f.created_at).toLocaleDateString('ru-RU')}{kind === 'video' && f.review === 'approved' ? ' · в Продакшн' : ''}</span></div>
+        <div className="mbtns">
         {kind === 'design' && canBig && !me._view_as && <button className={'mini' + (f.approved_at ? ' ghost' : '')} title="Эстафета: утверждённый эскиз увидят МОП, ГИП и бригада"
           onClick={() => api(`/design/files/${f.id}/approve`, { method: 'POST', body: { on: !f.approved_at } }).then(load, e => setBusy(e.message))}>{f.approved_at ? 'Снять' : 'В работу'}</button>}
         <button className="ghost mini" aria-label="Скачать" onClick={() => download(f)}>⬇</button>
-      </div>)}</>}
+        {canDrop(f) && (gone === f.id ? <button className="mini" onClick={() => drop(f)}>Убрать?</button>
+          : <button className="ghost mini" aria-label="Убрать лишний эскиз" title="Убрать лишний эскиз (дубль). Файл останется на Диске" onClick={() => setGone(f.id)}>✕</button>)}</div>
+      </div>)}
+      {kind === 'design' && rows.some(canDrop) && (!fold || all) && <p className="small muted">✕ — убрать лишний эскиз (дубль). Из приложения уйдёт, на Диске останется. Эскиз «в работу» сначала «Снять».</p>}</>}
     <Viewer f={open} onClose={() => setOpen(null)} list={pics && pics.length > 1 && pics.includes(open) ? pics : null} onNav={setOpen} extra={open && !me._view_as && ['photo', 'video', 'media'].includes(kind)
       ? <>{['photo', 'video'].includes(kind) && (me.role_code === 'head' || PROD.has(me.role_code)) && <StarProd key={'s' + open.id} f={open} head={me.role_code === 'head'} onDone={(r, c) => { setOpen({ ...open, review: r, review_note: c ? 'Выбрал(а) куратор ' : open.review_note }); load(); window.dispatchEvent(new Event('artgame:prod')) }} />}
         {me.role_code === 'head' && <MoveFile key={open.id} f={open} from={obj.id} onMoved={() => { setOpen(null); load() }} />}</> : null} />
