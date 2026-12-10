@@ -470,7 +470,8 @@ def done_get(oid: int, p: dict = Depends(active)):
 PROD_WHERE = """((kind='media' AND status='ready' AND gip_ok IS DISTINCT FROM false
                   AND (review='approved' OR (review='pending' AND review_note IS DISTINCT FROM 'Предложил Claude'
                                              AND coalesce(review_note, '') NOT LIKE 'Предложил(а) %%')))
-                 OR (kind='photo' AND status='ready' AND review='approved'))"""
+                 OR (kind='photo' AND status='ready' AND (review='approved'
+                     OR (review='pending' AND review_note LIKE 'Выбрал(а) куратор %%'))))"""   # HEAD 10.12: выбор куратора ГИП из отчётов
 
 
 def prod_state(conn, oid: int) -> dict:
