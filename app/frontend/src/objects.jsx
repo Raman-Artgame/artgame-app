@@ -135,8 +135,9 @@ function StarProd({ f, head, onDone }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   if (f.review === 'approved') return <p className="small okc" style={{ margin: '0 0 6px' }}>✓ В Продакшне</p>
+  if (f.review === 'pending' && (f.review_note || '').startsWith('Выбрал(а) куратор')) return <p className="small okc" style={{ margin: '0 0 6px' }}>★ В Продакшне — выбрал куратор ГИП{head ? '' : ', HEAD может вернуть'}</p>
   if (f.review === 'pending' && !head) return <p className="small muted" style={{ margin: '0 0 6px' }}>★ Предложено — ждёт HEAD</p>
-  const go = () => { setBusy(true); setErr(''); api(`/files/${f.id}/to-prod`, { method: 'POST' }).then(r => onDone(r.review), e => setErr(e.message)).finally(() => setBusy(false)) }
+  const go = () => { setBusy(true); setErr(''); api(`/files/${f.id}/to-prod`, { method: 'POST' }).then(r => onDone(r.review, r.curator), e => setErr(e.message)).finally(() => setBusy(false)) }
   return <div style={{ margin: '0 0 6px' }}><button className="mini" disabled={busy} onClick={go}>{busy ? 'Отправляю…' : head ? '★ В Продакшн' : '★ Предложить в Продакшн'}</button>
     {err && <span className="small why"> {err}</span>}</div>
 }
@@ -220,7 +221,7 @@ export function Gallery({ obj, me, start = 'design', only, skip = [], bare = fal
         <button className="ghost mini" aria-label="Скачать" onClick={() => download(f)}>⬇</button>
       </div>)}</>}
     <Viewer f={open} onClose={() => setOpen(null)} list={pics && pics.length > 1 && pics.includes(open) ? pics : null} onNav={setOpen} extra={open && !me._view_as && ['photo', 'video', 'media'].includes(kind)
-      ? <>{['photo', 'video'].includes(kind) && (me.role_code === 'head' || PROD.has(me.role_code)) && <StarProd key={'s' + open.id} f={open} head={me.role_code === 'head'} onDone={r => { setOpen({ ...open, review: r }); load(); window.dispatchEvent(new Event('artgame:prod')) }} />}
+      ? <>{['photo', 'video'].includes(kind) && (me.role_code === 'head' || PROD.has(me.role_code)) && <StarProd key={'s' + open.id} f={open} head={me.role_code === 'head'} onDone={(r, c) => { setOpen({ ...open, review: r, review_note: c ? 'Выбрал(а) куратор ' : open.review_note }); load(); window.dispatchEvent(new Event('artgame:prod')) }} />}
         {me.role_code === 'head' && <MoveFile key={open.id} f={open} from={obj.id} onMoved={() => { setOpen(null); load() }} />}</> : null} />
   </div>
 }
