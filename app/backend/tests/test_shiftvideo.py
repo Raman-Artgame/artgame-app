@@ -181,3 +181,34 @@ def test_offline_video_wait_and_late(client, team, monkeypatch):  # noqa: F811
         c.execute("UPDATE shifts SET status='cancelled' WHERE id=%s", (sid,))
     assert client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", "wall": 2, "video": VID},
                        headers=hdr(5000)).status_code == 400
+
+
+def test_big_original_video_in_parts(client, team, monkeypatch):  # noqa: F811
+    """HEAD 10.12: телефон не сжал видео из галереи (21 МБ) — оригинал уходит прямо в Google частями и встаёт к стене."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 4)
+    _finish(client, 5000, uid, 4)
+    vu = str(uuid.uuid4())
+    req = {"client_uid": vu, "tag": "after", "wall": 1, "name": "IMG_0042.MOV", "mime": "video/quicktime", "size": 21_000_000}
+    assert client.post(f"/api/shifts/by-uid/{uid}/video-big", json=req, headers=hdr(2000)).status_code == 404   # чужая смена
+    r = client.post(f"/api/shifts/by-uid/{uid}/video-big", json=req, headers=hdr(5000)).json()
+    assert r["upload_url"] == "https://upload.example/session"
+    parent, size, mime = FakeDrive.pending
+    assert size == 21_000_000 and mime == "video/quicktime"
+    # повтор из очереди (ссылка потерялась) — тот же файл, не второй
+    assert client.post(f"/api/shifts/by-uid/{uid}/video-big", json=req, headers=hdr(5000)).json()["file_id"] == r["file_id"]
+    FakeDrive.store["drvBIGVIDEO1"] = {"parents": [parent], "size": "21000000", "mimeType": mime, "data": b""}
+    FakeDrive.store["drvWRONGSIZE"] = {"parents": [parent], "size": "5", "mimeType": mime, "data": b""}
+    done = {"tag": "after", "wall": 1}
+    assert client.post(f"/api/shifts/by-uid/{uid}/video-big/{r['file_id']}/done", json={**done, "drive_id": "drvWRONGSIZE"}, headers=hdr(5000)).status_code == 400
+    assert client.post(f"/api/shifts/by-uid/{uid}/video-big/{r['file_id']}/done", json={**done, "drive_id": "drvBIGVIDEO1"}, headers=hdr(5000)).json()["ok"]
+    with db.pool.connection() as c:
+        v = c.execute("SELECT * FROM shift_videos WHERE shift_id=%s AND wall=1 AND tag='after'", (sid,)).fetchone()
+        f = c.execute("SELECT * FROM files WHERE id=%s", (r["file_id"],)).fetchone()
+    assert v["file_id"] == r["file_id"] and f["status"] == "ready" and f["drive_id"] == "drvBIGVIDEO1"
+    # видео уже стоит — повтор «начать» сразу «готово»
+    assert client.post(f"/api/shifts/by-uid/{uid}/video-big", json=req, headers=hdr(5000)).json()["done"]
+    from artgame import shiftvideo
+    with db.pool.connection() as c:
+        s = c.execute("SELECT * FROM shifts WHERE id=%s", (sid,)).fetchone()
+        assert not [x for x in shiftvideo.flags(c, s) if x["code"] in ("video", "video_wait")]

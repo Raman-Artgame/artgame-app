@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { uuid } from './api.js'
+import { enqueue, enqueueBig } from './queue.js'
 
 // Видео «до» и «после» смены (HEAD 03.12: «чтобы ребята делали фотографии и видео короткие до и после обязательно каждый день…
 // с подсказками»; «строго, как с фото»). Запись в приложении: задняя камера, 720p, ~1,2 Мбит/с — 10 с ≈ 1,5 МБ, сама
@@ -72,6 +74,14 @@ export const shrink = (file, onSec) => new Promise((ok, no) => {
   v.src = url
 })
 
+// Отправить видео стены в очередь телефона: обычное (сжатое) — одним запросом, большой оригинал — частями прямо в Google
+export const hasVid = v => !!(v?.data || v?.big)
+export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, vid, opts) {
+  const base = `/shifts/by-uid/${shiftUid}/video`, meta = { client_uid: uuid(), wall, tag, close_kept }
+  if (vid?.big) return enqueueBig(base + '-big', meta, vid.big)
+  return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
+}
+
 export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
@@ -95,14 +105,16 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
         const b = await shrink(f, (n, all) => setBusy([n, all]))
         setBusy(null); return set({ data: await toData(b), url: URL.createObjectURL(b) })
       } catch {
-        setBusy(null)
-        return fault(`Видео большое (${Math.round(f.size / 1048576)} МБ), а этот телефон не смог его сжать. Сними видео здесь, кнопкой выше — оно само будет нужного размера.`)
+        // HEAD 10.12 (стена 2: «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео не ушло совсем):
+        // не сжалось — берём оригинал как есть; уйдёт после «Закончить» частями и в фоне, пока есть сеть
+        setBusy(null); return set({ big: f, url: URL.createObjectURL(f), mb: Math.round(f.size / 1048576) })
       }
     }
     setErr(''); set({ data: await toData(f), url })
   }
-  if (value?.data) return <div className="vsnap done">
+  if (value?.data || value?.big) return <div className="vsnap done">
     <video src={value.url} playsInline muted controls preload="metadata" />
+    {value.big && <p className="small muted">Видео большое ({value.mb} МБ), телефон не сжал — уйдёт как есть, частями и в фоне. Догрузку видно в «Кабинете».</p>}
     <div className="row small"><span>✓ Видео «{tag === 'after' ? 'после' : 'до'}» снято</span><a onClick={() => { URL.revokeObjectURL(value.url); set(null) }}>Переснять</a></div>
   </div>
   if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>

@@ -7,7 +7,7 @@ import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
 import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
-import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
+import { MAX_WALLS, VideoSnap, VideoTips, WallShot, hasVid, sendVideo, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
 import { FbFiles } from './feedback.jsx'
 import { ProdReview } from './production.jsx'
@@ -74,7 +74,7 @@ const LKEY = 'artgame.shift.open'
 // Черновик формы смены на телефоне (Маликов 05.12: свернул приложение — снятые видео и фото стен обнулились).
 // Пишем в IndexedDB через секунду после изменения и сразу при сворачивании; при открытии возвращаем. Ссылка на видео
 // (blob:) после перезапуска не живёт — показываем само видео из data:. «Проверяю общий план…» на середине — «не проверено».
-const fixWall = w => ({ ...w, ...(w.vid?.data ? { vid: { data: w.vid.data, url: w.vid.data } } : {}), ...(w.frame === 'checking' ? { frame: 'unchecked' } : {}) })
+const fixWall = w => ({ ...w, ...(w.vid?.data ? { vid: { data: w.vid.data, url: w.vid.data } } : w.vid?.big ? { vid: { ...w.vid, url: URL.createObjectURL(w.vid.big) } } : {}), ...(w.frame === 'checking' ? { frame: 'unchecked' } : {}) })
 function useDraft(key, value, restore) {
   const [back, setBack] = useState(false)   // черновик возвращён
   const loaded = useRef(false)
@@ -430,8 +430,8 @@ function StartObject({ d, onStarted, onRoad }) {
       // HEAD 03.12: видео «до» — следом в очередь (уйдёт после «Начать», без сети — когда появится); смену не держит
       walls.forEach((w, i) => {
         if (i) enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'before', photo: w.photo }).catch(() => {})
-        if (w.vid?.data || w.frame === 'kept') enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'before', close_kept: w.frame === 'kept',
-          ...(w.vid?.data ? { video: w.vid.data } : { reason: 'видео «до» не снимал' }) }).catch(() => {})
+        if (hasVid(w.vid) || w.frame === 'kept') sendVideo(o.client_uid, { wall: i + 1, tag: 'before', close_kept: w.frame === 'kept', reason: 'видео «до» не снимал' },
+          hasVid(w.vid) ? w.vid : null).catch(() => {})
       })
       for (const x of pics) enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'before' }).catch(() => {})
       draftDel('start')
@@ -514,8 +514,7 @@ function Running({ o, d, done }) {
       for (const x of pics) await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' }, q)
       if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
         if (i) await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo }, q)
-        await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
-          ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) }, q)
+        await sendVideo(o.client_uid, { wall: i + 1, tag: 'after', close_kept: w.frame === 'kept' }, w.vid, q)   // большой оригинал — частями (HEAD 10.12)
       }
       // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
       draftDel(o.client_uid)
@@ -651,7 +650,7 @@ export function QueueStatus() {
   return <div className="card qstat">
     <b>⏳ Ждут загрузки: {parts.join(', ')}</b>
     <span className="small muted">{off ? 'Нет интернета. Всё сохранено на телефоне и догрузится само, когда появится сеть.'
-      : q.busy ? 'Отправляю… На слабой сети видео идёт несколько минут.' : 'Сеть слабая — пробую снова каждые 15 секунд.'}</span>
+      : q.busy ? (q.pct != null ? `Отправляю большое видео частями: ${q.pct}%. Оборвётся сеть — продолжу с этого места.` : 'Отправляю… На слабой сети видео идёт несколько минут.') : 'Сеть слабая — пробую снова каждые 15 секунд.'}</span>
     <span className="small muted">Закрыл приложение — просто открой его, когда будет интернет, догрузка продолжится.</span>
     {unsaved() && <b className="small why">Не закрывай приложение, пока не уйдёт: память телефона заполнена.</b>}
     {!off && !q.busy && <button className="ghost mini" onClick={() => flush()}>Отправить сейчас</button>}
@@ -670,13 +669,13 @@ function LateVideo({ s }) {
   if (!miss.length || s.video_wait) return null
   const many = walls.length > 1
   const send = async () => {
-    await enqueue(`/shifts/by-uid/${s.client_uid}/video`, { client_uid: uuid(), wall: open, tag: 'after', video: vid.data }, { wait: false })
+    await sendVideo(s.client_uid, { wall: open, tag: 'after' }, vid, { wait: false })
     URL.revokeObjectURL(vid.url); setSent(a => [...a, open]); setOpen(null); setVid(null)
   }
   if (open) return <div className="latevid">
     <b className="small">Видео «после»{many ? ` · стена ${open}` : ''}</b>
     <VideoSnap value={vid} set={setVid} tag="after" optional title={`Снять видео «после» · от 8 с`} />
-    <div className="seg">{vid?.data && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
+    <div className="seg">{hasVid(vid) && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
   </div>
   return <div className="small">{miss.map(n => <a key={n} className="linkbtn" onClick={() => setOpen(n)}>🎬 Дослать видео «после»{many ? ` · стена ${n}` : ''} </a>)}
     {sent.length > 0 && <span className="muted"> · видео в очереди, догрузится само</span>}</div>
