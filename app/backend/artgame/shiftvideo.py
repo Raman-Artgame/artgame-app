@@ -11,7 +11,7 @@ import sys
 from datetime import datetime
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from . import db, drive
@@ -88,6 +88,105 @@ def add_video(shift_uid: UUID, b: VideoIn, p: dict = Depends(active)):
         from . import photocheck   # видео дошло (или причина) — проверка смены заново
         photocheck.redo(conn, s["id"])
     return {"ok": True, "file_id": fid}
+
+
+# ---------- большое видео без сжатия (HEAD 10.12) ----------
+# «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео стены не уходило совсем. Теперь телефон, который не сжал,
+# шлёт оригинал: сервер выдаёт ссылку загрузки Google, телефон грузит прямо туда частями и в фоне (обрыв — продолжает с места),
+# потом сообщает «готово», и видео встаёт к стене смены как обычное. Сервер сам файл не пропускает.
+MAX_ORIG = 1_000_000_000   # 1 ГБ: минута 4K с iPhone ~400 МБ, с запасом
+
+
+class BigVideoIn(BaseModel):
+    client_uid: UUID
+    tag: str = Field(pattern="^(before|after)$")
+    wall: int = Field(default=1, ge=1, le=WALLS)
+    close_kept: bool = False
+    name: str = Field(default="video.mp4", max_length=200)
+    mime: str = Field(default="video/mp4", max_length=100)
+    size: int = Field(gt=0, le=MAX_ORIG)
+
+
+def _shift(conn, shift_uid: UUID, p: dict) -> dict:
+    s = conn.execute("SELECT * FROM shifts WHERE client_uid=%s AND person_id=%s", (shift_uid, p["id"])).fetchone()
+    if not s:
+        raise HTTPException(404, "Смена не найдена")
+    if s["status"] == "cancelled" or not s["object_id"] or s["kind"] != "work":
+        raise HTTPException(400, "Видео добавляется к смене на объекте")
+    return s
+
+
+@router.post("/shifts/by-uid/{shift_uid}/video-big")
+def big_start(shift_uid: UUID, b: BigVideoIn, request: Request, p: dict = Depends(active)):
+    """Оригинал видео, который телефон не смог сжать: ссылка загрузки прямо в Google («МЕДИА / Отчёты» сделки)."""
+    from .config import settings
+    mime = b.mime.split(";")[0] if b.mime.startswith("video/") else "video/mp4"
+    uid = uuid5(b.client_uid, "video")
+    with db.pool.connection() as conn, conn.transaction():
+        s = _shift(conn, shift_uid, p)
+        old = conn.execute("SELECT file_id FROM shift_videos WHERE shift_id=%s AND wall=%s AND tag=%s", (s["id"], b.wall, b.tag)).fetchone()
+        if old and old["file_id"]:
+            return {"done": True, "repeat": True}
+        obj = conn.execute("SELECT * FROM objects WHERE id=%s", (s["object_id"],)).fetchone()
+        name = f"{datetime.now().strftime('%Y-%m-%d %H-%M')} {p['full_name']} — видео {TAG_RU[b.tag]} смены" + (f", стена {b.wall}" if b.wall > 1 else "")
+        f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, note, status, uploaded_by)
+                            VALUES (%s,%s,'photo',%s,%s,%s,%s,'uploading',%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
+                         (uid, obj["id"], name, mime, b.size, f"видео {TAG_RU[b.tag]} смены, без сжатия", p["id"])).fetchone() \
+            or conn.execute("SELECT * FROM files WHERE client_uid=%s", (uid,)).fetchone()
+        if f["status"] == "ready":   # загрузка дошла, а «готово» потерялось — ставим к стене
+            _bind(conn, p, s, b.wall, b.tag, f["id"], b.close_kept)
+            return {"done": True, "file_id": f["id"]}
+        origin = request.headers.get("origin") or settings.public_origin
+        try:
+            d = drive.Drive()
+            url = d.resumable(drive.folder_of(conn, obj, "photo", d), name + drive._ext(mime), mime, b.size, origin)
+        except Exception as ex:  # noqa: BLE001
+            raise drive.fail(ex)
+        return {"file_id": f["id"], "upload_url": url}
+
+
+class BigDoneIn(BaseModel):
+    drive_id: str = Field(min_length=10, max_length=100)
+    tag: str = Field(pattern="^(before|after)$")
+    wall: int = Field(default=1, ge=1, le=WALLS)
+    close_kept: bool = False
+
+
+@router.post("/shifts/by-uid/{shift_uid}/video-big/{file_id}/done")
+def big_done(shift_uid: UUID, file_id: int, b: BigDoneIn, p: dict = Depends(active)):
+    """Телефон догрузил оригинал: сверяем на Диске папку и размер, ставим видео к стене смены."""
+    with db.pool.connection() as conn:
+        s = _shift(conn, shift_uid, p)
+        f = conn.execute("SELECT * FROM files WHERE id=%s AND uploaded_by=%s AND object_id=%s", (file_id, p["id"], s["object_id"])).fetchone()
+        if not f:
+            raise HTTPException(404, "Файл не найден")
+        obj = conn.execute("SELECT * FROM objects WHERE id=%s", (s["object_id"],)).fetchone()
+    if f["status"] != "ready":
+        try:   # к Google — без открытого соединения с базой
+            d = drive.Drive()
+            m = d.meta(b.drive_id)
+            with db.pool.connection() as conn:
+                folder = drive.folder_of(conn, obj, "photo", d)
+        except Exception as ex:  # noqa: BLE001
+            raise drive.fail(ex)
+        if folder not in m.get("parents", []) or int(m.get("size", -1)) != f["size"]:
+            raise HTTPException(400, "Видео на Диске не совпало — отправь ещё раз")
+    with db.pool.connection() as conn, conn.transaction():
+        if f["status"] != "ready":
+            conn.execute("UPDATE files SET drive_id=%s, status='ready' WHERE id=%s", (b.drive_id, file_id))
+            db.audit(conn, p["id"], "file_add", "files", file_id, {"kind": "video", "object": obj["id"], "shift": s["id"], "orig": True})
+        _bind(conn, p, s, b.wall, b.tag, file_id, b.close_kept)
+    return {"ok": True, "file_id": file_id}
+
+
+def _bind(conn, p: dict, s: dict, wall: int, tag: str, fid: int, close_kept: bool) -> None:
+    """Видео — к стене смены (как в add_video) и проверка смены заново."""
+    conn.execute("""INSERT INTO shift_videos (shift_id, wall, tag, file_id, reason, close_kept) VALUES (%s,%s,%s,%s,NULL,%s)
+                    ON CONFLICT (shift_id, wall, tag) DO UPDATE SET file_id=coalesce(shift_videos.file_id, EXCLUDED.file_id), reason=NULL,
+                      close_kept=shift_videos.close_kept OR EXCLUDED.close_kept""", (s["id"], wall, tag, fid, close_kept))
+    db.audit(conn, p["id"], "shift_video", "shifts", s["id"], {"wall": wall, "tag": tag, "file": fid, "orig": True})
+    from . import photocheck
+    photocheck.redo(conn, s["id"])
 
 
 def attach(conn, rows: list[dict]) -> None:
