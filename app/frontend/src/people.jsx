@@ -33,7 +33,7 @@ export function People({ ROLE, ZONE, openViewAs, rulesOf, owner }) {
     return <><PersonCard key={cp.id} p={cp} ROLE={ROLE} close={() => setCard(null)} openSettings={cp.status === 'pending' || !cp.role_code}
       path={G && <section className="card tmsec"><div className="tmhead"><h3>Путь · {G.step}</h3><b>{c.conf}/{G.check.length}</b></div>
         <div className="tpbar"><i style={{ width: `${100 * c.conf / G.check.length}%` }} /><i className="w" style={{ width: `${100 * (c.marked - c.conf) / G.check.length}%` }} /></div></section>}
-      settings={<PersonEdit p={cp} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} />} />
+      settings={<PersonEdit p={cp} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} owner={owner} />} />
       {err && <p className="small why">{err}</p>}</> }
   // Плашки отделов (HEAD 11.11): «ждут роли» сверху, потом отделы, внизу — у кого вход закрыт.
   const groups = DEPTS.map(([t, roles]) => [t, list.filter(p => p.status !== 'blocked' && p.status !== 'pending' && roles.includes(p.role_code || ''))])
@@ -102,7 +102,7 @@ function OnboardAsk({ p }) {
   return <div className="seg"><button className="ghost mini" onClick={ask}>📜 Попросить принять соглашение о неразглашении и ИС</button>{msg && <span className="small muted"> {msg}</span>}</div>
 }
 
-function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf }) {
+function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf, owner }) {
   const [rules, setRules] = useState(false)
   return <>
     <div className="pedit">
