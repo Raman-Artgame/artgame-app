@@ -1,0 +1,107 @@
+// Игра, этап 1 (HEAD 10.12): вкладка «Игра» только у HEAD и у того, кому он открыл; опыт за принятые смены; экран по правкам
+// дизайнера — только ранг (без лиги и «LV»), полоса опыта приклеена к нижнему блоку, всё по сетке 16 px; магазин — вещи героя,
+// инвентарь — купленное. API — e2e/fake_api.py.
+const { chromium } = require('playwright')
+const { execSync } = require('child_process')
+const assert = require('assert')
+const BE = __dirname + '/../backend'
+const PY = process.env.PY || `${BE}/.venv/bin/python`
+const sign = id => execSync(`cd ${BE} && ${PY} -c "import sys;sys.path+=['tests'];from conftest import make_init_data;print(make_init_data({'id':${id},'first_name':'Тест'}))"`).toString().trim()
+const API = 'http://127.0.0.1:8100/api'
+const call = async (id, path, body) => (await fetch(API + path, { method: body ? 'POST' : 'GET',
+  headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
+const sql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qAtc "${q}"`).toString().trim()
+const shots = process.env.SHOTS || '/var/tmp'
+const uid = () => require('crypto').randomUUID()
+
+;(async () => {
+  const b = await chromium.launch()
+  await call(1000, '/register', { full_name: 'Раман Холопов' })
+  await call(1000, '/_e2e/consts', { 'pay.artist.shift': 15000, 'pay.artist.hour': 1500, 'pay.chief.shift': 20000, 'shift.hours': 10,
+    'game.xp.shift5': 100, 'game.xp.shift4': 80, 'game.xp.shift3': 60, 'game.xp.test': 2, 'game.rank.writer': 150, 'game.rank.master': 10000,
+    'game.bal.per100xp': 50, 'game.shop.hat': 40, 'game.shop.top': 80, 'game.shop.bot': 60, 'game.shop.shoe': 60, 'game.shop.acc': 30 })
+  sql(`INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе', 'Астана', 'UC_AV00QK') ON CONFLICT DO NOTHING`)
+  const ids = {}
+  for (const [tg, name, role] of [[2000, 'Игрок Тестовый', 'artist'], [2100, 'Без Доступа', 'artist'], [3000, 'Главный Тестовый', 'lead_artist']]) {
+    ids[tg] = (await call(tg, '/register', { full_name: name })).id
+    await call(1000, `/people/${ids[tg]}`, { role_code: role, zones: ['mural'] })
+  }
+  await call(1000, `/people/${ids[2000]}`, { game: true })
+  for (const stars of [5, 4]) {
+    const s = await call(2000, '/shifts', { client_uid: uid(), object_id: 731, zone_code: 'mural', started_at: `2026-12-0${stars}T09:00:00+05:00`, ended_at: `2026-12-0${stars}T19:00:00+05:00` })
+    await call(3000, `/shift/${s.id}/rate`, { stars, note: 'ровный контур, чисто сдал' })
+    await call(1000, `/shift/${s.id}/review`, { approve: true })
+  }
+  const open = async tg => {
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 })
+    const d = sign(tg)
+    await ctx.addInitScript(d => { window.Telegram = { WebApp: { initData: d, initDataUnsafe: { user: { first_name: 'Т' } }, ready() {} } } }, d)
+    await ctx.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
+    await ctx.route('https://fonts.googleapis.com/**', r => r.fulfill({ body: '', contentType: 'text/css' }))
+    const p = await ctx.newPage()
+    p.on('pageerror', e => { throw e })
+    await p.goto('http://127.0.0.1:4173/')
+    await p.locator('nav').first().waitFor()
+    return p
+  }
+  const fits = async (p, what) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${what}: ничего не уезжает вбок`)
+
+  // 1) у сотрудника без доступа вкладки нет
+  let p = await open(2100)
+  assert.strictEqual(await p.locator('nav').getByRole('button', { name: 'Игра' }).count(), 0, 'без доступа вкладки «Игра» нет')
+  await p.context().close()
+
+  // 2) у того, кому HEAD открыл: герой, ранг по опыту, сетка
+  p = await open(2000)
+  await p.locator('nav').getByRole('button', { name: 'Игра' }).click()
+  await p.locator('.gmhero svg').waitFor()
+  assert.ok(/Райтер/.test(await p.locator('.gmbar').innerText()), 'ранг по опыту: 180 → Райтер')
+  assert.ok(/180 \/ 10 000 XP/.test(await p.locator('.gmbar').innerText()), 'полоса опыта')
+  assert.strictEqual(await p.locator('.gm').getByText(/LV|Лига/).count(), 0, 'нет «LV» и лиги')
+  const box = async s => p.locator(s).boundingBox()
+  const [cur, lv, menu, top] = [await box('.gmcur'), await box('.gmlv'), await box('.gmmenu'), await box('.gmtop')]
+  for (const [n, r] of [['валюты', cur], ['ранг и опыт', lv], ['нижний блок', menu], ['шапка', top]]) {
+    assert.ok(Math.abs(r.x - 16) < 1 && Math.abs(r.x + r.width - 374) < 1, `${n}: по сетке 16 px от краёв (${r.x}–${r.x + r.width})`)
+  }
+  assert.ok(menu.y - (lv.y + lv.height) <= 12, 'полоса опыта приклеена к нижнему блоку')
+  const hr = await box('.gmhero')
+  assert.ok(hr.height > 380, `герой занимает всю область между валютами и опытом (${hr.height})`)
+  await fits(p, 'герой')
+  await p.screenshot({ path: `${shots}/igra-1-geroy.png` })
+
+  // 3) задачи: за что опыт — из настоящих смен
+  await p.locator('.gmmenu').getByRole('button', { name: 'Задачи' }).click()
+  assert.ok(/× 1 = 100/.test(await p.locator('.gmrow', { hasText: 'Смена принята на 5★' }).innerText()), 'смена на 5★ посчитана')
+  assert.strictEqual(await p.locator('.gmwarn').count(), 0, 'незаданные ключи видит только HEAD')
+  await fits(p, 'задачи'); await p.screenshot({ path: `${shots}/igra-2-zadachi.png` })
+
+  // 4) магазин: только вещи героя, 5 разделов; покупка → инвентарь → надеть
+  await p.locator('.gmmenu').getByRole('button', { name: 'Магазин' }).click()
+  assert.deepStrictEqual(await p.locator('.gmchips button').allInnerTexts(), ['Голова', 'Верх', 'Штаны', 'Ботинки', 'Аксессуары'])
+  await p.locator('.gmit', { hasText: 'Кепка' }).getByRole('button').click()
+  await p.locator('.gmit', { hasText: 'Кепка' }).getByRole('button', { name: 'В инвентаре' }).waitFor()
+  assert.ok(/50/.test(await p.locator('.gmcur').first().innerText()), 'баллоны списаны: 90 − 40')
+  await fits(p, 'магазин'); await p.screenshot({ path: `${shots}/igra-3-magazin.png` })
+  await p.locator('.gmmenu').getByRole('button', { name: 'Инвентарь' }).click()
+  assert.strictEqual(await p.locator('.gmgrid .gmit').count(), 2, 'в инвентаре базовый образ и купленная кепка')
+  await p.locator('.gmit', { hasText: 'Кепка' }).click()
+  await p.locator('.gmit.on', { hasText: 'Кепка' }).waitFor()
+  await fits(p, 'инвентарь'); await p.screenshot({ path: `${shots}/igra-4-inventar.png` })
+  await p.locator('.gmmenu').getByRole('button', { name: 'Герой' }).click()
+  await p.locator('.gmhero svg').waitFor(); await p.waitForTimeout(300)
+  await p.screenshot({ path: `${shots}/igra-5-geroy-v-kepke.png` })
+  await p.context().close()
+
+  // 5) HEAD: игра в «Ещё», свой герой, список незаданных ключей; галочка «Игра (тест)» в «Команде»
+  p = await open(1000)
+  await p.locator('nav').getByRole('button', { name: 'Ещё' }).click()
+  await p.getByRole('button', { name: 'Игра' }).click()
+  await p.locator('.gmhero svg').waitFor()
+  await p.screenshot({ path: `${shots}/igra-6-head.png` })
+  await p.locator('.gmmenu').getByRole('button', { name: 'Задачи' }).click()
+  assert.ok(/game\.xp\.deal/.test(await p.locator('.gmwarn').innerText()), 'HEAD видит, каких ключей нет в «Значениях»')
+  await p.context().close()
+  assert.strictEqual(sql(`SELECT count(*) FROM people WHERE game`), '1', 'доступ открыт одному человеку')
+  await b.close()
+  console.log('igra: ok')
+})().catch(e => { console.error(e); process.exit(1) })
