@@ -3,6 +3,27 @@ import { api } from './api.js'
 import { Sheet } from './ui.jsx'
 import { Skeleton, cleanTitle } from './crm.jsx'
 
+// HEAD 09.12: норма продакшна по стенам — на стену prod.wall.photos фото и prod.wall.videos видео («Значения»)
+export const normText = n => n ? `фото ${n.photo} из ${n.need_photo} · видео ${n.video} из ${n.need_video}` +
+  (n.ok ? ' ✓' : ` — ещё ${[n.left_photo && `${n.left_photo} фото`, n.left_video && `${n.left_video} видео`].filter(Boolean).join(' и ')}`) : ''
+
+// «Стен: 4 · поправить» — число стен приложение считает само; куратор ГИП, МОП, HEAD поправляют (HEAD 09.12)
+export function WallsLine({ id, n, can, onDone }) {
+  const [ed, setEd] = useState(null)
+  const [err, setErr] = useState('')
+  if (!n) return null
+  const save = v => api(`/objects/${id}/walls`, { method: 'POST', body: { n: v } }).then(r => { setEd(null); setErr(''); onDone && onDone(r.norm) }, e => setErr(e.message))
+  return <div className="small wallsline">
+    Стен: <b>{n.walls}</b> <span className="muted">{n.walls_manual ? `· поправил${n.walls_by ? ' ' + n.walls_by : 'и'} (само: ${n.walls_auto})` : `· ${n.walls_from}`}</span>
+    {can && ed === null && <> · <button className="linkbtn" onClick={() => setEd(String(n.walls))}>поправить</button></>}
+    {ed !== null && <span className="donerow"><input type="number" min="1" max="99" value={ed} onChange={e => setEd(e.target.value)} aria-label="Стен на объекте" style={{ width: 70 }} />
+      <button className="mini" disabled={!(+ed >= 1 && +ed <= 99)} onClick={() => save(+ed)}>Сохранить</button>
+      {n.walls_manual && <button className="mini ghost" onClick={() => save(null)}>Считать само</button>}
+      <button className="mini ghost" onClick={() => setEd(null)}>Отмена</button></span>}
+    {err && <span className="why"> {err}</span>}
+  </div>
+}
+
 // Закрытие сделки через HEAD (HEAD 12.11 «Да, по рекомендациям»). МОП: шаг «Закрытие» в карточке сделки — 12 пунктов (12-й — Продакшн, HEAD 12.11)
 // (их проверяет приложение) и кнопка «На закрытие». HEAD: заявки на Пульте, паспорт сделки, «Закрыть» или «Вернуть».
 const tg = n => Math.round(n || 0).toLocaleString('ru-RU') + ' ₸'
@@ -69,7 +90,9 @@ export function DoneBox({ id, onSaved, compact }) {
   const body = <>
     {d.done_on ? <p className="small">Работы сданы <b>{dm(d.done_on)}</b>{d.done_by ? ` · отметил ${d.done_by}` : ''}</p>
       : <p className="small muted">Дата сдачи ещё не отмечена{d.last_shift ? ` · последняя смена ${dm(d.last_shift)}` : ''}.</p>}
-    {d.prod && (d.can_edit || compact) && <p className={'small ' + (d.prod.has ? 'muted' : 'why')}>{d.prod.has
+    {d.prod && (d.can_edit || compact) && <p className={'small ' + (d.prod.has ? 'muted' : 'why')}>{d.prod.norm && (d.prod.photo || d.prod.video || d.prod.reels)
+      ? `Продакшн по норме: ${normText(d.prod.norm)}${d.prod.wait ? ` · ждут HEAD: ${d.prod.wait}` : ''}`
+      : d.prod.has
       ? `Продакшн: ${[d.prod.photo && `фото ${d.prod.photo}`, d.prod.video && `видео ${d.prod.video}`, d.prod.reels && `рилс ${d.prod.reels}`].filter(Boolean).join(', ')}${d.prod.wait ? ` · ждут HEAD: ${d.prod.wait}` : ''}${d.prod.approved ? ` · утверждено: ${d.prod.approved}` : ''}`
       : d.done_on ? 'Продакшн ещё не загружен — фото и видео грузятся в блоке «Продакшн», это может сделать любой из бригады.'
       : 'Продакшн по объекту не загружен. Сдачу отметить можно; после неё куратору ГИП пойдут напоминания, загрузить может любой из бригады.'}</p>}

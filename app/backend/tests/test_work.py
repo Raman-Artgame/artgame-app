@@ -41,12 +41,12 @@ def test_shift_flow(client):
     # мастер печати не видит роспись, главный художник видит
     assert client.get("/api/review", headers=hdr(4000)).json()["shifts"] == []
     assert [x["id"] for x in client.get("/api/review", headers=hdr(3000)).json()["shifts"]] == [s1["id"]]
-    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5}, headers=hdr(4000)).status_code == 403
+    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(4000)).status_code == 403
     # HEAD 11.11: куратор оценивает (1–2 — с комментарием), утверждает только HEAD
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": True}, headers=hdr(3000)).status_code == 403
     assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 2}, headers=hdr(3000)).status_code == 400
     assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 2, "note": "грязно"}, headers=hdr(3000)).json()["ok"]
-    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5}, headers=hdr(3000)).status_code == 403   # второй раз — нет
+    assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(3000)).status_code == 403   # второй раз — нет
     # отказ без причины — нельзя
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": False}, headers=hdr(1000)).status_code == 400
     assert client.post(f"/api/shift/{s1['id']}/review", json={"approve": True}, headers=hdr(1000)).json()["status"] == "approved"
@@ -107,3 +107,30 @@ def test_receipt_drive_down_is_retryable(client, monkeypatch):
             "amount": 1, "receipt": "data:image/jpeg;base64,/9j/AA=="}
     assert client.post("/api/expenses", json=body, headers=hdr(2000)).status_code == 502
     assert client.get("/api/my", headers=hdr(2000)).json()["expenses"] == []
+
+
+def test_restore_cancelled(client):
+    """HEAD 09.12 (Кука): случайно отменил — сам жмёт «вернуть», запись встаёт как была; чужую и старую — нельзя."""
+    setup_people(client)
+    body = {"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural",
+            "started_at": T0, "ended_at": T1, "area_m2": 5, "complexity": "medium"}
+    s1 = client.post("/api/shifts", json=body, headers=hdr(2000)).json()["id"]
+    assert client.post(f"/api/shift/{s1}/restore", headers=hdr(2000)).status_code == 409   # не отменена
+    assert client.post(f"/api/shift/{s1}/cancel", headers=hdr(2000)).json()["ok"]
+    assert client.post(f"/api/shift/{s1}/restore", headers=hdr(5000)).status_code == 409   # чужая
+    assert client.post(f"/api/shift/{s1}/restore", headers=hdr(2000)).json()["status"] == "submitted"
+    assert client.get("/api/my", headers=hdr(2000)).json()["shifts"][0]["status"] == "submitted"
+    # идущая смена — снова идёт
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, status)
+                     VALUES (%s, (SELECT id FROM people WHERE tg_id=2000), 731, 'mural', now(), 'open')""", (str(uuid.uuid4()),))
+    sid = client.get("/api/shifts/open", headers=hdr(2000)).json()["shift"]["id"]
+    assert client.post(f"/api/shift/{sid}/cancel", headers=hdr(2000)).json()["ok"]
+    assert client.get("/api/shifts/open", headers=hdr(2000)).json()["shift"] is None
+    assert client.post(f"/api/shift/{sid}/restore", headers=hdr(2000)).json()["status"] == "open"
+    assert client.get("/api/shifts/open", headers=hdr(2000)).json()["shift"]["id"] == sid
+    # отменена давно — уже нельзя
+    assert client.post(f"/api/shift/{s1}/cancel", headers=hdr(2000)).json()["ok"]
+    with db.pool.connection() as c:
+        c.execute("UPDATE audit_log SET at = now() - interval '4 days' WHERE action='shift_cancel' AND entity_id=%s", (str(s1),))
+    assert client.post(f"/api/shift/{s1}/restore", headers=hdr(2000)).status_code == 409

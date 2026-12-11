@@ -48,7 +48,9 @@ export function ReplyBox({ entity, id, onClose, onLose, scripts, focus, title = 
     {r && <>
       {r.waiting_min > 0 && <p className="small why">Клиент ждёт ответа {r.waiting_min < 60 ? r.waiting_min + ' мин' : Math.floor(r.waiting_min / 60) + ' ч'}</p>}
       {r.last.length > 0 ? <div className="rlast">{r.last.map((m, i) => <div key={i} className={'rmsg ' + m.who}>
-        <span className="small muted">{m.who === 'client' ? 'Клиент' : m.who === 'bot' ? 'Бот' : 'Вы'} · {hm(m.at)}</span><div>{m.text}</div></div>)}</div>
+        <span className="small muted">{m.who === 'client' ? 'Клиент' : m.who === 'bot' ? 'Бот' : 'Вы'} · {hm(m.at)}</span>{m.text && <div>{m.text}</div>}
+        {(m.audio || []).map(u => <audio key={u} className="raudio" controls preload="none" src={u} />)}
+        {m.audio?.length > 0 && !m.text && <div className="small muted">🎙 голосовое · текст появится через пару минут</div>}</div>)}</div>
         : <p className="small muted">{r.chat ? 'В переписке пока пусто.' : entity === 'deal' ? 'Переписки в WhatsApp или Instagram нет — позвоните клиенту или возьмите готовую реплику своего шага.'
           : 'Переписки в WhatsApp или Instagram нет — текст для первого сообщения или звонка.'}</p>}
       {!(r.chat || entity === 'lead') && link && <div className="dealbtns"><a className="btn ghost mini" href={link} target="_blank" rel="noreferrer">Открыть переписку в Битриксе</a></div>}

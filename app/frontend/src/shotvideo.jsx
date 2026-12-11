@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { uuid } from './api.js'
+import { enqueue, enqueueBig } from './queue.js'
 
 // Видео «до» и «после» смены (HEAD 03.12: «чтобы ребята делали фотографии и видео короткие до и после обязательно каждый день…
 // с подсказками»; «строго, как с фото»). Запись в приложении: задняя камера, 720p, ~1,2 Мбит/с — 10 с ≈ 1,5 МБ, сама
@@ -37,21 +39,82 @@ const duration = url => new Promise(ok => {
   setTimeout(() => ok(null), 5000)
 })
 
+// HEAD 08.12 (Арслан Уразалинов: видео 22 МБ не брало, обрезал — «меньше 8 с», 40 минут сжимал на сторонних сайтах):
+// большое видео из галереи телефон сам пережимает — проигрывает его в фоне и записывает заново 720p, ~1,2 Мбит/с, первые
+// VIDEO_MAX секунд (20 с ≈ 3 МБ). Человеку ничего обрезать и сжимать не надо. Не вышло (старый телефон) — честная просьба.
+export const shrink = (file, onSec) => new Promise((ok, no) => {
+  const url = URL.createObjectURL(file), v = document.createElement('video')
+  v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto'
+  v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none'
+  document.body.appendChild(v)
+  let rec, raf, done = false
+  const end = err => { if (done) return; done = true; cancelAnimationFrame(raf); clearTimeout(guard); v.pause(); v.remove(); URL.revokeObjectURL(url); err && no(err) }
+  const guard = setTimeout(() => end(new Error('timeout')), (VIDEO_MAX + 25) * 1000)
+  v.onerror = () => end(new Error('video'))
+  v.onloadedmetadata = async () => {
+    try {
+      const k = Math.min(1, 1280 / Math.max(v.videoWidth || 1280, v.videoHeight || 720))
+      const c = document.createElement('canvas'); c.width = Math.round((v.videoWidth || 1280) * k / 2) * 2; c.height = Math.round((v.videoHeight || 720) * k / 2) * 2
+      const g = c.getContext('2d'), mime = pickMime(), chunks = []
+      rec = new MediaRecorder(c.captureStream(25), { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 1_200_000 })
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data)
+      rec.onstop = () => { const b = new Blob(chunks, { type: (rec.mimeType || mime || 'video/mp4').split(';')[0] }); end(); b.size ? ok(b) : no(new Error('empty')) }
+      const limit = Math.min(isFinite(v.duration) ? v.duration : VIDEO_MAX, VIDEO_MAX)
+      const draw = () => {
+        g.drawImage(v, 0, 0, c.width, c.height)
+        onSec?.(Math.min(Math.floor(v.currentTime), Math.floor(limit)), Math.round(limit))
+        if (v.currentTime >= limit || v.ended) return rec.state === 'recording' && rec.stop()
+        raf = requestAnimationFrame(draw)
+      }
+      v.onended = () => rec.state === 'recording' && rec.stop()
+      await v.play()
+      g.drawImage(v, 0, 0, c.width, c.height); rec.start(500); draw()
+    } catch (e) { end(e) }
+  }
+  v.src = url
+})
+
+// Отправить видео стены в очередь телефона: обычное (сжатое) — одним запросом, большой оригинал — частями прямо в Google
+export const hasVid = v => !!(v?.data || v?.big)
+export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, vid, opts) {
+  const base = `/shifts/by-uid/${shiftUid}/video`, meta = { client_uid: uuid(), wall, tag, close_kept }
+  if (vid?.big) return enqueueBig(base + '-big', meta, vid.big)
+  return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
+}
+
 export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
   const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(null)   // сжатие большого видео: [секунд готово, всего]
+  // HEAD 09.12 («правда не загружалось или обманывает?»): неудачные попытки копим и сами дописываем к причине «Не могу снять» —
+  // проверяющий видит, пытался ли человек и что ответило приложение, а не только его слова
+  const tries = useRef([])
+  const fault = m => { tries.current.push(m.replace(/\s*(Обрежь|Сними|Разреши|Нажми|попробуй).*$/i, '').trim()); setErr(m) }
+  const proof = () => { const t = tries.current
+    return t.length ? ` · приложение: попыток ${t.length}, последняя — «${t[t.length - 1]}»` : ' · приложение: попыток снять или выбрать видео не было' }
   const label = title || (tag === 'after' ? 'Снять видео «после»' : 'Снять видео «до»') + (optional ? ' · по желанию' : ` · от ${VIDEO_SEC} с`)
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
-    if (f.size > MAX_FILE) return setErr(`Видео большое (${Math.round(f.size / 1048576)} МБ). Обрежь до 10–15 секунд (в галерее «Изменить») или сними здесь, в приложении.`)
     const url = URL.createObjectURL(f), sec = await duration(url)
-    if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return setErr(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
+    if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return fault(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
+    if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
+      URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
+      try {
+        const b = await shrink(f, (n, all) => setBusy([n, all]))
+        setBusy(null); return set({ data: await toData(b), url: URL.createObjectURL(b) })
+      } catch {
+        // HEAD 10.12 (стена 2: «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео не ушло совсем):
+        // не сжалось — берём оригинал как есть; уйдёт после «Закончить» частями и в фоне, пока есть сеть
+        setBusy(null); return set({ big: f, url: URL.createObjectURL(f), mb: Math.round(f.size / 1048576) })
+      }
+    }
     setErr(''); set({ data: await toData(f), url })
   }
-  if (value?.data) return <div className="vsnap done">
+  if (value?.data || value?.big) return <div className="vsnap done">
     <video src={value.url} playsInline muted controls preload="metadata" />
+    {value.big && <p className="small muted">Видео большое ({value.mb} МБ), телефон не сжал — уйдёт как есть, частями и в фоне. Догрузку видно в «Кабинете».</p>}
     <div className="row small"><span>✓ Видео «{tag === 'after' ? 'после' : 'до'}» снято</span><a onClick={() => { URL.revokeObjectURL(value.url); set(null) }}>Переснять</a></div>
   </div>
   if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>
@@ -60,12 +123,13 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
       : <label className={'btnlike vbtn' + (optional ? ' ghost' : '')}>🎬 {label}<input type="file" accept="video/*" capture="environment" hidden onChange={fromFile} /></label>}
     {/* HEAD 05.12: «Не могу прикрепить» — снял обычной камерой телефона, а прикрепить было некуда: теперь можно из галереи */}
     <label className="small vgal"><a>🖼 Или выбрать готовое видео из галереи</a><input type="file" accept="video/*" hidden onChange={fromFile} /></label>
+    {busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
     {err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy"><input autoFocus value={why} onChange={e => setWhy(e.target.value)} placeholder="Почему? Например: камера не открывается" />
-        <button className="mini" disabled={why.trim().length < 3} onClick={() => set({ reason: why.trim() })}>Ок</button></div>}
+        <button className="mini" disabled={why.trim().length < 3} onClick={() => set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></div>}
     {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); set({ data: await toData(b), url: URL.createObjectURL(b) }) }}
-      fail={m => { setOpen(false); setErr(m) }} />}
+      fail={m => { setOpen(false); fault(m) }} />}
   </div>
 }
 

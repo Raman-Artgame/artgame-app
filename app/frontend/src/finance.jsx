@@ -205,7 +205,8 @@ const dm = s => s ? new Date(s + 'T12:00').toLocaleDateString('ru-RU', { day: 'n
 const when = x => x.every === 'year' ? 'раз в год' : 'каждый месяц'
 const ORD = { overdue: 0, today: 1, soon: 2, later: 3, paid: 4, off: 5 }
 const bySoon = (a, b) => ORD[a.status] - ORD[b.status] || (a.due || '').localeCompare(b.due || '')
-export function Bills({ d, onPaid }) {
+// dueOnly (HEAD 08.12): на Пульте — только «оплатить сейчас», та же кнопка «Оплачено» с чеком, без настройки графика
+export function Bills({ d, onPaid, dueOnly }) {
   const [r, setR] = useState(null)
   const [e, setE] = useState('')
   const [pay, setPay] = useState(null)    // {id, amount, cash, receipt}
@@ -225,13 +226,13 @@ export function Bills({ d, onPaid }) {
   const save = () => api(edit.id ? `/fin/recurring/${edit.id}` : '/fin/recurring', { method: 'POST',
     body: { title: edit.title, article: edit.article, every: edit.every, day: +edit.day, month: edit.every === 'year' ? +edit.month : null,
       auto: edit.auto, account: edit.account || 'kaspi', active: edit.active } }).then(() => { setEdit(null); load() }, err(setE))
-  if (!r) return <div className="card"><h3>Постоянные оплаты</h3><p className="small muted">{e || 'Загрузка…'}</p></div>
+  if (!r) return dueOnly ? <p className="small muted">{e || 'Загрузка…'}</p> : <div className="card"><h3>Постоянные оплаты</h3><p className="small muted">{e || 'Загрузка…'}</p></div>
   const open = x => pay?.id === x.id
   const row = x => {
     const [st, cls] = RST[x.status] || ['', '']
     const can = ['overdue', 'today', 'soon'].includes(x.status)
     return <div key={x.id} className="row bill" style={x.active ? null : { opacity: .5 }}>
-      <div className="billmain" onClick={() => setEdit({ ...x, month: x.month || 1 })} role="button">
+      <div className="billmain" onClick={dueOnly ? undefined : () => setEdit({ ...x, month: x.month || 1 })} role={dueOnly ? undefined : 'button'}>
         <b>{x.title}</b> · {x.amount ? <span className="nowrap">{money(x.amount)}</span> : <span className="muted">сумма при оплате</span>}
         <div className="small muted">{x.status === 'paid' && x.last_paid ? <><span className="ok">{x.auto ? 'списано' : 'оплачено'} {dm(x.last_paid.date)}</span> · дальше {dm(x.due)}</>
           : <>{dm(x.due)}{st && <> · <span className={cls}>{st}</span></>}</>} · {when(x)}</div></div>
@@ -248,6 +249,9 @@ export function Bills({ d, onPaid }) {
           Оплачено {+pay.amount > 0 ? money(+pay.amount) : ''}</button><button className="ghost" onClick={() => setPay(null)}>Отмена</button></div></div>}
     </div>
   }
+  if (dueOnly) { const now = r.items.filter(x => x.active && ['overdue', 'today'].includes(x.status)).sort(bySoon)
+    return <div className="billsdue">{e && <p className="small why">{e}</p>}
+      {now.length ? now.map(row) : <p className="small ok">✓ Всё на сегодня оплачено.</p>}</div> }
   const manual = r.items.filter(x => !x.auto && x.active).sort(bySoon), auto = r.items.filter(x => x.auto && x.active).sort(bySoon), off = r.items.filter(x => !x.active)
   return <div className="card">
     <div className="head"><h3>Постоянные оплаты</h3><b className="nowrap">{money(r.month_total)}<span className="small muted"> /мес</span></b></div>

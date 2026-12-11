@@ -61,6 +61,7 @@ async function tab(p, name) {
   const pr = h.locator('.prow', { hasText: 'Әсел' }).first()
   if (!await pr.isVisible().catch(() => false)) await h.locator('.head', { hasText: 'Роспись' }).first().click()
   await pr.click()
+  await h.locator('.tmset .tmhead').click()   // HEAD 08.12: настройки — внизу карточки
   const inp = h.locator('input[placeholder="по ставкам роли"]'); await inp.waitFor()
   await inp.fill('1200'); await inp.blur(); await h.waitForTimeout(800)
   await inp.scrollIntoViewIfNeeded(); await h.screenshot({ path: `${shots}/komanda-stavka-chas.png` })
@@ -83,6 +84,7 @@ async function tab(p, name) {
   assert.equal(ex, 'approved/2100/1700')
   // Пульт → «Расходы» → «+ На проект»: проект поиском, сумма, сразу «принято»
   await h.locator('nav button').first().click()
+  if (!await h.locator('.spendcard').count()) await h.getByRole('button', { name: '+ Расход' }).click()   // телефон: по кнопке в шапке (HEAD 08.12)
   const sc = h.locator('.spendcard'); await sc.waitFor()
   await sc.getByRole('button', { name: '+ На проект' }).click()
   await sc.locator('.objsearch input').fill('школа')

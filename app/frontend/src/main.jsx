@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, inTelegram, setActRole, setViewAs, setWebToken, viewAs, webToken } from './api.js'
 import { Login } from './login.jsx'
@@ -27,13 +27,15 @@ import { openCard, useWide } from './ui.jsx'
 import { Study } from './study.jsx'
 import { ScriptBook } from './steplines.jsx'
 import './tokens.css'
+const Game = lazy(() => import('./game.jsx'))   // игра грузится только тем, кому открыта (HEAD 10.12)
 import { MyData, ProfileForm } from './profile.jsx'
+import { MyWheel, SelfieAsk, SelfieCard } from './team.jsx'
 import { FileLinks } from './objects.jsx'
 import { Closing } from './closing.jsx'
 import { ClientBriefPage } from './brief.jsx'
 import { Catalogs } from './catalogs.jsx'
-import { JobPage, CandStatus } from './hrform.jsx'
-import { TeamTabs } from './hr.jsx'
+import { JobPage, CandStatus, CoJobPage } from './hrform.jsx'
+import { TeamTabs, LeadTeam } from './hr.jsx'
 import { Onboard } from './onboard.jsx'
 import { TrialInbox, GuestTerms } from './hrtrial.jsx'
 import { GipToday } from './gip.jsx'
@@ -78,6 +80,8 @@ function App() {
     return <Onboard me={me} onDone={load}
       docText={doc => JSON.stringify(doc === 'duties' ? [DUTIES[r], POLICY] : ['safety', PRINT.has(r)])}
       renderDoc={doc => doc === 'duties' ? <Duty d={DUTIES[r]} code={r} me={me} /> : <Safety print={PRINT.has(r)} />} /> }
+  // селфи (HEAD 08.12 «всем при следующем входе прикрепить фото»): один экран, можно «Позже» — спросим завтра
+  if (me.photo_ask && !me._view_as) return <SelfieAsk me={me} onDone={load} />
   // праздник команды (HEAD 04.12): красный баннер с таймером — на самом верху, над всем, закрыть нельзя
   return <><PartyBanner key={me.id} /><NewVersionBar /><NetBar /><ViewAsBar me={me} ROLE={ROLE} /><FileLinks />
     <TrialInbox me={me}>{/* пробный день кандидата у оценщика (HEAD 28.11) */}
@@ -111,7 +115,7 @@ const STUDY = {
   mop: () => ({ home: 'ucheb', hide: ['test', 'job'] }),
   chief: () => ({ home: 'top' }),   // Книга главного художника (HEAD 11.11): своя страница, без вкладок места   // «Правила игры» — только в «Кабинете» (HEAD 09.11)
 }
-const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip'])
+const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip', 'game'])
 
 // Единое рабочее поле МОП (HEAD 06.11): вся работа по клиенту — в карточке сделки; «Место» МОП стало «Учёбой»
 // (учебник, тест, правила игры); общая вкладка «Проекты» — кто где и сколько дней осталось.
@@ -177,7 +181,8 @@ function Main({ me, onMe, web, logout }) {
   const t = useToday(sales)
   const pulse = usePulse(isHead)
   const unread = useUnread(tab)   // «Диалог с HEAD» (09.11): цифра на вкладке «HEAD» / «Сообщения»
-  const counts = { chat: unread, ...(t ? { today: t.queue.hot.length + t.queue.today.length, leads: [...t.queue.hot, ...t.queue.today].filter(x => x.entity === 'lead').length } : {}),
+  // HEAD 08.12 «47 на Ещё»: у HEAD цифры только того, что ждёт его самого. Лиды и «Сегодня» — очередь МОП, у HEAD без цифры.
+  const counts = { chat: unread, ...(t && !isHead ? { today: t.queue.hot.length + t.queue.today.length, leads: [...t.queue.hot, ...t.queue.today].filter(x => x.entity === 'lead').length } : {}),
     ...(pulse ? { mkt: +(pulse.posts || 0), review: +pulse.review.shifts + +pulse.review.expenses + +(pulse.review.appeals || 0) + +(pulse.review.payments || 0), people: pulse.pending.length, closing: +(pulse.closing || 0) } : {}) }
   const mop = ['mop', 'mop_vip'].includes(me.role_code)
   const carp = me.role_code === 'carpenter'
@@ -185,7 +190,7 @@ function Main({ me, onMe, web, logout }) {
   // Проверка · Проекты · Учёба · Кабинет (у кого что есть). Склад — внутри «Расхода». «Мои» → «Кабинет».
   const worker = art || PRINT.has(role)
   const pays = me.pays && role !== 'head' ? [['pays', 'Оплаты']] : []   // «Вносит оплаты клиентов» (HEAD 10.11): любая сделка
-  const tabs = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
+  const tabs0 = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
@@ -205,11 +210,19 @@ function Main({ me, onMe, web, logout }) {
     ...(CHECKERS.has(me.role_code) ? [['review', 'Проверка']] : []),
     ...(KIT.has(role) ? [['kit', 'Сбор']] : []),
     ...(role === 'head' ? [['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
+  // HEAD 09.12: «Команда» у руководителей среднего звена (Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП) — перед «Чатом»
+  const tabs1 = me.team_lead && !isHead && !me.guest_until ? (i => i < 0 ? [...tabs0, ['people', 'Команда']] : [...tabs0.slice(0, i), ['people', 'Команда'], ...tabs0.slice(i)])(tabs0.findIndex(x => x[0] === 'chat')) : tabs0
+  // Игра (HEAD 10.12): вкладка только у HEAD и у тех, кому он открыл; остальные её не видят
+  const tabs = me.game_on && !me.guest_until ? [...tabs1, ['game', 'Игра']] : tabs1
   // Кабинет HEAD (08.11): Пульт · Проверка · Сделки · Финансы · Команда, остальное — в «Ещё», там же «Смотреть как».
   // HEAD 09.11 («кабинет — хаос, много дублей»): внизу 5 главных + «Ещё». Без Смены, Расхода, Кабинета, Места, Сбора и «Сегодня» —
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
-  const HEAD_MORE = ['tools', 'tabel', 'chat', 'closing', 'people', 'mkt', 'prod', 'design', 'leads', 'cats', 'study', 'scripts', 'journal']   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
+  // HEAD 08.12: «Ещё» — две группы. Работа — где HEAD что-то решает; Справочники — посмотреть и найти.
+  const HEAD_WORK = ['chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel', 'game']
+  const HEAD_REF = ['tools', 'leads', 'cats', 'study', 'scripts', 'journal']
+  const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
+  const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
   const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
@@ -230,7 +243,7 @@ function Main({ me, onMe, web, logout }) {
   if (tab === 'tools' && mopPlace) return <>
     <div className="toolspage"><OfflineBox places={places} /><ToolsDeal place={mopPlace} openDeal={openDeal} />
       <Places key="tools" list={[mopPlace]} mode="tools" /></div>
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
   if (tab === 'place' || tab === 'study') return <>
     {me.roles?.length > 1 && <div className="wrap"><RoleSwitch me={me} /></div>}
@@ -243,7 +256,7 @@ function Main({ me, onMe, web, logout }) {
       mode="" opts={tab === 'study' ? { mop: STUDY.mop() } : {}}
       extra={tab === 'study' ? [mopPlace && { code: 'mopbook', title: 'Учебник МОП', render: () => <Study place={mopPlace} isHead /> },
         dzPlace && { code: 'dzbook', title: 'Учебник дизайнера', render: () => <Study code="dz" place={dzPlace} isHead /> }].filter(Boolean) : []} />}
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
   return <>
     <div className="wrap" data-tab={tab}>
@@ -254,18 +267,18 @@ function Main({ me, onMe, web, logout }) {
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
-      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
-        tab === 'people' ? <TeamTabs><TeamPath head /><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
+      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> : tab === 'game' && me.game_on ? <Suspense fallback={<div className="card"><p className="muted">Загружаю игру…</p></div>}><Game me={me} /></Suspense> :
+        tab === 'people' && !isHead ? <LeadTeam me={me} ROLE={ROLE} /> : tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} owner={!!me.owner} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
         tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && isHead ? <Tabel /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
-        tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
-        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
-        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
+        tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
+        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
+        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
-    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} />
+    <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
 }
 
@@ -454,6 +467,7 @@ function Safety({ print }) {
 }
 
 const ICON = {
+  game: 'M7 8h10a4 4 0 0 1 4 4v3a3 3 0 0 1-5.4 1.8L14.5 15h-5l-1.1 1.8A3 3 0 0 1 3 15v-3a4 4 0 0 1 4-4zM8 11v3M6.5 12.5h3M15.5 11.5h.01M17.5 13.5h.01',   // игра (HEAD 10.12)
   today: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 2', leads: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0',
   deals: 'M3 4h18l-7 8v6l-4 2v-8z', month: 'M4 20v-8m6 8V5m6 15v-5M3 20h18', place: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
   gip: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM9 10l2 2 4-4',
@@ -477,7 +491,7 @@ const ICON = {
 const Icon = ({ k }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={ICON[k] || ICON.more} /></svg>
 const MAX = 6   // кнопок в меню без листа «Ещё»
 // scroll (HEAD 08.11, у всех): все кнопки внизу одной лентой без «Ещё», лента листается пальцем; открытая вкладка — в поле зрения.
-function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
+function Nav({ tabs, tab, setTab, counts = {}, scroll, groups }) {
   const [more, setMore] = useState(false)
   const wide = useWide()
   const fold = !scroll && !wide && tabs.length > MAX
@@ -504,7 +518,9 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
   }, [on, tabs.length, tab, JSON.stringify(counts)])
   return <>
     {more && <div className="sheet" onClick={() => setMore(false)}><div className="sheetbox" onClick={e => e.stopPropagation()}>
-      {rest.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
+      {(groups ? groups.map(([g, keys]) => [g, rest.filter(([k]) => keys.includes(k))]).filter(([, l]) => l.length) : [[null, rest]]).map(([g, list]) => <React.Fragment key={g || '-'}>
+        {g && <h4 className="sheetgrp">{g}</h4>}
+        {list.map(([k, t]) => <button key={k} className={'ghost' + (tab === k ? ' on' : '')} onClick={() => { setTab(k); setMore(false) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}</React.Fragment>)}
     </div></div>}
     <div className="navspace" aria-hidden="true" />{/* место под панель: она закреплена у нижнего края (HEAD 09.11: «везде прыгает») */}
     {on && edge.l && <div className="navhint l" aria-hidden="true">‹</div>}
@@ -522,4 +538,4 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll }) {
 const qs = new URLSearchParams(location.search)
 const briefToken = qs.get('brief'), job = qs.get('job'), meToken = qs.get('me')   // ?me= — личная страница кандидата (HEAD 28.11)
 registerSW()   // работа без сети (HEAD 04.12): копия приложения, Расчёта, КП и каталогов на устройстве
-createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)
+createRoot(document.getElementById('root')).render(briefToken ? <ClientBriefPage token={briefToken} /> : job === 'co' ? <CoJobPage src={qs.get('src')} /> : job ? <JobPage dir={job} src={qs.get('src')} lead={qs.get('lead')} /> : meToken ? <CandStatus token={meToken} /> : <App />)

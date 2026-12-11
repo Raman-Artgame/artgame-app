@@ -8,7 +8,7 @@ candidates.person_id) и показывает одной карточкой: к�
 from fastapi import APIRouter, Depends, HTTPException
 
 from . import db, hr_sheets
-from .deps import require_head
+from .work import active
 
 router = APIRouter(prefix="/api/hr/dossier")
 
@@ -144,6 +144,11 @@ def build(conn, ids: dict) -> dict:
         from .hr import _thumb_url
         photos = [_thumb_url(f["id"]) for f in conn.execute(
             "SELECT id FROM candidate_files WHERE cand_id = ANY(%s) AND kind='photo' AND drive_id<>'' ORDER BY id LIMIT 6", (ids["cand"],)).fetchall()]
+    # селфи из приложения (HEAD 08.12) — первым
+    from .team import layers as team_layers, photo_url
+    selfie = acc and photo_url(acc["id"], acc.get("photo_at"))
+    if selfie:
+        photos = [selfie, *photos]
     name = (acc and acc["full_name"]) or (last_c and last_c["full_name"]) or (base and base[0]["name"]) or "—"
     city = (last_c and last_c["city"]) or next((b["city"] for b in base if b.get("city")), None)
     stars_all = [*(n["stars"] for n in notes), *(r["stars"] for r in rated)]
@@ -174,13 +179,17 @@ def build(conn, ids: dict) -> dict:
         "events": ev[:40],
         "reliable": _reliable(conn, ids, base),
         "wheel": wheel(conn, ids),
+        "layers": team_layers(conn, ids["person"], ids["cand"]),   # кураторы и сам (HEAD 08.12)
+        "selfie": selfie or None,
+        "person": acc and {"id": acc["id"], "first_name": acc.get("first_name"), "last_name": acc.get("last_name"), "nickname": acc.get("nickname"),
+                           "role_code": acc.get("role_code"), "since": _iso(acc["created_at"]), "city": acc.get("city")},
     }
 
 
 def wheel(conn, ids: dict) -> dict | None:
     """Карта человека (HEAD 01.12): средние по колесу баланса из всех оценок — пробная, дальше гостевая неделя и проекты."""
     from .hrtrial import WHEEL
-    rows = conn.execute("SELECT marks FROM wheel_marks WHERE cand_id = ANY(%s) OR person_id = ANY(%s)", (ids["cand"], ids["person"])).fetchall()
+    rows = conn.execute("SELECT marks FROM wheel_marks WHERE source<>'self' AND (cand_id = ANY(%s) OR person_id = ANY(%s))", (ids["cand"], ids["person"])).fetchall()
     if not rows:
         return None
     axes = []
@@ -204,11 +213,23 @@ def _reliable(conn, ids: dict, base: list[dict]) -> dict:
 
 
 @router.get("")
-def dossier(talent: int | None = None, cand: int | None = None, person: int | None = None, p: dict = Depends(require_head)):
+def dossier(talent: int | None = None, cand: int | None = None, person: int | None = None, p: dict = Depends(active)):
+    head = p["role_code"] == "head"
+    if not head:
+        # HEAD 09.12: руководитель среднего звена открывает карточку сотрудника — работа, проекты, отзывы, колесо.
+        # Без базы кандидатов, заметок HEAD, анкет и журнала решений.
+        from .team import need_lead
+        need_lead(p)
+        if not person or talent or cand:
+            raise HTTPException(403, "Досье целиком — только у HEAD")
     if not (talent or cand or person):
         raise HTTPException(400, "Кого открыть?")
     with db.pool.connection() as conn:
         ids = resolve(conn, talent, cand, person)
         if not (ids["talent"] or ids["cand"] or ids["person"]):
             raise HTTPException(404, "Такого человека нет")
-        return build(conn, ids)
+        d = build(conn, ids)
+    if not head:
+        d = {**d, "base": [], "cands": [], "offers": {}, "events": [], "accounts": 1,
+             "reliable": {"value": (d.get("reliable") or {}).get("value"), "why": (d.get("reliable") or {}).get("why"), "facts": []}}
+    return d

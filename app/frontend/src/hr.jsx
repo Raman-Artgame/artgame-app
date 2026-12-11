@@ -5,7 +5,10 @@ import { DossierBtn, Radar } from './dossier.jsx'
 import './hr.css'
 import { OnboardStatus } from './onboard.jsx'
 import { TalentBase, HireStats } from './hrbase.jsx'
+import { InviteHub } from './invite.jsx'
 import { DesignKpd } from './designday.jsx'
+import { WheelChart, WheelForm, WheelLegend, Avatar, PersonCard } from './team.jsx'
+import { CandPeek } from './hrtrial.jsx'
 
 // «Команда → Кандидаты» (HEAD 26.11 «отдел HR»): анкеты по ссылке-вакансии, шаги до «Принять», подсказка уровня по ответам.
 // Видит только HEAD. Строка в «Базе кандидатов» и «Сотрудниках» пишется сервером сама (hr_sheets.py).
@@ -14,7 +17,6 @@ const STAGE = [['new', 'Новые'], ['talk', 'Связались'], ['intervie
 const STAGE1 = { new: 'Новый', talk: 'Связались', interview: 'Собеседование', trial: 'Пробная смена', guest: 'Гостевая неделя', hired: 'Принят', reserve: 'Резерв', rejected: 'Отказ' }
 const SHORT = { art: 'Художники', print: 'Печать', mop: 'Продажи', design: 'Дизайн', video: 'Маркетинг' }
 const MKT_JOBS = [['all', 'Руководитель — видит всё'], ['smm', 'Контент и публикации'], ['stories', 'Сторис и баннеры'], ['target', 'Таргет'], ['video', 'Съёмка']]
-const SRC = [['instagram', 'Instagram'], ['threads', 'Threads'], ['olx', 'OLX'], ['hh', 'hh.kz'], ['friend', 'от друзей']]
 const days = iso => Math.floor((Date.now() - new Date(iso)) / 864e5)
 const ago = iso => { const d = days(iso); return d < 1 ? 'сегодня' : d === 1 ? 'вчера' : `${d} дн.` }
 const wa = (c, text) => `https://wa.me/7${c.phone.slice(1)}?text=${encodeURIComponent(text)}`
@@ -69,11 +71,61 @@ function TgBtn({ c, text: given, label }) {
       target="_blank" rel="noreferrer">выбрать чат</a></span>}</>
 }
 
+// из «Базы» «На пробную» (HEAD 08.12): открыть созданную карточку во вкладке «Кандидаты»
+const openCand = id => { try { sessionStorage.setItem('artgame.cand.open', String(id)) } catch { /* */ } window.dispatchEvent(new CustomEvent('artgame:team-tab', { detail: 'hr' })) }
+// «Команда» у руководителей среднего звена (HEAD 09.12, «да»): люди и карточки без настроек, база с «Позвать на проект»,
+// подрядчики, «Мои кандидаты». Ставки, роли, приём, статусы и воронка — только у HEAD.
+const LEAD_DEPTS = [['Роспись', ['lead_artist', 'artist_pro', 'artist']], ['Саппорты', ['support']], ['Печать', ['print_master', 'print_operator']],
+  ['Дизайн', ['lead_designer', 'designer_asst']], ['Продажи', ['mop_vip', 'mop']], ['Маркетинг', ['marketer']], ['Плотники', ['carpenter']]]
+export function LeadTeam({ me, ROLE }) {
+  const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.lead.v') || 'team' } catch { return 'team' } })
+  const pick = x => { setV(x); try { sessionStorage.setItem('artgame.lead.v', x) } catch { /* */ } }
+  const TABS = [['team', 'Команда'], ['base', 'База'], ['co', 'Подрядчики'], ['mine', 'Мои кандидаты']]
+  return <>
+    <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {v === 'base' ? <TalentBase key="lp" kind="person" head={false} lead /> : v === 'co' ? <TalentBase key="lc" kind="contractor" head={false} /> :
+      v === 'mine' ? <MyCands /> : <LeadPeople me={me} ROLE={ROLE} />}
+  </>
+}
+
+function LeadPeople({ me, ROLE }) {
+  const [l, setL] = useState(null), [err, setErr] = useState(''), [card, setCard] = useState(null), [q, setQ] = useState('')
+  useEffect(() => { api('/team/people').then(x => setL(x.items), e => setErr(e.message)) }, [])
+  if (!l) return <div className="card muted">{err || 'Загрузка…'}</div>
+  const cur = card && l.find(x => x.id === card)
+  if (cur) return <PersonCard p={cur} ROLE={ROLE} lead close={() => setCard(null)} />
+  const qq = q.trim().toLowerCase()
+  const f = qq ? l.filter(p => (p.full_name + ' ' + (p.nickname || '')).toLowerCase().includes(qq)) : l
+  return <>
+    <div className="card"><h2>Команда · {l.length}</h2><p className="small muted">Открой человека — связь, проекты, отзывы, колесо баланса. Оценить можно прямо в карточке.</p>
+      <input className="hrsearch" type="search" placeholder="Поиск по имени" value={q} onChange={e => setQ(e.target.value)} /></div>
+    {LEAD_DEPTS.map(([t, roles]) => { const g = f.filter(p => roles.includes(p.role_code)); return g.length > 0 && <div key={t} className="card dept">
+      <h3>{t} <span className="tag">{g.length}</span></h3>
+      <div className="tmgrid">{g.map(p => <div key={p.id} className="person"><button className="prow tmface" onClick={() => setCard(p.id)}>
+        <Avatar p={p} size={64} /><b>{p.full_name}</b>{p.nickname && <span className="nick r">{p.nickname}</span>}<span className="r">{ROLE[p.role_code] || ''}</span>
+        {p.guest_until && <i className="m">гость</i>}{!p.guest_until && p.newbie && <i className="m">новичок</i>}</button></div>)}</div></div> })}
+  </>
+}
+
+function MyCands() {
+  const [l, setL] = useState(null), [err, setErr] = useState('')
+  useEffect(() => { api('/hr/trials/all').then(x => setL(x.items), e => setErr(e.message)) }, [])
+  if (!l) return <div className="card muted">{err || 'Загрузка…'}</div>
+  if (!l.length) return <div className="card"><h3>Мои кандидаты</h3><p className="small muted">Сейчас ты никого не ведёшь. Когда HEAD назначит тебя куратором пробного дня или гостевой недели, человек появится здесь.</p></div>
+  const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
+  return l.map(c => <div key={c.id} className="card mycand"><span className="tag">{c.stage}{c.trial_on ? ` · ${dd(c.trial_on)}` : ''}{c.done ? ' · оценено' : ''}</span>
+    <h3>{c.full_name}</h3><p className="small muted">{c.dir_title}{c.object ? ` · ${c.object}` : ''}</p>
+    {c.phone && <div className="row0"><a className="btn ghost mini" href={`tel:+7${c.phone.slice(1)}`}>Позвонить</a>
+      <a className="btn ghost mini" href={`https://wa.me/7${c.phone.slice(1)}`} target="_blank" rel="noreferrer">WhatsApp</a></div>}
+    <CandPeek id={c.id} /></div>)
+}
+
 export function TeamTabs({ children }) {
   const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.team.v') || 'team' } catch { return 'team' } })
   const [n, setN] = useState(0)
   useEffect(() => { api('/hr/candidates').then(b => setN(b.new), () => {}) }, [])
   const pick = x => { setV(x); try { sessionStorage.setItem('artgame.team.v', x) } catch { /* */ } }
+  useEffect(() => { const h = e => pick(e.detail); window.addEventListener('artgame:team-tab', h); return () => window.removeEventListener('artgame:team-tab', h) }, [])
   // HEAD 28.11 «полноценный отдел HR»: команда, кандидаты, база людей, подрядчики, цифры найма
   const TABS = [['team', 'Команда'], ['hr', 'Кандидаты'], ['base', 'База'], ['co', 'Подрядчики'], ['stats', 'Цифры'], ['kpd', 'КПД']]
   return <>
@@ -109,13 +161,10 @@ export function Candidates({ onCount }) {
     <div className="card hrhead">
       <div className="hrrow"><h2>Кандидаты</h2><div className="hrrow">
         <button className="mini" onClick={() => setInv(inv ? null : {})}>{inv ? 'Закрыть' : 'Пригласить сразу'}</button>
-        <button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки-вакансии'}</button></div></div>
+        <button className="ghost mini" onClick={() => setLinks(!links)}>{links ? 'Скрыть ссылки' : 'Ссылки для приглашения'}</button></div></div>
       {inv && <Invite b={b} done={id => { setInv(null); load(); setOpen(id) }} />}
       <p className="muted small">Анкета по ссылке без входа. Новые — ответить за 2 дня{b.waiting ? <>, <b className="hrhot">ждут дольше: {b.waiting}</b></> : null}.</p>
-      {links && <div className="hrlinks">{Object.entries(b.links).map(([d, path]) => <div key={d} className="hrlink">
-        <b>{b.dirs[d]}</b><div className="hrsrc">{SRC.map(([s, t]) => { const url = `${location.origin}${path}&src=${s}`
-          return <Copy key={s} text={url} label={t} /> })}</div></div>)}
-        <p className="muted small">Ссылка с меткой показывает, откуда пришёл человек.</p></div>}
+      {links && <InviteHub Invite={Invite} onInvited={id => { setLinks(false); load(); setOpen(id) }} />}
     </div>
     <div className="hrpipebar">
       <div className="segf hrview">{[['pipe', 'Воронка'], ['stages', 'По этапам']].map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => pickView(k)}>{t}</button>)}</div>
@@ -149,22 +198,24 @@ const dd = n => n < 1 ? 'сегодня' : `${n} дн.`
 const WAIT = { head: 'ждёт тебя', curator: 'ждёт куратора', cand: 'ждёт кандидата' }
 function PipeRow({ c, open, stage }) {
   const p = c.pipe || {}
-  return <button className={'hrpiperow' + (p.hot ? ' hot' : '')} onClick={() => open(c.id)}>
+  return <button className={'hrpiperow' + (p.hot || c.agree_late > 0 ? ' hot' : '')} onClick={() => open(c.id)}>
     <span className="hrpname"><b>{c.full_name}</b><i className="muted">{SHORT[c.dir] || c.dir_title}{c.city ? ` · ${c.city}` : ''}</i></span>
     <span className="hrpnow">{stage && <i className="tag">{STAGE1[c.stage]}</i>}{p.now}</span>
+    {c.agree_late > 0 && <span className="hrpnow"><i className="tag hott">договорённость просрочена</i></span>}
     <span className="hrpmeta">{p.who ? <>ведёт <b>{p.who}</b> · </> : null}{WAIT[p.wait] ? <><span className={'hrpwait w-' + p.wait}>{WAIT[p.wait]}</span> · </> : null}{dd(p.days || 0)} на этапе</span>
   </button>
 }
 function Pipeline({ list, b, open, hotOnly, setHotOnly }) {
   const live = PIPE.map(([k, t, f]) => [k, t, list.filter(f)])
   const all = live.reduce((n, [, , xs]) => n + xs.length, 0)
-  const hot = live.reduce((n, [, , xs]) => n + xs.filter(c => c.pipe?.hot).length, 0)
+  const isHot = c => c.pipe?.hot || c.agree_late > 0
+  const hot = live.reduce((n, [, , xs]) => n + xs.filter(isHot).length, 0)
   const inv = b.invited || []
   return <>
     <div className="hrpipesum"><span>В работе: <b>{all}</b></span>
       {hot ? <button className={'mini ' + (hotOnly ? '' : 'ghost')} onClick={() => setHotOnly(!hotOnly)}>Застряли: {hot}{hotOnly ? ' · показать всех' : ''}</button>
         : <span className="ok small">Никто не застрял</span>}</div>
-    <div className="hrpipe">{live.map(([k, t, xs]) => { const ys = hotOnly ? xs.filter(c => c.pipe?.hot) : xs
+    <div className="hrpipe">{live.map(([k, t, xs]) => { const ys = hotOnly ? xs.filter(isHot) : xs
       return <section key={k} className="hrpcol"><h3>{t} <b>{ys.length}</b></h3>
         {ys.length ? ys.map(c => <PipeRow key={c.id} c={c} open={open} />) : <p className="muted small">Никого</p>}</section> })}</div>
     {inv.length > 0 && !hotOnly && <div className="card hrinvited"><h3>Позвали — анкету не заполнили <b>{inv.length}</b></h3>
@@ -179,7 +230,7 @@ function Pipeline({ list, b, open, hotOnly, setHotOnly }) {
 const inviteText = c => `Здравствуйте, ${nm(c)}! Это ARTGAME. Приглашаем вас в команду${c.stage === 'guest' ? ' — сначала гостевая неделя' : ''}.\n` +
   `1. Откройте ссылку и нажмите «Старт»: ${botLink(c)}\n2. Нажмите «Открыть ARTGAME».\n3. Введите имя и этот номер: ${c.phone}.\n` +
   'Приложение покажет правила, ТБ и первые шаги.'
-export function Invite({ b: given, done, start }) {
+export function Invite({ b: given, done, start, trial }) {
   const [b, setB] = useState(given)
   useEffect(() => { if (!given) api('/hr/candidates').then(setB, () => setB({ dirs: {}, levels: {} })) }, [])
   const [f, setF] = useState({ dir: 'art', guest: false, ...(start || {}) })
@@ -188,10 +239,10 @@ export function Invite({ b: given, done, start }) {
   const roles = (b.levels || {})[f.dir] || []
   const role = f.role && roles.some(([k]) => k === f.role) ? f.role : roles[0]?.[0]
   const go = () => { setBusy(true); setErr('')
-    api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: f.guest,
+    api('/hr/invite', { method: 'POST', body: { full_name: f.name || '', phone: f.phone || '', city: f.city || '', dir: f.dir, role, guest: trial ? false : f.guest, trial: !!trial,
       ...(role === 'marketer' ? { mkt_job: f.mkt_job === 'all' ? null : f.mkt_job || 'smm' } : {}),
       ...(f.guest ? { trial_by: +f.trial_by || null, trial_object: +f.trial_object || null } : {}) } })
-      .then(setC, e => setErr(e.message)).finally(() => setBusy(false)) }
+      .then(x => { if (trial) { openCand(x.id); done?.(x.id) } else setC(x) }, e => setErr(e.message)).finally(() => setBusy(false)) }
   if (c) return <div className="hrform hrinv"><p className="small ok">✓ {c.full_name} — {c.stage === 'guest' ? 'гостевая неделя' : 'в команде'}. Отправь ему вход:</p>
     <p className="small hrpre">{inviteText(c)}</p>
     <div className="hrsend"><TgBtn c={c} text={inviteText(c)} label="Отправить в Telegram" />
@@ -199,7 +250,8 @@ export function Invite({ b: given, done, start }) {
       <Copy text={inviteText(c)} label="Скопировать текст" /></div>
     <button className="ghost mini" onClick={() => done(c.id)}>Открыть карточку</button></div>
   return <div className="hrform hrinv">
-    <p className="small muted">Без анкеты и пробной: человек сразу получает роль. Войдёт через бот ARTGAME с этим телефоном.</p>
+    <p className="small muted">{trial ? 'Карточка кандидата «Связались» без анкеты: откроется в «Кандидатах», там назначишь пробную — день выберет сам человек, куратор подтвердит.'
+      : 'Без анкеты и пробной: человек сразу получает роль. Войдёт через бот ARTGAME с этим телефоном.'}</p>
     <label>Фамилия и имя</label><input value={f.name || ''} maxLength={120} onChange={e => setF({ ...f, name: e.target.value })} />
     <label>Телефон</label><input inputMode="tel" placeholder="8 777 123 45 67" value={f.phone || ''} onChange={e => setF({ ...f, phone: e.target.value })} />
     <label>Город</label><input value={f.city || ''} maxLength={60} onChange={e => setF({ ...f, city: e.target.value })} />
@@ -207,14 +259,14 @@ export function Invite({ b: given, done, start }) {
     <label>Роль</label><select value={role || ''} onChange={e => setF({ ...f, role: e.target.value })}>{roles.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
     {role === 'marketer' && <><label>Задача в отделе маркетинга</label><select value={f.mkt_job || 'smm'} onChange={e => setF({ ...f, mkt_job: e.target.value })}>
       {MKT_JOBS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></>}
-    <div className="segf">{[[false, 'Сразу в команду'], [true, 'Гостевая неделя']].map(([k, t]) => <button key={t} className={f.guest === k ? 'on' : ''} onClick={() => setF({ ...f, guest: k })}>{t}</button>)}</div>
+    {!trial && <div className="segf">{[[false, 'Сразу в команду'], [true, 'Гостевая неделя']].map(([k, t]) => <button key={t} className={f.guest === k ? 'on' : ''} onClick={() => setF({ ...f, guest: k })}>{t}</button>)}</div>}
     {/* HEAD 03.12: гость без куратора — некому назначить первый выход и дать рекомендацию */}
-    {f.guest && <><label>Куратор гостевой недели</label><select value={f.trial_by || ''} onChange={e => setF({ ...f, trial_by: e.target.value })}>
+    {!trial && f.guest && <><label>Куратор гостевой недели</label><select value={f.trial_by || ''} onChange={e => setF({ ...f, trial_by: e.target.value })}>
       <option value="">Выбрать, кто ведёт…</option>{(b.evaluators || []).map(([pid, n]) => <option key={pid} value={pid}>{n}</option>)}</select>
       <label>Проект, куда выходит</label><select value={f.trial_object || ''} onChange={e => setF({ ...f, trial_object: e.target.value })}>
       <option value="">Куратор решит сам</option>{(b.objects || []).map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}{o.city ? ` · ${o.city}` : ''}</option>)}</select></>}
     {err && <p className="hrerr">{err}</p>}
-    <button disabled={busy || !(f.name || '').trim() || !(f.phone || '').trim() || !role || (f.guest && !f.trial_by)} onClick={go}>{busy ? 'Создаю…' : 'Пригласить'}</button></div>
+    <button disabled={busy || !(f.name || '').trim() || !(f.phone || '').trim() || !role || (!trial && f.guest && !f.trial_by)} onClick={go}>{busy ? 'Создаю…' : trial ? 'Создать карточку и назначить пробную' : 'Пригласить'}</button></div>
 }
 
 function Answers({ c }) {
@@ -263,6 +315,7 @@ function NowBar({ c, save, open }) {
 function CandCard({ id, back }) {
   const [c, setC] = useState(null)
   const [err, setErr] = useState('')
+  const [hk, setHk] = useState(0)     // «История» перечитывается после «Договорились» и колеса
   const [act, setAct] = useState('')   // какое действие раскрыто: interview / trial / hired / reserve / rejected
   const [f, setF] = useState({})
   const [show, setShow] = useState(false)
@@ -300,6 +353,7 @@ function CandCard({ id, back }) {
         {c.bot ? <span className="small ok">✓ в Telegram</span> : <Copy text={`https://t.me/artgame_team_bot?start=c_${c.token}`} label="Ссылка на бот" />}</div>
     </div>
     <NowBar c={c} save={save} open={open} />
+    <Agree id={id} changed={() => setHk(k => k + 1)} />
     {/* HEAD 01.12 «нажал гостевая неделя и потом принять — откати»: шаг назад без последствий, пока смен нет */}
     {['hired', 'guest'].includes(c.stage) && <div className="hrundo"><button className="ghost mini" onClick={() => confirm(c.stage === 'hired' ? 'Отменить «Принять в команду»? Человек вернётся на прежний шаг.' : 'Отменить гостевую неделю? Кандидат вернётся к решению после пробной.')
       && api(`/hr/candidates/${id}/undo`, { method: 'POST' }).then(x => { setUndo([...(x.undone || []), x.note].filter(Boolean).join(' · ')); load() }, e => setErr(e.message))}>↶ Отменить решение</button>
@@ -318,6 +372,7 @@ function CandCard({ id, back }) {
     <Answers c={c} />
     <button className="ghost hrmore" onClick={() => setShow(false)}>Свернуть анкету</button>
     {rate}</>}
+    <CandWheel id={id} stage={c.stage} changed={() => setHk(k => k + 1)} />
     <TrialBlock c={c} save={save} reload={load} />
     <GuestBlock c={c} save={save} setAct={setAct} />
     {/* гостевая неделя: решения — в блоке гостя, «Следующий шаг» не дублируем (HEAD 01.12) */}
@@ -361,11 +416,53 @@ function CandCard({ id, back }) {
           <button className="hot" onClick={() => api(`/hr/candidates/${id}`, { method: 'DELETE' }).then(back, e => setErr(e.message))}>Удалить</button></div></div> :
         <button className="ghost mini hrdelbtn" onClick={() => setAct('delete')}>Удалить анкету</button>)}
     </div>}
-    <History id={id} key={c.stage + c.stage_at} />
+    <History id={id} key={c.stage + c.stage_at + hk} />
     <p className="small muted hrsheet">{c.in_sheet ? '✓ Строка в «Базе кандидатов» обновлена.' : 'Строка в «Базе кандидатов» появится после отправки анкеты.'}</p>
   </>
 }
 
+
+// «Договорились» (HEAD 08.12 «отслеживать, какие действия происходят, договорились и так далее»): что, к какому дню, кто делает.
+// Срок прошёл — красным здесь, метка в «Воронке», строка на Пульте и один раз HEAD в Telegram. Что ждём от кандидата — видно ему на его странице.
+const WHO = [['we', 'Мы'], ['cand', 'Кандидат'], ['curator', 'Куратор']]
+function Agree({ id, changed }) {
+  const [l, setL] = useState(null), [f, setF] = useState(null), [err, setErr] = useState('')
+  useEffect(() => { api(`/hr/candidates/${id}/agree`).then(x => setL(x.items), () => setL([])) }, [id])
+  if (!l) return null
+  const add = () => api(`/hr/candidates/${id}/agree`, { method: 'POST', body: { text: f.text, due_on: f.due_on || null, who: f.who } })
+    .then(x => { setL(x.items); setF(null); setErr(''); changed?.() }, e => setErr(e.message))
+  const done = (a, undo) => api(`/hr/agree/${a.id}/done${undo ? '?undo=true' : ''}`, { method: 'POST' }).then(x => { setL(x.items); changed?.() }, e => setErr(e.message))
+  const open = l.filter(a => !a.done_at)
+  return <div className="card agree"><div className="hrrow"><h3>Договорились{open.length ? ` · ${open.length}` : ''}</h3>
+    {!f && <button className="ghost mini" onClick={() => setF({ text: '', due_on: '', who: 'we' })}>+ Записать</button>}</div>
+    {!l.length && !f && <p className="small muted">Что пообещали друг другу: «пришлёт портфолио до пятницы», «перезвоним в понедельник». Срок прошёл — напомню.</p>}
+    {l.length > 0 && <ol>{l.map(a => <li key={a.id} className={a.done_at ? 'done' : a.late ? 'late' : ''}>
+      <input type="checkbox" checked={!!a.done_at} onChange={() => done(a, !!a.done_at)} aria-label="Выполнено" />
+      <div><b>{a.text}</b><p className="small muted">{a.who_t}{a.due_on ? ` · до ${a.due_on.slice(8, 10)}.${a.due_on.slice(5, 7)}` : ''}{a.late ? ' · просрочено' : ''}
+        {a.done_at ? ` · ✓ ${a.done_by || ''} ${new Date(a.done_at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}` : ''}</p></div></li>)}</ol>}
+    {f && <div className="hrform"><input value={f.text} maxLength={300} placeholder="О чём договорились" onChange={e => setF({ ...f, text: e.target.value })} />
+      <label>Кто делает</label><div className="who">{WHO.map(([k, t]) => <button key={k} className={f.who === k ? '' : 'ghost'} onClick={() => setF({ ...f, who: k })}>{t}</button>)}</div>
+      <label>К какому дню</label><input type="date" value={f.due_on} onChange={e => setF({ ...f, due_on: e.target.value })} />
+      {f.who === 'cand' && <p className="small muted">Кандидат увидит это на своей странице.</p>}
+      <div className="hrrow"><button className="ghost" onClick={() => setF(null)}>Отмена</button><button disabled={f.text.trim().length < 3} onClick={add}>Записать</button></div></div>}
+    {err && <p className="hrerr">{err}</p>}
+  </div>
+}
+
+// Оценка после собеседования (HEAD 08.12 «полный фидбэк с ползунками компетентности»): 12 пунктов колеса 1–10 + подробный отзыв.
+function CandWheel({ id, stage, changed }) {
+  const [d, setD] = useState(null), [on, setOn] = useState(false)
+  const load = () => api(`/hr/candidates/${id}/wheel`).then(setD, () => setD(null))
+  useEffect(() => { load() }, [id])
+  if (!d || (!d.wheel && !['talk', 'interview', 'trial', 'guest'].includes(stage))) return null
+  return <div className="card hrwheel"><div className="hrrow"><h3>Колесо компетенций</h3>{d.wheel && <span className="small muted">оценок {d.wheel.n}</span>}</div>
+    {d.wheel ? <><WheelChart w={d.wheel} /><WheelLegend w={d.wheel} /></> : <p className="small muted">После разговора отметь 12 пунктов ползунками и напиши отзыв — дальше к ним добавятся пробная и гостевая неделя.</p>}
+    {d.notes.filter(n => n.note).map((n, i) => <p key={i} className="small hrwnote"><b>{n.source === 'interview' ? 'Собеседование' : n.source === 'trial' ? 'Пробная' : 'Оценка'}</b>
+      {n.by ? ` · ${n.by}` : ''} · {new Date(n.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}<br />{n.note}</p>)}
+    {on ? <WheelForm url={`/hr/candidates/${id}/wheel`} items={d.items} done={() => { setOn(false); load(); changed?.() }} cancel={() => setOn(false)} />
+      : <button className="ghost" onClick={() => setOn(true)}>Оценить после собеседования</button>}
+  </div>
+}
 
 // Гостевая неделя (HEAD 28.11): сколько смен, рекомендация куратора, решение HEAD — принять / продлить / отказ.
 // Гостевая неделя: первый выход и что получит человек — видно до нажатия (HEAD 01.12 «непонятно, что ей делать»)
@@ -397,6 +494,12 @@ function GuestStart({ c, go }) {
     <p className="small muted">Через 7 дней или 3 смены — рекомендация куратора, решаешь ты.</p></div>
 }
 
+function ObAsk({ pid }) {
+  const [msg, setMsg] = useState('')
+  const ask = () => { setMsg('Отправляю…'); api(`/onboard/send/${pid}`, { method: 'POST', body: {} }).then(r => setMsg(r.sent ? 'Отправлено в бот ✓' : 'Запрошено ✓ · бот не написал: нет Telegram'), e => setMsg(e.message)) }
+  return <div className="hrrow"><button className="mini" onClick={ask}>📜 Попросить пройти знакомство</button>{msg && <span className="small muted"> {msg}</span>}</div>
+}
+
 function GuestBlock({ c, save, setAct }) {
   const g = c.guest
   const [msg, setMsg] = useState('')
@@ -409,7 +512,9 @@ function GuestBlock({ c, save, setAct }) {
   const sentAt = c.guest_info_at && new Date(c.guest_info_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
   return <div className={'card hrguest' + (g.asked ? ' late' : '')}><h3>Гостевая неделя{until ? ` до ${until}` : ''}</h3>
     {!g.in_app ? <p className="small hrerr">Ещё не вошёл в приложение. Бот уже пригласил его; если нет Telegram — кнопки вверху карточки.</p> :
-      <p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}.</p>}
+      <><p className="small">Смен за неделю: <b>{g.shifts}</b>{g.extended ? ` · продлевали ${g.extended} раз` : ''}.</p>
+      {/* HEAD 08.12 (Гюзаль): без знакомства смену открыть нельзя — видно прямо здесь, и кнопка попросить */}
+      {c.onboard && !c.onboard.done && <><OnboardStatus ob={c.onboard} /><ObAsk pid={c.person_id} /></>}</>}
     {/* HEAD 03.12: у гостя всегда есть куратор — выбрать или сменить */}
     <div className={'hrgcur' + (g.curator ? '' : ' none')}><span className="small">Куратор: <b>{g.curator || 'не назначен'}</b></span>
       <select aria-label="Куратор гостя" value="" onChange={e => e.target.value && save({ trial_by: +e.target.value })}>

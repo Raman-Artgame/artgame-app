@@ -375,7 +375,10 @@ def tick(conn, now: datetime | None = None) -> dict:
         if (c["guest_until"] and c["guest_until"] <= today) or k >= 3:
             to_staff(c["gip_tg"], f"Гостевая неделя {c['full_name']}: {k} смен. Дай рекомендацию — звёзды и комментарий, "
                                   "брать ли. Карточка вверху приложения.")
-            to_staff(settings.head_tg_id, f"Гостевая неделя {c['full_name']}: {k} смен. Решение — в Пульте: принять, продлить или отказ.")
+            from .onboard import pending
+            pe = conn.execute("SELECT * FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+            why = " Знакомство в приложении не пройдено — смены у него были закрыты." if pending(conn, pe) else ""   # HEAD 08.12
+            to_staff(settings.head_tg_id, f"Гостевая неделя {c['full_name']}: {k} смен.{why} Решение — в Пульте: принять, продлить или отказ.")
             conn.execute("UPDATE candidates SET guest_asked_at=now() WHERE id=%s", (c["id"],))
             n["guest"] = n.get("guest", 0) + 1
     for c in conn.execute("""SELECT * FROM candidates WHERE stage='guest' AND guest_asked_at < %s""",

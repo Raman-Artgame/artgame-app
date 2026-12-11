@@ -195,7 +195,8 @@ export function ProdReview() {
         <div className="rvgrid">{l.map(x => <div key={x.id} className="rvtile">
           <button className="rvpv" onClick={() => setOpen(x)} aria-label={'Открыть ' + x.name}><Pv x={x} /></button>
           <div className="small rvname">{x.review_note === 'Предложил Claude' ? <>✨ {x.ai_stage ? x.ai_stage + ' · ' : ''}{x.ai_desc || x.name}</>
-            : <>{x.from_shift ? '📋 из отчёта · ' : ''}{(x.review_note || '').startsWith('Предложил(а)') ? '★ ' + first(x.review_note.replace('Предложил(а) ', '')) + ' · ' : ''}{x.name}</>}</div>
+            : <>{x.from_shift ? '📋 из отчёта · ' : ''}{(x.review_note || '').startsWith('Предложил(а)') ? '★ ' + first(x.review_note.replace('Предложил(а) ', '')) + ' · '
+              : (x.review_note || '').startsWith('Выбрал(а) куратор ') ? '★ куратор ' + first(x.review_note.replace('Выбрал(а) куратор ', '')) + ' · уже в норме · ' : ''}{x.name}</>}</div>
           {btns(x)}
         </div>)}</div>
         {l.length > 1 && <button className={sure === id ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === id ? all(l) : setSure(id)}>

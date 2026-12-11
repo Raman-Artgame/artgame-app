@@ -17,10 +17,16 @@ const PNG = 'data:image/png;base64,' + require('fs').readFileSync(CHEK).toString
 // «Команда» по отделам (HEAD 11.11): раскрыть отдел и человека
 const person = async (h, name) => {
   const r = h.locator('.person', { hasText: name }).first()
-  await h.locator('.dept').first().waitFor()
+  // HEAD 08.12: карточка человека на весь экран — вернуться к списку, если открыт другой
+  if (await h.locator('.tmcard').count() && !(await h.locator('.tmcard', { hasText: name }).count())) await h.locator('.tmback').click()
+  if (!(await h.locator('.tmcard').count())) await h.locator('.dept').first().waitFor()
   if (!(await r.locator('.pedit').count())) {
-    if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
-    await h.locator('.prow', { hasText: name }).first().click()
+    if (!(await h.locator('.tmcard').count())) {
+      if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
+      await h.locator('.prow', { hasText: name }).first().click()
+      await h.locator('.tmcard').waitFor()
+    }
+    if (!(await r.locator('.pedit').count())) await h.locator('.tmset .tmhead').click()   // «Настройки HEAD» внизу карточки
   }
   await r.locator('.pedit').waitFor()
   return r
@@ -114,7 +120,7 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   const ask = h.locator('.qrow', { hasText: 'Оплаты клиентов на сверку: 1' })
   await ask.waitFor()
   assert.match(await ask.textContent(), /на 300\s000\s₸ · сверить чек и выписку/)
-  assert.match(await h.locator('.pulse-kpi').textContent(), /1на проверке/)
+  assert.match(await h.locator('.pulse-line, .pulse-kpi').first().textContent(), /на проверке 1|1на проверке/)   // телефон — строка-итог (HEAD 08.12)
   await fits(h, 'пульс HEAD')
   await h.screenshot({ path: `${shots}/head-pulse-pay.png` })
   await ask.click()

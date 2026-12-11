@@ -6,9 +6,9 @@ import { Skeleton, cleanTitle, money } from './crm.jsx'
 import { Gallery, ProdTips } from './objects.jsx'
 import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
-import { DoneBox } from './closing.jsx'
+import { DoneBox, WallsLine, normText } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
-import { MoveShift } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
 import { TalentBase } from './hrbase.jsx'
 
@@ -122,30 +122,74 @@ function BxSync() {
 // Продакшн объекта (HEAD 30.11 «давим на куратора ГИП, бригаде — пряник»): сколько ждём после сдачи, загрузка от любого из бригады,
 // куратор подтверждает. У Главного, Про, Мастера печати и Главного дизайнера своя вкладка «Продакшн» — здесь только ожидание и подтверждение.
 const PROD_ROLES = new Set(['lead_artist', 'artist_pro', 'print_master', 'lead_designer', 'head'])
+// HEAD 10.12: «за продакшн отвечает куратор ГИП, он выбирает файлы из отчётов ребят и добавляет в продакшн».
+// Кадры отчётов смен по стенам; ★ — сразу в норму (HEAD видит в «Проверке» → «В Продакшн» и может вернуть).
+const TAG = { before: 'до', after: 'после' }
+function ReportPick({ id, onChange }) {
+  const [d, setD] = useState(null)
+  const [busy, setBusy] = useState(0)
+  const [err, setErr] = useState('')
+  const load = () => api(`/objects/${id}/report-pick`).then(setD, e => setErr(e.message))
+  useEffect(() => { load() }, [id])
+  if (err && !d) return <p className="small why">{err}</p>
+  if (!d) return <p className="small muted">Загружаю кадры отчётов…</p>
+  if (!d.items.length) return <p className="small muted">В отчётах смен этого объекта пока нет фото и видео.</p>
+  const tap = f => {
+    if (busy || f.review === 'approved' || f.review === 'rejected') return
+    setBusy(f.id); setErr('')
+    api(`/files/${f.id}/to-prod${f.picked ? '/off' : ''}`, { method: 'POST' })
+      .then(() => { load(); onChange && onChange(); window.dispatchEvent(new Event('artgame:prod')) }, e => setErr(e.message)).finally(() => setBusy(0))
+  }
+  const n = d.norm, per = n && n.walls ? [n.need_photo / n.walls, n.need_video / n.walls] : null
+  const walls = [...new Set(d.items.map(f => f.wall || 0))].sort((a, b) => (a || 99) - (b || 99))
+  return <div className="rpick">
+    <p className="small muted">Нажми на кадр — ★ он в Продакшне и сразу идёт в норму. Нажми ещё раз — убрать. HEAD видит выбор и может вернуть.</p>
+    {walls.map(w => {
+      const its = d.items.filter(f => (f.wall || 0) === w)
+      const ph = its.filter(f => f.picked && f.media_type !== 'video').length, vi = its.filter(f => f.picked && f.media_type === 'video').length
+      return <div key={w}>
+        <p className="small"><b>{w ? `Стена ${w}` : 'Другие кадры'}</b>{w && per ? <span className={ph >= per[0] && vi >= per[1] ? ' ok' : ' muted'}> · фото {ph} из {per[0]} · видео {vi} из {per[1]}</span> : ''}</p>
+        <div className="rgrid">{its.map(f => <button key={f.id} className={'rtile' + (f.picked ? ' on' : '') + (f.review === 'rejected' ? ' off' : '')} onClick={() => tap(f)} disabled={busy === f.id}>
+          {f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : f.poster ? <img src={f.poster} alt="" loading="lazy" onError={e => { e.target.style.display = 'none' }} /> : null}
+          {f.media_type === 'video' && <i className="rplay">▶</i>}
+          <span className="rtag">{[TAG[f.tag], f.by?.split(' ')[0]].filter(Boolean).join(' · ')}</span>
+          {f.picked && <i className="rstar">{f.review === 'approved' ? '✓' : '★'}</i>}
+          {f.review === 'rejected' && <i className="rstar">✕</i>}
+        </button>)}</div>
+      </div>
+    })}
+    {err && <p className="small why">{err}</p>}
+  </div>
+}
+
 function ProdBox({ id, me }) {
   const [x, setX] = useState(null)
   const [busy, setBusy] = useState('')
+  const [pick, setPick] = useState(false)
   const load = () => api(`/objects/${id}/prod-wait`).then(setX, () => setX(null))
   const uq = useUpQueue(q => { if (q.some(i => i.st === 'ok')) { setBusy(PROD_ROLES.has(me?.role_code) ? '' : 'Загруженное ждёт подтверждения куратора ГИП.'); load() } })
-  useEffect(() => { load() }, [id])
+  useEffect(() => { load(); window.addEventListener('artgame:prod', load); return () => window.removeEventListener('artgame:prod', load) }, [id])
   if (!x) return null
   const st = x.state || {}
   const senior = PROD_ROLES.has(me?.role_code)   // их загрузка подтверждения не ждёт; вне ожидания грузят во вкладке «Продакшн»
   const up = x.can_upload && !me?._view_as && (!senior || st.waiting)
-  if (!st.waiting && !x.files.length && !up && !busy && !uq.q.length) return null
+  if (!st.waiting && !x.files.length && !up && !busy && !uq.q.length && !x.can_ok) return null
   // HEAD 07.12: «в продакшн загружать сразу много видео» — пачкой, очередью с полосками; фото и видео одной кнопкой
   const add = files => uq.add([...files].map(f => ({ file: f, obj: id, type: isImg(f) ? 'photo' : 'video', err: isImg(f) || isVid(f) ? '' : 'не фото и не видео' })))
   const ok = fid => api(`/files/${fid}/gip-ok`, { method: 'POST' }).then(r => { setBusy(r.bonus ? `Подтверждено. Бонус бригаде записан: ${r.bonus} чел.` : 'Подтверждено.'); load() }, e => setBusy(e.message))
   return <div className="card prodbox">
     <h3>Продакшн</h3>
     {st.waiting && <p className={'small' + (st.late ? ' prodwarn' : '')}><b>Ждём продакшн · {Math.floor(st.hours)} ч после сдачи</b>{st.gip ? ` · куратор ГИП ${st.gip}` : ''}
-      {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки.</>}</p>}
+      {st.norm && <><br />Норма: {normText(st.norm)}</>}
+      {st.frozen && <><br />Начисления за смены куратора на этом объекте заморожены — снимутся сами после загрузки нормы.</>}</p>}
     {!st.waiting && up && <p className="small muted">Фото и видео готового объекта: загрузить может любой из бригады, куратор ГИП подтверждает.</p>}
     {up && <div className="seg snapbtns">
       <label className="btnlike">📷 Фото в Продакшн<input type="file" accept="image/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label>
       <label className="btnlike ghost">🎥 Видео<input type="file" accept="video/*" multiple hidden onChange={e => { const f = [...e.target.files]; e.target.value = ''; f.length && add(f) }} /></label></div>}
     {up && <p className="small muted">Можно выбрать сразу много — загрузятся по очереди.</p>}
     <UpList uq={uq} />
+    {x.can_ok && !me?._view_as && (pick ? <><button className="ghost mini" onClick={() => setPick(false)}>Свернуть кадры отчётов</button><ReportPick id={id} onChange={load} /></>
+      : <button className="ghost" onClick={() => setPick(true)}>★ Выбрать из отчётов смен</button>)}
     {(up || st.waiting) && <ProdTips open={!!st.waiting} />}
     {x.files.length > 0 && <div className="prodwait">
       <p className="small muted">Ждут куратора ГИП: {x.files.length}</p>
@@ -272,7 +316,9 @@ function PromoLine({ id }) {
   if (!d) return null
   const set = ok => api(`/objects/${id}/publish`, { method: 'POST', body: { ok } }).then(r => setD({ ...d, publish: r.publish }))
   return <div className="promo">
-    <span className="small">В Продакшн: фото {d.photo} · видео {d.video} · рилс {d.reels}{d.wait ? ` · ждут HEAD ${d.wait}` : ''}</span>
+    <span className="small">Утверждено в Продакшн: фото {d.photo} · видео {d.video} · рилс {d.reels}{d.wait ? ` · ждут HEAD ${d.wait}` : ''}</span>
+    {d.norm && <span className={'small ' + (d.norm.ok ? 'ok' : 'why')}>Норма по стенам{d.wait ? " (с ждущими HEAD)" : ""}: {normText(d.norm)}</span>}
+    {d.norm && <WallsLine id={id} n={d.norm} can={d.can_walls} onDone={n => { setD({ ...d, norm: n }); window.dispatchEvent(new Event('artgame:prod')) }} />}
     <span className="small">Клиент на публикацию: <b className={d.publish === false ? 'why' : 'ok'}>{PUB[d.publish]}</b></span>
     {d.can_set && <div className="chips">{[[null, 'Можно'], [false, 'Нельзя']].map(([v, t]) =>
       <button key={t} className={(d.publish === false) === (v === false) ? 'on' : 'ghost'} onClick={() => set(v)}>{t}</button>)}</div>}
@@ -625,7 +671,9 @@ function History({ id, mine, head }) {
       <StatusMark status={s.status} /></div>)}</>}
     {h.expenses.length > 0 && <><h3>Расходы · {money(h.spent)}</h3>{h.expenses.map(e => <div key={e.id} className="row">
       <div><b>{money(e.amount)}</b> · {e.category} · {e.full_name}<br /><span className="small muted">{dt(e.created_at)}{e.note ? ' · ' + e.note : ''}</span>
-        {e.receipt_url && <a href={e.receipt_url} target="_blank" rel="noreferrer"> чек</a>}</div>
+        {e.receipt_url && <a href={e.receipt_url} target="_blank" rel="noreferrer"> чек</a>}
+        <Moves moves={e.moves} />
+        {head && <MoveExpense path={`/expenses/${e.id}/move`} from={id} onMoved={load} />}</div>
       <StatusMark status={e.status} /></div>)}</>}
   </div>
 }

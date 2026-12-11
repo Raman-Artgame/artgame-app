@@ -6,7 +6,8 @@ import { api } from './api.js'
 // HEAD: «Изменить» — адрес, тексты и кто приглашён.
 // HEAD 05.12: только у HEAD — «Свернуть» (тонкая полоса с таймером) и «×» (скрыт до конца сессии); у сотрудников по-прежнему не закрывается.
 const VKEY = 'artgame.party.view'
-const getView = () => { try { return sessionStorage.getItem(VKEY) || '' } catch { return '' } }
+// HEAD 08.12: «Свернуть» помнится и после закрытия приложения (до самого праздника); «×» — по-прежнему до конца сессии.
+const getView = () => { try { return sessionStorage.getItem(VKEY) || localStorage.getItem(VKEY) || '' } catch { return '' } }
 const TZ = 'Asia/Almaty'
 const dayTime = s => new Date(s).toLocaleString('ru-RU', { timeZone: TZ, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).replace(',', ' в')
 const two = n => String(n).padStart(2, '0')
@@ -17,7 +18,10 @@ export function PartyBanner() {
   const [now, setNow] = useState(Date.now())
   const [edit, setEdit] = useState(false)
   const [view, setView0] = useState(getView)
-  const setView = v => { setView0(v); try { v ? sessionStorage.setItem(VKEY, v) : sessionStorage.removeItem(VKEY) } catch { /* без памяти */ } }
+  const setView = v => { setView0(v); try {
+    v ? sessionStorage.setItem(VKEY, v) : sessionStorage.removeItem(VKEY)
+    if (v !== 'off') v ? localStorage.setItem(VKEY, v) : localStorage.removeItem(VKEY)
+  } catch { /* без памяти */ } }
   const load = () => api('/party').then(x => { setT(x); if (x?.now) setSkew(new Date(x.now) - Date.now()) }, () => {})
   useEffect(() => { load(); const i = setInterval(load, 10 * 60 * 1000); return () => clearInterval(i) }, [])
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(i) }, [])

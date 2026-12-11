@@ -975,12 +975,39 @@ def cancel(kind: str, item_id: int, p: dict = Depends(active)):
     if not t:
         raise HTTPException(404)
     with db.pool.connection() as conn, conn.transaction():
-        row = conn.execute(f"UPDATE {t} SET status='cancelled' WHERE id=%s AND person_id=%s AND status IN ('submitted','open') RETURNING id",
+        row = conn.execute(f"SELECT status FROM {t} WHERE id=%s AND person_id=%s AND status IN ('submitted','open') FOR UPDATE",
                            (item_id, p["id"])).fetchone()
         if not row:
             raise HTTPException(409, "not cancellable")
-        db.audit(conn, p["id"], f"{kind}_cancel", t, item_id)
+        conn.execute(f"UPDATE {t} SET status='cancelled' WHERE id=%s", (item_id,))
+        db.audit(conn, p["id"], f"{kind}_cancel", t, item_id, {"from": row["status"]})
     return {"ok": True}
+
+
+RESTORE_DAYS = 3
+
+
+@router.post("/{kind}/{item_id}/restore")
+def restore(kind: str, item_id: int, p: dict = Depends(active)):
+    """Вернуть свою случайно отменённую запись (HEAD 09.12, Кука): в течение 3 дней после отмены,
+    в то состояние, что было до неё (идущая смена — снова идёт, на проверке — снова на проверку)."""
+    t = TABLE.get(kind)
+    if not t:
+        raise HTTPException(404)
+    with db.pool.connection() as conn, conn.transaction():
+        row = conn.execute(f"SELECT * FROM {t} WHERE id=%s AND person_id=%s AND status='cancelled' FOR UPDATE",
+                           (item_id, p["id"])).fetchone()
+        a = row and conn.execute("""SELECT data FROM audit_log WHERE action=%s AND entity=%s AND entity_id=%s
+                                    AND at > now() - make_interval(days => %s) ORDER BY at DESC LIMIT 1""",
+                                 (f"{kind}_cancel", t, str(item_id), RESTORE_DAYS)).fetchone()
+        if not a:
+            raise HTTPException(409, f"Вернуть можно только свою запись, отменённую сам(а) за последние {RESTORE_DAYS} дня")
+        to = (a["data"] or {}).get("from") or ("open" if kind == "shift" and not row["ended_at"] else "submitted")
+        if to == "open" and conn.execute("SELECT 1 FROM shifts WHERE person_id=%s AND status='open'", (p["id"],)).fetchone():
+            raise HTTPException(409, "Сейчас идёт другая смена — сначала закончи её")
+        conn.execute(f"UPDATE {t} SET status=%s WHERE id=%s", (to, item_id))
+        db.audit(conn, p["id"], f"{kind}_restore", t, item_id, {"to": to})
+    return {"ok": True, "status": to}
 
 
 def review_filter(p: dict) -> tuple[str, list]:
@@ -1027,6 +1054,7 @@ def review_list(p: dict = Depends(active)):
         for e in out["expenses"]:   # трата отдела продаж: вместо «Офис / без объекта» — статья и сделка
             c = cats.get(e["category"]) or {}
             e["category_title"] = c.get("title", e["category"])
+            e["movable"] = c.get("article") not in ("stock", "canvas", "sales")   # HEAD 08.12: перенести на другой проект
             if c.get("article") in ("stock", "canvas"):
                 fl = flags.get(e["id"])
                 tail = (" · " + ", ".join(fl)) if fl else (" · сверх лимита" if e.get("over_limit") else "")
@@ -1034,6 +1062,8 @@ def review_list(p: dict = Depends(active)):
             if c.get("article") == "sales":
                 e["object_title"] = "Отдел продаж · " + e["category_title"] + (f" · сделка № {e['deal_id']}" if e.get("deal_id") else "") + (" · сверх лимита" if e.get("over_limit") else "")
         out["expenses"] = [with_receipt(e) for e in out["expenses"]]
+        from .shiftmove import attach_moves   # HEAD 08.12: расход перенесли на другой проект — кто и когда
+        attach_moves(conn, out["expenses"])
         out["shifts"] = more_photos(conn, [shop_title(photos(x)) for x in out["shifts"]])
         from . import photocheck   # HEAD 03.12: ⚠ у смены, если с фото что-то не так
         photocheck.attach(conn, out["shifts"])
@@ -1146,13 +1176,15 @@ class RateIn(BaseModel):
 
 
 def check_rate(kind: str, b: RateIn) -> str | None:
-    """Оценка куратора: смене — звёзды (1–2 — с комментарием), расходу — «верно / есть вопрос» (вопрос — с комментарием)."""
+    """Оценка куратора: смене — звёзды (1–2 и 5 — с комментарием), расходу — «верно / есть вопрос» (вопрос — с комментарием)."""
     note = (b.note or "").strip() or None
     if kind in ("shift", "shift_late"):
         if not b.stars:
             raise HTTPException(400, "Поставь оценку от 1 до 5 звёзд")
         if b.stars <= 2 and not note:
             raise HTTPException(400, "Оценка 1–2 — напиши, что не так")
+        if b.stars == 5 and not note:   # HEAD 09.12: кураторы ставят всем 5★ — за пятёрку объясняют (HEAD сюда не попадает)
+            raise HTTPException(400, "Оценка 5★ — напиши, за что такая высокая оценка")
     else:
         if b.ok is None:
             raise HTTPException(400, "Отметь: верно или есть вопрос")
@@ -1181,6 +1213,24 @@ def rate(kind: str, item_id: int, b: RateIn, p: dict = Depends(active)):
             conn.execute("UPDATE expenses SET cur_by=%s, cur_at=now(), cur_ok=%s, cur_note=%s WHERE id=%s", (p["id"], b.ok, note, item_id))
         db.audit(conn, p["id"], f"{kind}_rate", t, item_id, {"stars": b.stars, "ok": b.ok, "note": note})
     return {"ok": True}
+
+
+@router.post("/review/expenses/bulk")
+def review_expenses_bulk(p: dict = Depends(active)):
+    """HEAD 08.12: «все чеки, что проверены ботом, — утвердить пачкой». Только траты на проверке, где бот сказал «чек верный»
+    (✓, без ⚠) и у куратора нет вопроса. Остальные — по одной."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "утверждает HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        rows = conn.execute("""UPDATE expenses e SET status='approved', checked_by=%s, checked_at=now(),
+                                 payout_status = CASE WHEN paid_by='own' THEN 'to_pay' ELSE payout_status END
+                               FROM expense_receipt_checks c
+                               WHERE c.expense_id=e.id AND c.status='ok' AND e.status='submitted' AND e.receipt_file_id IS NOT NULL
+                                 AND e.cur_ok IS DISTINCT FROM false
+                               RETURNING e.id, e.amount""", (p["id"],)).fetchall()
+        for r in rows:
+            db.audit(conn, p["id"], "expense_approved", "expenses", r["id"], {"bulk": "receipt_ok"})
+    return {"ok": True, "approved": len(rows), "sum": round(sum(float(r["amount"]) for r in rows), 2)}
 
 
 class BulkIn(BaseModel):

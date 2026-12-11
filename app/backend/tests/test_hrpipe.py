@@ -93,6 +93,21 @@ def test_noapp_signal_and_team_marks(client, monkeypatch):
             hr.on_register(conn, me["id"], "87010001122")
     row = next(x for x in client.get("/api/people", headers=hdr(1000)).json() if x["full_name"] == "Гость Тест")
     assert row["guest_until"] and row["newbie"] and row["onboard_left"] >= 1
+    # HEAD 08.12 (Гюзаль): гость вошёл, но знакомство не прошёл — смены закрыты; видно в воронке и карточке, сигнал один раз
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert c["pipe"]["now"].startswith("Не прошёл знакомство") and c["pipe"]["hot"]
+    card = client.get(f"/api/hr/candidates/{g['id']}", headers=hdr(1000)).json()
+    assert card["onboard"] and not card["onboard"]["done"] and card["guest"]["shifts"] == 0
+    sent.clear()
+    with db.pool.connection() as conn:
+        assert not hrpipe.tick(conn).get("ob_nag")   # меньше суток — молчим
+        conn.execute("UPDATE people SET onboard_from=now() - interval '30 hours' WHERE tg_id=3003")
+        assert hrpipe.tick(conn)["ob_nag"] == 1 and not hrpipe.tick(conn).get("ob_nag")
+    assert any("пройди знакомство" in t for t in sent) and any("смены у него закрыты" in t for t in sent)
+    with db.pool.connection() as conn:   # неделя кончилась с 0 сменами — в строке видна причина
+        conn.execute("UPDATE candidates SET guest_asked_at=now() WHERE id=%s", (g["id"],))
+    c = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == g["id"])
+    assert "знакомство не пройдено" in c["pipe"]["now"]
 
 
 def test_state_text():
@@ -108,3 +123,49 @@ def test_state_text():
     s = hrpipe.state({**base, "stage": "trial", "trial_by": 5, "by_name": "Алина", "trial_reviewed_at": now, "trial_verdict": "take"})
     assert s == {"now": "Пробная оценена: брать — реши", "who": "Алина", "wait": "head", "hot": True, "days": 0}
     assert hrpipe.state({**base, "stage": "reserve", "reason": "уехал"})["now"] == "В резерве: уехал"
+
+
+def test_evaluators_include_can_gip_and_extra_role(client):
+    """HEAD 08.12: Анна (МОП, галочка куратора ГИП) — в «Кто оценивает» пробную."""
+    from artgame import hrtrial
+    client.post("/api/register", json={"full_name": "Анна Тарапата"}, headers=hdr(5101))
+    client.post("/api/register", json={"full_name": "Ира Вторая"}, headers=hdr(5102))
+    client.post("/api/register", json={"full_name": "Оля МОП"}, headers=hdr(5103))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='mop', can_gip=true WHERE tg_id=5101")
+        c.execute("UPDATE people SET status='active', role_code='mop', extra_roles='{lead_artist}' WHERE tg_id=5102")
+        c.execute("UPDATE people SET status='active', role_code='mop' WHERE tg_id=5103")
+        names = [n for _, n in hrtrial.evaluators(c)]
+    assert "Анна Тарапата" in names and "Ира Вторая" in names and "Оля МОП" not in names
+
+
+def test_lead_team_access(client):
+    """HEAD 09.12: «Команда» у среднего звена — база людей без комментариев, «Позвать на проект»; статусы и приём — только HEAD."""
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    for tg, n in [(6101, "Ержан Главный"), (6102, "Лев Художник"), (6103, "Анна МОП")]:
+        client.post("/api/register", json={"full_name": n}, headers=hdr(tg))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='lead_artist' WHERE tg_id=6101")
+        c.execute("UPDATE people SET status='active', role_code='artist' WHERE tg_id=6102")
+        c.execute("UPDATE people SET status='active', role_code='mop', can_gip=true WHERE tg_id=6103")
+        lev = c.execute("SELECT id FROM people WHERE tg_id=6102").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (991, 'Кафе', 'Астана', 'UC_AV00QK') ON CONFLICT DO NOTHING")
+        tid = c.execute("""INSERT INTO talent (kind, sheet, name, phone, city, status, comment, key)
+                           VALUES ('person', 'Художники', 'Рауан', '87015556677', 'Астана', 'Пригласить', 'HEAD: тайный комментарий', 'Рауан')
+                           RETURNING id""").fetchone()["id"]
+    assert client.get("/api/me", headers=hdr(6101)).json()["team_lead"] is True
+    assert client.get("/api/me", headers=hdr(6103)).json()["team_lead"] is True
+    assert client.get("/api/me", headers=hdr(6102)).json()["team_lead"] is False
+    assert client.get("/api/team/people", headers=hdr(6102)).status_code == 403
+    ppl = client.get("/api/team/people", headers=hdr(6101)).json()["items"]
+    assert any(x["full_name"] == "Лев Художник" for x in ppl) and "hour_rate" not in ppl[0] and "pays" not in ppl[0]
+    base = client.get("/api/hr/base?kind=person", headers=hdr(6103)).json()["items"]
+    assert base and "comment" not in base[0] and "тайный" not in str(base)
+    assert client.get("/api/hr/base?kind=person", headers=hdr(6102)).status_code == 403
+    r = client.post(f"/api/hr/base/{tid}/contact", json={"kind": "project", "object_id": 991}, headers=hdr(6101))
+    assert r.status_code == 200 and r.json()["contact"]["kind"] == "project" and "comment" not in r.json()
+    assert client.post(f"/api/hr/base/{tid}/status", json={"status": "fired", "note": "x"}, headers=hdr(6101)).status_code == 403
+    d = client.get(f"/api/hr/dossier?person={lev}", headers=hdr(6101)).json()
+    assert d["base"] == [] and d["events"] == [] and "work" in d
+    assert client.get(f"/api/hr/dossier?talent={tid}", headers=hdr(6101)).status_code == 403
+    assert client.get("/api/hr/trials/all", headers=hdr(6101)).json()["items"] == []

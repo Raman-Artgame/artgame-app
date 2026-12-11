@@ -58,7 +58,8 @@ const tab = (p, name) => p.locator('nav').getByRole('button', { name: new RegExp
   // HEAD в «Пульте» видит картинки и отвечает
   for (const [vp, tag] of [[IPH, 'iphone'], [PC, 'pk']]) {
     const hp = await open(b, 1000, vp)
-    const fbc = hp.locator('.fb', { hasText: 'Обращения' })
+    await hp.locator('.qrow', { hasText: 'Обращения команды' }).click()   // HEAD 08.12: на Пульте — строкой, ответ внутри
+    const fbc = hp.locator('.fb').first()
     const r = fbc.locator('.fbrow', { hasText: 'несколько контактов' })
     await r.locator('.fbfiles img').nth(1).waitFor()
     const src = await r.locator('.fbfiles a').first().getAttribute('href')

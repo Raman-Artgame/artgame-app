@@ -119,7 +119,7 @@ def test_candidate_path(client, monkeypatch):
     client.post("/api/register", json={"full_name": "Кто-то", "phone": "87000000000"}, headers=hdr(7778))
     assert client.get("/api/me", headers=hdr(7778)).json()["status"] == "pending"
     p = client.get("/api/head/pulse", headers=hdr(1000)).json()
-    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0, "interview_late": 0, "noapp": 0}
+    assert p["hr"] == {"new": 0, "waiting": 0, "trial_late": 0, "guest_wait": 0, "trial_done": [], "co_new": 0, "interview_late": 0, "noapp": 0, "agree_late": 0}
 
     # знакомство (HEAD 26.11): принятый сначала читает правила роли и ТБ и принимает соглашение — до этого смены закрыты
     assert me["onboard"] == ["duties", "safety", "nda"]
@@ -231,6 +231,11 @@ def test_trial_day_review(client, monkeypatch):
     # куратор ГИП подтверждает с временем и местом — кандидат получает приглашение с телефоном куратора
     mine = client.get("/api/hr/trials", headers=hdr(2001)).json()["items"]
     assert [x["state"] for x in mine] == ["wait"] and mine[0]["phone"] == "87771234567"
+    # HEAD 09.12: куратор видит анкету целиком (без желаемого дохода); чужой — нет
+    cc = client.get(f"/api/hr/trials/{cid}/cand", headers=hdr(2001)).json()
+    assert cc["full_name"] == "Садыкова Айгерим" and cc["qa"] and "photos" in cc
+    assert "300 000" not in str(cc) and "Расписала 3 кафе" == cc["resume_text"]
+    assert client.get(f"/api/hr/trials/{cid}/cand", headers=hdr(5555)).status_code in (403, 404)
     assert client.post(f"/api/hr/trials/{cid}/confirm", json={"day": tmr, "time": "9:30"}, headers=hdr(5555)).status_code in (403, 404)
     r = client.post(f"/api/hr/trials/{cid}/confirm", json={"day": tmr, "time": "09:30", "place": "ТРЦ Mega, вход 3", "bring": "рабочую одежду"},
                     headers=hdr(2001)).json()
@@ -383,6 +388,17 @@ def test_guest_week(client, monkeypatch):
     u = client.post(f"/api/hr/candidates/{cid}/undo", headers=hdr(1000)).json()
     assert u["stage"] == "guest" and "снова гостевая неделя" in u["undone"] and cleared == ["87771234567"]
     assert client.get("/api/me", headers=hdr(7777)).json()["guest_until"]
+    # HEAD 08.12 (Гюзаль: «0 смен», а смены есть): откат к гостю не стирает дату прихода, смены недели видны
+    with db.pool.connection() as conn:
+        k = conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=(SELECT id FROM people WHERE tg_id=7777)
+                            AND status IN ('submitted','approved')""").fetchone()["n"]
+        assert k > 0 and conn.execute("SELECT hired_at FROM candidates WHERE id=%s", (cid,)).fetchone()["hired_at"]
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["guest"]["shifts"] == k
+    with db.pool.connection() as conn:   # старые карточки, где откат уже стёр дату, — тоже не 0
+        conn.execute("UPDATE candidates SET hired_at=NULL WHERE id=%s", (cid,))
+    assert client.get(f"/api/hr/candidates/{cid}", headers=hdr(1000)).json()["guest"]["shifts"] == k
+    pipe = next(x for x in client.get("/api/hr/candidates", headers=hdr(1000)).json()["items"] if x["id"] == cid)["pipe"]
+    assert "смены закрыты" not in pipe["now"] and "(0 смен)" not in pipe["now"]
     ex = client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()
     assert ex["sent"] and ex["text"].startswith("Предыдущее сообщение отправлено по ошибке")   # HEAD 01.12 «добавь»
     assert not client.post(f"/api/hr/candidates/{cid}/guest-info", headers=hdr(1000)).json()["text"].startswith("Предыдущее")   # один раз

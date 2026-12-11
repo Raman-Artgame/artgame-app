@@ -54,8 +54,13 @@ async function tab(p, name) {
   const { p: h } = await page(b, 1000, 'HEAD')
   await tab(h, 'Команда')
   const row = h.locator('.person', { hasText: 'Дана' })
-  await row.getByText('ждёт роли').waitFor()
-  await row.locator('select').selectOption('artist')
+  await row.getByText('ждёт роли').first().waitFor()
+  // HEAD 08.12: карточка на весь экран, роль — в «Настройках HEAD» внизу
+  if (!(await row.locator('select').count())) {
+    if (!(await h.locator('.tmcard').count())) { await h.locator('.prow', { hasText: 'Дана' }).first().click(); await h.locator('.tmcard').waitFor() }
+    if (!(await h.locator('.tmcard select').count())) await h.locator('.tmset .tmhead').click()
+  }
+  await h.locator('.person', { hasText: 'Дана' }).last().locator('select').first().selectOption('artist')
   // зона роли ставится сама (08.11): «Роспись» уже включена, кликать не нужно
   await h.waitForFunction(() => [...document.querySelectorAll('.person')].find(r => r.textContent.includes('Дана'))
     ?.querySelector('.zones button:not(.ghost)')?.textContent === 'Роспись')
@@ -214,6 +219,9 @@ async function tab(p, name) {
   await l.getByText('Дана').first().waitFor()
   assert.strictEqual(await l.getByRole('button', { name: '✓', exact: true }).count(), 0, 'куратор не утверждает')
   await l.locator('.starpick').first().getByRole('button', { name: '5 из 5' }).click()
+  // HEAD 09.12: 5★ от куратора — только с объяснением «за что»
+  assert.ok(await l.locator('.ratebox').first().getByRole('button', { name: 'Оценить' }).isDisabled(), '5★ без комментария не отправить')
+  assert.match(await l.locator('.ratebox textarea').first().getAttribute('placeholder'), /за что 5★/)
   await l.locator('.ratebox textarea').first().fill('Чисто, по эскизу')
   await l.screenshot({ path: `${shots}/3-proverka.png`, fullPage: true })
   // HEAD 18.11: фото отчёта листаются — до, после и доп. фото одной смены, «1 из 9 (с фото стены 2 и доп. «до»)», стрелки и клавиши

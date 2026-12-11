@@ -132,10 +132,66 @@ def _mine(conn, cid: int, p: dict) -> dict:
     return c
 
 
+STAGE_T = {"talk": "Разговор", "interview": "Собеседование", "trial": "Пробный день", "guest": "Гостевая неделя"}
+
+
+@router.get("/all")
+def all_mine(p: dict = Depends(active)):
+    """«Мои кандидаты» (HEAD 09.12): все, кого ведёт этот куратор, — с этапом; анкета — по кнопке."""
+    with db.pool.connection() as conn:
+        rows = conn.execute("""SELECT c.*, o.title AS object FROM candidates c LEFT JOIN objects o ON o.id=c.trial_object
+                               WHERE c.trial_by=%s AND c.stage = ANY(%s) ORDER BY coalesce(c.trial_on, c.guest_first_on, c.stage_at::date)""",
+                            (p["id"], list(STAGE_T))).fetchall()
+    return {"items": [{"id": c["id"], "full_name": c["full_name"], "dir_title": ((hr_forms.FORMS.get(c["dir"]) or {}).get("title") or ["", ""])[0],
+                       "stage": STAGE_T[c["stage"]], "trial_on": c["trial_on"] and c["trial_on"].isoformat(),
+                       "guest_first_on": c["guest_first_on"] and c["guest_first_on"].isoformat(), "object": c["object"], "phone": c["phone"],
+                       "done": bool(c["trial_reviewed_at"])} for c in rows]}
+
+
 @router.get("/{cid}")
 def card(cid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:
         return _out(conn, _mine(conn, cid, p), full=True)
+
+
+# HEAD 09.12 (Анна: «мне не видно её портфолио»): кто отвечает за пробную/гостевую — куратор, ГИП проекта пробной, HEAD —
+# видит анкету целиком: все фото работ, портфолио, резюме, ответы. Желаемый доход — только у HEAD.
+HIDE_FOR_CURATOR = {"income"}
+
+
+@router.get("/{cid}/cand")
+def cand_card(cid: int, p: dict = Depends(active)):
+    from .hr import _thumb_url
+    with db.pool.connection() as conn:
+        c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()
+        ok = c and (p["role_code"] == "head" or c["trial_by"] == p["id"] or (c["trial_object"] and conn.execute(
+            "SELECT 1 FROM objects WHERE id=%s AND %s IN (gip_person_id, gip2_person_id)", (c["trial_object"], p["id"])).fetchone()))
+        if not ok or c["stage"] in ("rejected",):
+            raise HTTPException(404, "Нет такого кандидата")
+        fl = conn.execute("SELECT * FROM candidate_files WHERE cand_id=%s AND drive_id<>'' ORDER BY id", (cid,)).fetchall()
+    f = hr_forms.FORMS.get(c["dir"]) or {}
+    a = {k: v for k, v in (c["answers"] or {}).items() if k not in HIDE_FOR_CURATOR}
+    qa = []
+    for st in f.get("steps", []):
+        rows = []
+        for it in st.get("items", []):
+            k = it.get("key")
+            if not k or k in HIDE_FOR_CURATOR or it.get("t") == "resume" or k in ("full_name", "phone"):
+                continue
+            v, oth = a.get(k), a.get(k + "_other")
+            v = ", ".join(v) if isinstance(v, list) else (v or "")
+            v = " · ".join(x for x in [str(v), str(oth or "")] if x)
+            if v:
+                rows.append([it["q"][0], v])
+        if rows:
+            qa.append([st["title"][0], rows])
+    link = a.get("portfolio") or ""
+    return {"id": c["id"], "full_name": c["full_name"], "dir_title": (f.get("title") or ["", ""])[0], "city": c["city"], "phone": c["phone"],
+            "portfolio": link if link.startswith("http") else (f"https://{link}" if "." in link else (f"https://instagram.com/{link.lstrip('@')}" if link else "")),
+            "photos": [_thumb_url(x["id"]) for x in fl if x["kind"] == "photo"],
+            "resume_text": a.get("resume_text") or "",
+            "resume_files": [x["name"] for x in fl if x["kind"] == "resume"],
+            "qa": qa}
 
 
 class ReviewIn(BaseModel):
@@ -350,6 +406,12 @@ def for_candidate(conn, c: dict) -> dict:
         return {"step": "meet", "day": c["meet_on"] and c["meet_on"].isoformat()}
     if s == "hired":
         return {"step": "hired", "phone": c["phone"]}
+    # HEAD 08.12 «что видит человек»: гость раньше видел «анкета у нас» — теперь гостевая неделя и как войти; «Связались» — свой шаг
+    if s == "guest":
+        return {"step": "guest", "phone": c["phone"], "first_on": c.get("guest_first_on") and c["guest_first_on"].isoformat(),
+                "first_note": c.get("guest_first_note")}
+    if s == "talk":
+        return {"step": "talk"}
     return {"step": "base" if s in ("reserve", "rejected") else "got"}
 
 
@@ -359,7 +421,8 @@ GUEST_COMMENT_MIN = 60
 
 
 def guest_shifts(conn, pid: int, since) -> int:
-    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= %s
+    # since пустой (старое «Отменить решение» стирало дату прихода) — все смены человека, а не 0 (HEAD 08.12, Гюзаль)
+    return conn.execute("""SELECT count(*) AS n FROM shifts WHERE person_id=%s AND started_at >= coalesce(%s::timestamptz, '-infinity')
                            AND status IN ('submitted', 'approved')""", (pid, since)).fetchone()["n"]
 
 
@@ -482,7 +545,9 @@ def move(cid: int, b: MoveIn, p: dict = Depends(active)):
 
 def evaluators(conn) -> list[list]:
     return [[r["id"], r["full_name"]] for r in conn.execute(
-        "SELECT id, full_name FROM people WHERE status='active' AND role_code = ANY(%s) ORDER BY full_name", (list(EVALUATORS),))]
+        # HEAD 08.12 «почему Анны нет»: оценивать может и тот, у кого галочка «Может быть куратором ГИП» или вторая роль Главного/Про (Анна — МОП)
+        """SELECT id, full_name FROM people WHERE status='active'
+             AND (role_code = ANY(%(r)s) OR can_gip OR extra_roles && %(r)s::text[]) ORDER BY full_name""", {"r": list(EVALUATORS)})]
 
 
 def objects(conn) -> list[dict]:

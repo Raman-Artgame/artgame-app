@@ -282,11 +282,14 @@ def mine(token: str):
         fl = conn.execute("SELECT id, kind, mime FROM candidate_files WHERE cand_id=%s AND drive_id<>'' ORDER BY id", (c["id"],)).fetchall()
         from . import hrtrial
         st = hrtrial.for_candidate(conn, c)   # статус для самого кандидата: собеседование, выбор дня пробной, приглашение (HEAD 28.11)
+        # «Договорились» (HEAD 08.12): что ждём от самого кандидата — видно ему на странице
+        todo = [{"text": r["text"], "due_on": r["due_on"] and r["due_on"].isoformat()} for r in conn.execute(
+            "SELECT text, due_on FROM cand_agreements WHERE cand_id=%s AND who='cand' AND done_at IS NULL ORDER BY due_on NULLS LAST, id", (c["id"],)).fetchall()]
     n = {}
     for x in fl:
         n[x["kind"]] = n.get(x["kind"], 0) + 1
     # свои фото — чтобы после перезагрузки страницы их было видно и можно было убрать (HEAD 27.11)
-    return {"dir": c["dir"], "done": bool(c["submitted_at"]), "files": n, "name": (c["full_name"] or "").split(" ")[-1], "status": st, "bot": bool(c["tg_id"]),
+    return {"dir": c["dir"], "done": bool(c["submitted_at"]), "files": n, "name": (c["full_name"] or "").split(" ")[-1], "status": st, "todo": todo, "bot": bool(c["tg_id"]),
             "photos": [{"id": x["id"], "thumb": _thumb_url(x["id"])} for x in fl if x["kind"] == "photo"]}
 
 
@@ -409,9 +412,10 @@ def board(p: dict = Depends(require_head)):
         from . import hrpipe, hrtrial   # «Воронка» (HEAD 03.12): что сейчас, кто ведёт, застрял ли
         rows = conn.execute(hrpipe.PIPE_SQL.replace("SELECT c.*,", """SELECT c.*, (SELECT min(f.id) FROM candidate_files f
                             WHERE f.cand_id=c.id AND f.kind='photo' AND f.drive_id<>'') AS th,""", 1) + " ORDER BY c.stage_at DESC LIMIT 500").fetchall()
+        rows = hrpipe.with_onboard(conn, rows)
         invited = hrpipe.invited(conn)
         evals, objs = hrtrial.evaluators(conn), hrtrial.objects(conn)
-    items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"]), "pipe": hrpipe.state(r)} for r in rows]
+    items = [{**_out(r, r["th"]), "level_title": titles.get(r["level"]), "pipe": hrpipe.state(r), "agree_late": r.get("agree_late") or 0} for r in rows]
     levels = {d: [[k, titles[k]] for k, _ in f["levels"] if k in titles] for d, f in hr_forms.FORMS.items()}
     return {"items": items, "links": {d: f"/?job={d}" for d in hr_forms.FORMS}, "dirs": hr_forms.DIR_TITLE, "levels": levels,
             "new": sum(1 for i in items if i["stage"] == "new" and i["submitted"]), "waiting": sum(1 for i in items if i["waiting"]),
@@ -479,6 +483,7 @@ class InviteIn(BaseModel):
     trial_by: int | None = None       # гостю — куратор, который ведёт неделю (HEAD 03.12: гость без куратора — дыра)
     trial_object: int | None = None   # и проект, куда он выходит
     mkt_job: str | None = Field(default=None, pattern="^(lead|smm|stories|target|video)$")   # маркетолог: задача в отделе (HEAD 07.12, HANTSO)
+    trial: bool = False               # из «Базы» «На пробную» (HEAD 08.12): карточка кандидата «Связались», пробную назначаешь в ней
 
 
 @router.post("/invite")
@@ -488,7 +493,7 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     вводит имя и этот телефон — роль встаёт сама (on_register)."""
     if b.dir not in hr_forms.FORMS:
         raise HTTPException(400, "Выбери направление")
-    if b.guest and not b.trial_by:
+    if b.guest and not b.trial_by and not b.trial:
         raise HTTPException(400, "Гостю нужен куратор: выбери, кто ведёт его неделю")
     ph = hr_sheets.phone(b.phone)
     if not re.fullmatch(r"8\d{10}", ph):
@@ -508,6 +513,10 @@ def invite(b: InviteIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
                            (token, b.dir, name, ph, b.city.strip() or None, Jsonb({"full_name": name, "phone": ph, **({"mkt_job": b.mkt_job} if b.mkt_job and b.role == "marketer" else {})}))).fetchone()["id"]
         db.audit(conn, p["id"], "hr_invite", "candidates", cid, {"role": b.role, "guest": b.guest})
         conn.execute("UPDATE talent SET candidate_id=%s WHERE phone=%s", (cid, ph))   # в «Базе» — метка «приглашён»
+        if b.trial:
+            conn.execute("UPDATE candidates SET stage='talk', stage_at=now() WHERE id=%s", (cid,))
+            db.audit(conn, p["id"], "hr_step", "candidates", cid, {"stage": "talk", "from": "base"})
+            return {"id": cid, "stage": "talk", "full_name": name, "phone": ph, "token": token}
     try:
         return step(cid, StepIn(stage="guest" if b.guest else "hired", hired_role=b.role,
                                 **({"trial_by": b.trial_by, "trial_object": b.trial_object} if b.guest else {})), bg, p)
@@ -620,7 +629,8 @@ def undo_decision(cid: int, bg: BackgroundTasks, p: dict = Depends(require_head)
             if c["person_id"]:
                 conn.execute("UPDATE people SET guest_until=%s, updated_at=now() WHERE id=%s AND role_code<>'head'",
                              (date.today() + timedelta(days=GUEST_DAYS), c["person_id"]))
-            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), hired_at=NULL, staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
+            # hired_at — дата прихода, её не трогаем: от неё считаются смены гостевой недели (HEAD 08.12, Гюзаль: «0 смен», а смены были)
+            conn.execute("UPDATE candidates SET stage='guest', stage_at=now(), staff_at=NULL, updated_at=now() WHERE id=%s", (cid,))
             db.audit(conn, p["id"], "hr_undo", "candidates", cid, {"from": "hired", "to": "guest"})
             staff_g = bool(c["staff_at"])
             c = conn.execute("SELECT * FROM candidates WHERE id=%s", (cid,)).fetchone()

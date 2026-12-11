@@ -6,9 +6,10 @@
 бот продаж отправил ссылку-анкету соискателю (salesbot_dialogs.facts.job), а анкеты с этим лидом нет.
 Битрикс здесь только читается — ссылкой на лид.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 
 from . import db
 from .config import settings
@@ -25,8 +26,9 @@ INVITED_DAYS = 30      # «позвали — не заполнили» пока
 LIVE = ("new", "talk", "interview", "trial", "guest")
 
 PIPE_SQL = """SELECT c.*, g.full_name AS by_name, pe.guest_until, pe.status AS person_status,
-                     (SELECT count(*) FROM shifts s WHERE s.person_id=c.person_id AND s.started_at >= c.hired_at
-                        AND s.status IN ('submitted','approved')) AS guest_shifts
+                     (SELECT count(*) FROM shifts s WHERE s.person_id=c.person_id AND s.started_at >= coalesce(c.hired_at, '-infinity')
+                        AND s.status IN ('submitted','approved')) AS guest_shifts,
+                     (SELECT count(*) FROM cand_agreements a WHERE a.cand_id=c.id AND a.done_at IS NULL AND a.due_on < current_date) AS agree_late
               FROM candidates c LEFT JOIN people g ON g.id=c.trial_by LEFT JOIN people pe ON pe.id=c.person_id"""
 
 
@@ -100,8 +102,12 @@ def _state(c: dict, now: datetime | None = None) -> dict:
         if not c["person_id"]:
             return {"now": "Гость ещё не вошёл в приложение", "who": head,
                     "hot": bool(c["hired_at"] and now - c["hired_at"] > timedelta(hours=NOAPP_HOURS)), "days": days}
+        # HEAD 08.12 (Гюзаль: «всю неделю работала, а смен 0»): пока знакомство не пройдено, смену открыть нельзя — видно сразу
+        ob = " — знакомство не пройдено, смены были закрыты" if c.get("ob_left") and not c.get("guest_shifts") else ""
         if c.get("guest_asked_at"):
-            return {"now": f"Гостевая неделя закончилась ({c.get('guest_shifts') or 0} смен) — реши", "who": head, "hot": True, "days": days}
+            return {"now": f"Гостевая неделя закончилась ({c.get('guest_shifts') or 0} смен){ob} — реши", "who": head, "hot": True, "days": days}
+        if ob:
+            return {"now": "Не прошёл знакомство (правила, ТБ, соглашение) — смены закрыты", "who": head, "hot": True, "days": days}
         if not c["trial_by"]:
             return {"now": "У гостя нет куратора — выбери", "who": who, "hot": True, "days": days}
         if not c.get("guest_first_on"):
@@ -117,7 +123,18 @@ def _state(c: dict, now: datetime | None = None) -> dict:
 
 
 def rows(conn) -> list[dict]:
-    return conn.execute(PIPE_SQL + " ORDER BY c.stage_at DESC LIMIT 500").fetchall()
+    return with_onboard(conn, conn.execute(PIPE_SQL + " ORDER BY c.stage_at DESC LIMIT 500").fetchall())
+
+
+def with_onboard(conn, rs: list[dict]) -> list[dict]:
+    """Гостю, который вошёл в приложение, — сколько шагов знакомства не пройдено (ob_left). Без них смены закрыты (work.check_zone)."""
+    from .onboard import pending
+    for r in rs:
+        r["ob_left"] = 0
+        if r["stage"] == "guest" and r["person_id"]:
+            pe = conn.execute("SELECT * FROM people WHERE id=%s", (r["person_id"],)).fetchone()
+            r["ob_left"] = len(pending(conn, pe)) if pe else 0
+    return rs
 
 
 def invited(conn) -> list[dict]:
@@ -202,6 +219,12 @@ def _line(a: str, d: dict) -> str | None:
         return "Вошёл в приложение"
     if a == "hr_trial_paid":
         return "Пробная начислена в ФОТ"
+    if a == "hr_agree":
+        return f"Договорились: {d.get('text', '')}" + (f" — до {d['due_on'][8:10]}.{d['due_on'][5:7]}" if d.get("due_on") else "")
+    if a == "hr_agree_done":
+        return f"Выполнено: {d.get('text', '')}"
+    if a == "hr_wheel":
+        return f"Оценка после {'собеседования' if d.get('source') == 'interview' else 'разговора'}: среднее {d.get('avg', '')}"
     return None
 
 
@@ -237,7 +260,9 @@ def pulse(conn) -> dict:
                                count(*) FILTER (WHERE stage IN ('hired','guest') AND person_id IS NULL
                                                 AND hired_at < now() - make_interval(hours => %s)) AS noapp
                         FROM candidates""", (today, NOAPP_HOURS)).fetchone()
-    return {"interview_late": r["interview_late"], "noapp": r["noapp"]}
+    late = conn.execute("""SELECT count(*) AS n FROM cand_agreements a JOIN candidates c ON c.id=a.cand_id
+                           WHERE a.done_at IS NULL AND a.due_on < %s AND c.stage = ANY(%s)""", (today, list(LIVE) + ["hired"])).fetchone()["n"]
+    return {"interview_late": r["interview_late"], "noapp": r["noapp"], "agree_late": late}
 
 
 def tick(conn, now: datetime | None = None) -> dict:
@@ -259,7 +284,127 @@ def tick(conn, now: datetime | None = None) -> dict:
                                       f"тел. {c['phone']}. Отправь вход ещё раз: карточка кандидата → Telegram или WhatsApp.")
         conn.execute("UPDATE candidates SET noapp_sent_at=now() WHERE id=%s", (c["id"],))
         n["noapp"] = n.get("noapp", 0) + 1
+    # HEAD 08.12: гость вошёл, а знакомство не прошёл сутки — смены закрыты. Один раз: человеку в бот, HEAD и куратору — кто и почему
+    from .onboard import pending
+    for c in conn.execute("""SELECT c.id, c.full_name, c.person_id, g.tg_id AS gip_tg FROM candidates c
+                             JOIN people pe ON pe.id=c.person_id LEFT JOIN people g ON g.id=c.trial_by
+                             WHERE c.stage='guest' AND pe.status='active' AND pe.onboard_from < %s
+                               AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action='hr_ob_nag' AND a.entity='candidates'
+                                               AND a.entity_id=c.id::text)""", (now - timedelta(hours=NOAPP_HOURS),)).fetchall():
+        pe = conn.execute("SELECT * FROM people WHERE id=%s", (c["person_id"],)).fetchone()
+        if not pending(conn, pe):
+            continue
+        to_staff(pe["tg_id"], "📜 Чтобы отмечать смены в ARTGAME, пройди знакомство: правила роли, ТБ и соглашение. "
+                              "Открой приложение — это пара минут. Без этого смены не записываются и не оплачиваются.")
+        msg = (f"Гость {c['full_name']} сутки не проходит знакомство в приложении — смены у него закрыты и не записываются. "
+               "Бот ему напомнил. Проследи, чтобы прошёл до следующего выхода.")
+        to_staff(settings.head_tg_id, msg)
+        if c["gip_tg"]:
+            to_staff(c["gip_tg"], msg)
+        db.audit(conn, None, "hr_ob_nag", "candidates", c["id"], {"left": pending(conn, pe)})
+        n["ob_nag"] = n.get("ob_nag", 0) + 1
+    # «Договорились» (HEAD 08.12): срок прошёл, не отмечено — HEAD один раз в Telegram
+    if now.hour >= 10:
+        for a in conn.execute("""SELECT a.id, a.text, a.due_on, a.who, c.full_name FROM cand_agreements a JOIN candidates c ON c.id=a.cand_id
+                                 WHERE a.done_at IS NULL AND a.due_on < %s AND c.stage = ANY(%s)
+                                   AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.action='hr_agree_nag' AND l.entity='cand_agreements'
+                                                   AND l.entity_id=a.id::text)""", (today, list(LIVE) + ["hired"])).fetchall():
+            to_staff(settings.head_tg_id, f"Договорённость с {a['full_name']} просрочена ({_d(a['due_on'])}): «{a['text']}». "
+                                          f"Делает: {WHO.get(a['who'], a['who'])}. Команда → Кандидаты → карточка → «Договорились».")
+            db.audit(conn, None, "hr_agree_nag", "cand_agreements", a["id"], {})
+            n["agree_late"] = n.get("agree_late", 0) + 1
     return n
+
+
+# ---------- «Договорились» и оценка после собеседования (HEAD 08.12) ----------
+WHO = {"we": "мы (HEAD)", "cand": "кандидат", "curator": "куратор"}
+
+
+class AgreeIn(BaseModel):
+    text: str = Field(min_length=3, max_length=300)
+    due_on: date | None = None
+    who: str = Field(default="we", pattern="^(we|cand|curator)$")
+
+
+def agreements(conn, cid: int) -> list[dict]:
+    rs = conn.execute("""SELECT a.*, b.full_name AS by_name, d.full_name AS done_name FROM cand_agreements a
+                         LEFT JOIN people b ON b.id=a.by_id LEFT JOIN people d ON d.id=a.done_by
+                         WHERE a.cand_id=%s ORDER BY a.done_at IS NOT NULL, a.due_on NULLS LAST, a.id""", (cid,)).fetchall()
+    today = datetime.now(ALMATY).date()
+    return [{"id": r["id"], "text": r["text"], "due_on": r["due_on"] and r["due_on"].isoformat(), "who": r["who"], "who_t": WHO[r["who"]],
+             "by": r["by_name"], "at": r["at"].isoformat(), "done_at": r["done_at"] and r["done_at"].isoformat(), "done_by": r["done_name"],
+             "late": bool(not r["done_at"] and r["due_on"] and r["due_on"] < today)} for r in rs]
+
+
+@router.get("/candidates/{cid}/agree")
+def agree_list(cid: int, p: dict = Depends(require_head)):
+    with db.pool.connection() as conn:
+        return {"items": agreements(conn, cid)}
+
+
+@router.post("/candidates/{cid}/agree")
+def agree_add(cid: int, b: AgreeIn, p: dict = Depends(require_head)):
+    with db.pool.connection() as conn, conn.transaction():
+        if not conn.execute("SELECT 1 FROM candidates WHERE id=%s", (cid,)).fetchone():
+            raise HTTPException(404, "Нет такого кандидата")
+        text = " ".join(b.text.split())
+        conn.execute("INSERT INTO cand_agreements (cand_id, text, due_on, who, by_id) VALUES (%s,%s,%s,%s,%s)", (cid, text, b.due_on, b.who, p["id"]))
+        db.audit(conn, p["id"], "hr_agree", "candidates", cid, {"text": text, "due_on": b.due_on and b.due_on.isoformat(), "who": b.who})
+        return {"items": agreements(conn, cid)}
+
+
+@router.post("/agree/{aid}/done")
+def agree_done(aid: int, undo: bool = False, p: dict = Depends(require_head)):
+    with db.pool.connection() as conn, conn.transaction():
+        r = conn.execute("UPDATE cand_agreements SET done_at=CASE WHEN %s THEN NULL ELSE now() END, done_by=CASE WHEN %s THEN NULL ELSE %s END "
+                         "WHERE id=%s RETURNING cand_id, text", (undo, undo, p["id"], aid)).fetchone()
+        if not r:
+            raise HTTPException(404, "Нет такой договорённости")
+        if not undo:
+            db.audit(conn, p["id"], "hr_agree_done", "candidates", r["cand_id"], {"text": r["text"]})
+        return {"items": agreements(conn, r["cand_id"])}
+
+
+class CandWheelIn(BaseModel):
+    marks: dict[str, int]
+    note: str = Field(default="", max_length=2000)
+
+
+@router.post("/candidates/{cid}/wheel")
+def cand_wheel(cid: int, b: CandWheelIn, p: dict = Depends(require_head)):
+    """Оценка после собеседования: те же 12 пунктов колеса ползунками 1–10 и подробный отзыв (раньше — только после пробной)."""
+    from psycopg.types.json import Jsonb
+    from .hrtrial import WHEEL, WHEEL_KEYS, WHEEL_MAX
+    from .team import layers
+    miss = [t for k, t, _ in WHEEL if b.marks.get(k) not in range(1, WHEEL_MAX + 1)]
+    if miss:
+        raise HTTPException(400, "Оцени все пункты: " + ", ".join(miss))
+    note = " ".join(b.note.split())
+    if len(note) < 30:
+        raise HTTPException(400, "Отзыв хотя бы в пару предложений: что понравилось, что смущает")
+    with db.pool.connection() as conn, conn.transaction():
+        c = conn.execute("SELECT id, person_id FROM candidates WHERE id=%s", (cid,)).fetchone()
+        if not c:
+            raise HTTPException(404, "Нет такого кандидата")
+        marks = {k: b.marks[k] for k in WHEEL_KEYS}
+        conn.execute("INSERT INTO wheel_marks (source, cand_id, person_id, by_id, marks, note) VALUES ('interview',%s,%s,%s,%s,%s)",
+                     (cid, c["person_id"], p["id"], Jsonb(marks), note))
+        db.audit(conn, p["id"], "hr_wheel", "candidates", cid, {"source": "interview", "avg": round(sum(marks.values()) / len(marks), 1)})
+        return {"ok": True, "wheel": layers(conn, [c["person_id"]] if c["person_id"] else [], [cid])}
+
+
+@router.get("/candidates/{cid}/wheel")
+def cand_wheel_get(cid: int, p: dict = Depends(require_head)):
+    from .hrtrial import WHEEL, WHEEL_MAX
+    from .team import layers
+    with db.pool.connection() as conn:
+        c = conn.execute("SELECT person_id FROM candidates WHERE id=%s", (cid,)).fetchone()
+        if not c:
+            raise HTTPException(404, "Нет такого кандидата")
+        notes = conn.execute("""SELECT w.source, w.note, w.at, b.full_name AS by, w.marks FROM wheel_marks w LEFT JOIN people b ON b.id=w.by_id
+                                WHERE w.cand_id=%s ORDER BY w.at DESC""", (cid,)).fetchall()
+        return {"wheel": layers(conn, [c["person_id"]] if c["person_id"] else [], [cid]), "items": [[k, t, h] for k, t, h in WHEEL], "max": WHEEL_MAX,
+                "notes": [{"source": r["source"], "note": r["note"] or (r["marks"] or {}).get("comment"), "at": r["at"].isoformat(), "by": r["by"]} for r in notes]}
 
 
 def lead_param(v) -> int | None:

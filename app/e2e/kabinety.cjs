@@ -6,10 +6,16 @@ const assert = require('assert')
 // «Команда» по отделам (HEAD 11.11): раскрыть отдел и человека
 const person = async (h, name) => {
   const r = h.locator('.person', { hasText: name }).first()
-  await h.locator('.dept').first().waitFor()
+  // HEAD 08.12: карточка человека на весь экран — вернуться к списку, если открыт другой
+  if (await h.locator('.tmcard').count() && !(await h.locator('.tmcard', { hasText: name }).count())) await h.locator('.tmback').click()
+  if (!(await h.locator('.tmcard').count())) await h.locator('.dept').first().waitFor()
   if (!(await r.locator('.pedit').count())) {
-    if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
-    await h.locator('.prow', { hasText: name }).first().click()
+    if (!(await h.locator('.tmcard').count())) {
+      if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
+      await h.locator('.prow', { hasText: name }).first().click()
+      await h.locator('.tmcard').waitFor()
+    }
+    if (!(await r.locator('.pedit').count())) await h.locator('.tmset .tmhead').click()   // «Настройки HEAD» внизу карточки
   }
   await r.locator('.pedit').waitFor()
   return r
@@ -74,7 +80,7 @@ async function tab(p, name) {
 
   // 2. Главный художник: «Сбор и сдача» по шагам — взяли (счётчики) → вернули → сдать
   const l = await open(b, 3000)
-  assert.deepStrictEqual(await navText(l), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
+  assert.deepStrictEqual(await navText(l), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Команда', 'Чат'])
   await tab(l, 'Сбор')
   await l.getByText(obj.title).waitFor()
   await l.locator('.kitobj', { hasText: obj.title }).getByRole('button', { name: /Роспись/ }).click()
@@ -134,7 +140,7 @@ async function tab(p, name) {
   // 4. Главный дизайнер: кабинет без старой воронки «Дизайн РК»
   const dz = await open(b, 7000)
   // HEAD 05.12: Главный дизайнер отмечает «Рабочий день» — вкладка «Смена»
-  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Смена', 'Каталоги', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Чат'])
+  assert.deepStrictEqual(await navText(dz), ['Дизайн', 'Смена', 'Каталоги', 'Проекты', 'Продакшн', 'Учёба', 'Кабинет', 'Расход', 'Команда', 'Чат'])
   // HEAD 28.11: воронка «Дизайн РК» закрыта — вкладки «Сделки» нет, кабинет открывается на «Задачах»
   await dz.locator('.segf button', { hasText: 'Задачи' }).first().waitFor()
   assert.strictEqual(await dz.locator('.segf button', { hasText: 'Сделки' }).count(), 0, 'вкладку «Сделки» убрали (HEAD 28.11)')
@@ -190,7 +196,7 @@ async function tab(p, name) {
   // 6. И.о. (HEAD 09.11): художник исполняет обязанности Главного — меню Главного, ставка художника, повышение 15.12
   await call(1000, `/people/${ids[2000]}`, { acting_role: 'lead_artist', acting_promo: '2026-12-15', acting_note: 'День рождения команды!' })
   const io = await open(b, 2000)
-  assert.deepStrictEqual(await navText(io), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Чат'])
+  assert.deepStrictEqual(await navText(io), ['Мои объекты', 'Сбор', 'Смена', 'Расход', 'Продакшн', 'Проверка', 'Проекты', 'Учёба', 'Кабинет', 'Команда', 'Чат'])
   await tab(io, 'Кабинет')
   await io.getByText('Ты — и.о. Главного художника').waitFor()
   await io.getByText('Повышение — 15 декабря.').waitFor()

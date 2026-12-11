@@ -5,15 +5,18 @@ import { api, testAs, uuid, viewAs } from './api.js'
 import { clearFailed, draftDel, draftGet, draftPut, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
-import { MoveShift } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
-import { MAX_WALLS, VideoSnap, VideoTips, WallShot, tiny, wallReady } from './shotvideo.jsx'
+import { MAX_WALLS, VideoSnap, VideoTips, WallShot, hasVid, sendVideo, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
 import { FbFiles } from './feedback.jsx'
 import { ProdReview } from './production.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
+// HEAD 08.12 (Арслан Бектемир): зона смены — по роли. Зоны идут по алфавиту (mural раньше print), и оператор принтера
+// с второй ролью саппорта начинал смену в «Росписи»: этапы и норма как у художника. Роль печати → «Печать», остальные → «Роспись».
+const zoneOf = (d, role) => { const z = PRINT_ROLES.includes(role) ? 'print' : 'mural'; return d.zones.includes(z) ? z : d.zones[0] }
 const ROLE_T = { support: 'Саппорт', artist: 'Художник', artist_pro: 'Художник Про', lead_artist: 'Главный художник',
   print_operator: 'Оператор печати', print_master: 'Мастер печати' }
 const ST = { open: 'идёт', submitted: 'на проверке', approved: 'принято', rejected: 'отказ', cancelled: 'отменено' }
@@ -71,7 +74,7 @@ const LKEY = 'artgame.shift.open'
 // Черновик формы смены на телефоне (Маликов 05.12: свернул приложение — снятые видео и фото стен обнулились).
 // Пишем в IndexedDB через секунду после изменения и сразу при сворачивании; при открытии возвращаем. Ссылка на видео
 // (blob:) после перезапуска не живёт — показываем само видео из data:. «Проверяю общий план…» на середине — «не проверено».
-const fixWall = w => ({ ...w, ...(w.vid?.data ? { vid: { data: w.vid.data, url: w.vid.data } } : {}), ...(w.frame === 'checking' ? { frame: 'unchecked' } : {}) })
+const fixWall = w => ({ ...w, ...(w.vid?.data ? { vid: { data: w.vid.data, url: w.vid.data } } : w.vid?.big ? { vid: { ...w.vid, url: URL.createObjectURL(w.vid.big) } } : {}), ...(w.frame === 'checking' ? { frame: 'unchecked' } : {}) })
 function useDraft(key, value, restore) {
   const [back, setBack] = useState(false)   // черновик возвращён
   const loaded = useRef(false)
@@ -230,7 +233,7 @@ const tday = () => { const t = new Date(); return new Date(t - t.getTimezoneOffs
 function PastShift({ d, done }) {
   const b = d.backfill
   const [open, setOpen] = useState(false)
-  const [v, set] = useState({ object_id: '', zone_code: d.zones[0], day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: '' })
+  const [v, set] = useState({ object_id: '', zone_code: zoneOf(d, d.role), day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: '' })
   const shop = !!v.workshop   // мастерская без проекта (печать, HEAD 09.11)
   const [pics, setPics] = useState([])     // сколько угодно фото из галереи (HEAD 09.11)
   const [busy, setBusy] = useState(false)
@@ -386,7 +389,7 @@ function StartShift(props) {
 
 function StartObject({ d, onStarted, onRoad }) {
   const objs = d.objects.filter(o => o.id)
-  const [v, set] = useState({ object_id: objs[0]?.id, zone_code: d.zones[0], own: null })
+  const [v, set] = useState({ object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), own: null })
   // HEAD 03.12: по каждой стене — фото общим планом + видео «до» (или «Не могу снять»); стена 1 — фото «до» самой смены
   const [walls, setWalls] = useState([{}])
   const photo = walls[0].photo || ''
@@ -427,8 +430,8 @@ function StartObject({ d, onStarted, onRoad }) {
       // HEAD 03.12: видео «до» — следом в очередь (уйдёт после «Начать», без сети — когда появится); смену не держит
       walls.forEach((w, i) => {
         if (i) enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'before', photo: w.photo }).catch(() => {})
-        if (w.vid?.data || w.frame === 'kept') enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'before', close_kept: w.frame === 'kept',
-          ...(w.vid?.data ? { video: w.vid.data } : { reason: 'видео «до» не снимал' }) }).catch(() => {})
+        if (hasVid(w.vid) || w.frame === 'kept') sendVideo(o.client_uid, { wall: i + 1, tag: 'before', close_kept: w.frame === 'kept', reason: 'видео «до» не снимал' },
+          hasVid(w.vid) ? w.vid : null).catch(() => {})
       })
       for (const x of pics) enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'before' }).catch(() => {})
       draftDel('start')
@@ -446,7 +449,7 @@ function StartObject({ d, onStarted, onRoad }) {
         <b>№{o.id}</b> {o.title}{o.city ? <span> · {o.city}</span> : null}</button>)}</div>
       {d.zones.length > 1 && <div className="segf">{d.zones.map(z => <button key={z} className={v.zone_code === z ? 'on' : ''} onClick={() => set({ ...v, zone_code: z, role: null })}>{ZONE[z]}</button>)}</div>}
       {roles.length > 1 && <><label className="muted">Роль на смене — по ней ставка</label>
-        <div className="chips">{roles.map(r => <button key={r} className={role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{ROLE_T[r] || r}</button>)}</div>
+        <div className="chips">{roles.map(r => <button key={r} className={role === r ? 'on' : ''} onClick={() => set({ ...v, role: r, zone_code: zoneOf(d, r) })}>{ROLE_T[r] || r}</button>)}</div>
         {role === auto && <p className="small muted">Подставлено по объекту: {ZONE[v.zone_code]}.</p>}</>}
     </div>
     <Promo id={obj.id} zone={v.zone_code} compact={false} onData={setCond} role={role} />
@@ -511,8 +514,7 @@ function Running({ o, d, done }) {
       for (const x of pics) await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' }, q)
       if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
         if (i) await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo }, q)
-        await enqueue(`/shifts/by-uid/${o.client_uid}/video`, { client_uid: uuid(), wall: i + 1, tag: 'after', close_kept: w.frame === 'kept',
-          ...(w.vid.data ? { video: w.vid.data } : { reason: w.vid.reason }) }, q)
+        await sendVideo(o.client_uid, { wall: i + 1, tag: 'after', close_kept: w.frame === 'kept' }, w.vid, q)   // большой оригинал — частями (HEAD 10.12)
       }
       // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
       draftDel(o.client_uid)
@@ -648,7 +650,7 @@ export function QueueStatus() {
   return <div className="card qstat">
     <b>⏳ Ждут загрузки: {parts.join(', ')}</b>
     <span className="small muted">{off ? 'Нет интернета. Всё сохранено на телефоне и догрузится само, когда появится сеть.'
-      : q.busy ? 'Отправляю… На слабой сети видео идёт несколько минут.' : 'Сеть слабая — пробую снова каждые 15 секунд.'}</span>
+      : q.busy ? (q.pct != null ? `Отправляю большое видео частями: ${q.pct}%. Оборвётся сеть — продолжу с этого места.` : 'Отправляю… На слабой сети видео идёт несколько минут.') : 'Сеть слабая — пробую снова каждые 15 секунд.'}</span>
     <span className="small muted">Закрыл приложение — просто открой его, когда будет интернет, догрузка продолжится.</span>
     {unsaved() && <b className="small why">Не закрывай приложение, пока не уйдёт: память телефона заполнена.</b>}
     {!off && !q.busy && <button className="ghost mini" onClick={() => flush()}>Отправить сейчас</button>}
@@ -667,13 +669,13 @@ function LateVideo({ s }) {
   if (!miss.length || s.video_wait) return null
   const many = walls.length > 1
   const send = async () => {
-    await enqueue(`/shifts/by-uid/${s.client_uid}/video`, { client_uid: uuid(), wall: open, tag: 'after', video: vid.data }, { wait: false })
+    await sendVideo(s.client_uid, { wall: open, tag: 'after' }, vid, { wait: false })
     URL.revokeObjectURL(vid.url); setSent(a => [...a, open]); setOpen(null); setVid(null)
   }
   if (open) return <div className="latevid">
     <b className="small">Видео «после»{many ? ` · стена ${open}` : ''}</b>
     <VideoSnap value={vid} set={setVid} tag="after" optional title={`Снять видео «после» · от 8 с`} />
-    <div className="seg">{vid?.data && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
+    <div className="seg">{hasVid(vid) && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
   </div>
   return <div className="small">{miss.map(n => <a key={n} className="linkbtn" onClick={() => setOpen(n)}>🎬 Дослать видео «после»{many ? ` · стена ${n}` : ''} </a>)}
     {sent.length > 0 && <span className="muted"> · видео в очереди, догрузится само</span>}</div>
@@ -692,6 +694,7 @@ export function Mine() {
   }, [])
   if (!m) return <><QueueStatus /><div className="card muted">{err ? <>Мои смены и расходы не загрузились: {err} <button className="ghost mini" onClick={load}>Повторить</button></> : 'Загрузка…'}</div></>
   const cancel = (k, id) => api(`/${k}/${id}/cancel`, { method: 'POST' }).then(load)
+  const restore = (k, id) => api(`/${k}/${id}/restore`, { method: 'POST' }).then(r => { setNote(r.status === 'open' ? 'Смена снова идёт — закончи её как обычно.' : 'Вернул — снова на проверке.'); load() }).catch(e => setNote(e.message || 'Не получилось вернуть'))
   return <>
     <QueueStatus />
     {failed().length > 0 && <div className="card"><h3>Не принято сервером</h3>
@@ -715,6 +718,7 @@ export function Mine() {
           {['submitted', 'approved', 'rejected'].includes(s.status) && <FixAppeal k="shift" x={s} roles={m.roles} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={s.status} />
         {s.status === 'submitted' && <a onClick={() => cancel('shift', s.id)}>отменить</a>}
+        {s.status === 'cancelled' && <a onClick={() => restore('shift', s.id)}>вернуть</a>}
       </div>) : <p className="muted">Пока нет</p>}
     </div>
     <div className="card"><h2>Мои расходы</h2>
@@ -727,6 +731,7 @@ export function Mine() {
           {['submitted', 'approved', 'rejected'].includes(e.status) && <FixAppeal k="expense" x={e} done={t => { setNote(t); setRe(n => n + 1) }} />}</div>
         <StatusMark status={e.status} />
         {e.status === 'submitted' && <a onClick={() => cancel('expense', e.id)}>отменить</a>}
+        {e.status === 'cancelled' && <a onClick={() => restore('expense', e.id)}>вернуть</a>}
       </div>) : <p className="muted">Пока нет</p>}
     </div>
   </>
@@ -796,7 +801,8 @@ export function CurMark({ x }) {
 function RateBox({ path, stars, done }) {
   const [v, set] = useState({ stars: 0, ok: null, note: '' })
   const [err, setErr] = useState('')
-  const need = stars ? v.stars > 0 && v.stars <= 2 : v.ok === false
+  // HEAD 09.12: «ребята ставят всем 5★ — завышено»: куратор при 5★ пишет, за что (у HEAD своя проверка — его не спрашиваем)
+  const need = stars ? v.stars > 0 && (v.stars <= 2 || v.stars === 5) : v.ok === false
   const can = (stars ? v.stars > 0 : v.ok !== null) && (!need || v.note.trim())
   const send = () => api(path, { method: 'POST', body: stars ? { stars: v.stars, note: v.note } : { ok: v.ok, note: v.note } }).then(done, e => setErr(e.message))
   return <div className="ratebox">
@@ -805,7 +811,7 @@ function RateBox({ path, stars, done }) {
       : <div className="segf"><button className={v.ok === true ? 'on' : ''} onClick={() => set({ ...v, ok: true })}>✓ Верно</button>
         <button className={v.ok === false ? 'on' : ''} onClick={() => set({ ...v, ok: false })}>⚠ Есть вопрос</button></div>}
     <textarea value={v.note} onChange={e => set({ ...v, note: e.target.value })} rows={2}
-      placeholder={need ? 'Обязательно: что не так' : 'Комментарий для HEAD (по желанию)'} />
+      placeholder={need ? (v.stars === 5 ? 'Обязательно: за что 5★ — что было лучше обычного' : 'Обязательно: что не так') : 'Комментарий для HEAD (по желанию)'} />
     {err && <p className="small why">{err}</p>}
     <button className="mini" disabled={!can} onClick={send}>Оценить</button>
   </div>
@@ -872,7 +878,7 @@ function FixAppeal({ k, x, done, roles = [] }) {
 function LateAppeal({ d, done, close }) {
   const [kind, setKind] = useState('shift_late')
   const objs = d.backfill?.objects?.length ? d.backfill.objects : d.objects.filter(o => o.id)
-  const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: d.zones[0], start_time: '09:00', hours: '10', area_m2: '', work_done: '',
+  const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), start_time: '09:00', hours: '10', area_m2: '', work_done: '',
     workshop: '', amount: '', category: d.categories[0]?.code, paid_by: 'own', note: '' })
   const [why, setWhy] = useState('')
   const [pic, setPic] = useState(null)
@@ -943,6 +949,7 @@ export function Appeals({ reload }) {
   </div>
 }
 
+const EXP_STAGE = { rated: 'Проверил куратор', direct: 'Без куратора', late: 'Куратор не успел за 24 ч', wait: 'Ждут куратора' }
 const STAGE = { rated: 'Оценил куратор', direct: 'Смены кураторов и без куратора', late: 'Без оценки: куратор не успел за 24 ч', wait: 'Ждут оценки куратора' }
 // HEAD 03.12: проверка фото-отчёта (повторы + Claude). Ничего не блокирует — подсказка куратору и HEAD
 // HEAD 05.12: лимит такси в день (taxi.day_max в «Значениях»): сколько осталось на сегодня; сверх — только с «да» HEAD
@@ -1050,27 +1057,63 @@ export function Review({ focus }) {
       {k === 'shift' && <ProgressFix x={x} done={load} />}
       {k === 'shift' && <FixShift x={x} done={load} />}
       {!cur && k === 'shift' && x.kind !== 'road' && x.object_id != null ? <MoveShift s={x} from={x.object_id} onMoved={load} /> : null}
+      {k === 'expense' && <Moves moves={x.moves} />}
+      {!cur && k === 'expense' && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
       {cur && <RateBox path={`/${k}/${x.id}/rate`} stars={k === 'shift'} done={load} />}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/${k}/${x.id}/review`, true, x.need_stars)}>✓</button><button className="ghost" onClick={() => decide(`/${k}/${x.id}/review`, false)}>✕</button></div>}
   </div>
+  // HEAD 08.12: расход — карточкой, а не сплошным текстом: сумма крупно, дата, чек кнопкой, проверка бота и куратора, решение
+  const ExpCard = ({ x }) => {
+    const c = x.receipt_check
+    const cat = x.category_title && !(x.object_title || '').includes(x.category_title) ? x.category_title : null
+    return <div className={'expcard' + (c?.status === 'warn' ? ' warn' : '')}>
+      <div className="exptop">
+        <div><div className="expamt">{money(x.amount)}</div>
+          <div className="small"><b className="expday">{expDay(x)}</b>{x.backfill && <span className="tag draft">задним числом</span>}</div></div>
+        {x.receipt_url ? <a className="receiptbtn" href={x.receipt_url} target="_blank" rel="noreferrer">🧾 Открыть чек</a> : <span className="receiptbtn none">Без чека</span>}
+      </div>
+      <div className="expwho"><b>{x.person_name}</b>{x.person_guest && <span className="tag guesttag">Гость</span>} · {x.object_title}</div>
+      <div className="chips expchips">{cat && <span>{cat}</span>}<span>{x.paid_by === 'own' ? 'свои деньги' : 'деньги компании'}</span></div>
+      {x.note && <div className="expnote">{x.note}</div>}
+      {c?.status === 'ok' ? <div className="small expok">✓ Бот: чек верный</div> : <ReceiptCheck c={c} />}
+      {cur ? null : <CurMark x={x} />}
+      <Moves moves={x.moves} />
+      {!cur && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
+      {cur ? <RateBox path={`/expense/${x.id}/rate`} done={load} />
+        : <div className="expact"><button onClick={() => decide(`/expense/${x.id}/review`, true)}>✓ Утвердить</button>
+          <button className="ghost" onClick={() => decide(`/expense/${x.id}/review`, false)}>✕ Отклонить</button></div>}
+    </div>
+  }
+  // HEAD 08.12: «все чеки, что проверены ботом, — утвердить пачкой» (✓ бота и без вопроса куратора)
+  const botOk = r.expenses.filter(x => x.receipt_check?.status === 'ok' && x.receipt_url && x.cur_ok !== false)
+  const botSum = botOk.reduce((a, x) => a + +x.amount, 0)
+  const bulkExp = () => confirm(`Утвердить ${botOk.length} расходов на ${money(botSum)}? Это траты, где бот проверил чек и всё сошлось. Траты с ⚠ — отдельно, по одной.`) &&
+    api('/review/expenses/bulk', { method: 'POST' }).then(load, e => alert(e.message))
   const Appeal = ({ a }) => <div className="row">
     <div><b>{a.person_name}</b><AppealView a={a} />
       {cur ? <RateBox path={`/appeals/${a.id}/rate`} stars={a.kind === 'shift_late'} done={load} /> : <CurMark x={a} />}
       {!cur && a.kind === 'shift_late' && !a.cur_at && <HeadStars path={`/appeals/${a.id}/decide`} need={a.need_stars} />}
       {!cur && a.roles?.length > 1 && <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
         <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
+      <Moves moves={a.moves} />
+      {!cur && (a.kind === 'expense_fix' || a.kind === 'expense_late') && <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />}
       {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>
   const shiftLine = x => <>{when(x.started_at, x.ended_at)}{x.area_m2 ? ` · ${+x.area_m2} м²` : ''} · {ZONE[x.zone_code]}{x.plan_m2 ? ` · ${x.zone_code === 'print' ? 'план' : 'норма'} ${m2(x.plan_m2)} м²` : ''}{x.kpd != null ? ` · КПД ${pct(x.kpd)}` : ''}{x.printer ? ` · ${x.printer}` : ''}</>
-  const expLine = x => <>{money(x.amount)}{x.category_title && !(x.object_title || '').includes(x.category_title) ? ' · ' + x.category_title : ''} · {x.paid_by === 'own' ? 'свои' : 'компании'}{x.note ? ' · ' + x.note : ''}{x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</>
+  // HEAD 08.12: у расхода — дата траты; чек — крупной заметной кнопкой, сразу открывает
+  const expDay = x => new Date(x.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const expLine = x => <><b className="expday">{expDay(x)}</b> · {money(x.amount)}{x.category_title && !(x.object_title || '').includes(x.category_title) ? ' · ' + x.category_title : ''} · {x.paid_by === 'own' ? 'свои' : 'компании'}{x.note ? ' · ' + x.note : ''}
+    {x.receipt_url ? <a className="receiptbtn" href={x.receipt_url} target="_blank" rel="noreferrer">🧾 Открыть чек</a> : <span className="receiptbtn none">Без чека</span>}</>
   // HEAD: по этапам; «ждут куратора» — свёрнуто внизу, но утвердить можно и сразу
   const groups = (list, k, line) => {
     const by = st => list.filter(x => x.stage === st).sort((a, b) => (b.cur_stars || 0) - (a.cur_stars || 0))
-    return <>{['rated', 'direct', 'late'].map(st => by(st).length ? <div key={st}><h3 className="small muted stagehd">{STAGE[st]} · {by(st).length}</h3>
-      {by(st).map(x => <Item key={x.id} k={k} x={x}>{line(x)}</Item>)}</div> : null)}
-      {by('wait').length ? <details className="how"><summary className="small muted">{STAGE.wait} · {by('wait').length}</summary>
-        {by('wait').map(x => <Item key={x.id} k={k} x={x}>{line(x)}</Item>)}</details> : null}</>
+    const one = x => k === 'expense' ? <ExpCard key={x.id} x={x} /> : <Item key={x.id} k={k} x={x}>{line(x)}</Item>
+    const L = k === 'expense' ? EXP_STAGE : STAGE
+    return <>{['rated', 'direct', 'late'].map(st => by(st).length ? <div key={st}><h3 className="small muted stagehd">{L[st]} · {by(st).length}</h3>
+      {by(st).map(one)}</div> : null)}
+      {by('wait').length ? <details className="how"><summary className="small muted">{L.wait} · {by('wait').length}</summary>
+        {by('wait').map(one)}</details> : null}</>
   }
   if (cur) return <>
     <div className="card"><p className="small muted">Ты ставишь оценку и комментарий, утверждает HEAD. Не оценишь за 24 ч — запись уйдёт к HEAD без оценки.
@@ -1079,7 +1122,7 @@ export function Review({ focus }) {
       {r.shifts.length ? r.shifts.map(x => <Item key={x.id} k="shift" x={x}>{shiftLine(x)}</Item>) : <p className="muted">Всё оценено</p>}</div>
     {apps.length > 0 && <div className="card"><h2>Обращения</h2>{apps.map(a => <Appeal key={a.id} a={a} />)}</div>}
     <div className="card"><h2>Проверить расходы</h2>
-      {r.expenses.length ? r.expenses.map(x => <Item key={x.id} k="expense" x={x}>{expLine(x)}</Item>) : <p className="muted">Всё проверено</p>}</div>
+      {r.expenses.length ? r.expenses.map(x => <ExpCard key={x.id} x={x} />) : <p className="muted">Всё проверено</p>}</div>
   </>
   const secs = [['all', 'Всё', r.shifts.length + apps.length + (pays?.length || 0) + r.expenses.length], ['shifts', 'Смены', r.shifts.length],
     ...(apps.length ? [['appeals', 'Правки', apps.length]] : []), ...(pays ? [['pays', 'Оплаты', pays.length]] : []), ['expenses', 'Расходы', r.expenses.length], ...(prodN !== null ? [['prod', 'В Продакшн', prodN]] : [])]
@@ -1104,6 +1147,7 @@ export function Review({ focus }) {
       <p className="small muted">✓ — деньги пришли, сумма и чек совпадают с выпиской. ✕ — ошибка: оплата отменяется, итог сделки в Битриксе пересчитается.</p>
     </div>}
     {on('expenses') && <div className="card"><h2>Расходы на утверждение</h2>
+      {botOk.length > 0 && <button className="mini bulkexp" onClick={bulkExp}>✓ Утвердить проверенные ботом · {botOk.length} на {money(botSum)}</button>}
       {r.expenses.length ? groups(r.expenses, 'expense', expLine) : <p className="muted">Всё проверено</p>}
     </div>}
   </>

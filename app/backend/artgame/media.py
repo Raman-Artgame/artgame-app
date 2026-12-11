@@ -200,14 +200,68 @@ def to_prod(file_id: int, p: dict = Depends(active)):
         if p["role_code"] == "head" and not p.get("_view_as"):
             approve(conn, f, p, via="star")
             return {"ok": True, "review": "approved"}
-        if not (can_prod(p) or db.is_gip(conn, f["object_id"], p["id"])) or p.get("_view_as"):
+        gip = db.is_gip(conn, f["object_id"], p["id"])
+        if not (can_prod(p) or gip) or p.get("_view_as"):
             raise HTTPException(403, "предлагают в Продакшн Главный, Про, Мастер печати и куратор ГИП объекта")
-        if f["review"] in ("approved", "pending"):
+        if f["review"] in ("approved", "rejected") or (f["review"] == "pending" and not (gip and f["kind"] == "photo")):   # возвращённое HEAD — не снова
             return {"ok": True, "review": f["review"]}
-        conn.execute("UPDATE files SET review='pending', review_note=%s, reviewed_by=NULL, reviewed_at=NULL WHERE id=%s",
-                     (f"Предложил(а) {p['full_name']}", file_id))
-        db.audit(conn, p["id"], "prod_suggest", "files", file_id, {"object": f["object_id"]})
-    return {"ok": True, "review": "pending"}
+        # HEAD 10.12: за продакшн отвечает куратор ГИП — он сам выбирает кадры из отчётов ребят, и они сразу идут в норму.
+        # HEAD видит выбранное в «Проверке» → «В Продакшн» и может вернуть («Нет») — тогда лестница куратору снова.
+        note = f"{CURATOR}{p['full_name']}" if gip else f"Предложил(а) {p['full_name']}"
+        conn.execute("UPDATE files SET review='pending', review_note=%s, reviewed_by=NULL, reviewed_at=NULL WHERE id=%s", (note, file_id))
+        db.audit(conn, p["id"], "prod_pick" if gip else "prod_suggest", "files", file_id, {"object": f["object_id"]})
+        if gip:
+            from . import prodladder
+            prodladder.arrived(conn, f["object_id"])
+    return {"ok": True, "review": "pending", "curator": gip}
+
+
+CURATOR = "Выбрал(а) куратор "
+
+
+@router.post("/files/{file_id}/to-prod/off")
+def to_prod_off(file_id: int, p: dict = Depends(active)):
+    """Куратор ГИП передумал: убрать свой выбор из отчёта (пока HEAD не утвердил)."""
+    with db.pool.connection() as conn, conn.transaction():
+        f = conn.execute("SELECT * FROM files WHERE id=%s AND kind='photo' FOR UPDATE", (file_id,)).fetchone()
+        if not f:
+            raise HTTPException(404, "нет такого файла")
+        if p.get("_view_as") or not (p["role_code"] == "head" or db.is_gip(conn, f["object_id"], p["id"])):
+            raise HTTPException(403, "убирает куратор ГИП объекта или HEAD")
+        if f["review"] != "pending":
+            raise HTTPException(409, "уже решено HEAD" if f["review"] else "не выбран")
+        conn.execute("UPDATE files SET review=NULL, review_note=NULL WHERE id=%s", (file_id,))
+        db.audit(conn, p["id"], "prod_unpick", "files", file_id, {"object": f["object_id"]})
+        from . import prodladder
+        prodladder.recheck(conn, f["object_id"])
+    return {"ok": True, "review": None}
+
+
+@router.get("/objects/{oid}/report-pick")
+def report_pick(oid: int, p: dict = Depends(active)):
+    """HEAD 10.12: куратор ГИП выбирает в «Продакшн» кадры из отчётов смен — по стенам, с нормой."""
+    from .files import links
+    from . import prodladder
+    with db.pool.connection() as conn:
+        if not (p["role_code"] == "head" or db.is_gip(conn, oid, p["id"])):
+            raise HTTPException(403, "выбирает куратор ГИП объекта или HEAD")
+        rows = conn.execute("""SELECT f.*, pe.full_name AS by,
+                 coalesce(v.wall, sp.wall, CASE WHEN s1.id IS NOT NULL THEN 1 END) AS wall,
+                 coalesce(v.tag, sp.tag, CASE WHEN s1.photo_after=f.id THEN 'after' WHEN s1.id IS NOT NULL THEN 'before' END) AS tag
+               FROM files f JOIN people pe ON pe.id=f.uploaded_by
+               LEFT JOIN LATERAL (SELECT x.wall, x.tag FROM shift_videos x JOIN shifts s ON s.id=x.shift_id
+                                  WHERE x.file_id=f.id AND s.status<>'cancelled' LIMIT 1) v ON true
+               LEFT JOIN LATERAL (SELECT x.wall, x.tag FROM shift_photos x JOIN shifts s ON s.id=x.shift_id
+                                  WHERE x.file_id=f.id AND s.status<>'cancelled' LIMIT 1) sp ON true
+               LEFT JOIN LATERAL (SELECT s.id, s.photo_after FROM shifts s WHERE (s.photo_before=f.id OR s.photo_after=f.id)
+                                  AND s.status<>'cancelled' LIMIT 1) s1 ON true
+               WHERE f.object_id=%s AND f.kind='photo' AND f.status='ready' AND f.drive_id IS NOT NULL
+                 AND (v.wall IS NOT NULL OR sp.wall IS NOT NULL OR s1.id IS NOT NULL OR sp.tag IS NULL)
+               ORDER BY f.created_at DESC LIMIT 400""", (oid,)).fetchall()
+        items = [{**links(f), "media_type": mtype(f), "wall": f["wall"], "tag": f["tag"],
+                  "picked": f["review"] == "approved" or (f["review"] == "pending" and (f["review_note"] or "").startswith(CURATOR))}
+                 for f in rows]
+        return {"items": items, "norm": prodladder.norm(conn, oid)}
 
 
 def reels_accruals(conn, v: dict, t0, t1) -> tuple[dict, list[str]]:

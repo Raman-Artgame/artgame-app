@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { startViewAs } from './head.jsx'
-import { DossierBtn } from './dossier.jsx'
+import { Avatar, PersonCard } from './team.jsx'
+import { GROW } from './duties.js'
+import { countOf } from './grow.jsx'
 
 const MKT_JOB = { lead: 'руководитель отдела', smm: 'контент и публикации', stories: 'сторис и баннеры', target: 'таргет', video: 'съёмка' }
 const ROLE_ZONE = { support: 'mural', artist: 'mural', artist_pro: 'mural', lead_artist: 'mural', print_operator: 'print', print_master: 'print',
@@ -11,37 +13,61 @@ const DZ_ROLES = new Set(['lead_designer', 'designer_asst'])
 const BX_ROLES = new Set(['mop', 'mop_vip', 'head', ...DZ_ROLES])   // head — Алина ведёт сделки (HEAD 01.12)
 
 // Только HEAD: назначить роль и зоны, закрыть вход ушедшему (история остаётся).
-export function People({ ROLE, ZONE, openViewAs, rulesOf }) {
+export function People({ ROLE, ZONE, openViewAs, rulesOf, owner }) {
   const [list, setList] = useState(null)
   const [bx, setBx] = useState(null)
   const [err, setErr] = useState('')
-  const [opened, setOpened] = useState(new Set())
   const [depts, setDepts] = useState(new Set())
+  // HEAD 08.12: карточка человека — на весь экран, «Настройки HEAD» внизу; список — лица по отделам
+  const [card, setCard] = useState(null)
+  const [grow, setGrow] = useState([])
   const load = () => api('/people').then(setList, () => setList([]))
-  useEffect(() => { load(); api('/bx/users').then(setBx, () => setBx([])) }, [])
+  useEffect(() => { load(); api('/bx/users').then(setBx, () => setBx([])); api('/grow/team').then(d => setGrow(d.people || []), () => {}) }, [])
+  useEffect(() => { if (card) window.scrollTo(0, 0) }, [card])
   if (!list) return <div className="card muted">Загрузка…</div>
   const save = (id, body) => api(`/people/${id}`, { method: 'POST', body }).then(load, e => setErr(e.message))
   // Роль без зоны не пускает в «Смену»: при первой роли сразу ставим её зону, HEAD может поменять кнопками ниже.
-  const setRole = (p, role) => (setOpened(o => new Set([...o, p.id])), save(p.id, { role_code: role, ...(p.zones.length || !ROLE_ZONE[role] ? {} : { zones: [ROLE_ZONE[role]] }) }))
+  const setRole = (p, role) => save(p.id, { role_code: role, ...(p.zones.length || !ROLE_ZONE[role] ? {} : { zones: [ROLE_ZONE[role]] }) })
+  const cp = card && list.find(p => p.id === card)
+  if (cp) { const g = grow.find(x => x.id === cp.id), G = g && GROW[g.path], c = g && countOf(g.marks)
+    return <><PersonCard key={cp.id} p={cp} ROLE={ROLE} close={() => setCard(null)} openSettings={cp.status === 'pending' || !cp.role_code}
+      path={G && <section className="card tmsec"><div className="tmhead"><h3>Путь · {G.step}</h3><b>{c.conf}/{G.check.length}</b></div>
+        <div className="tpbar"><i style={{ width: `${100 * c.conf / G.check.length}%` }} /><i className="w" style={{ width: `${100 * (c.marked - c.conf) / G.check.length}%` }} /></div></section>}
+      settings={<PersonEdit p={cp} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} owner={owner} />} />
+      {err && <p className="small why">{err}</p>}</> }
   // Плашки отделов (HEAD 11.11): «ждут роли» сверху, потом отделы, внизу — у кого вход закрыт.
   const groups = DEPTS.map(([t, roles]) => [t, list.filter(p => p.status !== 'blocked' && p.status !== 'pending' && roles.includes(p.role_code || ''))])
   const known = new Set(DEPTS.flatMap(([, r]) => r))
   const other = list.filter(p => p.status === 'active' && !known.has(p.role_code || ''))
   const all = [['Ждут роли', list.filter(p => p.status === 'pending')], ...groups, ['Без отдела', other], ['Вход закрыт', list.filter(p => p.status === 'blocked')]]
-  // кто раскрыт — помним здесь: после смены роли человек переезжает в другой отдел и остаётся раскрытым
-  const isOpen = p => opened.has(p.id) || (p.status === 'pending' && !opened.has(-p.id))
-  const flip = p => setOpened(o => { const n = new Set(o); if (isOpen(p)) { n.delete(p.id); n.add(-p.id) } else { n.add(p.id); n.delete(-p.id) } return n })
-  const one = p => <PersonRow key={p.id} p={p} open={isOpen(p)} flip={() => flip(p)} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} />
-  const dOpen = (t, l) => depts.has(t) || l.some(isOpen)
-  const dFlip = (t, l) => { if (dOpen(t, l)) { setDepts(d => { const n = new Set(d); n.delete(t); return n }); setOpened(o => { const n = new Set(o); l.forEach(p => { n.delete(p.id); n.add(-p.id) }); return n }) }
-    else setDepts(d => new Set([...d, t])) }
+  const dOpen = (t) => depts.has(t) || t === 'Ждут роли'
+  const dFlip = t => setDepts(d => { const n = new Set(d); n.has(t) ? n.delete(t) : n.add(t); return n })
+  const act = list.filter(p => p.status === 'active' && p.role_code), withPh = act.filter(p => p.photo_url).length
   return <><div className="card"><h2>Команда · {list.filter(p => p.status === 'active').length}</h2>{err && <p className="muted">{err}</p>}
+    {act.length > 0 && <div className="tmphotos">Селфи: {withPh} из {act.length}{withPh < act.length ? ' · остальных приложение попросит при входе' : ''}
+      <div className="bar"><i style={{ width: `${100 * withPh / act.length}%` }} /></div></div>}
     {openViewAs && <p className="small"><a className="seeas" onClick={openViewAs}>Посмотреть приложение глазами роли →</a></p>}</div>
-    {all.filter(([, l]) => l.length).map(([t, l]) => <Dept key={t} title={t} list={l} open={dOpen(t, l)} flip={() => dFlip(t, l)} warn={t === 'Ждут роли'} closed={t === 'Вход закрыт'} ROLE={ROLE}>{l.map(one)}</Dept>)}
+    {all.filter(([, l]) => l.length).map(([t, l]) => <Dept key={t} title={t} list={l} open={dOpen(t)} flip={() => dFlip(t)} warn={t === 'Ждут роли'} closed={t === 'Вход закрыт'}>
+      <div className="tmgrid">{[...l].sort((a, b) => (RANK[a.role_code] ?? 99) - (RANK[b.role_code] ?? 99)).map(p => <Face key={p.id} p={p} ROLE={ROLE} open={() => setCard(p.id)} />)}</div></Dept>)}
   </>
 }
 
-const DEPTS = [['HEAD', ['head']], ['Роспись', ['lead_artist', 'artist_pro', 'artist', 'support']], ['Печать', ['print_master', 'print_operator']],
+const SENIOR = new Set(['head', 'lead_artist', 'artist_pro', 'print_master', 'lead_designer'])
+function Face({ p, ROLE, open }) {
+  const short = p.acting_role ? `и.о. ${ROLE[p.acting_role]}` : ROLE[p.role_code] || 'ждёт роли'
+  return <div className="person"><button className="prow tmface" onClick={open}>
+    <Avatar p={p} size={64} ring={SENIOR.has(p.role_code) ? 'gold' : p.can_gip ? 'ok' : ''} />
+    <b>{p.full_name}</b>{p.nickname && <span className="nick r">{p.nickname}</span>}<span className="r">{short}</span>
+    {p.name_issue && <i className="m">имя: {p.name_issue}</i>}
+    {p.guest_until && <i className="m">гость до {p.guest_until.slice(8, 10)}.{p.guest_until.slice(5, 7)}</i>}
+    {!p.guest_until && p.newbie && <i className="m">новичок</i>}
+    {p.onboard_left > 0 && <i className="m">не прошёл ознакомление</i>}
+    {!p.profile_at && p.status !== 'blocked' && <i className="m">анкета не заполнена</i>}
+  </button></div>
+}
+
+// HEAD 08.12: Саппорты — отдельным блоком, не вместе с художниками
+const DEPTS = [['HEAD', ['head']], ['Роспись', ['lead_artist', 'artist_pro', 'artist']], ['Саппорты', ['support']], ['Печать', ['print_master', 'print_operator']],
   ['Дизайн', ['lead_designer', 'designer_asst']], ['Продажи', ['mop_vip', 'mop']], ['Маркетинг', ['marketer']], ['Плотники', ['carpenter']]]
 const RANK = Object.fromEntries(DEPTS.flatMap(([, r]) => r).map((r, i) => [r, i]))
 
@@ -51,7 +77,7 @@ function Dept({ title, list, open, flip, warn, closed, children }) {
     <div className="head" onClick={flip}><div><h3>{title} <span className={warn ? 'tag st-rejected' : 'tag'}>{list.length}</span></h3>
       {!open && <p className="small muted">{names.map(p => p.full_name.split(' ')[0] + (p.guest_until ? ' (гость)' : p.newbie ? ' (новичок)' : '')).join(', ')}</p>}</div>
       <span className="muted">{open ? '▴' : '▾'}</span></div>
-    {open && [...children].sort((a, b) => (RANK[a.props.p.role_code] ?? 99) - (RANK[b.props.p.role_code] ?? 99))}
+    {open && children}
   </div>
 }
 
@@ -76,20 +102,11 @@ function OnboardAsk({ p }) {
   return <div className="seg"><button className="ghost mini" onClick={ask}>📜 Попросить принять соглашение о неразглашении и ИС</button>{msg && <span className="small muted"> {msg}</span>}</div>
 }
 
-function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
+function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf, owner }) {
   const [rules, setRules] = useState(false)
-  return <div className="person">
-    <div className="prow" onClick={flip}><div><b>{p.full_name}</b>{p.nickname && <span className="nick"> · {p.nickname}</span>} {p.status === 'pending' && <span className="tag st-rejected">ждёт роли</span>}
-      {/* HEAD 03.12: в «Команде» видно гостей и новичков */}
-      {p.guest_until && <span className="tag hrwarn">гость до {p.guest_until.slice(8, 10)}.{p.guest_until.slice(5, 7)}</span>}
-      {!p.guest_until && p.newbie && <span className="tag okt">новичок</span>}
-      {p.onboard_left > 0 && <span className="tag st-rejected">не прошёл ознакомление</span>}
-      <div className="small muted">{[p.acting_role ? `${ROLE[p.role_code] || '—'} · и.о. ${ROLE[p.acting_role]}` : (ROLE[p.role_code] || 'роль не назначена') + (p.role_code === 'marketer' && MKT_JOB[p.mkt_job] ? ` · ${MKT_JOB[p.mkt_job]}` : ''),
-        (p.extra_roles || [])[0] && `+ ${ROLE[p.extra_roles[0]]}`, p.city].filter(Boolean).join(' · ')}{!p.profile_at && <span className="why"> · анкета не заполнена</span>}{p.name_issue && <span className="why"> · имя: {p.name_issue}</span>}</div></div>
-      <span className="muted">{open ? '▴' : '›'}</span></div>
-    {open && <div className="pedit">
+  return <>
+    <div className="pedit">
       <NameEdit key={`${p.full_name}|${p.nickname || ""}`} p={p} save={save} />
-      {p.role_code !== 'head' && <div><DossierBtn q={{ person: p.id }} label="Досье: анкета, смены, оценки" /></div>}
       {/* HEAD 05.12: «зашёл к Глебу и не увидел правила» — правила игры и оплата каждой роли человека прямо здесь */}
       {rulesOf && p.role_code && p.role_code !== 'head' && <div><button className="ghost mini" onClick={() => setRules(!rules)}>{rules ? 'Скрыть правила игры' : 'Правила игры и оплата'}</button></div>}
       {rules && <div className="dutybody">{[...new Set([p.acting_role, p.role_code, ...(p.extra_roles || [])].filter(Boolean))]
@@ -121,6 +138,7 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.reels} onChange={e => save(p.id, { reels: e.target.checked })} /> Оплачиваемые рилс <span>· «Продакшн», рилс после вашего утверждения — в оплату по «Значениям»</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.extra_tasks} onChange={e => save(p.id, { extra_tasks: e.target.checked })} /> Доп. задания от HEAD <span>· сам предлагает задачу, ты ставишь сумму, после «Принять» — в зарплату (HEAD 05.12)</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.pays} onChange={e => save(p.id, { pays: e.target.checked })} /> Вносит оплаты клиентов <span>· вкладка «Оплаты»: любая сделка по номеру или названию, с фото чека; вы сверяете в «Проверке»</span></label>}
+      {owner && p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.game} onChange={e => save(p.id, { game: e.target.checked })} /> Игра (тест) <span>· у человека появится вкладка «Игра»; остальные её не видят (HEAD 10.12)</span></label>}
       {p.role_code && !['lead_artist', 'artist_pro', 'print_master'].includes(p.role_code) && <label className="small muted check"><input type="checkbox" checked={!!p.can_gip} onChange={e => save(p.id, { can_gip: e.target.checked })} /> Может быть куратором ГИП <span>· появится в списке «ГИП проекта» и «В производство»; на своём объекте — «Мои объекты», оценка смен, продакшн</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted">Исполняет обязанности (и.о.) <span>· права и меню этой роли, ставка — прежняя до дня повышения</span>
         <select value={p.acting_role || ''} onChange={e => save(p.id, { acting_role: e.target.value })}>
@@ -153,8 +171,8 @@ function PersonRow({ p, open, flip, ROLE, ZONE, bx, save, setRole, rulesOf }) {
       {p.role_code !== 'head' && (p.status === 'blocked'
         ? <a onClick={() => save(p.id, { status: 'active' })}>открыть вход</a>
         : p.status === 'active' && <a onClick={() => confirm(`Закрыть вход: ${p.full_name}?`) && save(p.id, { status: 'blocked' })}>закрыть вход</a>)}
-    </div>}
-  </div>
+    </div>
+  </>
 }
 
 // «Выдано и допуски» (HEAD 08.11): что у человека на руках. HEAD выдаёт, человек в «Кабинете» жмёт «Получил».

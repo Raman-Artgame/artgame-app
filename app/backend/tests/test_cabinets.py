@@ -40,7 +40,7 @@ def test_review_by_rank(client):
     seen = lambda tg: {x["id"] for x in client.get("/api/review", headers=hdr(tg)).json()["shifts"]}  # noqa: E731
     assert seen(3000) == {a}                 # Главный: художника да, Главного и Про — нет
     assert seen(4000) == {a}                 # HEAD 11.11: смены кураторов (Главный, Про) — сразу к HEAD
-    assert client.post(f"/api/shift/{pro}/rate", json={"stars": 5}, headers=hdr(3000)).status_code == 403
+    assert client.post(f"/api/shift/{pro}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(3000)).status_code == 403
     assert client.post(f"/api/shift/{a}/review", json={"approve": True}, headers=hdr(4000)).status_code == 403   # утверждает только HEAD
     assert client.post(f"/api/shift/{a}/rate", json={"stars": 4}, headers=hdr(4000)).json()["ok"]
     assert seen(3000) == set()               # оценили — у кураторов больше нет

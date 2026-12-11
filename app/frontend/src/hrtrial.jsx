@@ -4,6 +4,25 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import './hrtrial.css'
+import { WheelSliders } from './team.jsx'
+
+// HEAD 09.12 (Анна: «мне не видно её портфолио»): куратор видит анкету кандидата целиком — фото работ, портфолио, резюме, ответы
+export function CandPeek({ id, open: start = false }) {
+  const [open, setOpen] = useState(start), [c, setC] = useState(null), [err, setErr] = useState(''), [big, setBig] = useState(null)
+  useEffect(() => { if (open && !c) api(`/hr/trials/${id}/cand`).then(setC, e => setErr(e.message)) }, [open])
+  return <div className="card trpeek">
+    <button className="ghost trpeekbtn" onClick={() => setOpen(!open)}>{open ? '▴ Скрыть анкету' : '▾ Анкета и работы кандидата'}</button>
+    {open && (!c ? <p className="small muted">{err || 'Загружаю…'}</p> : <>
+      {c.photos.length > 0 ? <div className="trpics all">{c.photos.map(u => <img key={u} src={u} alt="" loading="lazy" onClick={() => setBig(u)} />)}</div>
+        : <p className="small muted">Фото работ не прикрепил{c.portfolio ? ' — смотри портфолио по ссылке' : ''}.</p>}
+      {c.portfolio && <a className="btn ghost mini" href={c.portfolio} target="_blank" rel="noreferrer">Портфолио: {c.portfolio.replace(/^https?:\/\/(www\.)?/, '').slice(0, 40)}</a>}
+      {c.resume_text && <div className="trqa"><h4>Резюме</h4><p className="small">{c.resume_text}</p></div>}
+      {c.resume_files.length > 0 && <p className="small muted">Резюме файлом: {c.resume_files.join(', ')} — у HEAD в карточке.</p>}
+      {c.qa.map(([t, rows]) => <div key={t} className="trqa"><h4>{t}</h4>{rows.map(([q, a]) => <div key={q} className="trqarow"><span>{q}</span><b>{a}</b></div>)}</div>)}
+    </>)}
+    {big && <div className="trbig" onClick={() => setBig(null)}><img src={big} alt="" /></div>}
+  </div>
+}
 
 const dd = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}` : ''
 
@@ -24,6 +43,7 @@ function TrialConfirm({ x, close }) {
       <p className="small muted">{x.dir_title}{x.object ? ` · объект «${x.object}»` : ''}</p>
       <p className="small">Кандидат выбрал <b>{dd(x.trial_on)}</b>. Подтверди или поставь другой день — бот сразу пришлёт ему время, адрес и твой телефон.</p>
       <Contact phone={x.phone} /></div>
+    <CandPeek id={x.id} />
     <div className="card trconf">
       <label>День</label><input type="date" value={v.day} onChange={e => setV({ ...v, day: e.target.value })} />
       <label>Во сколько прийти</label><input type="time" value={v.time} onChange={e => setV({ ...v, time: e.target.value })} />
@@ -70,6 +90,7 @@ function GuestForm({ x, close }) {
     <button className="ghost mini" onClick={close}>← Назад</button>
     <div className="card"><span className="tag">Гостевая неделя · смен: {x.shifts}</span><h2>{x.full_name}</h2>
       <p className="small muted">{x.dir_title}. Твоя рекомендация уходит HEAD — он решает: принять, продлить или отказ. Человек её не видит.</p></div>
+    <CandPeek id={x.id} />
     <div className="card"><h3>Как отработал неделю</h3>
       <div className="trstars">{[1, 2, 3, 4, 5].map(n => <button key={n} type="button" className={n <= v.stars ? 'on' : ''} aria-label={`${n} из 5`} onClick={() => setV({ ...v, stars: n })}>★</button>)}</div></div>
     <div className="card"><h3>Брать в команду?</h3>
@@ -98,6 +119,7 @@ function GuestDay({ x, close }) {
       <p className="small muted">{x.dir_title}{x.object ? ` · объект «${x.object}»` : ''}</p>
       <p className="small">HEAD позвал его на гостевую неделю. Созвонись, договорись о первом выходе и впиши день и место — бот сразу пришлёт ему указания, условия и твой телефон, а на объекте он появится у тебя в команде.</p>
       <Contact phone={x.phone} /></div>
+    <CandPeek id={x.id} />
     <div className="card trconf">
       <label>День первого выхода</label><input type="date" value={v.day} onChange={e => setV({ ...v, day: e.target.value })} />
       <label>Куда и во сколько</label><input value={v.note} maxLength={200} placeholder="Например: ТРЦ Mega, вход 3, в 9:00" onChange={e => setV({ ...v, note: e.target.value })} /></div>
@@ -165,7 +187,7 @@ function TrialForm({ id, close }) {
       <h2>{c.full_name}</h2><p className="small muted">{c.dir_title}{c.object ? ` · объект «${c.object}»` : ''}{c.time ? ` · в ${c.time}` : ''}</p>
       <Contact phone={c.phone} />
       {c.brief.length > 0 && <div className="trbrief">{c.brief.map(([k, x]) => <div key={k}><span>{k}</span><b>{x}</b></div>)}</div>}
-      {c.photos.length > 0 && <div className="trpics">{c.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
+      <CandPeek id={c.id} />
       <p className="small muted">Ты руководишь кандидатом в этот день. Оценка уходит HEAD — он решает, брать ли. Кандидат её не видит.</p>
       <div className="hrrow">
         {sure ? <button className="hot mini" disabled={busy} onClick={noshow}>Да, не пришёл — сообщить HEAD</button> :
@@ -176,9 +198,8 @@ function TrialForm({ id, close }) {
 
     {/* HEAD 01.12 «по колесу баланса… чтобы карта человека рисовалась»: 12 пунктов по 1–5 */}
     <div className="card"><h3>Колесо баланса</h3><p className="small muted">Каждый пункт от 1 до 10: 1–4 — плохо, 5–7 — нормально, 8–10 — отлично. Из них рисуется карта человека.</p>
-      {c.wheel.map(([k, t, hint]) => <div key={k} className="tritem trwheel"><p><b>{t}</b> <span className="muted small">· {hint}</span></p>
-        <div className="trnum">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <button key={n} type="button" className={'n' + n + (v.wheel[k] === n ? ' on' : '')}
-          onClick={() => setV({ ...v, wheel: { ...v.wheel, [k]: n } })}>{n}</button>)}</div></div>)}</div>
+      {/* HEAD 08.12: ползунки вместо кнопок 1–10 */}
+      <WheelSliders items={c.wheel} value={v.wheel} set={w => setV({ ...v, wheel: w })} /></div>
 
     <div className="card"><h3>Итог: подходит человек?</h3>
       <div className="trseg big">{Object.entries(c.verdicts).map(([m, mt]) => <button key={m} type="button" className={(v.verdict === m ? 'on ' : '') + m}

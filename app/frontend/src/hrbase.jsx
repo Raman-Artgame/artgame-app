@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import './hrbase.css'
 import { DossierBtn } from './dossier.jsx'
+import { InviteHub } from './invite.jsx'
 
 // «Команда → База / Подрядчики / Цифры» (HEAD 28.11 «полноценный отдел HR с красивым дизайном»).
 // База — ~430 человек из «БАЗЫ КАНДИДАТОВ И ПОДРЯДЧИКОВ»: поиск, рейтинг из комментария (видно, на чём основан),
@@ -21,8 +22,9 @@ function Stars({ n, big }) {
 
 const STATUSES = ['В команде', 'Работаем', 'Работал раньше', 'Пригласить', 'Резерв', 'Новый', 'Не актуален', 'Не приглашать', 'Уволен']
 const STC = { 'В команде': 'ok', Работаем: 'ok', Пригласить: 'go', Резерв: 'mid', Новый: 'mid', 'Не актуален': 'off', 'Не приглашать': 'no', 'Работал раньше': 'past', Уволен: 'no' }
+const WHO_PEOPLE = ['support', 'art', 'print', 'mop', 'design', 'video']
 const DIRK = { Художники: 'art', Продажи: 'mop', 'Помощник принтера': 'print', Видеографы: 'video', Дизайнеры: 'design' }
-export function TalentBase({ kind = 'person', head = true, Invite }) {
+export function TalentBase({ kind = 'person', head = true, lead = false, Invite }) {
   const [b, setB] = useState(null)
   const [q, setQ] = useState('')
   const [f, setF] = useState({ sheet: '', city: '', status: '', view: '', min: 0, worked: false, risk: true })
@@ -35,7 +37,7 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
   }
   const [meta, setMeta] = useState(null)
   const [add, setAdd] = useState(false)
-  useEffect(() => { load(); if (kind === 'contractor') api('/hr/base/co/meta').then(setMeta, () => setMeta(null)) }, [kind])
+  useEffect(() => { load(); api('/hr/base/co/meta').then(setMeta, () => setMeta(null)) }, [kind])   // проекты — и для «Позвать на проект» (HEAD 08.12)
   const set = x => { const ff = { ...f, ...x }; setF(ff); load(q, ff) }
   const type = v => { setQ(v); clearTimeout(t.current); t.current = setTimeout(() => load(v, f), 250) }
   const sync = () => { setBusy('sync'); api('/hr/base/sync', { method: 'POST' }).then(() => load(), e => alertBox(e.message)).finally(() => setBusy('')) }
@@ -50,6 +52,7 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
   const tiles = co ? [['', 'Всего', sm.total], ['worked', 'Работаем', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['no', 'Не звать', sm.no]]
     : [['', 'Всего', sm.total], ['worked', 'Выходили', sm.worked], ['strong', '★ 4 и выше', sm.strong], ['call', 'Можно звать', sm.call], ['need', 'Нужна анкета', sm.need], ['no', 'Не звать', sm.no]]
   return <div className="tb">
+    {(co ? (head || meta?.ok) : head) && <InviteHub start={co ? 'co' : 'support'} only={co ? ['co'] : WHO_PEOPLE} Invite={Invite} fold />}
     <div className="card tbhead tbhero">
       <div className="tbtop">
         <div><span className="kick">HR · {co ? 'каталог' : 'резерв'}</span><h2>{co ? 'Подрядчики' : 'База людей'}</h2>
@@ -60,7 +63,7 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
       </div>
       {co && add && <AddCo meta={meta} head={head} done={r => { setAdd(false); setB(x => ({ ...x, items: [r, ...x.items], total: x.total + 1 })); setOpen(r.id) }} />}
       {co && head && sm.unverified > 0 && <button className="tbnewco" onClick={() => set({ view: f.view === 'unverified' ? '' : 'unverified' })}>
-        <b>{sm.unverified}</b> {sm.unverified === 1 ? 'подрядчик от команды ждёт' : 'подрядчиков от команды ждут'} проверки <span>{f.view === 'unverified' ? 'показать всех' : 'показать →'}</span></button>}
+        <b>{sm.unverified}</b> {sm.unverified === 1 ? 'новый подрядчик ждёт' : 'новых подрядчиков ждут'} проверки <span>{f.view === 'unverified' ? 'показать всех' : 'показать →'}</span></button>}
       <div className="tbtiles">{tiles.map(([k, t, n]) => <button key={k || 'all'} className={'tbtile v-' + (k || 'all') + (f.view === k ? ' on' : '')}
         onClick={() => set({ view: k })}><b>{n ?? '—'}</b><span>{t}</span></button>)}</div>
       <input className="tbsearch" type="search" value={q} onChange={e => type(e.target.value)}
@@ -80,17 +83,20 @@ export function TalentBase({ kind = 'person', head = true, Invite }) {
     {!co && f.view === 'need' && items.length > 0 && <div className="card tbneedhint"><b>Попросить заполнить анкету</b>
       <p className="small muted">У этих людей нет фото работ или описания. Нажми WhatsApp или Telegram — откроется чат с готовым текстом и ссылкой на анкету (телефон уже подставлен). Отправил — человек уходит из списка, следующий сверху.</p></div>}
     {!items.length && <div className="card muted">{b.total ? 'Никого не нашлось — убери фильтр или измени слово.' : head ? 'База пустая. Нажми «Обновить из таблицы».' : 'Каталог пока пустой.'}</div>}
-    <div className="tbgrid">{items.map((r, i) => [!co && r.grp && r.grp !== items[i - 1]?.grp && <h3 key={'g' + r.grp} className="tbgrp">{GRP[r.grp]}
-      <span className="muted small"> · {items.filter(x => x.grp === r.grp).length}</span></h3>, <Row key={r.id} r={r} co={co} head={head} open={open === r.id}
+    {/* HEAD 08.12 «подрядчики кашей»: по видам работ, у каждого вида — заголовок */}
+    <div className="tbgrid">{(co ? [...items].sort((a, b) => (a.category || 'Другое').localeCompare(b.category || 'Другое', 'ru')) : items).map((r, i, arr) => [
+      !co && r.grp && r.grp !== arr[i - 1]?.grp && <h3 key={'g' + r.grp} className="tbgrp">{GRP[r.grp]}
+      <span className="muted small"> · {items.filter(x => x.grp === r.grp).length}</span></h3>,
+      co && (r.category || 'Другое') !== (arr[i - 1] && (arr[i - 1].category || 'Другое')) && <h3 key={'c' + (r.category || '')} className="tbgrp">{r.category || 'Другое'}
+      <span className="muted small"> · {items.filter(x => (x.category || 'Другое') === (r.category || 'Другое')).length}</span></h3>, <Row key={r.id} r={r} co={co} head={head} lead={lead} open={open === r.id}
       toggle={() => setOpen(open === r.id ? null : r.id)} upd={upd} Invite={Invite} reload={() => load()} meta={meta}
       drop={id => setB(x => ({ ...x, items: x.items.filter(y => y.id !== id), total: x.total - 1 }))} needView={f.view === 'need'} />])}</div>
     {items.length >= 300 && <p className="muted small tbcap">Показаны первые 300 — уточни поиск.</p>}
   </div>
 }
 
-function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needView }) {
+function Row({ r, co, head, lead, open, toggle, upd, Invite, reload, meta, drop, needView }) {
   const [err, setErr] = useState('')
-  const [inv, setInv] = useState(false)
   const [rate, setRate] = useState(null)
   const save = body => api(`/hr/base/${r.id}`, { method: 'POST', body }).then(upd, e => setErr(e.message))
   const no = r.status === 'Не приглашать' || r.status === 'Уволен'
@@ -117,9 +123,10 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
         {!co && r.worked && r.worked_note && !r.worked_note.startsWith('статус') && r.worked_note !== r.why && <span className="tbwnote">✓ {r.worked_note}</span>}
       </span>
     </button>
+    {r.phone && !no && <Quick r={r} co={co} head={head} lead={lead} meta={meta} upd={upd} Invite={Invite} reload={reload} />}
     {head && r.need && (needView || open) && <AskForm r={r} upd={x => needView ? drop(x.id) : upd(x)} />}
-    {head && r.unverified && <div className="tbverify"><span className="small muted">Добавили из команды — проверь контакт</span>
-      <button className="mini" onClick={() => api(`/hr/base/co/${r.id}/verify`, { method: 'POST' }).then(upd, e => setErr(e.message))}>✓ Подтвердить</button>
+    {head && r.unverified && <div className="tbverify"><span className="small muted">{r.by_form ? 'Пришёл по анкете — проверь контакт' : 'Добавили из команды — проверь контакт'}</span>
+      <button className="mini" onClick={() => api(`/hr/base/co/${r.id}/verify`, { method: 'POST' }).then(x => { upd(x); reload?.() }, e => setErr(e.message))}>✓ Подтвердить</button>
       <button className="ghost mini" onClick={() => confirm(`Убрать «${r.name}» из каталога?`) && api(`/hr/base/co/${r.id}/verify?ok=false`, { method: 'POST' }).then(() => drop(r.id), e => setErr(e.message))}>Убрать</button></div>}
     {r.photos?.length > 1 && <div className="tbphotos">{r.photos.map(u => <img key={u} src={u} alt="" loading="lazy" />)}</div>}
     {open && <div className="tbmore">
@@ -127,17 +134,14 @@ function Row({ r, co, head, open, toggle, upd, Invite, reload, meta, drop, needV
       {r.age && <p className="tbline"><span>Возраст</span><b>{r.age}</b></p>}
       {r.last_contact && <p className="tbline"><span>Последний контакт</span><b>{r.last_contact}</b></p>}
       {r.phone && <p className="tbline"><span>Телефон</span><b>{fmt(r.phone)}</b></p>}
-      {r.comment ? <p className="tbcomment">{r.comment}</p> : <p className="muted small">Комментария в базе нет.</p>}
+      {r.comment ? <p className="tbcomment">{r.comment}</p> : !lead && <p className="muted small">Комментария в базе нет.</p>}
       {r.portfolio && /^https?:/.test(r.portfolio) && <a className="tblink" href={r.portfolio} target="_blank" rel="noreferrer">{co ? 'Сайт / ссылка' : 'Портфолио'} ↗</a>}
       {(r.phone || (head && !co)) && <div className="tbact">
         {head && !co && <DossierBtn q={{ talent: r.id }} />}
         {r.phone && <>        <a className="btn mini" href={`tel:+${p7(r.phone)}`}>Позвонить</a>
-        <a className="btn ghost mini" href={`https://wa.me/${p7(r.phone)}`} target="_blank" rel="noreferrer">WhatsApp</a>
-        <a className="btn ghost mini" href={`https://t.me/+${p7(r.phone)}`} target="_blank" rel="noreferrer">Telegram</a></>}</div>}
+        </>}</div>}
       {/* HEAD 28.11 «многие уже выходили — пригласим через «Пригласить сразу»?»: данные из базы, выбрать только роль */}
-      {head && !co && Invite && !r.person_id && r.phone && r.status !== 'Уволен' && (inv ? <Invite start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
-        done={() => { setInv(false); reload() }} /> :
-        <button className="mini tbinvbtn" onClick={() => setInv(true)}>{r.candidate_id ? 'Пригласить ещё раз' : 'Пригласить сразу'}</button>)}
+
       {head && !co && <div className="tbedit">
         <span className="kick">Статус{r.head_status ? ' · решение HEAD' : r.sheet_status && r.sheet_status !== r.status ? ` · в таблице «${r.sheet_status}»` : ''}</span>
         <div className="tbchips tbstset">{[['team', 'В команде'], ['past', 'Работал раньше'], ['fired', 'Уволен']].map(([k, v]) =>
@@ -275,5 +279,61 @@ export function HireStats() {
         </div>
       </div>
     </div>
+  </div>
+}
+
+
+// Связь прямо из строки (HEAD 08.12 «кнопки сразу написать в WhatsApp или Telegram», «подрядчиков почему-то не звать»):
+// WhatsApp с готовым текстом, Telegram (текст копируется), отметка «написали / позвали» и ответ — чтобы не писать дважды.
+// Людям: «Позвать на проект» · «На пробную» · «В команду»; подрядчикам: «Позвать» на проект с датой.
+// в базе имя то «Имя Фамилия», то «Фамилия Имя» — обращаемся полным, чтобы не назвать человека фамилией
+const nm1 = n => (n || '').trim().replace(/\s+/g, ' ')
+const dmy = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : ''
+const objT = (meta, id) => { const o = (meta?.objects || []).find(([x]) => String(x) === String(id)); return o ? (String(o[1]).startsWith(String(o[0])) ? o[1] : `№ ${o[0]} ${o[1]}`) : '' }
+function textFor(r, co, f, meta) {
+  const hi = `Здравствуйте${co ? '' : ', ' + nm1(r.name)}! Это ARTGAME.`
+  if (co) return `${hi} Хотим позвать вас на проект${f?.object_id ? ` «${objT(meta, f.object_id)}»` : ''}${f?.day ? ` на ${dmy(f.day)}` : ''}${f?.note ? `: ${f.note}` : ''}. Сможете? Подскажите цену и сроки.`
+  if (f?.kind === 'project') return `${hi} Есть работа на проекте${f.object_id ? ` «${objT(meta, f.object_id)}»` : ''}${f.day ? ` с ${dmy(f.day)}` : ''}${f.note ? `: ${f.note}` : ''}. Интересно? Ответьте, пожалуйста, да или нет.`
+  return `${hi} Вы есть в нашей базе ${r.sheet === 'Художники' ? 'художников' : 'кандидатов'}. Сейчас собираем команду на проекты — вам актуально?${r.person_id ? '' : ` Если да — заполните короткую анкету (5–7 минут), имя и телефон уже подставлены: ${formUrl(DIRK[r.sheet] || 'art', 'base', r)}`}`
+}
+const p7b = ph => ph && ph.length === 11 ? '7' + ph.slice(1) : ''
+const REPLY = [['yes', 'Согласился'], ['no', 'Отказался'], ['silent', 'Молчит']]
+function Quick({ r, co, head, lead, meta, upd, Invite, reload }) {
+  const [f, setF] = useState(null), [inv, setInv] = useState(null), [err, setErr] = useState(''), [msg, setMsg] = useState('')
+  const c = r.contact
+  const log = body => api(`/hr/base/${r.id}/contact`, { method: 'POST', body }).then(upd, e => setErr(e.message))
+  const send = (how, body) => { const t = textFor(r, co, body, meta)
+    if (how === 'tg') { try { navigator.clipboard?.writeText(t) } catch { /* */ } setMsg('Текст скопирован — вставь в чат'); setTimeout(() => setMsg(''), 6000) }
+    window.open(how === 'wa' ? `https://wa.me/${p7b(r.phone)}?text=${encodeURIComponent(t)}` : `https://t.me/+${p7b(r.phone)}`, '_blank', 'noopener')
+    log(body); setF(null) }
+  const reply = x => api(`/hr/base/contact/${c.id}/reply`, { method: 'POST', body: { reply: x } }).then(upd, e => setErr(e.message))
+  const quick = co ? null : { kind: 'msg' }
+  const canAct = co || head || lead
+  if (!canAct) return null
+  return <div className="tbquick" onClick={e => e.stopPropagation()}>
+    {c && <p className="tbcontact"><span>{c.kind_t}{c.object ? ` · ${c.object}` : ''}{c.day ? ` · ${c.day.slice(8, 10)}.${c.day.slice(5, 7)}` : ''} · {new Date(c.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}{c.by ? ` · ${c.by.split(' ')[0]}` : ''}</span>
+      {c.reply ? <b className={'rp-' + c.reply}>{c.reply_t}{c.price ? ` · ${c.price}` : ''}</b> : <span className="tbrep">{REPLY.map(([k, t]) => <button key={k} className="ghost mini" onClick={() => reply(k)}>{t}</button>)}</span>}</p>}
+    <div className="tbqbtns">
+      {!co && <><a className="btn ghost mini" href={`https://wa.me/${p7b(r.phone)}?text=${encodeURIComponent(textFor(r, co, quick, meta))}`} target="_blank" rel="noreferrer" onClick={() => log(quick)}>WhatsApp</a>
+        <a className="btn ghost mini" href={`https://t.me/+${p7b(r.phone)}`} target="_blank" rel="noreferrer" onClick={() => { try { navigator.clipboard?.writeText(textFor(r, co, quick, meta)) } catch { /* */ } setMsg('Текст скопирован — вставь в чат'); log(quick) }}>Telegram</a></>}
+      {co ? <button className="mini" onClick={() => setF(f ? null : { kind: 'co_call', object_id: '', day: '', note: '' })}>Позвать</button> : (head || lead) && !r.person_id && <>
+        <button className="mini" onClick={() => { setInv(null); setF(f ? null : { kind: 'project', object_id: '', day: '', note: '' }) }}>Позвать на проект</button>
+        {Invite && <button className="ghost mini" onClick={() => { setF(null); setInv(inv === 'trial' ? null : 'trial') }}>На пробную</button>}
+        {Invite && <button className="ghost mini" onClick={() => { setF(null); setInv(inv === 'team' ? null : 'team') }}>В команду</button>}</>}
+      {co && <a className="btn ghost mini" href={`tel:+${p7b(r.phone)}`}>Позвонить</a>}
+    </div>
+    {msg && <p className="small ok">{msg}</p>}
+    {f && <div className="tbcall">
+      <label>Проект</label><select value={f.object_id} onChange={e => setF({ ...f, object_id: e.target.value })}>
+        <option value="">Выбрать проект…</option>{(meta?.objects || []).map(([id, t]) => <option key={id} value={id}>{String(t).startsWith(String(id)) ? t : `№ ${id} ${t}`}</option>)}</select>
+      <label>{co ? 'Когда нужно' : 'С какого дня'}</label><input type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value })} />
+      <label>{co ? 'Что нужно' : 'Что сказать'}</label><input value={f.note} maxLength={200} placeholder={co ? 'леса 6 м, 3 дня; печать баннера 3×6…' : 'роспись стены, 3–4 смены'} onChange={e => setF({ ...f, note: e.target.value })} />
+      <p className="small tbpre">{textFor(r, co, { ...f, object_id: f.object_id ? +f.object_id : null }, meta)}</p>
+      <div className="tbqbtns"><button className="mini" disabled={!f.object_id} onClick={() => send('wa', { ...f, object_id: +f.object_id, day: f.day || null })}>Отправить в WhatsApp</button>
+        <button className="ghost mini" disabled={!f.object_id} onClick={() => send('tg', { ...f, object_id: +f.object_id, day: f.day || null })}>Telegram</button></div>
+      <p className="small muted">Отметка «{co ? 'позвали' : 'позвали на проект'}» останется в карточке — ответ отметишь кнопкой.</p></div>}
+    {inv && Invite && <Invite trial={inv === 'trial'} start={{ name: r.name, phone: r.phone, city: r.city || '', dir: DIRK[r.sheet] || 'art' }}
+      done={() => { setInv(null); reload() }} />}
+    {err && <p className="hrerr">{err}</p>}
   </div>
 }

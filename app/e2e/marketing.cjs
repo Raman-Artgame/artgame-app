@@ -212,6 +212,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await fresh(h); await h.locator('nav').waitFor(); await tab(h, 'Команда')
   await h.locator('.dept', { hasText: 'Маркетинг' }).locator('.head').click()
   await h.locator('.prow', { hasText: 'Кристина Ханцо' }).click()
+  await h.locator('.tmset .tmhead').click()   // HEAD 08.12: настройки — внизу карточки
   await h.getByText('Задача в отделе маркетинга').waitFor()
   await noScroll(h); await shot(h, 'mkt-15-komanda-zadacha')
   const e = await open(b, 2800)

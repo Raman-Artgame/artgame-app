@@ -117,7 +117,11 @@ def promo(oid: int, p: dict = Depends(active)):
                                    count(*) FILTER (WHERE review='approved' AND media_type='reels') AS reels,
                                    count(*) FILTER (WHERE kind='media' AND review='pending') AS wait
                             FROM files WHERE object_id=%s AND status='ready' AND kind IN ('photo','media')""", (oid,)).fetchone()
-    return {**n, "publish": o["publish_ok"], "can_set": p["role_code"] in bx.BX_ROLES}
+        from . import prodladder
+        from .closing import _can_done
+        nn = prodladder.norm(conn, oid)   # HEAD 09.12: норма по стенам + «Стен: N · поправить»
+        cw = _can_done(conn, p, oid)
+    return {**n, "publish": o["publish_ok"], "can_set": p["role_code"] in bx.BX_ROLES, "norm": nn, "can_walls": cw}
 
 
 @router.post("/objects/{oid}/publish")

@@ -138,6 +138,8 @@ def history(oid: int, p: dict = Depends(active)):
             """SELECT e.id, pe.full_name, c.title AS category, e.amount, e.paid_by, e.note, e.status, e.created_at, e.backfill, e.receipt_file_id
                FROM expenses e JOIN people pe ON pe.id=e.person_id LEFT JOIN expense_categories c ON c.code=e.category
                WHERE e.object_id=%s AND e.status <> 'cancelled' ORDER BY e.created_at DESC""", (oid,)).fetchall()]
+        from .shiftmove import attach_moves   # HEAD 08.12: перенос расхода на другой проект — в истории
+        attach_moves(conn, exps)
     people = {}
     for s in shifts:
         if s["status"] == "rejected":
@@ -262,7 +264,10 @@ def gip_today(p: dict = Depends(active)):
             if gip_wait:
                 todo.append({"key": "prod_ok", "hot": True, "text": f"Подтверди продакшн от бригады: {gip_wait}"})
             if o["done_on"] and not pr["has"] and not gip_wait:
-                todo.append({"key": "prod", "hot": True, "text": "Работы сданы, продакшна нет — загрузи фото и видео"})
+                from .prodladder import short
+                left = short(pr.get("norm")) if (pr["photo"] or pr["video"] or pr["reels"]) else ""   # 09.12: норма по стенам
+                todo.append({"key": "prod", "hot": True, "text": f"Работы сданы, продакшна не хватает — ещё {left}" if left
+                             else "Работы сданы, продакшна нет — загрузи фото и видео"})
             handed = not o["done_on"] and conn.execute(
                 "SELECT 1 FROM shifts WHERE object_id=%s AND status IN ('submitted','approved') AND ',' || stage || ',' LIKE '%%,handover,%%' LIMIT 1",
                 (oid,)).fetchone()

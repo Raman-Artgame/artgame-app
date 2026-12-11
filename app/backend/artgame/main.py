@@ -8,11 +8,11 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adcreative, adrules, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
-from . import shiftvideo, payrules, xtasks, designday, teamkpd
+from . import shiftvideo, payrules, xtasks, designday, teamkpd, team, game
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
-from .deps import current_person, load_person, require_head, tg_user
+from .deps import current_person, is_owner, load_person, require_head, tg_user
 
 
 @asynccontextmanager
@@ -122,7 +122,8 @@ app.include_router(kpagree.router)   # «Клиент согласовал КП�
 app.include_router(designtasks.router)   # задачи на дизайн при сделке — доска дизайнера (HEAD 25.11)
 app.include_router(hr.router)   # кандидаты: анкета по ссылке, «Команда → Кандидаты» (HEAD 26.11)
 app.include_router(hrpipe.router)   # HR «Воронка» и история кандидата (HEAD 03.12)
-app.include_router(hrtrial.router)   # пробный день кандидата: оценка куратора ГИП (HEAD 28.11)
+app.include_router(hrtrial.router)
+app.include_router(team.router)   # «Команда»: селфи и колесо баланса у каждого (HEAD 08.12)   # пробный день кандидата: оценка куратора ГИП (HEAD 28.11)
 app.include_router(crewlimit.router)   # лимит людей на объекте (HEAD 30.11)
 app.include_router(prodladder.router)   # лестница куратору ГИП за продакшн (HEAD 30.11)
 app.include_router(bxsync.router)   # ГИП, люди на объекте и сдача — в сделку Битрикса, блок «Проект» (HEAD 30.11)
@@ -137,6 +138,7 @@ app.include_router(projcard.router)   # карточка проекта: кон�
 app.include_router(salescat.router)   # каталоги референсов у МОП (HEAD 30.11)
 app.include_router(scriptprop.router)   # предложения по скриптам: Было / Стало / Почему, «Принять в скрипт» (HEAD 30.11)
 app.include_router(replydraft.router)   # «Ответ клиенту»: готовый ответ по скрипту из «Сегодня», отправка МОП (HEAD 30.11)
+app.include_router(game.router)   # игра, этап 1: герой, опыт, магазин вещей — только HEAD и people.game (HEAD 10.12)
 app.include_router(closing.router)   # закрытие сделки через HEAD: паспорт, «Закрыть» и «Вернуть» (HEAD 12.11)
 viewas.install(app)
 
@@ -223,7 +225,9 @@ def register(body: RegisterIn, user: dict = Depends(tg_user)):
 
 @app.get("/api/me")
 def me(p: dict = Depends(current_person)):
-    return p
+    # селфи (HEAD 08.12): ссылка на своё фото и «попросить при входе»
+    return {**p, "photo_url": team.photo_url(p["id"], p.get("photo_at")), "photo_ask": team.photo_ask(p), "team_lead": team.is_lead(p),
+            "game_on": p["status"] == "active" and game.on(p), "owner": is_owner(p)}   # вкладка «Игра»: только HEAD и кому он открыл (HEAD 10.12)
 
 
 class ProfileIn(BaseModel):
@@ -270,7 +274,7 @@ def profile(body: ProfileIn, p: dict = Depends(current_person)):
 def people(_: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         rows = conn.execute(
-            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.can_gip, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
+            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.can_gip, p.game, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, p.photo_at, p.created_at AS since, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
                       coalesce(array_agg(z.zone_code ORDER BY z.zone_code) FILTER (WHERE z.zone_code IS NOT NULL), '{}') AS zones
                FROM people p LEFT JOIN person_zones z ON z.person_id = p.id
                GROUP BY p.id ORDER BY p.created_at""").fetchall()
@@ -281,6 +285,7 @@ def people(_: dict = Depends(require_head)):
             r["newbie"] = bool(r["hired_at"] and datetime.now(timezone.utc) - r["hired_at"] < timedelta(days=30))
     for r in rows:
         r["name_issue"] = name_issue(r)
+        r["photo_url"] = team.photo_url(r["id"], r.get("photo_at"))   # селфи в «Команде» (HEAD 08.12)
     return rows
 
 
@@ -294,6 +299,7 @@ class AssignIn(BaseModel):
     reels: bool | None = None        # «Оплачиваемые рилс» (HEAD 09.11): «Продакшн» и рилс в оплату любому человеку
     extra_tasks: bool | None = None  # «Доп. задания от HEAD» (HEAD 05.12, пока только Глебу)
     can_gip: bool | None = None      # «Может быть куратором ГИП» (HEAD 05.12): кроме Главного, Про и Мастера печати
+    game: bool | None = None         # «Игра (тест)» (HEAD 10.12): открыть вкладку «Игра»; ставит только лично HEAD
     pays: bool | None = None         # «Вносит оплаты клиентов» (HEAD 10.11): вкладка «Оплаты», любая сделка, с чеком
     acting_role: str | None = None   # и.о. (HEAD 09.11): "" — снять; права новой роли, ставка прежняя
     acting_promo: date | None = None  # день повышения (напр. 15.12 — день рождения команды)
@@ -361,6 +367,11 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
             conn.execute("UPDATE people SET extra_tasks=%s, updated_at=now() WHERE id=%s", (body.extra_tasks, person_id))
         if body.pays is not None:
             conn.execute("UPDATE people SET pays=%s, updated_at=now() WHERE id=%s", (body.pays, person_id))
+        if body.game is not None:
+            if not is_owner(head):
+                raise HTTPException(403, "игру открывает только HEAD лично")
+            conn.execute("UPDATE people SET game=%s, updated_at=now() WHERE id=%s", (body.game, person_id))
+            db.audit(conn, head["id"], "game_access", "people", person_id, {"on": body.game})
         if body.can_gip is not None:
             conn.execute("UPDATE people SET can_gip=%s, updated_at=now() WHERE id=%s", (body.can_gip, person_id))
         if body.acting_role is not None:
@@ -387,7 +398,7 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
             for z in body.zones:
                 conn.execute("INSERT INTO person_zones (person_id, zone_code) VALUES (%s,%s)", (person_id, z))
         db.audit(conn, head["id"], "assign", "people", person_id, body.model_dump(mode="json", exclude_none=True))
-        return conn.execute("SELECT id, role_code, status, extra_roles, reels, extra_tasks, pays, can_gip, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
+        return conn.execute("SELECT id, role_code, status, extra_roles, reels, extra_tasks, pays, can_gip, game, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
 
 
 @app.get("/api/constants")

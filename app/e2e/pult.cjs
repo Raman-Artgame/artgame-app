@@ -6,10 +6,16 @@ const assert = require('assert')
 // «Команда» по отделам (HEAD 11.11): раскрыть отдел и человека
 const person = async (h, name) => {
   const r = h.locator('.person', { hasText: name }).first()
-  await h.locator('.dept').first().waitFor()
+  // HEAD 08.12: карточка человека на весь экран — вернуться к списку, если открыт другой
+  if (await h.locator('.tmcard').count() && !(await h.locator('.tmcard', { hasText: name }).count())) await h.locator('.tmback').click()
+  if (!(await h.locator('.tmcard').count())) await h.locator('.dept').first().waitFor()
   if (!(await r.locator('.pedit').count())) {
-    if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
-    await h.locator('.prow', { hasText: name }).first().click()
+    if (!(await h.locator('.tmcard').count())) {
+      if (!(await r.count())) await h.locator('.dept', { hasText: name }).first().locator('.head').click()
+      await h.locator('.prow', { hasText: name }).first().click()
+      await h.locator('.tmcard').waitFor()
+    }
+    if (!(await r.locator('.pedit').count())) await h.locator('.tmset .tmhead').click()   // «Настройки HEAD» внизу карточки
   }
   await r.locator('.pedit').waitFor()
   return r
@@ -87,7 +93,7 @@ async function tab(p, name) {
   assert.strictEqual(await h.locator('.viewas-card').count(), 0, 'на Пульте нет дублей: «Смотреть как» — отдельной кнопкой (HEAD 09.11)')
   assert.deepStrictEqual((await navText(h)), ['Пульт', 'Проверка', 'Сделки', 'Проекты', 'Финансы', 'Ещё'], 'у HEAD внизу главное, остальное в «Ещё»')
   await h.locator('nav button').last().click()
-  assert.deepStrictEqual((await h.locator('.sheetbox button').allTextContents()).map(t => t.replace(/\d+$/, '')), ['Расчёт и КП', 'Табель', 'Чат', 'Закрытие', 'Команда', 'Маркетинг', 'Продакшн', 'Дизайн', 'Лиды', 'Каталоги', 'Учёба', 'Скрипты', 'Журнал'], 'в «Ещё» без Места, Месяца и «Смотреть как» (HEAD 09.11); «Закрытие» сделок — HEAD 12.11; «Каталоги», «Скрипты» — HEAD 30.11')
+  assert.deepStrictEqual((await h.locator('.sheetbox button').allTextContents()).map(t => t.replace(/\d+$/, '')), ['Чат', 'Команда', 'Закрытие', 'Маркетинг', 'Дизайн', 'Продакшн', 'Табель', 'Игра', 'Расчёт и КП', 'Лиды', 'Каталоги', 'Учёба', 'Скрипты', 'Журнал'], 'в «Ещё» без Места, Месяца и «Смотреть как» (HEAD 09.11); группы «Работа» / «Справочники» — HEAD 08.12')
   await h.mouse.click(5, 5)
   await h.screenshot({ path: `${shots}/pult.png`, fullPage: true })
 

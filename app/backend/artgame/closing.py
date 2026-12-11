@@ -470,7 +470,8 @@ def done_get(oid: int, p: dict = Depends(active)):
 PROD_WHERE = """((kind='media' AND status='ready' AND gip_ok IS DISTINCT FROM false
                   AND (review='approved' OR (review='pending' AND review_note IS DISTINCT FROM 'Предложил Claude'
                                              AND coalesce(review_note, '') NOT LIKE 'Предложил(а) %%')))
-                 OR (kind='photo' AND status='ready' AND review='approved'))"""
+                 OR (kind='photo' AND status='ready' AND (review='approved'
+                     OR (review='pending' AND review_note LIKE 'Выбрал(а) куратор %%'))))"""   # HEAD 10.12: выбор куратора ГИП из отчётов
 
 
 def prod_state(conn, oid: int) -> dict:
@@ -479,7 +480,9 @@ def prod_state(conn, oid: int) -> dict:
                                count(*) FILTER (WHERE coalesce(media_type, CASE WHEN mime LIKE 'video/%%' THEN 'video' END)='video') AS video, count(*) FILTER (WHERE media_type='reels') AS reels,
                                count(*) FILTER (WHERE review='pending') AS wait, count(*) FILTER (WHERE review='approved') AS approved
                         FROM files WHERE object_id=%s AND {PROD_WHERE}""", (oid,)).fetchone()   # загрузку бригады сначала подтверждает куратор (30.11)
-    return {**r, "has": bool(r["photo"] or r["video"] or r["reels"])}
+    from . import prodladder   # HEAD 09.12: норма по стенам — «есть продакшн», когда набрана норма (ключей нет — любой файл)
+    n = prodladder.norm(conn, oid, {"photo": r["photo"], "video": (r["video"] or 0) + (r["reels"] or 0)})
+    return {**r, "has": n["ok"] if n else bool(r["photo"] or r["video"] or r["reels"]), "norm": n}
 
 
 @router.post("/objects/{oid}/done")

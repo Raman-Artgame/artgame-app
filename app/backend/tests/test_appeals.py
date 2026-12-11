@@ -48,6 +48,8 @@ def test_curator_then_head_24h_and_bulk(client, monkeypatch):
     assert p["shifts"] == 1 and p["curating"] == 2          # у HEAD только смена Главного; две ждут куратора
     rv = {x["id"]: x["stage"] for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}
     assert rv == {s1["id"]: "wait", s2["id"]: "wait", own["id"]: "direct"}
+    r = client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5}, headers=hdr(3000))   # HEAD 09.12: 5★ куратора — только с комментарием
+    assert r.status_code == 400 and "5★" in r.json()["detail"]
     assert client.post(f"/api/shift/{s1['id']}/rate", json={"stars": 5, "note": "чисто"}, headers=hdr(3000)).json()["ok"]
     with db.pool.connection() as c:   # куратор не успел за сутки
         c.execute("UPDATE shifts SET submitted_at = now() - interval '25 hours' WHERE id=%s", (s2["id"],))
