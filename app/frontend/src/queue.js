@@ -1,15 +1,116 @@
 // Офлайн-очередь: запись сохраняется на телефоне и уходит, когда появится сеть.
 // client_uid не даёт серверу создать дубль при повторной отправке.
-import { api } from './api.js'
+import { api, readOnlyHit, testAs, uuid, viewAs } from './api.js'
+import { sendToGoogle } from './gup.js'
 const KEY = 'artgame.queue.v1'
-const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } }
-const save = q => { try { localStorage.setItem(KEY, JSON.stringify(q)) } catch {} }
+// HEAD 16.11 (проверка под нагрузку): очередь жила только в localStorage — это ~5 МБ, то есть 5–8 фото. На объекте без сети
+// следующее фото не помещалось, сохранение молча падало, и запись пропадала даже из отправки. Теперь очередь — в памяти
+// приложения (отправляется в любом случае) + в IndexedDB телефона (сотни МБ, переживает закрытие); localStorage — запасной.
+let mem = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '[]') } catch { return [] } })()
+let full = false   // телефон не смог сохранить очередь: не закрывать приложение, пока не уйдёт
+const idb = () => new Promise((ok, no) => {
+  try { const r = indexedDB.open('artgame', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) } catch (e) { no(e) }
+})
+const idbDo = (mode, fn) => idb().then(d => new Promise((ok, no) => {
+  const t = d.transaction('kv', mode); const r = fn(t.objectStore('kv')); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error)
+}))
+const load = () => mem
+
+// Черновик формы смены (Маликов 05.12: «загружал пока работал, оно обнулилось, когда свернул приложение»): Telegram на телефоне
+// при сворачивании может перезапустить мини-приложение, и снятые фото и видео стен пропадали до «Закончить». Теперь черновик
+// формы лежит в IndexedDB телефона по смене и возвращается сам.
+export const draftGet = key => idbDo('readonly', s => s.get('draft:' + key)).catch(() => null)
+export const draftPut = (key, val) => idbDo('readwrite', s => s.put(val, 'draft:' + key)).catch(() => {})
+export const draftDel = key => idbDo('readwrite', s => s.delete('draft:' + key)).catch(() => {})
+function save(q) {
+  mem = q
+  let ls = false
+  try { localStorage.setItem(KEY, JSON.stringify(q)); ls = true } catch { /* не поместилось — держит IndexedDB */ }
+  if (ls) { full = false; idbDo('readwrite', s => s.delete(KEY)).catch(() => {}); return Promise.resolve() }
+  try { localStorage.removeItem(KEY) } catch {}
+  return idbDo('readwrite', s => s.put(q, KEY)).then(() => { full = false }, () => { full = true })
+}
+// при запуске — то, что лежит в IndexedDB (большая очередь с прошлого раза)
+const ready = idbDo('readonly', s => s.get(KEY)).then(q => {
+  if (Array.isArray(q) && q.length) {
+    const seen = new Set(mem.map(x => x.path + x.body.client_uid))
+    mem = [...mem, ...q.filter(x => !seen.has(x.path + x.body.client_uid))]
+    window.dispatchEvent(new Event('artgame:queue'))
+  }
+}, () => {})
 
 export const pending = () => load().length
+export const queued = (path, uid) => load().some(x => x.path === path && x.body.client_uid === uid)   // уже ждёт отправки
+export const unsaved = () => full || blobs.size > 0   // «Не закрывай приложение: телефон не сохранил очередь»
+const FKEY = 'artgame.queue.failed'
+export const failed = () => { try { return JSON.parse(localStorage.getItem(FKEY) || '[]') } catch { return [] } }
+export const clearFailed = () => { try { localStorage.removeItem(FKEY) } catch {} }
 
-export function enqueue(path, body) {
-  const q = load(); q.push({ path, body: { client_uid: crypto.randomUUID(), ...body } }); save(q)
-  return flush()
+// Что ждёт отправки, по видам (HEAD 05.12: «чтобы видно было — ждёт загрузки / догружено»)
+const kindOf = x => x.body?.video || x.body?.big ? 'video' : (x.body?.photo || x.body?.data || x.body?.photo_after || x.body?.photo_before) ? 'photo' : 'other'
+export function queueInfo() {
+  const n = { video: 0, photo: 0, other: 0, total: 0, busy: !!running, pct: bigPct }
+  for (const x of load()) { n[kindOf(x)] += 1; n.total += 1 }
+  return n
+}
+
+// wait: false — положить и не ждать отправки (HEAD 05.12: на объекте слабая сеть, видео уходит минутами — «Закончить» не держим)
+export function enqueue(path, body, { wait = true } = {}) {
+  // HEAD смотрит как сотрудник: в очередь не кладём, иначе после выхода запись ушла бы от имени HEAD
+  if (viewAs() && !testAs()) { readOnlyHit(); return Promise.reject(Object.assign(new Error('read only'), { status: 403 })) }
+  const q = load(); const item = { path, body: { client_uid: uuid(), ...body } }
+  // та же запись уже ждёт в очереди (повторное нажатие) — второй раз не кладём
+  const saved = q.some(x => x.path === path && x.body.client_uid === item.body.client_uid) ? Promise.resolve() : save([...q, item])
+  if (!wait) return saved.then(() => { flush(); return load().length })
+  return saved.then(flush)
+}
+
+// ---------- Большое видео без сжатия (HEAD 10.12: «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео стены 2
+// не ушло совсем). Оригинал не кладём в общую очередь (она целиком пишется в память телефона при каждой отправке): файл лежит
+// в IndexedDB отдельно, в очереди — только его описание. Отправка — прямо в Google частями по 2 МБ: оборвалась сеть —
+// продолжаем с того места, что Google уже принял (ссылка загрузки хранится в очереди и живёт неделю).
+const BIG_CHUNK = 2 * 1024 * 1024   // кратно 256 КБ; меньше части — меньше пересылать заново на слабой сети
+const blobs = new Map()             // IndexedDB не сохранил файл — держим в памяти, пока приложение открыто
+let bigPct = null                   // сколько процентов большого видео ушло (для статуса)
+const blobGet = uid => blobs.has(uid) ? Promise.resolve(blobs.get(uid)) : idbDo('readonly', s => s.get('blob:' + uid)).catch(() => null)
+const blobDel = uid => { blobs.delete(uid); return idbDo('readwrite', s => s.delete('blob:' + uid)).catch(() => {}) }
+
+// body: { tag, wall, close_kept, … } — как у обычного видео, без самого видео; path — …/video-big
+export function enqueueBig(path, body, file) {
+  if (viewAs() && !testAs()) { readOnlyHit(); return Promise.reject(Object.assign(new Error('read only'), { status: 403 })) }
+  const uid = body.client_uid || uuid()
+  const item = { path, body: { ...body, client_uid: uid, big: { size: file.size, mime: file.type || 'video/mp4', name: file.name || 'video.mp4' } } }
+  return idbDo('readwrite', s => s.put(file, 'blob:' + uid)).catch(() => { blobs.set(uid, file); full = true })
+    .then(() => save([...load(), item])).then(() => { flush(); return load().length })
+}
+
+// 'ok' — дошло; 'wait' — нет сети, повторим; Error — сервер не принял (в «не ушло» с причиной)
+async function sendBig(item) {
+  const b = item.body, uid = b.client_uid
+  const file = await blobGet(uid)
+  if (!file) return new Error('видео не сохранилось на телефоне — дошли его кнопкой «Дослать видео»')
+  const net = e => (!e.status || e.status >= 500) ? 'wait' : e
+  let fresh = false
+  if (!item.up) {
+    let r
+    try { r = await api(item.path, { method: 'POST', body: { client_uid: uid, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept, ...b.big }, timeout: 45000 }) }
+    catch (e) { return net(e) }
+    if (r.done) return 'ok'
+    item.up = { file_id: r.file_id, url: r.upload_url }; fresh = true
+    await save(load())   // ссылку загрузки — в память телефона: закрыл приложение — продолжим с того же места
+  }
+  let g
+  try {
+    bigPct = 0; window.dispatchEvent(new Event('artgame:queue'))
+    g = await sendToGoogle(item.up.url, file, p => { const n = Math.round(p * 100); if (n !== bigPct) { bigPct = n; window.dispatchEvent(new Event('artgame:queue')) } },
+      { chunk: BIG_CHUNK, resume: !fresh })
+  } catch (e) {
+    if (e.stale) { item.up = null; await save(load()) }   // ссылка устарела — завтра начнём заново
+    return 'wait'
+  } finally { bigPct = null }
+  try { await api(`${item.path}/${item.up.file_id}/done`, { method: 'POST', body: { drive_id: g.id, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept }, timeout: 45000 }) }
+  catch (e) { return net(e) }
+  return 'ok'
 }
 
 let running = null
@@ -19,14 +120,29 @@ export function flush() {  // одна отправка за раз
 }
 
 async function doFlush() {
+  if (viewAs() && !testAs()) return load().length   // своё неотправленное HEAD отправит, когда вернётся к себе
+  await ready
   let q = load()
   while (q.length) {
-    try { await api(q[0].path, { method: 'POST', body: q[0].body }) }
-    catch (e) { if (!e.status || e.status >= 500) break; console.warn('drop', e) }  // сеть/сервер — ждём; 4xx — ошибка данных
-    q = q.slice(1); save(q)
+    // слабая сеть: запрос может висеть бесконечно — обрываем и повторяем позже (время — по размеру: видео 3 МБ ≈ 3 мин)
+    const size = q[0].body.video?.length || q[0].body.photo?.length || q[0].body.photo_after?.length || 0
+    const res = q[0].body.big ? await sendBig(q[0])
+      : await api(q[0].path, { method: 'POST', body: q[0].body, timeout: 45000 + size / 20 }).then(() => 'ok', e => (!e.status || e.status >= 500) ? 'wait' : e)
+    if (res === 'wait') break   // сеть/сервер — ждём
+    if (res !== 'ok') {
+      const e = res
+      // 4xx — сервер не принял: раньше пропадало молча (HEAD 08.11 «расход никуда не подгрузился») — теперь видно, почему
+      const f = failed(); f.unshift({ path: q[0].path, amount: q[0].body.amount ?? null, note: q[0].body.note || '', error: e.message, at: Date.now() })
+      try { localStorage.setItem(FKEY, JSON.stringify(f.slice(0, 20))) } catch {}
+      window.dispatchEvent(new CustomEvent('artgame:dropped', { detail: e.message }))
+    }
+    const sent = q[0]
+    if (sent.body.big) blobDel(sent.body.client_uid)
+    q = load().filter(x => x !== sent); await save(q)   // пока отправляли, могли добавить новое — не затираем
   }
   return q.length
 }
 
 window.addEventListener('online', flush)
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && load().length) flush() })   // вернулся в приложение — догружаем
 setInterval(() => { if (load().length) flush() }, 15000)  // повтор, если сеть «есть», но запрос не прошёл

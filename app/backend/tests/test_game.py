@@ -1,0 +1,102 @@
+"""Игра, этап 1 (HEAD 10.12): доступ только HEAD и people.game; опыт из принятых смен; ранг, баллоны, магазин, инвентарь."""
+import uuid
+
+from psycopg.types.json import Jsonb
+
+from artgame import db
+from conftest import hdr
+
+T0, T1 = "2026-12-04T09:00:00+05:00", "2026-12-04T19:00:00+05:00"
+VALS = {"pay.artist.shift": 15000, "pay.artist.hour": 1500, "pay.chief.shift": 20000, "shift.hours": 10,
+        "game.xp.shift5": 100, "game.xp.shift4": 80, "game.xp.shift3": 60, "game.rank.writer": 150, "game.rank.master": 10000,
+        "game.bal.per100xp": 50, "game.shop.hat": 40, "game.shop.top": 80}
+
+
+def setup(client, extra=None):
+    with db.pool.connection() as conn:
+        conn.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)",
+                     ("g", Jsonb({k: {"value": str(v), "status": "Утверждено", "who": "head"} for k, v in {**VALS, **(extra or {})}.items()})))
+        conn.execute("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе', 'Астана', 'UC_AV00QK')")
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    ids = {}
+    for tg, role in [(2000, "artist"), (2100, "artist"), (3000, "lead_artist")]:
+        ids[tg] = client.post("/api/register", json={"full_name": f"P{tg}"}, headers=hdr(tg)).json()["id"]
+        client.post(f"/api/people/{ids[tg]}", json={"role_code": role, "zones": ["mural"]}, headers=hdr(1000))
+    return ids
+
+
+def shift(client, tg, stars):
+    sid = client.post("/api/shifts", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural",
+                                           "started_at": T0, "ended_at": T1}, headers=hdr(tg)).json()["id"]
+    assert client.post(f"/api/shift/{sid}/rate", json={"stars": stars, "note": "за аккуратный контур"}, headers=hdr(3000)).status_code == 200
+    assert client.post(f"/api/shift/{sid}/review", json={"approve": True}, headers=hdr(1000)).status_code == 200
+    return sid
+
+
+def test_access_only_head_and_flag(client):
+    ids = setup(client)
+    assert client.get("/api/me", headers=hdr(2000)).json()["game_on"] is False
+    assert client.get("/api/game", headers=hdr(2000)).status_code == 404          # команде игры нет вовсе
+    assert client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2000)).status_code == 404
+    assert client.get("/api/me", headers=hdr(1000)).json()["game_on"] is True
+    assert client.get("/api/game", headers=hdr(1000)).status_code == 200
+    # HEAD открыл одному человеку — видит только он
+    assert client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000)).status_code == 200
+    assert client.get("/api/me", headers=hdr(2000)).json()["game_on"] is True
+    assert client.get("/api/game", headers=hdr(2100)).status_code == 404
+    # второй человек с ролью HEAD игру не открывает и сам её не видит
+    h2 = client.post("/api/register", json={"full_name": "H2"}, headers=hdr(1001)).json()["id"]
+    client.post(f"/api/people/{h2}", json={"role_code": "head"}, headers=hdr(1000))
+    assert client.post(f"/api/people/{ids[2100]}", json={"game": True}, headers=hdr(1001)).status_code == 403
+    assert client.get("/api/game", headers=hdr(1001)).status_code == 404
+    # HEAD смотрит как сотрудник без доступа: героя видит, запись закрыта
+    va = {**hdr(1000), "X-View-As": str(ids[2100])}
+    g = client.get("/api/game", headers=va).json()
+    assert g["ro"] is True and g["role"] == "artist"
+    assert client.get("/api/me", headers=va).json()["game_on"] is True
+    assert client.post("/api/game/buy", json={"item": "hat:capb"}, headers=va).status_code == 403
+
+
+def test_xp_rank_shop_inventory(client):
+    ids = setup(client)
+    client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert (g["xp"], g["rank_name"], g["bal"], g["next"]) == (0, "Той", 0, 150)
+    shift(client, 2000, 5)
+    s4 = shift(client, 2000, 4)
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    ev = {e["code"]: e for e in g["events"]}
+    assert (ev["shift5"]["n"], ev["shift5"]["xp"], ev["shift4"]["xp"], g["xp"]) == (1, 100, 80, 180)
+    assert (g["rank_name"], g["next_name"], g["next"], g["bal"]) == ("Райтер", "Мастер", 10000, 90)
+    assert g["missing"] == []                                   # сотруднику список незаданных ключей не показываем
+    assert "game.xp.deal" in client.get("/api/game", headers=hdr(1000)).json()["missing"]
+    # магазин: цена категории из «Значений»; без цены купить нельзя; чужого кода нет
+    assert client.post("/api/game/buy", json={"item": "acc:phones"}, headers=hdr(2000)).status_code == 409
+    assert client.post("/api/game/buy", json={"item": "hat:crown"}, headers=hdr(2000)).status_code == 400
+    assert client.post("/api/game/fit", json={"fit": {"hat": "capb"}}, headers=hdr(2000)).status_code == 400   # не куплено — не надеть
+    g = client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2000)).json()
+    assert (g["bal"], g["inv"]) == (50, ["hat:capb"])
+    assert client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2000)).json()["bal"] == 50      # повтор не списывает
+    assert client.post("/api/game/buy", json={"item": "oc:#E60041"}, headers=hdr(2000)).status_code == 409    # 80 > 50
+    g = client.post("/api/game/fit", json={"fit": {"hat": "capb"}}, headers=hdr(2000)).json()
+    assert g["fit"] == {"hat": "capb"}
+    assert client.post("/api/game/fit", json={"fit": {}}, headers=hdr(2000)).json()["fit"] == {}               # базовый образ
+    assert client.post("/api/game/nick", json={"nick": "Тимур Tim_01"}, headers=hdr(2000)).json()["nick"] == "Tim_01"
+    # смену вернули — опыт ушёл сам
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET status='rejected' WHERE id=%s", (s4,))
+    assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 100
+
+
+def test_start_date(client):
+    ids = setup(client, {"game.start": "15.12.2026"})
+    client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
+    sid = shift(client, 2000, 5)
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert g["since"] == "2026-12-15"
+    with db.pool.connection() as conn:   # принята до запуска — не считается; после — считается
+        conn.execute("UPDATE shifts SET checked_at='2026-12-14T12:00:00+05:00' WHERE id=%s", (sid,))
+    assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 0
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET checked_at='2026-12-16T12:00:00+05:00' WHERE id=%s", (sid,))
+    assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 100

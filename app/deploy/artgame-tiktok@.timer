@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: TikTok-агент каждые 15 минут (%i)
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
