@@ -165,8 +165,9 @@ async function tab(p, name) {
     await a.locator('.wallshot').nth(i).locator('.snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
     await a.locator('.wallshot').nth(i).locator('.okline').waitFor()
   }
-  const w2a = a.locator('.wallshot').nth(1)
-  await w2a.getByText('Не могу снять видео').click(); await w2a.locator('.vwhy input').fill('мало места'); await w2a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
+  // HEAD 12.12: одно видео «после» на смену — у первой стены, у второй своего видео нет
+  assert.equal(await a.locator('.wallshot').nth(1).locator('.vsnap').count(), 0, 'стена 2 — без своего видео')
+  await a.locator('.wallshot').first().getByText('Одно видео «после» на смену — пройди по всем стенам').waitFor()
   // Грузков 03.12: за смену можно закрыть несколько этапов
   const sp = a.locator('.stagepick')
   await sp.getByRole('button', { name: 'Грунт' }).click(); await sp.getByRole('button', { name: 'Перенос эскиза' }).click()
@@ -176,6 +177,12 @@ async function tab(p, name) {
   assert.ok(await a.getByRole('button', { name: 'Закончить и отправить на проверку' }).isDisabled(), 'без видео «после» не закончить')
   const w1a = a.locator('.wallshot').first()
   await w1a.getByText('Не могу снять видео').click()
+  // HEAD 12.12 (Куанышбек: «Забыл»): «забыл» не принимается — сними или «Дошлю сегодня»
+  await w1a.locator('.vwhy input').fill('забыл снять')
+  await w1a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
+  await w1a.getByText('«Забыл» — не причина').waitFor()
+  assert.equal(await w1a.locator('.vsnap.skip').count(), 0)
+  await a.screenshot({ path: `${shots}/1-zabyl-ne-prichina.png`, fullPage: true })
   await w1a.locator('.vwhy input').fill('сел телефон')
   await w1a.locator('.vwhy').getByRole('button', { name: 'Ок' }).click()
   await w1a.locator('.vsnap.skip').waitFor()

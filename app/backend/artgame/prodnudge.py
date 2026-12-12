@@ -51,6 +51,42 @@ def open_shifts(send, title, now: datetime | None = None) -> int:
     return n
 
 
+def video_late(send, now_local: datetime) -> int:
+    """HEAD 12.12 («Забыл» у Куанышбека 09.12): вечером — тем, чья сегодняшняя смена ушла без видео «после» (нет причины
+    или «дошлю сегодня»), один раз на смену: «Дошли видео». Настоящая причина («камера не работает») — не дёргаем."""
+    if now_local.hour < EVENING:
+        return 0
+    from .shiftvideo import waiting
+    day0 = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    n = 0
+    with db.pool.connection() as conn:
+        for s in conn.execute("""SELECT s.id, s.person_id, s.video_wait, pe.tg_id, o.id AS oid, o.title FROM shifts s
+                                 JOIN people pe ON pe.id=s.person_id AND pe.status='active' AND pe.tg_id IS NOT NULL
+                                 JOIN objects o ON o.id=s.object_id
+                                 WHERE s.video_req AND s.kind='work' AND s.status NOT IN ('open', 'cancelled') AND s.ended_at >= %s
+                                   AND NOT EXISTS (SELECT 1 FROM shift_videos v WHERE v.shift_id=s.id AND v.tag='after' AND v.file_id IS NOT NULL)
+                                   AND NOT EXISTS (SELECT 1 FROM shift_videos v WHERE v.shift_id=s.id AND v.tag='after' AND v.reason IS NOT NULL
+                                                   AND v.reason NOT LIKE 'дошлю сегодня%%' AND v.reason <> 'одно видео на смену')""",
+                              (day0,)).fetchall():
+            if waiting(s, []) > 0 and not conn.execute("SELECT 1 FROM shift_videos WHERE shift_id=%s AND tag='after'", (s["id"],)).fetchone():
+                continue   # видео ещё в очереди телефона — само дойдёт
+            if not _once(conn, s["person_id"], f"video_late:{s['id']}"):
+                continue
+            try:
+                send(s["tg_id"], f"🎬 Сегодняшняя смена ({title_of(s)}) ушла без видео «после». Дошли его до конца дня: «Кабинет» → "
+                                 "«Мои смены» → «Дослать видео «после»». Можно снять сейчас или выбрать из галереи.", _go("Дослать видео", "mine"))
+            except Exception as ex:  # noqa: BLE001
+                print(f"video_late {s['id']}: telegram {ex}")
+            conn.commit()
+            n += 1
+    return n
+
+
+def title_of(s: dict) -> str:
+    from .notify import _title
+    return _title({"id": s["oid"], "title": s["title"]})
+
+
 def rate_wait(send, now_local: datetime) -> int:
     """Раз в день вечером каждому, у кого есть неоценённые смены или расходы младших (work.review_filter)."""
     if now_local.hour < EVENING:

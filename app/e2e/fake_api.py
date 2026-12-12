@@ -12,6 +12,9 @@ from artgame import ads as _ads  # noqa: E402
 _ads._nb_fetch = lambda day: 470.0   # курс Нацбанка в e2e не запрашиваем
 from artgame import adcreative as _adc  # noqa: E402
 _adc.ASK = lambda imgs, text: {'score': 6, 'verdict': 'поправить', 'strong': 'Готовая стена в первом кадре', 'issues': ['Текст на картинке мелкий', 'Нет призыва написать в WhatsApp'], 'fix': 'Убери плашку с текстом, добавь в подпись «Напишите в WhatsApp — посчитаем стену».', '_usd': 0.01}
+from artgame import team as _team  # noqa: E402
+from datetime import date as _date  # noqa: E402
+_team.PHOTO_MUST_FROM = _date(2100, 1, 1)   # селфи обязательно с 13.12 (HEAD 12.12) — проверяет pytest, сценарии экрана не держим
 _main.NDA_ON_ROLE = False      # соглашение маркетолога при входе проверяет pytest, сценарии экрана его не проходят
 
 STORE, PENDING = {}, {}
