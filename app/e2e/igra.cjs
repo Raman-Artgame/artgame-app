@@ -98,6 +98,15 @@ const uid = () => require('crypto').randomUUID()
   await p.getByRole('button', { name: 'Игра' }).click()
   await p.locator('.gmhero svg').waitFor()
   await p.screenshot({ path: `${shots}/igra-6-head.png` })
+  // 12.12: в Telegram экран ниже (шапка Telegram, полоса сообщения) — нижний блок игры целиком над меню приложения, без прокрутки
+  for (const h of [844, 700, 600]) {
+    await p.setViewportSize({ width: 390, height: h }); await p.waitForTimeout(900)
+    const [m, lvb, nv] = [await p.locator('.gmmenu').boundingBox(), await p.locator('.gmlv').boundingBox(), await p.locator('nav').last().boundingBox()]
+    assert.ok(m.y + m.height <= nv.y + 1, `высота ${h}: нижний блок игры над меню приложения (${m.y + m.height} ≤ ${nv.y})`)
+    assert.ok(lvb.y > 0 && m.y - (lvb.y + lvb.height) <= 12, `высота ${h}: полоса опыта видна и приклеена к нижнему блоку`)
+    await p.screenshot({ path: `${shots}/igra-7-head-${h}.png` })
+  }
+  await p.setViewportSize({ width: 390, height: 844 })
   await p.locator('.gmmenu').getByRole('button', { name: 'Задачи' }).click()
   assert.ok(/game\.xp\.deal/.test(await p.locator('.gmwarn').innerText()), 'HEAD видит, каких ключей нет в «Значениях»')
   await p.context().close()

@@ -2,7 +2,7 @@
 // Экран по правкам дизайнера 10.12: светлый, только ранг (без лиги и «LV»), полоса опыта приклеена к нижнему блоку,
 // все иконки — в нижнем блоке, магазин — только вещи героя, инвентарь — только купленное. Всё по одной сетке 16 px.
 // Цифры (опыт, пороги рангов, цены) приходят с сервера из «Значений» — здесь их нет.
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { HERO_DEFS, WARD, bgScene, hero } from './gamehero.js'
 import './gameart.css'
@@ -37,6 +37,16 @@ const worn = (fit, item) => { const p = partOf(item); return Object.keys(p).ever
 export default function Game({ me }) {
   const [g, setG] = useState(null), [scr, setScr] = useState('hero'), [cat, setCat] = useState('hat'), [msg, setMsg] = useState(''), [err, setErr] = useState('')
   useEffect(() => { api('/game').then(setG).catch(e => setErr(e.message || 'Игра не открылась')) }, [])
+  // Экран встаёт ровно между шапкой приложения (плюс полосы над вкладкой) и нижним меню: высоты меряем, а не угадываем
+  const box = useRef(null)
+  useEffect(() => {
+    const fit = () => { const el = box.current; if (!el) return
+      const nav = [...document.querySelectorAll('nav')].find(n => getComputedStyle(n).position === 'fixed')
+      el.style.setProperty('--gmnav', (nav ? nav.offsetHeight : 0) + 'px')
+      el.style.setProperty('--gmtopy', Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY)) + 'px') }
+    fit(); const t = setInterval(fit, 700); window.addEventListener('resize', fit)
+    return () => { clearInterval(t); window.removeEventListener('resize', fit) }
+  })
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 2500); return () => clearTimeout(t) }, [msg])
   const post = (path, body, ok) => api('/game/' + path, { method: 'POST', body }).then(x => { setG(x); if (ok) setMsg(ok) }).catch(e => setMsg(e.message || 'Не получилось'))
   const big = useMemo(() => g ? draw(g, g.fit, { w: 300, live: true }) : '', [g])
@@ -47,7 +57,7 @@ export default function Game({ me }) {
   const cats = <div className="gmchips">{g.shop.map(c => <button key={c.cat} className={c.cat === cat ? 'on' : ''} onClick={() => setCat(c.cat)}>{c.title}</button>)}</div>
   const cur = <div className="gmcur"><span title="Баллоны"><i className="gic bal" />{fmt(g.bal)}</span><span title="Опыт"><i className="gic xp" />{fmt(g.xp)}</span></div>
   const wear = item => post('fit', { fit: { ...g.fit, ...partOf(item) } }, 'Надето')
-  return <div className={'gm gm-' + scr}>
+  return <div ref={box} className={'gm gm-' + scr}>
     <svg className="gmdefs" width="0" height="0" aria-hidden="true" dangerouslySetInnerHTML={{ __html: `<defs>${HERO_DEFS}</defs>` }} />
     {msg && <div className="gmtoast" role="status">{msg}</div>}
     {scr === 'hero' && <>

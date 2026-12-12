@@ -98,6 +98,7 @@ def test_marketer_link_join_needs_nda(client, monkeypatch):
 def test_marketer_no_party_banner(client):
     """HEAD 07.12: баннер корпоратива — только своей команде, маркетингу (HANTSO) не показываем."""
     with db.pool.connection() as c:
+        c.execute("UPDATE team_party SET status='cancelled'")  # настоящий ДР 15.12 из миграции 163 ближе — тест не зависит от даты
         c.execute("""INSERT INTO team_party (title, starts_at, address_open_at, hide_at)
                      VALUES ('ДР', now() + interval '3 days', now() + interval '2 days', now() + interval '4 days')""")
     client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))

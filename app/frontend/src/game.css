@@ -1,6 +1,6 @@
 /* Игра (HEAD 10.12, правки дизайнера): светлый экран внутри тёмного приложения, одна сетка — 16 px от края у всех плашек. */
-.gm { --g: 16px; position: relative; margin: -16px -16px -24px; padding: var(--g) var(--g) 0; min-height: calc(100dvh - 66px - env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px;
-  background: #F4F4F5; color: #18151A; overflow: hidden; color-scheme: light; }
+.gm { --g: 16px; position: relative; margin: -16px -16px -24px; padding: var(--g) var(--g) 0; min-height: calc(100dvh - var(--gmtopy, 0px) - var(--gmnav, calc(66px + env(safe-area-inset-bottom)))); display: flex; flex-direction: column; gap: 12px;
+  background: #F4F4F5; color: #18151A; overflow: clip; color-scheme: light; }
 .gm button { width: auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; transition: none; -webkit-tap-highlight-color: transparent; }
 .gm button:hover { background: none; } .gm button:active { transform: none; } .gm button:disabled { opacity: 1; }
 .gm input { margin: 0; } .gmdefs { position: absolute !important; }
@@ -15,9 +15,9 @@
 .gmcur span { display: flex; align-items: center; gap: 5px; }
 .gic { width: 20px; height: 20px; flex: none; display: inline-block; background: center / contain no-repeat; }
 .gic.xp { background-size: 130%; background-position: 15.9% 92.2%; }
-.gmhero { flex: 1; min-height: 300px; position: relative; display: block; }
+.gmhero { flex: 1; min-height: 220px; position: relative; display: block; }
 .gmhero svg { position: absolute; left: 50%; bottom: 0; height: 94%; width: auto; max-width: none; transform: translateX(calc(-50% - 16px)); }
-.gmfoot { margin-top: auto; position: sticky; bottom: 0; display: grid; gap: 10px; padding: 0 0 var(--g); z-index: 2; }
+.gm > .gmfoot { margin-top: auto; position: sticky; bottom: var(--gmnav, calc(66px + env(safe-area-inset-bottom))); display: grid; gap: 10px; padding: 0 0 var(--g); z-index: 3; }
 .gm:not(.gm-hero) .gmfoot { background: linear-gradient(#F4F4F500, #F4F4F5 28%); padding-top: 18px; }
 .gmlv { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 10px; align-items: center; }
 .gm .rkb { width: 54px; height: 54px; display: block; background: center / contain no-repeat; margin: 0; }
