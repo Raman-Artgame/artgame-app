@@ -1,0 +1,207 @@
+"""Игра внутри приложения, этап 1 (HEAD 10.12): «делаешь работу — прокачиваешь персонажа».
+
+Доступ: только лично HEAD и люди с галочкой people.game (ставит лично HEAD в «Команде»). Остальным — 404, вкладки нет.
+HEAD в «Смотреть как» видит героя того, на кого смотрит (только чтение — запись закрывает viewas).
+
+Опыт ничего не хранит: считается на лету из того, что приложение уже пишет (принятые смены со звёздами, фото-отчёт,
+учёба, «Мой путь», доп. задания, единицы дизайна, согласованное КП, договор, закрытые сделки, принятые идеи).
+Отменили смену или единицу — опыт уходит сам. На ставки и выплаты игра не влияет.
+
+Цифр в коде нет: всё из листа «Значения», ключи game.* (опыт за событие, пороги рангов, баллоны за 100 опыта, цены вещей,
+game.start — дата, с которой считаем). Ключа нет или он не «Утверждено» — событие даёт 0, экран HEAD показывает, чего не хватает.
+
+Экран (правки дизайнера 10.12): только ранг (без лиги и «LV»), магазин — только вещи героя (голова, верх, штаны,
+ботинки, аксессуары), инвентарь — только купленное.
+"""
+import re
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from . import constants, db
+from .config import settings
+from .deps import current_person, is_owner
+
+router = APIRouter(prefix="/api/game")
+
+RANKS = [("Той", None), ("Райтер", "game.rank.writer"), ("Мастер", "game.rank.master"),
+         ("Кинг", "game.rank.king"), ("Легенда", "game.rank.legend")]
+BAL = "game.bal.per100xp"
+START = "game.start"
+SINCE = "(%(s)s::timestamptz IS NULL OR {} >= %(s)s::timestamptz)"
+SHIFT = "SELECT count(*) AS n FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND " + SINCE.format("coalesce(s.checked_at, s.ended_at)")
+
+# код · ключ в «Значениях» · название · где это делается в приложении · запрос «сколько раз»
+EVENTS = [
+    ("shift5", "game.xp.shift5", "Смена принята на 5★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 5"),
+    ("shift4", "game.xp.shift4", "Смена принята на 4★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 4"),
+    ("shift3", "game.xp.shift3", "Смена принята (3★ или без оценки)", "Смена → HEAD принял", SHIFT + " AND (s.cur_stars = 3 OR s.cur_stars IS NULL)"),
+    ("photo", "game.xp.photo", "Фото-отчёт смены без замечаний", "Смена → фото до и после",
+     SHIFT + " AND EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id = s.id AND c.status = 'ok')"),
+    ("test", "game.xp.test", "Вопрос теста освоен", "Учёба → тест главы",
+     "SELECT count(DISTINCT (a.book, a.qid)) AS n FROM study_answers a WHERE a.person_id=%(p)s AND a.ok AND " + SINCE.format("a.at")),
+    ("read", "game.xp.read", "Глава учебника прочитана", "Учёба → учебник",
+     "SELECT count(*) AS n FROM study_read r WHERE r.person_id=%(p)s AND " + SINCE.format("r.at")),
+    ("path", "game.xp.path", "Пункт «Моего пути» подтверждён", "Кабинет → Мой путь → наставник подтвердил",
+     "SELECT count(*) AS n FROM grow_marks g WHERE g.person_id=%(p)s AND g.confirmed_at IS NOT NULL AND " + SINCE.format("g.confirmed_at")),
+    ("xtask", "game.xp.xtask", "Доп. задание принято", "Кабинет → Доп. задания → HEAD принял",
+     "SELECT count(*) AS n FROM extra_tasks x WHERE x.person_id=%(p)s AND x.status='accepted' AND " + SINCE.format("x.accepted_at")),
+    ("design", "game.xp.design", "Дизайн утверждён", "Дизайн → «УТВЕРЖДЕНО»",
+     "SELECT count(*) AS n FROM design_units u WHERE u.person_id=%(p)s AND u.status='active' AND " + SINCE.format("u.approved_at")),
+    ("design_first", "game.xp.design_first", "Дизайн утверждён с первого круга", "Дизайн → без кругов правок",
+     "SELECT count(*) AS n FROM design_units u WHERE u.person_id=%(p)s AND u.status='active' AND coalesce(u.rounds, 0) <= 1 AND " + SINCE.format("u.approved_at")),
+    ("kp", "game.xp.kp", "КП согласовано с клиентом", "Сделка → «КП согласовано»",
+     "SELECT count(*) AS n FROM kp_agreed k WHERE k.agreed_by=%(p)s AND k.undone_at IS NULL AND " + SINCE.format("k.agreed_at")),
+    ("contract", "game.xp.contract", "Договор утверждён HEAD", "Сделка → договор → HEAD утвердил",
+     "SELECT count(*) AS n FROM contract_reviews c WHERE c.created_by=%(p)s AND c.status='approved' AND " + SINCE.format("c.decided_at")),
+    ("deal", "game.xp.deal", "Сделка закрыта", "Сделка → «На закрытие» → HEAD закрыл",
+     """SELECT count(*) AS n FROM deal_close d WHERE d.status='closed' AND """ + SINCE.format("d.decided_at") + """
+        AND (d.sent_by=%(p)s OR (d.sent_by IS NULL AND EXISTS (SELECT 1 FROM objects o JOIN people pe ON pe.bitrix_user_id = o.mop_bx_id
+                                                             WHERE o.id = d.deal_id AND pe.id = %(p)s)))"""),
+    ("idea", "game.xp.idea", "Идея принята HEAD", "Кабинет → Обращения → идея",
+     "SELECT count(*) AS n FROM feedback f WHERE f.person_id=%(p)s AND f.kind='idea' AND f.status='done' AND " + SINCE.format("coalesce(f.answered_at, f.created_at)")),
+]
+
+# Вещи героя (как в гардеробе маскота). Категория → коды; цена категории — ключ game.shop.<категория>.
+OC = ["#E60041", "#F4F4F4", "#1E1E1E", "#FF8A00", "#9AA0A6", "#B6F03C"]   # худи по цветам — тоже «Верх»
+ITEMS = {
+    "hat": ["capb", "panama", "band", "helmet", "beanie", "ushanka", "bala"],
+    "top": ["tee", "long", "shirt", "track", "vest", "overall", "bomber", "puffer", "blazer", "coat"],
+    "bot": ["pants", "cargo", "shorts", "jog"],
+    "shoe": ["low", "high", "boot"],
+    "acc": ["phones", "ar", "headset", "lamp", "goggles", "resp", "stickers", "drone", "skate", "tube", "harness", "keys", "bracelet", "chain",
+            "chain2", "patch", "pins", "bandana", "scarf", "xbag", "waist", "pack", "belt", "badge", "watch", "splash", "knee"],
+}
+CATS = [("hat", "Голова"), ("top", "Верх"), ("bot", "Штаны"), ("shoe", "Ботинки"), ("acc", "Аксессуары")]
+KEYS = [e[1] for e in EVENTS] + [r[1] for r in RANKS[1:]] + [BAL] + [f"game.shop.{c}" for c, _ in CATS]
+
+
+def cat_of(item: str) -> str | None:
+    """Код вещи «категория:код» (худи — «oc:#цвет», это «Верх») → категория; чужой код — None."""
+    k, _, v = item.partition(":")
+    if k == "oc":
+        return "top" if v in OC else None
+    return k if v in ITEMS.get(k, ()) else None
+
+
+def on(p: dict) -> bool:
+    """Видит ли человек игру. В «Смотреть как» решает тот, кто смотрит (HEAD), а не тот, на кого смотрят."""
+    v = p.get("_view_as")
+    if not v:
+        return is_owner(p) or bool(p.get("game"))
+    with db.pool.connection() as conn:
+        r = conn.execute("SELECT tg_id, game FROM people WHERE id=%s", (v["viewer_id"],)).fetchone()
+    return bool(r) and (bool(r["game"]) or (bool(settings.head_tg_id) and r["tg_id"] == settings.head_tg_id))
+
+
+def player(p: dict = Depends(current_person)) -> dict:
+    if p["status"] != "active" or not on(p):
+        raise HTTPException(404)   # для остальных игры нет вовсе
+    return p
+
+
+def _n(vals: dict, key: str) -> int:
+    v = vals.get(key)
+    return int(v) if isinstance(v, (int, float)) and v > 0 else 0
+
+
+def _since(vals: dict):
+    """game.start — дата запуска (2026-12-15 или 15.12.2026): считаем только то, что после неё. Нет ключа — всё."""
+    v = str(vals.get(START) or "").strip()
+    for f in ("%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(v, f).date().isoformat() + "T00:00:00+05:00"
+        except ValueError:
+            pass
+    return None
+
+
+def state(conn, p: dict) -> dict:
+    vals = constants.latest(conn)
+    q = {"p": p["id"], "s": _since(vals)}
+    ev, xp = [], 0
+    for code, key, title, how, sql in EVENTS:
+        n, each = conn.execute(sql, q).fetchone()["n"], _n(vals, key)
+        xp += n * each
+        ev.append({"code": code, "title": title, "how": how, "n": n, "each": each, "xp": n * each})
+    lim = [_n(vals, k) if k else 0 for _, k in RANKS]
+    rank = 0
+    for i in range(1, len(RANKS)):
+        if lim[i] and xp >= lim[i] and rank == i - 1:
+            rank = i
+    nxt = lim[rank + 1] if rank + 1 < len(RANKS) and lim[rank + 1] else None
+    buys = conn.execute("SELECT item, price FROM game_buys WHERE person_id=%s ORDER BY id", (p["id"],)).fetchall()
+    h = conn.execute("SELECT nick, fit FROM game_hero WHERE person_id=%s", (p["id"],)).fetchone() or {}
+    return {"nick": h.get("nick") or "Player", "fit": h.get("fit") or {}, "role": p["role_code"],
+            "xp": xp, "rank": rank, "rank_name": RANKS[rank][0], "rank_from": lim[rank], "next": nxt,
+            "next_name": RANKS[rank + 1][0] if rank + 1 < len(RANKS) else None,
+            "bal": xp * _n(vals, BAL) // 100 - sum(b["price"] for b in buys),
+            "events": ev, "inv": [b["item"] for b in buys],
+            "shop": [{"cat": c, "title": t, "price": _n(vals, f"game.shop.{c}"),
+                      "items": ([f"oc:{x}" for x in OC] if c == "top" else []) + [f"{c}:{x}" for x in ITEMS[c]]} for c, t in CATS],
+            "since": q["s"] and q["s"][:10], "missing": [k for k in KEYS if not _n(vals, k)] if is_owner(p) or p.get("_view_as") else [],
+            "ro": bool(p.get("_view_as"))}
+
+
+@router.get("")
+def game(p: dict = Depends(player)):
+    with db.pool.connection() as conn:
+        return state(conn, p)
+
+
+class BuyIn(BaseModel):
+    item: str = Field(max_length=40)
+
+
+@router.post("/buy")
+def buy(b: BuyIn, p: dict = Depends(player)):
+    cat = cat_of(b.item)
+    if not cat:
+        raise HTTPException(400, "нет такой вещи")
+    with db.pool.connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (7_194_000_000 + p["id"],))   # два касания подряд — одна покупка
+        s = state(conn, p)
+        if b.item in s["inv"]:
+            return s
+        price = next(c["price"] for c in s["shop"] if c["cat"] == cat)
+        if not price:
+            raise HTTPException(409, "цена ещё не задана")
+        if s["bal"] < price:
+            raise HTTPException(409, "не хватает баллонов")
+        conn.execute("INSERT INTO game_buys (person_id, item, price) VALUES (%s, %s, %s)", (p["id"], b.item, price))
+        db.audit(conn, p["id"], "game_buy", "game_buys", p["id"], {"item": b.item, "price": price})
+        return state(conn, p)
+
+
+class FitIn(BaseModel):
+    fit: dict[str, str] = Field(max_length=8)
+
+
+@router.post("/fit")
+def fit(b: FitIn, p: dict = Depends(player)):
+    """Надеть купленное. Пустой образ — базовый. Каждая вещь образа должна лежать в инвентаре."""
+    f = {k: v for k, v in b.fit.items() if v}
+    with db.pool.connection() as conn:
+        inv = {r["item"] for r in conn.execute("SELECT item FROM game_buys WHERE person_id=%s", (p["id"],))}
+        for k, v in f.items():
+            item = None if (k, v) == ("top", "hoodie") and f.get("oc") else f"{k}:{v}"
+            if k not in ("oc", "hat", "top", "bot", "shoe", "acc") or (item and item not in inv):
+                raise HTTPException(400, "этой вещи нет в инвентаре")
+        conn.execute("""INSERT INTO game_hero (person_id, fit) VALUES (%s, %s)
+                        ON CONFLICT (person_id) DO UPDATE SET fit = EXCLUDED.fit, updated_at = now()""", (p["id"], Jsonb(f)))
+        return state(conn, p)
+
+
+class NickIn(BaseModel):
+    nick: str = Field(max_length=14)
+
+
+@router.post("/nick")
+def nick(b: NickIn, p: dict = Depends(player)):
+    n = re.sub(r"[^A-Za-z0-9 _.\-]", "", b.nick).strip() or "Player"   # латиница: шрифт ника дизайнера без кириллицы
+    with db.pool.connection() as conn:
+        conn.execute("""INSERT INTO game_hero (person_id, nick) VALUES (%s, %s)
+                        ON CONFLICT (person_id) DO UPDATE SET nick = EXCLUDED.nick, updated_at = now()""", (p["id"], n))
+        return state(conn, p)

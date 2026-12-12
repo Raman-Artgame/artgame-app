@@ -266,3 +266,35 @@ def test_own_thumb_when_drive_has_none(client, fake, monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(FakeDrive, "stream", lambda self, fid, rng=None: calls.append(fid) or iter([b""]))
     assert client.get(f2["thumb"]).status_code == 404 and not calls
+
+
+def test_design_dup_and_archive_1012(client, fake):
+    """Малика 10.12: один эскиз добавила несколько раз — второй раз тот же файл не добавляется; лишний дизайнер убирает сам."""
+    setup_people(client)
+    with db.pool.connection() as c:
+        pid = c.execute("SELECT id FROM people WHERE tg_id=2000").fetchone()["id"]
+    client.post(f"/api/people/{pid}", json={"zones": ["mural", "design"]}, headers=hdr(1000))
+    def up(name, size=5, drv="drvBIGFILE01"):
+        r = client.post("/api/objects/731/uploads", json={"client_uid": str(uuid.uuid4()), "kind": "design", "name": name,
+                        "mime": "image/png", "size": size}, headers=hdr(2000)).json()
+        if r.get("done"):
+            return r
+        fake.store[drv] = {"parents": ["deal-731/ДИЗАЙН"], "size": str(size), "mimeType": "image/png", "data": b"12345"[:size]}
+        client.post(f"/api/files/{r['file_id']}/done", json={"drive_id": drv}, headers=hdr(2000))
+        return r
+    a = up("Эскиз.png")
+    dup = up("Эскиз.png")
+    assert dup["done"] and dup["dup"] and dup["file_id"] == a["file_id"]
+    b = up("Эскиз.png", size=4, drv="drvBIGFILE02")   # другой файл с тем же именем — добавляется
+    assert not b.get("dup")
+    files = client.get("/api/objects/731/files?kind=design", headers=hdr(2000)).json()
+    assert len(files) == 2 and all(f["uploaded_by"] == pid for f in files)
+    # эскиз «В работу» не убрать, пока не сняли
+    with db.pool.connection() as c:
+        c.execute("UPDATE files SET approved_at=now() WHERE id=%s", (b["file_id"],))
+    r = client.post(f"/api/files/{b['file_id']}/archive", headers=hdr(2000))
+    assert r.status_code == 409 and "Снять" in r.json()["detail"]
+    assert client.post(f"/api/files/{a['file_id']}/archive", headers=hdr(2000)).json()["ok"]
+    assert [f["id"] for f in client.get("/api/objects/731/files?kind=design", headers=hdr(2000)).json()] == [b["file_id"]]
+    with db.pool.connection() as c:   # не удалён — в архиве
+        assert c.execute("SELECT status FROM files WHERE id=%s", (a["file_id"],)).fetchone()["status"] == "archived"

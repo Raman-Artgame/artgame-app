@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, inTelegram, setActRole, setViewAs, setWebToken, viewAs, webToken } from './api.js'
 import { Login } from './login.jsx'
@@ -27,6 +27,7 @@ import { openCard, useWide } from './ui.jsx'
 import { Study } from './study.jsx'
 import { ScriptBook } from './steplines.jsx'
 import './tokens.css'
+const Game = lazy(() => import('./game.jsx'))   // игра грузится только тем, кому открыта (HEAD 10.12)
 import { MyData, ProfileForm } from './profile.jsx'
 import { MyWheel, SelfieAsk, SelfieCard } from './team.jsx'
 import { FileLinks } from './objects.jsx'
@@ -114,7 +115,7 @@ const STUDY = {
   mop: () => ({ home: 'ucheb', hide: ['test', 'job'] }),
   chief: () => ({ home: 'top' }),   // Книга главного художника (HEAD 11.11): своя страница, без вкладок места   // «Правила игры» — только в «Кабинете» (HEAD 09.11)
 }
-const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip'])
+const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip', 'game'])
 
 // Единое рабочее поле МОП (HEAD 06.11): вся работа по клиенту — в карточке сделки; «Место» МОП стало «Учёбой»
 // (учебник, тест, правила игры); общая вкладка «Проекты» — кто где и сколько дней осталось.
@@ -210,13 +211,15 @@ function Main({ me, onMe, web, logout }) {
     ...(KIT.has(role) ? [['kit', 'Сбор']] : []),
     ...(role === 'head' ? [['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
   // HEAD 09.12: «Команда» у руководителей среднего звена (Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП) — перед «Чатом»
-  const tabs = me.team_lead && !isHead && !me.guest_until ? (i => i < 0 ? [...tabs0, ['people', 'Команда']] : [...tabs0.slice(0, i), ['people', 'Команда'], ...tabs0.slice(i)])(tabs0.findIndex(x => x[0] === 'chat')) : tabs0
+  const tabs1 = me.team_lead && !isHead && !me.guest_until ? (i => i < 0 ? [...tabs0, ['people', 'Команда']] : [...tabs0.slice(0, i), ['people', 'Команда'], ...tabs0.slice(i)])(tabs0.findIndex(x => x[0] === 'chat')) : tabs0
+  // Игра (HEAD 10.12): вкладка только у HEAD и у тех, кому он открыл; остальные её не видят
+  const tabs = me.game_on && !me.guest_until ? [...tabs1, ['game', 'Игра']] : tabs1
   // Кабинет HEAD (08.11): Пульт · Проверка · Сделки · Финансы · Команда, остальное — в «Ещё», там же «Смотреть как».
   // HEAD 09.11 («кабинет — хаос, много дублей»): внизу 5 главных + «Ещё». Без Смены, Расхода, Кабинета, Места, Сбора и «Сегодня» —
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
   // HEAD 08.12: «Ещё» — две группы. Работа — где HEAD что-то решает; Справочники — посмотреть и найти.
-  const HEAD_WORK = ['chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel']
+  const HEAD_WORK = ['chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel', 'game']
   const HEAD_REF = ['tools', 'leads', 'cats', 'study', 'scripts', 'journal']
   const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
   const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
@@ -264,8 +267,8 @@ function Main({ me, onMe, web, logout }) {
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
-      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> :
-        tab === 'people' && !isHead ? <LeadTeam me={me} ROLE={ROLE} /> : tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
+      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> : tab === 'game' && me.game_on ? <Suspense fallback={<div className="card"><p className="muted">Загружаю игру…</p></div>}><Game me={me} /></Suspense> :
+        tab === 'people' && !isHead ? <LeadTeam me={me} ROLE={ROLE} /> : tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} owner={!!me.owner} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
@@ -464,6 +467,7 @@ function Safety({ print }) {
 }
 
 const ICON = {
+  game: 'M7 8h10a4 4 0 0 1 4 4v3a3 3 0 0 1-5.4 1.8L14.5 15h-5l-1.1 1.8A3 3 0 0 1 3 15v-3a4 4 0 0 1 4-4zM8 11v3M6.5 12.5h3M15.5 11.5h.01M17.5 13.5h.01',   // игра (HEAD 10.12)
   today: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 2', leads: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0',
   deals: 'M3 4h18l-7 8v6l-4 2v-8z', month: 'M4 20v-8m6 8V5m6 15v-5M3 20h18', place: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
   gip: 'M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM9 10l2 2 4-4',

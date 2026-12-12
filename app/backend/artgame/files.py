@@ -79,7 +79,7 @@ def check_sig(file_id: int, what: str, exp: int, sig: str):
 
 def links(f: dict) -> dict:
     out = {k: f.get(k) for k in ("id", "object_id", "kind", "name", "mime", "size", "note", "status", "created_at",
-                                 "media_type", "review", "review_note", "brief_role")}
+                                 "media_type", "review", "review_note", "brief_role", "uploaded_by")}
     out["by"] = f.get("by")
     out["approved_at"] = f["approved_at"].isoformat() if f.get("approved_at") else None   # эскиз «В работу» (эстафета, HEAD 26.11)
     if f["status"] == "ready":
@@ -228,6 +228,14 @@ def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Dep
     origin = request.headers.get("origin") or settings.public_origin
     with db.pool.connection() as conn, conn.transaction():
         obj = get_object(conn, object_id)
+        if body.kind == "design":
+            # Малика 10.12: «из-за долгой загрузки не было видно, загружает ли он файл — один эскиз добавила несколько раз».
+            # Тот же файл (имя и размер) в эскизах сделки за 3 дня — второй раз не добавляем.
+            same = conn.execute("""SELECT id FROM files WHERE object_id=%s AND kind='design' AND status='ready' AND name=%s AND size=%s
+                                   AND created_at > now() - interval '3 days' AND client_uid<>%s LIMIT 1""",
+                                (object_id, body.name, body.size, body.client_uid)).fetchone()
+            if same:
+                return {"file_id": same["id"], "done": True, "dup": True}
         f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, note, status, uploaded_by, media_type, review, gip_ok)
                             VALUES (%s,%s,%s,%s,%s,%s,%s,'uploading',%s,%s,%s,%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
                          (body.client_uid, object_id, body.kind, body.name, body.mime, body.size, body.note, p["id"],
@@ -286,16 +294,19 @@ def finish_upload(file_id: int, body: DoneIn, p: dict = Depends(active)):
 
 @router.post("/files/{file_id}/archive")
 def archive(file_id: int, p: dict = Depends(active)):
-    """Убрать из ленты: автор или HEAD. На Диске файл остаётся."""
+    """Убрать из ленты: автор или HEAD; лишний эскиз — ещё и Главный дизайнер (Малика 10.12). На Диске файл остаётся."""
     with db.pool.connection() as conn, conn.transaction():
-        row = conn.execute("""UPDATE files SET status='archived' WHERE id=%s AND (uploaded_by=%s OR %s)
-                              RETURNING id, kind, object_id""", (file_id, p["id"], p["role_code"] == "head")).fetchone()
-        if not row:
+        f = conn.execute("SELECT id, kind, object_id, uploaded_by, approved_at FROM files WHERE id=%s", (file_id,)).fetchone()
+        if not f or not (f["uploaded_by"] == p["id"] or p["role_code"] == "head"
+                         or (f["kind"] == "design" and p["role_code"] == "lead_designer")):
             raise HTTPException(403)
+        if f["kind"] == "design" and f["approved_at"]:
+            raise HTTPException(409, "Этот эскиз отмечен «В работу» — его видят МОП и бригада. Сначала «Снять», потом убрать.")
+        row = conn.execute("UPDATE files SET status='archived' WHERE id=%s RETURNING id, kind, object_id", (file_id,)).fetchone()
         if row["kind"] == "media" and row["object_id"]:   # 06.12: убрали последний продакшн — проект снова его ждёт
             from . import prodladder
             prodladder.recheck(conn, row["object_id"])
-        db.audit(conn, p["id"], "file_archive", "files", file_id)
+        db.audit(conn, p["id"], "file_archive", "files", file_id, {"kind": f["kind"], "object": f["object_id"]})
     return {"ok": True}
 
 

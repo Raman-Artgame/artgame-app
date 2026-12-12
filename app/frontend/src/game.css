@@ -1,0 +1,49 @@
+/* Игра (HEAD 10.12, правки дизайнера): светлый экран внутри тёмного приложения, одна сетка — 16 px от края у всех плашек. */
+.gm { --g: 16px; position: relative; margin: -16px -16px -24px; padding: var(--g) var(--g) 0; min-height: calc(100dvh - 66px - env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px;
+  background: #F4F4F5; color: #18151A; overflow: hidden; color-scheme: light; }
+.gm button { width: auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; transition: none; -webkit-tap-highlight-color: transparent; }
+.gm button:hover { background: none; } .gm button:active { transform: none; } .gm button:disabled { opacity: 1; }
+.gm input { margin: 0; } .gmdefs { position: absolute !important; }
+.gm > *:not(.gmbg) { position: relative; z-index: 1; }
+.gmbg { position: absolute; inset: 0; z-index: 0; opacity: .7; } .gmbg svg { width: 100%; height: 100%; display: block; }
+.gmtop { display: grid; grid-template-columns: 54px minmax(0, 1fr) 54px; gap: 10px; align-items: center; }
+.gmav { width: 54px; height: 54px; border-radius: 50%; background: #E60041; overflow: hidden; display: block; } .gmav svg { width: 100%; height: 100%; display: block; }
+.gm .gmnick { min-width: 0; width: 100%; border: 0; background: none; text-align: center; font-family: inherit; font-style: italic; font-weight: 800; font-size: 28px; line-height: 1.2; color: #18151A; padding: 0; outline: none; border-radius: 12px; }
+.gm .gmnick:focus { background: #fff; }
+.gmtest { justify-self: end; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #8b8689; background: #fff; border-radius: 999px; padding: 5px 9px; }
+.gmcur { display: flex; justify-content: space-around; gap: 6px; background: #fff; border-radius: 999px; padding: 8px 14px; font-weight: 800; font-size: 14px; font-variant-numeric: tabular-nums; }
+.gmcur span { display: flex; align-items: center; gap: 5px; }
+.gic { width: 20px; height: 20px; flex: none; display: inline-block; background: center / contain no-repeat; }
+.gic.xp { background-size: 130%; background-position: 15.9% 92.2%; }
+.gmhero { flex: 1; min-height: 300px; position: relative; display: block; }
+.gmhero svg { position: absolute; left: 50%; bottom: 0; height: 94%; width: auto; max-width: none; transform: translateX(calc(-50% - 16px)); }
+.gmfoot { margin-top: auto; position: sticky; bottom: 0; display: grid; gap: 10px; padding: 0 0 var(--g); z-index: 2; }
+.gm:not(.gm-hero) .gmfoot { background: linear-gradient(#F4F4F500, #F4F4F5 28%); padding-top: 18px; }
+.gmlv { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 10px; align-items: center; }
+.gm .rkb { width: 54px; height: 54px; display: block; background: center / contain no-repeat; margin: 0; }
+.gmbar { background: #fff; border-radius: 18px; padding: 10px 14px 12px; display: grid; gap: 7px; }
+.gmbar > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; } .gmbar > div span:last-child { color: #7C777A; font-weight: 600; white-space: nowrap; }
+.gmbar > i { display: block; height: 8px; border-radius: 99px; background: #EDEBEC; overflow: hidden; } .gmbar > i b { display: block; height: 100%; border-radius: 99px; background: #E60041; }
+.gmmenu { display: grid; grid-template-columns: repeat(4, 1fr); background: #fff; border-radius: 22px; padding: 9px 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .05); }
+.gm .gmmenu button { background: none; border: 0; display: grid; justify-items: center; gap: 3px; font-size: 11px; color: #8b8689; cursor: pointer; padding: 2px 0; min-height: 44px; }
+.gm .gmmenu button.on { color: #E60041; font-weight: 700; }
+.gmpage { display: grid; gap: 10px; align-content: start; padding-bottom: 8px; }
+.gmpage h2 { margin: 2px 0 0; font-size: 24px; line-height: 1.1; color: #18151A; } .gmsub { margin: -6px 0 2px; font-size: 13px; color: #7C777A; }
+.gmrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; background: #fff; border-radius: 16px; padding: 11px 14px; }
+.gmrow b { display: block; font-size: 14px; } .gmrow small { display: block; font-size: 12px; color: #7C777A; } .gmrow.done { box-shadow: inset 3px 0 0 #E60041; }
+.gmxp { text-align: right; white-space: nowrap; } .gmxp b { color: #E60041; }
+.gmnote { font-size: 12px; color: #8b8689; margin: 2px; } .gmwarn { font-size: 12.5px; background: #FFF4D6; color: #5a4300; border-radius: 14px; padding: 10px 12px; overflow-wrap: anywhere; }
+.gmchips { display: flex; gap: 4px; overflow-x: auto; } .gm .gmchips button { flex: none; border: 0; background: #fff; border-radius: 999px; padding: 8px 10px; font-size: 12.5px; cursor: pointer; }
+.gm .gmchips button.on { background: #E60041; color: #fff; font-weight: 700; }
+.gmgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.gm .gmit { position: relative; display: grid; gap: 4px; align-content: start; background: #fff; border: 0; border-radius: 16px; padding: 8px 6px 10px; text-align: center; min-width: 0; }
+.gmit b { font-size: 12px; line-height: 1.2; } .gmit.tap { cursor: pointer; } .gmit.on { outline: 2px solid #E60041; outline-offset: -2px; } .gmit.own { opacity: .8; }
+.gmim { display: grid; place-items: center; height: 104px; overflow: hidden; } .gmim svg { max-height: 102px; width: auto; max-width: 100%; }
+.gm .gmbtn { display: flex; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: 999px; background: #E60041; color: #fff !important; font-size: 12.5px !important; font-weight: 800 !important; padding: 7px 8px; min-height: 34px; cursor: pointer; }
+.gmbtn .gic { width: 16px; height: 16px; } .gm .gmbtn:disabled { background: #EDEBEC; color: #8b8689 !important; cursor: default; } .gm .gmbtn.got { background: #F1EFF0; color: #18151A !important; }
+.gmstage { display: grid; place-items: center; height: 170px; } .gmstage svg { max-height: 168px; width: auto; }
+.gmemp { text-align: center; color: #7C777A; font-size: 13.5px; display: grid; gap: 10px; justify-items: center; padding: 8px 0; } .gm .gmemp .gmbtn { padding: 9px 18px; }
+.gmtoast { position: absolute !important; left: var(--g); right: var(--g); top: var(--g); z-index: 5 !important; background: #fff; color: #18151A; border: 2px solid #E60041; border-radius: 14px; padding: 10px 14px; font-size: 13.5px; font-weight: 700; }
+/* на вкладке игры баннер праздника не показываем: герой занимает весь экран (на остальных вкладках баннер как был) */
+body:has(.gm) .party { display: none; }
+.gm .gmbtn:hover { background: #E60041; } .gm .gmbtn.got:hover { background: #F1EFF0; } .gm .gmbtn:disabled:hover { background: #EDEBEC; } .gm .gmit:hover, .gm .gmchips button:hover { background: #fff; } .gm .gmchips button.on:hover { background: #E60041; }

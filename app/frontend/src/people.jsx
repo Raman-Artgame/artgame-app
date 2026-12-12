@@ -13,7 +13,7 @@ const DZ_ROLES = new Set(['lead_designer', 'designer_asst'])
 const BX_ROLES = new Set(['mop', 'mop_vip', 'head', ...DZ_ROLES])   // head — Алина ведёт сделки (HEAD 01.12)
 
 // Только HEAD: назначить роль и зоны, закрыть вход ушедшему (история остаётся).
-export function People({ ROLE, ZONE, openViewAs, rulesOf }) {
+export function People({ ROLE, ZONE, openViewAs, rulesOf, owner }) {
   const [list, setList] = useState(null)
   const [bx, setBx] = useState(null)
   const [err, setErr] = useState('')
@@ -33,7 +33,7 @@ export function People({ ROLE, ZONE, openViewAs, rulesOf }) {
     return <><PersonCard key={cp.id} p={cp} ROLE={ROLE} close={() => setCard(null)} openSettings={cp.status === 'pending' || !cp.role_code}
       path={G && <section className="card tmsec"><div className="tmhead"><h3>Путь · {G.step}</h3><b>{c.conf}/{G.check.length}</b></div>
         <div className="tpbar"><i style={{ width: `${100 * c.conf / G.check.length}%` }} /><i className="w" style={{ width: `${100 * (c.marked - c.conf) / G.check.length}%` }} /></div></section>}
-      settings={<PersonEdit p={cp} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} />} />
+      settings={<PersonEdit p={cp} ROLE={ROLE} ZONE={ZONE} bx={bx} save={save} setRole={setRole} rulesOf={rulesOf} owner={owner} />} />
       {err && <p className="small why">{err}</p>}</> }
   // Плашки отделов (HEAD 11.11): «ждут роли» сверху, потом отделы, внизу — у кого вход закрыт.
   const groups = DEPTS.map(([t, roles]) => [t, list.filter(p => p.status !== 'blocked' && p.status !== 'pending' && roles.includes(p.role_code || ''))])
@@ -102,7 +102,7 @@ function OnboardAsk({ p }) {
   return <div className="seg"><button className="ghost mini" onClick={ask}>📜 Попросить принять соглашение о неразглашении и ИС</button>{msg && <span className="small muted"> {msg}</span>}</div>
 }
 
-function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf }) {
+function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf, owner }) {
   const [rules, setRules] = useState(false)
   return <>
     <div className="pedit">
@@ -138,6 +138,7 @@ function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf }) {
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.reels} onChange={e => save(p.id, { reels: e.target.checked })} /> Оплачиваемые рилс <span>· «Продакшн», рилс после вашего утверждения — в оплату по «Значениям»</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.extra_tasks} onChange={e => save(p.id, { extra_tasks: e.target.checked })} /> Доп. задания от HEAD <span>· сам предлагает задачу, ты ставишь сумму, после «Принять» — в зарплату (HEAD 05.12)</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.pays} onChange={e => save(p.id, { pays: e.target.checked })} /> Вносит оплаты клиентов <span>· вкладка «Оплаты»: любая сделка по номеру или названию, с фото чека; вы сверяете в «Проверке»</span></label>}
+      {owner && p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.game} onChange={e => save(p.id, { game: e.target.checked })} /> Игра (тест) <span>· у человека появится вкладка «Игра»; остальные её не видят (HEAD 10.12)</span></label>}
       {p.role_code && !['lead_artist', 'artist_pro', 'print_master'].includes(p.role_code) && <label className="small muted check"><input type="checkbox" checked={!!p.can_gip} onChange={e => save(p.id, { can_gip: e.target.checked })} /> Может быть куратором ГИП <span>· появится в списке «ГИП проекта» и «В производство»; на своём объекте — «Мои объекты», оценка смен, продакшн</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted">Исполняет обязанности (и.о.) <span>· права и меню этой роли, ставка — прежняя до дня повышения</span>
         <select value={p.acting_role || ''} onChange={e => save(p.id, { acting_role: e.target.value })}>

@@ -429,6 +429,8 @@ def test_instagram_comment_reply_under_comment_not_direct(env, monkeypatch):
     assert pub == [("c0ffee-1", "🔥🙌")] and not sent        # публично под комментарием, директ пустой
     assert go(h, t(30, 21, 50)) == [] and len(pub) == 1      # на тот же комментарий — один раз
     assert "директ" in sb.comment_reply("Комментарий к посту:\nСколько стоит такое?")
+    assert "директ" in sb.comment_reply("Комментарий к посту:\nКакой город адрес")       # лид 6997, 09.12 — вопрос без «?»
+    assert "директ" in sb.comment_reply("Комментарий к посту:\n@artgame.kz вы где адрес")
     h["message"]["3"] = {"id": "3", "senderid": "1717", "date": t(30, 21, 55).isoformat(), "text": "Здравствуйте, сколько стоит роспись?", "params": []}
     assert go(h, t(30, 21, 58)) == ["sent"] and len(sent) == 1   # написал в директ — обычный ответ бота
 
