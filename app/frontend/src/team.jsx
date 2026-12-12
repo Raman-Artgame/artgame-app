@@ -50,7 +50,7 @@ export function SelfieAsk({ me, onDone, inline }) {
     <label className={'btn tmbtn' + (busy ? ' off' : '')}>{busy ? 'Сохраняю…' : pic ? 'Переснять' : 'Сделать селфи'}
       <input type="file" accept="image/*" capture="user" hidden disabled={busy} onChange={pick} /></label>
     <label className={'btn ghost tmbtn' + (busy ? ' off' : '')}>Выбрать из галереи<input type="file" accept="image/*" hidden disabled={busy} onChange={pick} /></label>
-    {inline ? <button className="ghost" onClick={() => onDone?.(null)}>Закрыть</button> : (pic ? <button className="ghost" onClick={() => onDone?.(null)}>Готово</button> : <button className="ghost tmlater" onClick={later}>Позже — напомню завтра</button>)}
+    {inline ? <button className="ghost" onClick={() => onDone?.(null)}>Закрыть</button> : (pic ? <button className="ghost" onClick={() => onDone?.(null)}>Готово</button> : me.photo_must ? <p className="small muted">С 13 декабря фото обязательно: без него приложение дальше не откроется.</p> : <button className="ghost tmlater" onClick={later}>Позже — напомню завтра</button>)}
   </>
   return inline ? <div className="card tmself in">{body}</div> : <div className="wrap"><div className="card tmself">{body}</div></div>
 }

@@ -97,9 +97,10 @@ def test_more_walls_and_close_up(client, team, monkeypatch):  # noqa: F811
     assert post("wall-photo", {"wall": 2, "tag": "after", "photo": _jpeg(63)}).status_code == 200
     _ripe(video=True)
     photocheck.run()
+    # HEAD 12.12: одно видео «после» на смену — у стены 2 своего не нужно
     texts = [f["text"] for f in _check(sid)["flags"]]
-    assert texts == ["Фото «до» (стена 1) снято вблизи — просили переснять общим планом", "Нет видео «после» (стена 2)"], texts
-    assert post("video", {"wall": 2, "tag": "after", "video": VID}).status_code == 200
+    assert texts == ["Фото «до» (стена 1) снято вблизи — просили переснять общим планом"], texts
+    assert post("video", {"wall": 2, "tag": "after", "video": VID}).status_code == 200   # старые телефоны со своим видео стены — принимаем
     photocheck.run()
     assert [f["code"] for f in _check(sid)["flags"]] == ["close"]
     x = next(s for s in client.get("/api/review", headers=hdr(1000)).json()["shifts"] if s["id"] == sid)
@@ -212,3 +213,49 @@ def test_big_original_video_in_parts(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         s = c.execute("SELECT * FROM shifts WHERE id=%s", (sid,)).fetchone()
         assert not [x for x in shiftvideo.flags(c, s) if x["code"] in ("video", "video_wait")]
+
+
+def test_one_video_per_shift_and_forgot_reminder(client, team, monkeypatch):  # noqa: F811
+    """HEAD 12.12: одно видео «после» на смену, но обязательное; «дошлю сегодня» — вечером бот напоминает один раз."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from artgame import prodnudge
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 7)
+    post = lambda path, body: client.post(f"/api/shifts/by-uid/{uid}/{path}", json={"client_uid": str(uuid.uuid4()), **body}, headers=hdr(5000))
+    assert post("wall-photo", {"wall": 2, "tag": "before", "photo": _jpeg(71)}).status_code == 200
+    _finish(client, 5000, uid, 7)
+    assert post("wall-photo", {"wall": 2, "tag": "after", "photo": _jpeg(72)}).status_code == 200
+    # крупное фото стены 2 — строка «одно видео на смену» ради отметки, не причина
+    assert post("video", {"wall": 2, "tag": "after", "close_kept": True, "reason": "одно видео на смену"}).status_code == 200
+    assert post("video", {"tag": "after", "reason": "дошлю сегодня · приложение: попыток снять или выбрать видео не было"}).status_code == 200
+    _ripe(video=True)
+    photocheck.run()
+    texts = [f["text"] for f in _check(sid)["flags"]]
+    assert texts == ["Фото «после» (стена 2) снято вблизи — просили переснять общим планом",
+                     "Нет видео «после»: дошлю сегодня · приложение: попыток снять или выбрать видео не было"], texts
+    sent = []
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET ended_at=now() WHERE id=%s", (sid,))
+    now = datetime.now(ZoneInfo("Asia/Almaty")).replace(hour=19, minute=30)
+    assert prodnudge.video_late(lambda tg, text, *a: sent.append((tg, text)), now) == 1
+    assert sent[0][0] == 5000 and "Дослать видео" in sent[0][1]
+    assert prodnudge.video_late(lambda tg, text, *a: sent.append((tg, text)), now) == 0   # один раз
+    # видео дошло — ⚠ уходит
+    assert post("video", {"tag": "after", "video": VID}).status_code == 200
+    photocheck.run()
+    assert [f["code"] for f in _check(sid)["flags"]] == ["close"]
+
+
+def test_video_late_skips_real_reason(client, team, monkeypatch):  # noqa: F811
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from artgame import prodnudge
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 8)
+    _finish(client, 5000, uid, 8)
+    client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", "reason": "Камера не работает"}, headers=hdr(5000))
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET ended_at=now() WHERE id=%s", (sid,))
+    now = datetime.now(ZoneInfo("Asia/Almaty")).replace(hour=19, minute=30)
+    assert prodnudge.video_late(lambda *a: None, now) == 0

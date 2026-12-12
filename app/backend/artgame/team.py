@@ -37,10 +37,20 @@ def photo_url(pid: int, at) -> str | None:
 
 
 def photo_ask(p: dict) -> bool:
-    """Просим селфи у всех активных с ролью, пока его нет; «Позже» — до завтра. «Смотреть как» не трогаем."""
-    if p.get("_view_as") or p.get("status") != "active" or not p.get("role_code") or p.get("photo_at"):
+    """Просим селфи у всех активных с ролью, пока его нет; «Позже» — до завтра. «Смотреть как» не трогаем.
+    HEAD 12.12: с 13.12 обязательно — «Позже» больше нет (photo_must); HEAD не просим («мне можно не напоминать пока что»)."""
+    if p.get("_view_as") or p.get("status") != "active" or not p.get("role_code") or p.get("photo_at") or p.get("role_code") == "head":
         return False
-    return not (p.get("photo_later") and p["photo_later"] >= date.today())
+    return photo_must() or not (p.get("photo_later") and p["photo_later"] >= date.today())
+
+
+PHOTO_MUST_FROM = date(2026, 12, 13)   # HEAD 12.12: «сделать обязательным с завтрашнего дня»
+
+
+def photo_must() -> bool:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Asia/Almaty")).date() >= PHOTO_MUST_FROM
 
 
 class PhotoIn(BaseModel):
@@ -70,6 +80,8 @@ def save_photo(b: PhotoIn, p: dict = Depends(active)):
 
 @router.post("/me/photo/later")
 def photo_later(p: dict = Depends(active)):
+    if photo_must():
+        raise HTTPException(400, "С 13.12 фото обязательно — сделай селфи")
     with db.pool.connection() as conn:
         conn.execute("UPDATE people SET photo_later=current_date WHERE id=%s", (p["id"],))
     return {"ok": True}

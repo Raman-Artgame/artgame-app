@@ -288,7 +288,8 @@ def prod_nudges(now: datetime | None = None) -> int:
     if not HOURS[0] <= now.hour < HOURS[1]:
         return 0
     return (prodnudge.open_shifts(SEND, _title, now) + prodnudge.rate_wait(SEND, now)
-            + prodnudge.handover_wait(SEND, now) + prodnudge.crew_self(SEND, now))   # 06.12
+            + prodnudge.handover_wait(SEND, now) + prodnudge.crew_self(SEND, now)   # 06.12
+            + prodnudge.video_late(SEND, now))   # HEAD 12.12: «Забыл» видео — дошли до конца дня
 
 
 def payday_remind(now: datetime | None = None) -> int:

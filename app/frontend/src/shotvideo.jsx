@@ -7,7 +7,7 @@ import { enqueue, enqueueBig } from './queue.js'
 // останавливается на 10-й секунде. Нет записи в приложении (старый телефон) — камера телефона (capture), до 20 МБ.
 // Камера не работает — «Не могу снять» с причиной: смена идёт, в «Проверке» ⚠.
 export const VIDEO_SEC = 8    // HEAD 03.12: «давай 8 секунд минимум»
-export const VIDEO_MAX = 20   // дольше — сама останавливается (размер и время человека)
+export const VIDEO_MAX = 30   // дольше — сама останавливается; 30 с — HEAD 12.12: одно видео на смену, пройти по всем стенам
 const MAX_FILE = 20 * 1024 * 1024
 const canRecord = () => typeof window !== 'undefined' && !!window.MediaRecorder && !!navigator.mediaDevices?.getUserMedia
 const pickMime = () => ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
@@ -82,6 +82,12 @@ export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, v
   return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
 }
 
+// «Не могу снять» (HEAD 12.12: «чтобы херней не занимались, а нормально загружали»)
+const REASONS = ['Камера не работает', 'Стену закрыли — снимать нечего', 'Нет доступа к объекту']
+export const LATER = 'дошлю сегодня'   // сервер вечером напомнит (notify → prodnudge.video_late)
+const FORGOT = /забы|не усп|потом|позже|лень|некогда|нет времени/i
+const FORGOT_MSG = '«Забыл» — не причина. Сними сейчас или нажми «Дошлю сегодня»: дошлёшь из «Кабинета», вечером бот напомнит.'
+
 export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
   const [why, setWhy] = useState(null)   // «Не могу снять»: поле причины
@@ -126,8 +132,14 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
     {busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
     {err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
-      : <div className="vwhy"><input autoFocus value={why} onChange={e => setWhy(e.target.value)} placeholder="Почему? Например: камера не открывается" />
-        <button className="mini" disabled={why.trim().length < 3} onClick={() => set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></div>}
+      : <div className="vwhy">
+        {/* HEAD 12.12 (Куанышбек 09.12: «Забыл», попыток не было): только настоящие причины; забыл — дошли сегодня, вечером бот напомнит */}
+        <div className="seg">{REASONS.map(r => <button key={r} type="button" className="mini ghost" onClick={() => set({ reason: (r + proof()).slice(0, 300) })}>{r}</button>)}
+          {tag === 'after' && <button type="button" className="mini ghost" onClick={() => set({ reason: (LATER + proof()).slice(0, 300) })}>Дошлю сегодня</button>}
+</div>
+        {<><input value={why} onChange={e => { setWhy(e.target.value); setErr('') }} placeholder="Или своя причина: например, стену заставили мебелью" />
+          <button className="mini" disabled={why.trim().length < 3} onClick={() => FORGOT.test(why) ? setErr(FORGOT_MSG)
+            : set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></>}</div>}
     {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); set({ data: await toData(b), url: URL.createObjectURL(b) }) }}
       fail={m => { setOpen(false); fault(m) }} />}
   </div>
@@ -206,7 +218,8 @@ export const tiny = src => new Promise(ok => {
 })
 
 // готова ли стена: фото + видео (или «Не могу снять»), фото — общий план (или человек оставил крупный, будет ⚠)
-export const wallReady = (w, vid = true) => !!(w && w.photo && (w.vid || !vid) && w.frame !== 'checking' && w.frame !== 'close')   // «до»: видео по желанию
+export const wallReady = (w, vid = true) =>   // vid — нужно ли видео у этой стены (HEAD 12.12: только у первой)
+  !!(w && w.photo && (w.vid || !vid) && w.frame !== 'checking' && w.frame !== 'close')   // «до»: видео по желанию
 
 export function WallShot({ n, many, tag, w, set, Photo, api, onRemove }) {
   const t = tag === 'after' ? 'после' : 'до'
@@ -228,6 +241,8 @@ export function WallShot({ n, many, tag, w, set, Photo, api, onRemove }) {
         <a className="small" onClick={() => set({ ...w, frame: 'kept' })}>Это общий план, оставить</a></div></div>}
     {w.frame === 'kept' && <p className="small why">Оставлено как есть — куратор увидит ⚠ «снято вблизи».</p>}
     {w.frame === 'wide' && <p className="small okline">✓ Общий план — видно всю стену</p>}
-    <VideoSnap value={w.vid} set={vid => set({ ...w, vid })} tag={tag} ghost={w.ghost} optional={tag === 'before'} />
+    {/* HEAD 12.12: одно видео на смену, но обязательное — у первой стены; несколько стен — пройти камерой по всем */}
+    {n === 1 && <VideoSnap value={w.vid} set={vid => set({ ...w, vid })} tag={tag} ghost={w.ghost} optional={tag === 'before'}
+      title={many ? `Одно видео «${t}» на смену — пройди по всем стенам` + (tag === 'before' ? ' · по желанию' : ` · от ${VIDEO_SEC} с`) : undefined} />}
   </div>
 }

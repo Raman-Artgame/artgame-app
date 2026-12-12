@@ -500,7 +500,7 @@ function Running({ o, d, done }) {
   const endAt = v.own ? pickAt(v.own, o.started_at) : null
   const dayH = ((endAt ? endAt.getTime() : now) - new Date(o.started_at).getTime()) / 3600000
   const workDone = dz ? rep.rows.map(r => `${r.title || (r.ref ? '№' + r.ref : '')} ${r.note}`.trim()).join('; ').slice(0, 2000) : v.work_done.trim()
-  const ok = (shop || walls.every(w => wallReady(w))) && workDone.length >= 3 && (!v.own || endAt) && (!dz || reportOk(rep, dayH))
+  const ok = (shop || walls.every((w, i) => wallReady(w, i === 0))) && workDone.length >= 3 && (!v.own || endAt) && (!dz || reportOk(rep, dayH))
   const finish = async () => {
     setBusy(true)
     try {
@@ -510,11 +510,12 @@ function Running({ o, d, done }) {
       const q = { wait: false }
       await enqueue('/shifts/finish', { client_uid: o.client_uid, ended_at: endAt ? endAt.toISOString() : pressed, pressed_at: pressed, area_m2: area,
         work_done: workDone, ...(dz ? reportBody(rep) : {}), photo_after: photo || null, note: v.note || null, printer: print ? v.printer || null : null, stages: v.stages,
-        ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}), ...(shop ? {} : { video_wait: walls.length }) }, q)
+        ...(sliders ? { parts: partsBody(v.parts), ready_pct: v.ready_pct ?? lastReady, works: v.works } : {}), ...(shop ? {} : { video_wait: 1 }) }, q)   // HEAD 12.12: одно видео «после» на смену
       for (const x of pics) await enqueue(`/shifts/by-uid/${o.client_uid}/photos`, { client_uid: uuid(), photo: x, tag: 'after' }, q)
       if (!shop) for (const [i, w] of walls.entries()) {   // по стенам: фото (2…) и видео «после»
         if (i) await enqueue(`/shifts/by-uid/${o.client_uid}/wall-photo`, { client_uid: uuid(), wall: i + 1, tag: 'after', photo: w.photo }, q)
-        await sendVideo(o.client_uid, { wall: i + 1, tag: 'after', close_kept: w.frame === 'kept' }, w.vid, q)   // большой оригинал — частями (HEAD 10.12)
+        if (!i) await sendVideo(o.client_uid, { wall: 1, tag: 'after', close_kept: w.frame === 'kept' }, w.vid, q)
+        else if (w.frame === 'kept') await sendVideo(o.client_uid, { wall: i + 1, tag: 'after', close_kept: true, reason: 'одно видео на смену' }, null, q)   // большой оригинал — частями (HEAD 10.12)
       }
       // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
       draftDel(o.client_uid)
@@ -556,7 +557,7 @@ function Running({ o, d, done }) {
       <MultiPick pics={pics} setPics={setPics} label="Ещё фото «после» по желанию — детали, процесс" /></>}
       <TimePick label="Закончил раньше?" value={v.own} set={x => set({ ...v, own: x })} after={o.started_at} />
       <button disabled={!ok || busy} onClick={finish}>{busy ? 'Отправляю…' : 'Закончить и отправить на проверку'}</button>
-      {!ok && <p className="small muted">{dz ? 'Распиши все часы дня (с подписью к каждой строке) и добавь хотя бы один скрин.' : shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом и видео «после» по каждой стене и пара слов, что сделано.'}</p>}
+      {!ok && <p className="small muted">{dz ? 'Распиши все часы дня (с подписью к каждой строке) и добавь хотя бы один скрин.' : shop ? 'Напиши пару слов, что сделано.' : 'Нужно фото общим планом по каждой стене, одно видео «после» за смену и пара слов, что сделано.'}</p>}
       <p className="small"><a onClick={cancel}>Отменить смену</a></p>
     </div>
   </>
@@ -664,21 +665,19 @@ function LateVideo({ s }) {
   const [sent, setSent] = useState([])
   if (!s.video_req || s.kind !== 'work' || s.status === 'cancelled' || !s.client_uid) return null
   const vs = s.videos || []
-  const walls = [...new Set([1, ...vs.map(v => v.wall), ...(s.wall_photos || []).map(w => w.wall)])].sort()
-  const miss = walls.filter(n => !vs.some(v => v.wall === n && v.tag === 'after' && v.url) && !sent.includes(n))
-  if (!miss.length || s.video_wait) return null
-  const many = walls.length > 1
+  // HEAD 12.12: одно видео «после» на смену — есть хоть одно, дослать нечего (старые смены с видео по стенам — тоже)
+  if (vs.some(v => v.tag === 'after' && v.url) || sent.length || s.video_wait) return sent.length ? <div className="small muted">Видео в очереди, догрузится само</div> : null
   const send = async () => {
-    await sendVideo(s.client_uid, { wall: open, tag: 'after' }, vid, { wait: false })
-    URL.revokeObjectURL(vid.url); setSent(a => [...a, open]); setOpen(null); setVid(null)
+    await sendVideo(s.client_uid, { wall: 1, tag: 'after' }, vid, { wait: false })
+    URL.revokeObjectURL(vid.url); setSent([1]); setOpen(null); setVid(null)
   }
   if (open) return <div className="latevid">
-    <b className="small">Видео «после»{many ? ` · стена ${open}` : ''}</b>
+    <b className="small">Видео «после» за смену</b>
     <VideoSnap value={vid} set={setVid} tag="after" optional title={`Снять видео «после» · от 8 с`} />
     <div className="seg">{hasVid(vid) && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
   </div>
-  return <div className="small">{miss.map(n => <a key={n} className="linkbtn" onClick={() => setOpen(n)}>🎬 Дослать видео «после»{many ? ` · стена ${n}` : ''} </a>)}
-    {sent.length > 0 && <span className="muted"> · видео в очереди, догрузится само</span>}</div>
+  return <div className="small"><a className="linkbtn" onClick={() => setOpen(1)}>🎬 Дослать видео «после»</a>
+  </div>
 }
 
 export function Mine() {
@@ -985,6 +984,7 @@ function ShiftVideos({ x, head, reload }) {
   const vid = (n, tag) => {
     const v = vs.find(y => (y.wall || 1) === n && y.tag === tag)
     const t = tag === 'after' ? 'после' : 'до'
+    if (n > 1 && !v?.url) return null   // HEAD 12.12: одно видео на смену — у первой стены
     if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» грузится с телефона — сотрудник снял, дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
     if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
     return <div key={tag} className="svid"><video src={v.url} controls playsInline preload="metadata" />

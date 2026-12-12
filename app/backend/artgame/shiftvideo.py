@@ -231,15 +231,16 @@ def flags(conn, s: dict) -> list[dict]:
             v = have.get((n, tag))
             if v and v["close_kept"]:
                 out.append({"code": "close", "text": f"Фото {_wall(n, tag, many)} снято вблизи — просили переснять общим планом"})
-            if v and v["file_id"]:
-                continue
-            if tag == "before":
-                continue   # HEAD 03.12: видео «до» — по желанию, обязательно только «после»
-            if not v and wait:
-                out.append({"code": "video_wait", "text": f"Видео {_wall(n, tag, many)} ещё грузится с телефона — дойдёт, когда будет сеть"})
-                continue
-            out.append({"code": "video", "text": f"Нет видео {_wall(n, tag, many)}" + (f": {v['reason']}" if v and v["reason"] else "")})
-    return out
+    # HEAD 12.12: одно видео «после» на смену, но обязательное (раньше — на каждую стену); видео «до» — по желанию
+    if any(v["file_id"] for (_, t), v in have.items() if t == "after"):
+        return out
+    if wait:
+        return out + [{"code": "video_wait", "text": "Видео «после» ещё грузится с телефона — дойдёт, когда будет сеть"}]
+    why = next((v["reason"] for (w, t), v in sorted(have.items()) if t == "after" and v["reason"] and v["reason"] != ONE_VIDEO), None)
+    return out + [{"code": "video", "text": "Нет видео «после»" + (f": {why}" if why else "")}]
+
+
+ONE_VIDEO = "одно видео на смену"   # стена 2+ с крупным фото: строка только ради отметки «вблизи», не причина
 
 
 @router.post("/shift-media/{file_id}/prod")
