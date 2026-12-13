@@ -164,6 +164,43 @@ def game(p: dict = Depends(player)):
         return state(conn, p)
 
 
+@router.get("/map")
+def world(p: dict = Depends(player)):
+    """«Мир» — Карта славы (HEAD 13.12): города → объекты ARTGAME → кто на объекте работал. Только настоящие данные:
+    объект попадает на карту, когда работы сданы (сделка в выигранной стадии, «Работы сданы» или закрыта HEAD) или на нём
+    уже есть принятые смены («в работе»). Участники — по принятым сменам в приложении; у старых объектов их может не быть.
+    Сумм, клиентов и контактов здесь нет — только название объекта, город и команда."""
+    with db.pool.connection() as conn:
+        objs = conn.execute("""
+            SELECT o.id, o.title, btrim(o.city) AS city, o.done_on,
+                   (o.status = 'done' OR o.done_on IS NOT NULL OR o.closed_at IS NOT NULL) AS done,
+                   concat_ws(', ', g.full_name, g2.full_name) AS gip
+              FROM objects o LEFT JOIN people g ON g.id = o.gip_person_id LEFT JOIN people g2 ON g2.id = o.gip2_person_id
+             WHERE o.id > 0 AND o.status IN ('active', 'done') AND btrim(coalesce(o.city, '')) <> ''
+               AND (o.status = 'done' OR o.done_on IS NOT NULL OR o.closed_at IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM shifts s WHERE s.object_id = o.id AND s.status = 'approved'))
+             ORDER BY o.done_on DESC NULLS LAST, o.id DESC""").fetchall()
+        crew = conn.execute("""
+            SELECT s.object_id, pe.id, pe.full_name, r.title AS role, count(*) AS n
+              FROM shifts s JOIN people pe ON pe.id = s.person_id LEFT JOIN roles r ON r.code = coalesce(s.role_code, pe.role_code)
+             WHERE s.status = 'approved' AND s.object_id > 0
+             GROUP BY s.object_id, pe.id, pe.full_name, r.title ORDER BY count(*) DESC, pe.full_name""").fetchall()
+    by: dict = {}
+    for c in crew:
+        by.setdefault(c["object_id"], []).append({"name": c["full_name"], "role": c["role"], "n": c["n"], "me": c["id"] == p["id"]})
+    cities: dict = {}
+    for o in objs:
+        ppl = by.get(o["id"], [])
+        c = cities.setdefault(o["city"].casefold(), {"name": o["city"], "done": 0, "work": 0, "mine": 0, "objects": []})
+        c["done" if o["done"] else "work"] += 1
+        mine = any(x["me"] for x in ppl)
+        c["mine"] += mine
+        c["objects"].append({"id": o["id"], "title": o["title"], "done": o["done"], "done_on": o["done_on"].isoformat() if o["done_on"] else None,
+                             "gip": o["gip"] or None, "people": ppl, "mine": mine})
+    out = sorted(cities.values(), key=lambda c: -(c["done"] + c["work"]))
+    return {"cities": out, "my": {"objects": sum(c["mine"] for c in out), "cities": sum(1 for c in out if c["mine"])}}
+
+
 class BuyIn(BaseModel):
     item: str = Field(max_length=40)
 

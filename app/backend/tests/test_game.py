@@ -118,3 +118,25 @@ def test_role_speed(client):
         conn.execute("INSERT INTO study_answers (person_id, book, qid, ch, lvl, ok) VALUES (%s, 'b', 'q1', '1', 1, true)", (ids[2000],))
     g = client.get("/api/game", headers=hdr(2000)).json()
     assert g["xp"] == 120 + 2   # тест — без множителя
+
+
+def test_world_map(client):
+    """HEAD 13.12: «Мир» — Карта славы: города, сданные объекты, кто на них работал. Только у кого есть игра."""
+    ids = setup(client)
+    client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
+    with db.pool.connection() as conn:
+        conn.execute("""INSERT INTO objects (id, title, city, bitrix_stage, status, done_on) VALUES
+                        (732, 'Школа', 'АЛМАТЫ', 'WON', 'done', '2026-11-20'), (733, 'Сделка в продаже', 'Астана', 'NEW', 'active', NULL),
+                        (734, 'Без города', NULL, 'WON', 'done', NULL)""")
+    shift(client, 2000, 5)
+    assert client.get("/api/game/map", headers=hdr(2100)).status_code == 404
+    m = client.get("/api/game/map", headers=hdr(2000)).json()
+    by = {c["name"]: c for c in m["cities"]}
+    assert set(by) == {"Астана", "АЛМАТЫ"}   # сделка без смен и объект без города на карту не попадают
+    a = by["Астана"]
+    assert (a["done"], a["work"], a["mine"]) == (0, 1, 1) and [o["id"] for o in a["objects"]] == [731]
+    ppl = a["objects"][0]["people"]
+    assert len(ppl) == 1 and ppl[0]["me"] and ppl[0]["n"] == 1 and ppl[0]["name"] == "P2000"
+    assert by["АЛМАТЫ"]["done"] == 1 and by["АЛМАТЫ"]["objects"][0]["done_on"] == "2026-11-20" and by["АЛМАТЫ"]["objects"][0]["people"] == []
+    assert m["my"] == {"objects": 1, "cities": 1}
+    assert client.get("/api/game/map", headers=hdr(1000)).json()["my"]["objects"] == 0   # HEAD видит карту, сам смен не закрывал
