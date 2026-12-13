@@ -82,6 +82,21 @@ export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, v
   return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
 }
 
+// HEAD 13.12 (Елизавета 12.12: «опять не даёт загрузить», попытка 1 — «Нет доступа к камере»): у Telegram на её телефоне нет
+// разрешения на камеру, а запасной путь (галерея) она не нашла. Теперь при отказе камеры — сразу как включить и крупно
+// «Снять камерой телефона» (обычная камера → выбрать видео) и «Выбрать из галереи»: галерее разрешение камеры не нужно.
+const NO_CAM = 'Нет доступа к камере.'
+const ios = () => { const p = window.Telegram?.WebApp?.platform; return p ? p === 'ios' : /iPhone|iPad|iPod/.test(navigator.userAgent) }
+function CamHelp({ pick }) {
+  return <div className="closebox camhelp">
+    <b>📵 Telegram не пускают к камере</b>
+    <span>{ios() ? 'Включи: Настройки iPhone → Telegram → Камера (зелёный). Потом закрой и открой приложение.'
+      : 'Включи: Настройки → Приложения → Telegram → Разрешения → Камера → «Разрешить». Потом закрой и открой приложение.'}</span>
+    <span><b>Или прямо сейчас, без настроек:</b> сними видео обычной камерой телефона (от {VIDEO_SEC} с) и выбери его здесь.</span>
+    <label className="btnlike vbtn">🖼 Выбрать видео из галереи<input type="file" accept="video/*" hidden onChange={pick} /></label>
+  </div>
+}
+
 // «Не могу снять» (HEAD 12.12: «чтобы херней не занимались, а нормально загружали»)
 const REASONS = ['Камера не работает', 'Стену закрыли — снимать нечего', 'Нет доступа к объекту']
 export const LATER = 'дошлю сегодня'   // сервер вечером напомнит (notify → prodnudge.video_late)
@@ -130,7 +145,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
     {/* HEAD 05.12: «Не могу прикрепить» — снял обычной камерой телефона, а прикрепить было некуда: теперь можно из галереи */}
     <label className="small vgal"><a>🖼 Или выбрать готовое видео из галереи</a><input type="file" accept="video/*" hidden onChange={fromFile} /></label>
     {busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
-    {err && <p className="small why">{err}</p>}
+    {err === NO_CAM ? <CamHelp pick={fromFile} /> : err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy">
         {/* HEAD 12.12 (Куанышбек 09.12: «Забыл», попыток не было): только настоящие причины; забыл — дошли сегодня, вечером бот напомнит */}
@@ -160,7 +175,7 @@ function Recorder({ ghost, tag, close, done, fail }) {
         if (gone) return s.getTracks().forEach(t => t.stop())
         video.current.srcObject = s
         video.current.play().catch(() => {})
-      }, () => fail('Нет доступа к камере. Разреши камеру для Telegram в настройках телефона или нажми «Не могу снять видео».'))
+      }, () => fail(NO_CAM))
     // свернули приложение во время записи (Маликов 05.12): камера у Telegram отключается — записанное от 8 с сохраняем,
     // короче — честно просим переснять, а не молча теряем
     const hide = () => { if (document.visibilityState !== 'hidden' || rec.current?.state !== 'recording') return
