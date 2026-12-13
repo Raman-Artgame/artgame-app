@@ -41,7 +41,8 @@ export default function Game({ me }) {
   const box = useRef(null)
   useEffect(() => {
     const fit = () => { const el = box.current; if (!el) return
-      const nav = [...document.querySelectorAll('nav')].find(n => getComputedStyle(n).position === 'fixed')
+      // нижнее меню — только полоса внизу экрана; на компьютере меню стоит слева во всю высоту, под ним места не нужно
+      const nav = [...document.querySelectorAll('nav')].find(n => { const r = n.getBoundingClientRect(); return getComputedStyle(n).position === 'fixed' && r.width > r.height * 2 && r.top > window.innerHeight / 2 })
       el.style.setProperty('--gmnav', (nav ? nav.offsetHeight : 0) + 'px')
       el.style.setProperty('--gmtopy', Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY)) + 'px') }
     fit(); const t = setInterval(fit, 700); window.addEventListener('resize', fit)

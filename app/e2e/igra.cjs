@@ -106,6 +106,15 @@ const uid = () => require('crypto').randomUUID()
     assert.ok(lvb.y > 0 && m.y - (lvb.y + lvb.height) <= 12, `высота ${h}: полоса опыта видна и приклеена к нижнему блоку`)
     await p.screenshot({ path: `${shots}/igra-7-head-${h}.png` })
   }
+  // 13.12 (HEAD: «на компьютере сыро, нет рук, аватар закрыт»): на ПК меню приложения слева — блок игры внизу экрана, шапку не закрывает; руки нарисованы
+  for (const [w, h] of [[1600, 900], [1280, 720]]) {
+    await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(900)
+    const [m, av, hr] = [await p.locator('.gmmenu').boundingBox(), await p.locator('.gmav').boundingBox(), await p.locator('.gmhero').boundingBox()]
+    assert.ok(m.y > av.y + av.height + 200 && m.y + m.height <= h + 1, `ПК ${w}×${h}: нижний блок внизу экрана, аватар открыт (${m.y})`)
+    assert.ok(hr.height >= 260, `ПК ${w}×${h}: герой крупно (${hr.height})`)
+    await p.screenshot({ path: `${shots}/igra-8-pk-${w}.png` })
+  }
+  assert.ok(await p.evaluate(() => !!document.getElementById('phd') && !!document.querySelector('.gmhero use[href="#phd"]')), 'у героя есть руки (форма кисти в общих заготовках)')
   await p.setViewportSize({ width: 390, height: 844 })
   await p.locator('.gmmenu').getByRole('button', { name: 'Задачи' }).click()
   assert.ok(/game\.xp\.deal/.test(await p.locator('.gmwarn').innerText()), 'HEAD видит, каких ключей нет в «Значениях»')
