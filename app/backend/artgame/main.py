@@ -44,7 +44,7 @@ async def slow_log(request, call_next):
         print(f"SLOW {dt:.1f}s {request.method} {request.url.path} {resp.status_code}", file=sys.stderr, flush=True)
     return resp
 app.include_router(weekly.router)
-app.include_router(advances.router)   # авансы с 15 по 20 (HEAD 16.11)
+app.include_router(advances.router)   # авансы: HEAD сам (16.11) и запрос сотрудника в любой день (13.12)
 app.include_router(payday.router)   # зарплата за прошлый месяц до pay.final_day (HEAD 04.12)
 app.include_router(payslip.router)   # сводка зарплаты сотрудника по проектам (HEAD 04.12)
 app.include_router(projchat.router)   # чат проекта (HEAD 13.11)

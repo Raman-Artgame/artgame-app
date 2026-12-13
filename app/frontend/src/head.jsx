@@ -78,6 +78,10 @@ export function Pulse({ me, pulse, go }) {
     if (action === 'write' && own && !(+own > 0)) return alert('Сумма — только цифрами')
     api(`/head/kp-sum/${x.deal_id}`, { method: 'POST', body: { action, total: action === 'write' && own ? +own : null } })
       .then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
+  // Запрос аванса от сотрудника (HEAD 13.12): решение здесь, выплата — в ФОТ
+  const advDo = (x, approve) => { const reason = approve ? null : prompt(`Почему отказ? ${x.name.split(' ')[0]} увидит в боте. Можно пусто.`)
+    if (!approve && reason === null) return
+    api(`/fin/advances/requests/${x.id}/decide`, { method: 'POST', body: { approve, reason } }).then(() => window.dispatchEvent(new Event('artgame:pulse')), e => alert(e.message)) }
   // Договоры на утверждение (HEAD 04.12 «падали на пульт… утвердил или отправил обратно»)
   const cDo = (x, ok) => { const comment = ok ? '' : (prompt('Что поправить? МОП получит в бот.') || '').trim()
     if (!ok && comment.length < 3) return
@@ -90,6 +94,7 @@ export function Pulse({ me, pulse, go }) {
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
+    p.advances?.length && { act: 'adv', t: `Просят аванс: ${p.advances.length}`, s: 'в пределах наработанного за месяц · одобрить или отказать здесь, выплатить — в ФОТ', hot: true },
     p.contracts?.length && { act: 'contracts', t: `Договоры на утверждение: ${p.contracts.length}`, s: 'открыть файл · «Утвердить» — ляжет в сделку, МОП отправит клиенту · «Вернуть» — с комментарием', hot: true },
     p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
@@ -157,8 +162,8 @@ export function Pulse({ me, pulse, go }) {
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
   const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
-      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb'].includes(a.act) ? setAskOpen(askOpen === (a.act || a.t) ? null : (a.act || a.t)) : go(a.k)}>
-        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb'].includes(a.act) ? (askOpen === (a.act || a.t) ? '▴' : '▾') : '›'}</span>
+      {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb', 'adv'].includes(a.act) ? setAskOpen(askOpen === (a.act || a.t) ? null : (a.act || a.t)) : go(a.k)}>
+        <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb', 'adv'].includes(a.act) ? (askOpen === (a.act || a.t) ? '▴' : '▾') : '›'}</span>
       </div>
       {/* HEAD 28.11: «при нажатии открывалось то, что нужно» — список этих сделок, каждая открывается своей карточкой */}
       {a.act === 'objects' && askOpen === (a.act || a.t) && <div className="askact">
@@ -171,6 +176,13 @@ export function Pulse({ me, pulse, go }) {
         : <Bills d={billD} dueOnly onPaid={() => window.dispatchEvent(new Event('artgame:pulse'))} />}
         <button className="ghost mini" onClick={() => go('fin:cash')}>Все постоянные оплаты ›</button></div>}
       {a.act === 'fb' && askOpen === (a.act || a.t) && <FeedbackInbox bare items={fbList} reload={() => api('/head/pulse').then(x => setFb(x.feedback))} />}
+      {a.act === 'adv' && askOpen === (a.act || a.t) && <div className="crewasks">{p.advances.map(x => <div key={x.id} className="crewask">
+        <b>{x.name} · {money(x.amount)}</b>
+        <p className="small muted">{new Date(x.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })} · можно было {money(x.can_at_ask)}</p>
+        {x.note && <p className="small said">«{x.note}»</p>}
+        {x.status === 'asked' ? <div className="seg"><button className="mini" onClick={() => advDo(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => advDo(x, false)}>Отказать</button></div>
+          : <div className="seg"><span className="small okc">✓ одобрен</span><button className="mini" onClick={() => go('fin:pay')}>Выплатить в ФОТ ›</button></div>}
+      </div>)}</div>}
       {a.act === 'contracts' && askOpen === (a.act || a.t) && <div className="crewasks">{p.contracts.map(x => <div key={x.id} className="crewask contractask">
         <b className="link" onClick={() => go('deal:' + x.deal_id)}>№ {x.deal_id} · {x.name}</b>
         <p className="small muted">{x.by}{x.sent_at ? ' · ' + new Date(x.sent_at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' }) : ''}</p>

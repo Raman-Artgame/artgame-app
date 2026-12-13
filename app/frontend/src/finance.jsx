@@ -454,6 +454,9 @@ function Payroll({ m, d }) {
   const [f, setF] = useState(null)   // left | done | all; пока не выбрано — «осталось», если есть кому платить
   const load = () => api('/fin/payroll/' + m).then(setP, err(setE))
   useEffect(() => { setP(null); load() }, [m])
+  const [adv, setAdv] = useState(null)   // авансы: запросы сотрудников + «можно» по каждому (HEAD 13.12)
+  const loadAdv = () => api('/fin/advances').then(setAdv, () => {})
+  useEffect(() => { loadAdv() }, [])
   const compute = () => { setBusy(true); setE(''); api(`/fin/payroll/${m}/compute`, { method: 'POST' }).then(r => { setP(r); setE((r.warn || []).join('; ')) }, err(setE)).finally(() => setBusy(false)) }
   const rows = p?.rows || []
   const owe = rows.filter(r => r.left >= 1).sort((a, b) => b.left - a.left)
@@ -463,7 +466,7 @@ function Payroll({ m, d }) {
   const tab = f || (owe.length ? 'left' : 'all')
   const shown = tab === 'left' ? owe : tab === 'done' ? done : [...owe, ...rows.filter(r => r.left < 1).sort((a, b) => (b.accrued > 0 || b.paid > 0) - (a.accrued > 0 || a.paid > 0))]
   const pct = p?.accrued > 0 ? Math.max(0, Math.min(100, p.paid / p.accrued * 100)) : 0
-  return <><PayDay d={d} onPaid={load} /><Monday d={d} onPaid={load} /><Advance d={d} onPaid={load} /><div className="card fot">
+  return <><AdvanceAsks d={d} a={adv} reload={loadAdv} onPaid={load} /><PayDay d={d} onPaid={load} /><Monday d={d} onPaid={load} /><Advance d={d} a={adv} reload={loadAdv} onPaid={load} /><div className="card fot">
     <div className="head"><h3>ФОТ за месяц</h3><button className="mini" disabled={busy} onClick={compute}>{busy ? 'Считаю…' : 'Пересчитать'}</button></div>
     {p && <><div className="fotsum">
       <div className="fotbig"><span className="small muted">Осталось выплатить</span><b className={oweSum >= 1 ? 'owe' : 'done'}>{oweSum >= 1 ? money(oweSum) : '✓ всё выплачено'}</b>
@@ -523,9 +526,8 @@ function PayDay({ d, onPaid }) {
   </div>
 }
 
-// Аванс с 15 по 20 (HEAD 16.11, «без просьб, сам»): кто сколько заработал за месяц на сегодня — HEAD вписывает сумму и платит
-function Advance({ d, onPaid }) {
-  const [a, setA] = useState(null)
+// Аванс (HEAD 16.11 «без просьб, сам»; HEAD 13.12 — в любой день): кто сколько заработал за месяц на сегодня — HEAD вписывает сумму и платит
+function Advance({ d, a, reload, onPaid }) {
   const [e, setE] = useState('')
   const [who, setWho] = useState('')   // HEAD 16.11: «плашка, чтобы просто выбрать сотрудника, а не весь список смотреть»
   const [v, setV] = useState({ amount: '', cash: false, receipt: '' })
@@ -534,25 +536,17 @@ function Advance({ d, onPaid }) {
   const bank = d.accounts.filter(x => x.code !== 'cash')
   const hasCash = d.accounts.some(x => x.code === 'cash')
   const [acc, setAcc] = useState((bank[0] || d.accounts[0])?.code)
-  const load = () => api('/fin/advances').then(setA, err(setE))
-  useEffect(() => { load() }, [])
   if (!a) return null
-  // HEAD 06.12 «куда опять делись авансы»: вне окна блок не прячем — пишем, когда откроется
-  if (!a.open) {
-    const t = new Date(), next = t.getDate() < a.from ? new Date(t.getFullYear(), t.getMonth(), a.from) : new Date(t.getFullYear(), t.getMonth() + 1, a.from)
-    return <div className="card advance"><div className="head"><h3>Аванс</h3><span className="small muted nowrap">с {a.from} по {a.to} число</span></div>
-      <p className="small muted">Откроется {next.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}: здесь будет, кто сколько заработал за месяц, и кнопка «Выплачено». В другие дни — «Отметить выплату» у человека в ФОТ.</p></div>
-  }
   const r = a.rows.find(x => String(x.payee_id) === who)
   const pick = id => { setWho(id); setV({ amount: '', cash: false, receipt: '' }); setE(''); setOk('') }
   const pay = () => {
     setBusy(true); setE('')
     api('/fin/advances/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), payee_id: r.payee_id, amount: +v.amount, account: v.cash ? 'cash' : acc, receipt: v.cash ? null : v.receipt || null } })
-      .then(() => { setOk(`${r.name}: аванс ${money(+v.amount)} записан`); setWho(''); setV({ amount: '', cash: false, receipt: '' }); load(); onPaid && onPaid() }, err(setE))
+      .then(() => { setOk(`${r.name}: аванс ${money(+v.amount)} записан`); setWho(''); setV({ amount: '', cash: false, receipt: '' }); reload(); onPaid && onPaid() }, err(setE))
       .finally(() => setBusy(false))
   }
   return <div className="card advance">
-    <div className="head"><h3>Аванс</h3><span className="small muted nowrap">до {a.to} числа</span></div>
+    <div className="head"><h3>Аванс</h3><span className="small muted nowrap">в любой день</span></div>
     {!a.rows.length ? <p className="small muted">За месяц пока никому ничего не начислено.</p> :
       <select value={who} onChange={x => pick(x.target.value)}>
         <option value="">Выбери сотрудника</option>
@@ -562,16 +556,62 @@ function Advance({ d, onPaid }) {
     {r && <div className="dealedit">
       <div className="kv"><div><span className="muted small">Заработал</span><b>{money(r.earned)}</b></div>
         <div><span className="muted small">Получил</span><b>{money(r.paid)}</b></div><div><span className="muted small">Можно</span><b>{money(r.max)}</b></div></div>
+      {r.salary_part > 0 && <p className="small muted">Оклад — за прошедшие дни: {money(r.salary_part)} из {money(r.salary_month)}.</p>}
+      {r.asked > 0 && <p className="small muted">Ещё {money(r.asked)} — в его запросе аванса (выше).</p>}
       {r.max > 0 ? <>
         <input inputMode="numeric" value={v.amount} onChange={x => setV({ ...v, amount: x.target.value.replace(/\D/g, '') })} placeholder={`Аванс, ₸ (не больше ${money(r.max)})`} />
-        <div className="seg"><button className={v.cash ? 'ghost' : ''} onClick={() => setV({ ...v, cash: false })}>Переводом</button>
-          {hasCash && <button className={v.cash ? '' : 'ghost'} onClick={() => setV({ ...v, cash: true, receipt: '' })}>Наличными</button>}</div>
-        {v.cash ? <p className="small muted">Наличные — без чека. Сотрудник нажмёт «Получил» в «Мои выплаты».</p> : <>
-          {bank.length > 1 && <select value={acc} onChange={x => setAcc(x.target.value)}>{bank.map(x => <option key={x.code} value={x.code}>Со счёта: {x.title}</option>)}</select>}
-          <Receipt value={v.receipt} pick={async f => setV({ ...v, receipt: await shrink(f) })} /></>}
+        <PayHow v={v} setV={setV} bank={bank} acc={acc} setAcc={setAcc} hasCash={hasCash} />
         <button disabled={busy || !(+v.amount > 0) || +v.amount > r.max} onClick={pay}>Выплачено</button></>
         : <p className="small muted">Всё заработанное уже выплачено.</p>}
-      <p className="small muted">Аванс сам вычтется в расчёте 5-го и в понедельник.</p></div>}
+      <p className="small muted">Аванс сам вычтется в расчёте 1–5 числа и в понедельник.</p></div>}
+  </div>
+}
+
+// перевод с чеком или наличные — одинаково для аванса по запросу и без
+function PayHow({ v, setV, bank, acc, setAcc, hasCash }) {
+  return <><div className="seg"><button className={v.cash ? 'ghost' : ''} onClick={() => setV({ ...v, cash: false })}>Переводом</button>
+    {hasCash && <button className={v.cash ? '' : 'ghost'} onClick={() => setV({ ...v, cash: true, receipt: '' })}>Наличными</button>}</div>
+    {v.cash ? <p className="small muted">Наличные — без чека. Сотрудник нажмёт «Получил» в «Мои выплаты».</p> : <>
+      {bank.length > 1 && <select value={acc} onChange={x => setAcc(x.target.value)}>{bank.map(x => <option key={x.code} value={x.code}>Со счёта: {x.title}</option>)}</select>}
+      <Receipt value={v.receipt} pick={async f => setV({ ...v, receipt: await shrink(f) })} /></>}</>
+}
+
+const dt = x => new Date(x).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })
+
+// Запросы аванса от сотрудников (HEAD 13.12): одобрить / отказать, одобренное — выплатить. Стоит первым в ФОТ, пока есть запросы.
+function AdvanceAsks({ d, a, reload, onPaid }) {
+  const [e, setE] = useState('')
+  const [payNow, setPayNow] = useState(null)   // id запроса, который выплачиваем
+  const [v, setV] = useState({ cash: false, receipt: '' })
+  const [busy, setBusy] = useState(false)
+  const bank = d.accounts.filter(x => x.code !== 'cash')
+  const hasCash = d.accounts.some(x => x.code === 'cash')
+  const [acc, setAcc] = useState((bank[0] || d.accounts[0])?.code)
+  if (!a?.requests?.length) return null
+  const decide = (q, approve) => {
+    const reason = approve ? null : prompt(`Почему отказ? ${q.name.split(' ')[0]} увидит в боте. Можно пусто.`)
+    if (!approve && reason === null) return
+    setE(''); api(`/fin/advances/requests/${q.id}/decide`, { method: 'POST', body: { approve, reason } }).then(reload, err(setE))
+  }
+  const pay = q => {
+    setBusy(true); setE('')
+    api('/fin/advances/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), request_id: q.id, account: v.cash ? 'cash' : acc, receipt: v.cash ? null : v.receipt || null } })
+      .then(() => { setPayNow(null); setV({ cash: false, receipt: '' }); reload(); onPaid && onPaid() }, err(setE)).finally(() => setBusy(false))
+  }
+  return <div className="card advance advasks">
+    <div className="head"><h3>Просят аванс</h3><b className="nowrap">{money(a.requests.reduce((n, q) => n + q.amount, 0))}</b></div>
+    {e && <p className="small why">{e}</p>}
+    {a.requests.map(q => <div key={q.id} className="crewask">
+      <div className="row"><div><b>{q.name}</b> · {money(q.amount)}
+        <div className="small muted">{dt(q.created_at)} · можно было {money(q.can_at_ask)}{q.status === 'approved' ? ` · ✓ одобрил ${q.decided_name || 'HEAD'}` : ''}</div></div>
+        <span className={'small nowrap ' + (q.status === 'approved' ? 'okc' : 'why')}>{q.status === 'approved' ? 'выплатить' : 'ждёт решения'}</span></div>
+      {q.note && <p className="small said">«{q.note}»</p>}
+      {q.status === 'asked' && <div className="seg"><button className="mini" onClick={() => decide(q, true)}>Одобрить</button><button className="ghost mini" onClick={() => decide(q, false)}>Отказать</button></div>}
+      {q.status === 'approved' && (payNow !== q.id ? <button className="mini" onClick={() => { setPayNow(q.id); setV({ cash: false, receipt: '' }) }}>Выплатить {money(q.amount)}</button>
+        : <div className="dealedit"><PayHow v={v} setV={setV} bank={bank} acc={acc} setAcc={setAcc} hasCash={hasCash} />
+          <div className="seg"><button disabled={busy} onClick={() => pay(q)}>Выплачено {money(q.amount)}</button><button className="ghost" onClick={() => setPayNow(null)}>Отмена</button></div></div>)}
+    </div>)}
+    <p className="small muted">Сотрудник просит не больше наработанного за месяц (принятые смены, начисления, оклад за прошедшие дни) минус уже выплаченное. Выплата — строкой ФОТ, вычтется в расчёте 1–5 числа и в понедельник.</p>
   </div>
 }
 
@@ -956,6 +996,44 @@ export function StockSpend() {
 
 const LINE = { piece: 'Смены', bonus: 'Бонус', topup: 'Доплата до минимума', salary: 'Оклад', mop_pct: '% от выручки', mop_bonus: 'Бонус за план',
   reimburse: 'Возмещение чеков', manual: 'Начисление HEAD', design_units: 'Единицы дизайна сверх нормы', catalog: 'Каталог референсов', reels: 'Рилс (утверждены HEAD)', trip_food: 'Командировочные', prod_hold: 'Заморожено до продакшна', overtime: 'Сверхурочные'}
+// Запросить аванс (HEAD 13.12: «в любое время, но не более того, что они уже наработали»): сумма ≤ «можно», решение HEAD — кнопками
+const AST = { asked: 'ждёт решения HEAD', approved: '✓ одобрен, ждёт выплаты', paid: '✓ выплачен', rejected: 'не одобрен', cancelled: 'отменён' }
+function AskAdvance() {
+  const [a, setA] = useState(null)
+  const [form, setForm] = useState(null)   // {amount, note}
+  const [e, setE] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => api('/advance/my').then(setA, () => setA(false))
+  useEffect(() => { load() }, [])
+  if (!a || !a.in_pay) return null
+  const open = a.requests.find(x => x.status === 'asked' || x.status === 'approved')
+  const last = a.requests[a.requests.length - 1]
+  const send = () => {
+    setBusy(true); setE('')
+    api('/advance/ask', { method: 'POST', dedupe: true, body: { client_uid: form.uid, amount: +form.amount, note: form.note || null } })
+      .then(() => { setForm(null); load() }, err(setE)).finally(() => setBusy(false))
+  }
+  const cancel = q => { if (!confirm(`Отменить запрос аванса ${money(q.amount)}?`)) return
+    api(`/advance/${q.id}/cancel`, { method: 'POST' }).then(load, err(setE)) }
+  return <div className="advask">
+    <div className="row"><div><b>Аванс</b><div className="small muted">Можно запросить до <b>{a.can > 0 ? money(a.can) : '0 ₸'}</b> — наработано за месяц и ещё не выплачено</div></div>
+      {!open && !form && a.can > 0 && <button className="mini" onClick={() => { setE(''); setForm({ amount: '', note: '', uid: uuid() }) }}>Запросить аванс</button>}</div>
+    {a.salary_part > 0 && <p className="small muted">Оклад — за прошедшие дни: {money(a.salary_part)} из {money(a.salary_month)}.</p>}
+    {a.review_shifts > 0 && <p className="small muted">Ещё на проверке смен: {a.review_shifts} — добавятся, когда их примут.</p>}
+    {open && <p className="small">Запрос {money(open.amount)} · <b className={open.status === 'approved' ? 'okc' : ''}>{AST[open.status]}</b>
+      {open.status === 'asked' && <> · <a onClick={() => cancel(open)}>отменить</a></>}</p>}
+    {!open && last && !form && ['rejected', 'paid'].includes(last.status) && <p className="small muted">Последний запрос {money(last.amount)}: {AST[last.status]}{last.reason ? ` — «${last.reason}»` : ''}</p>}
+    {form && <div className="dealedit">
+      <input inputMode="numeric" autoFocus value={form.amount} onChange={x => setForm({ ...form, amount: x.target.value.replace(/\D/g, '') })} placeholder={`Сумма, ₸ (до ${money(a.can)})`} />
+      {+form.amount > a.can && <p className="small why">Больше, чем наработано: до {money(a.can)}.</p>}
+      <input value={form.note} maxLength={300} onChange={x => setForm({ ...form, note: x.target.value })} placeholder="Комментарий для HEAD (необязательно)" />
+      <div className="seg"><button disabled={busy || !(+form.amount > 0) || +form.amount > a.can} onClick={send}>{busy ? 'Отправляю…' : 'Отправить HEAD'}</button>
+        <button className="ghost" onClick={() => setForm(null)}>Отмена</button></div>
+      <p className="small muted">HEAD получит запрос в бот. Когда одобрит и выплатит — придёт сообщение, аванс вычтется из расчёта за месяц.</p></div>}
+    {e && <p className="small why">{e}</p>}
+  </div>
+}
+
 export function MyPay() {
   const [m, setM] = useState(ym())
   const [p, setP] = useState(null)
@@ -965,6 +1043,7 @@ export function MyPay() {
       <div><span className="muted small">Выплачено</span><b>{money(p.paid)}</b></div>{p.left <= -1 ? <div><span className="muted small">Переплата</span><b>{money(-p.left)}</b></div>
         : <div><span className="muted small">Осталось</span><b>{money(p.left)}</b></div>}</div>
       {p.note && <p className="small paynote">📝 {p.note}</p>}
+      {m === ym() && <AskAdvance />}
       {p.lines.map((a, i) => <div key={i} className="row small"><span>{a.detail || LINE[a.kind]}</span><b>{money(+a.amount)}</b></div>)}
       {p.pending?.map((a, i) => <div key={'p' + i} className="row small muted"><span>{a.detail || LINE[a.kind]}</span><span>{money(+a.amount)}</span></div>)}
       {!p.lines.length && <p className="small muted">{p.live ? 'Принятых смен за этот месяц пока нет. Как только смену примут — сумма появится здесь сразу.' : 'За этот месяц начислений пока нет.'}</p>}
