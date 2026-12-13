@@ -31,15 +31,16 @@ RANKS = [("Той", None), ("Райтер", "game.rank.writer"), ("Мастер"
 BAL = "game.bal.per100xp"
 START = "game.start"
 SINCE = "(%(s)s::timestamptz IS NULL OR {} >= %(s)s::timestamptz)"
-SHIFT = "SELECT count(*) AS n FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND " + SINCE.format("coalesce(s.checked_at, s.ended_at)")
+MULT = "game.mult."   # + роль смены: скорость опыта за смену по роли (HEAD 13.12: саппорт набирает медленнее Главного); ключа нет — ×1
+SHIFT = "SELECT count(*) AS n, coalesce(s.role_code, %(r)s) AS role FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND " + SINCE.format("coalesce(s.checked_at, s.ended_at)")
 
 # код · ключ в «Значениях» · название · где это делается в приложении · запрос «сколько раз»
 EVENTS = [
-    ("shift5", "game.xp.shift5", "Смена принята на 5★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 5"),
-    ("shift4", "game.xp.shift4", "Смена принята на 4★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 4"),
-    ("shift3", "game.xp.shift3", "Смена принята (3★ или без оценки)", "Смена → HEAD принял", SHIFT + " AND (s.cur_stars = 3 OR s.cur_stars IS NULL)"),
+    ("shift5", "game.xp.shift5", "Смена принята на 5★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 5 GROUP BY 2"),
+    ("shift4", "game.xp.shift4", "Смена принята на 4★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 4 GROUP BY 2"),
+    ("shift3", "game.xp.shift3", "Смена принята (3★ или без оценки)", "Смена → HEAD принял", SHIFT + " AND (s.cur_stars = 3 OR s.cur_stars IS NULL) GROUP BY 2"),
     ("photo", "game.xp.photo", "Фото-отчёт смены без замечаний", "Смена → фото до и после",
-     SHIFT + " AND EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id = s.id AND c.status = 'ok')"),
+     SHIFT + " AND EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id = s.id AND c.status = 'ok') GROUP BY 2"),
     ("test", "game.xp.test", "Вопрос теста освоен", "Учёба → тест главы",
      "SELECT count(DISTINCT (a.book, a.qid)) AS n FROM study_answers a WHERE a.person_id=%(p)s AND a.ok AND " + SINCE.format("a.at")),
     ("read", "game.xp.read", "Глава учебника прочитана", "Учёба → учебник",
@@ -107,6 +108,15 @@ def _n(vals: dict, key: str) -> int:
     return int(v) if isinstance(v, (int, float)) and v > 0 else 0
 
 
+def _mult(vals: dict, role: str | None) -> float:
+    """Множитель опыта за смену для роли, в которой смена отработана. Ключа нет или он не число — ×1."""
+    v = vals.get(MULT + str(role or ""))
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 1.0
+
+
+BY_ROLE = {"shift5", "shift4", "shift3"}   # множитель роли — только на опыт за саму смену; фото, учёба, идеи — всем поровну
+
+
 def _since(vals: dict):
     """game.start — дата запуска (2026-12-15 или 15.12.2026): считаем только то, что после неё. Нет ключа — всё."""
     v = str(vals.get(START) or "").strip()
@@ -120,12 +130,15 @@ def _since(vals: dict):
 
 def state(conn, p: dict) -> dict:
     vals = constants.latest(conn)
-    q = {"p": p["id"], "s": _since(vals)}
+    q = {"p": p["id"], "s": _since(vals), "r": p["role_code"]}
     ev, xp = [], 0
     for code, key, title, how, sql in EVENTS:
-        n, each = conn.execute(sql, q).fetchone()["n"], _n(vals, key)
-        xp += n * each
-        ev.append({"code": code, "title": title, "how": how, "n": n, "each": each, "xp": n * each})
+        rows, each = conn.execute(sql, q).fetchall(), _n(vals, key)
+        n = sum(r["n"] for r in rows)
+        got = sum(round(r["n"] * each * (_mult(vals, r.get("role")) if code in BY_ROLE else 1)) for r in rows)
+        mine = round(each * _mult(vals, p["role_code"])) if code in BY_ROLE else each   # «за раз» — для нынешней роли человека
+        xp += got
+        ev.append({"code": code, "title": title, "how": how, "n": n, "each": mine, "xp": got})
     lim = [_n(vals, k) if k else 0 for _, k in RANKS]
     rank = 0
     for i in range(1, len(RANKS)):

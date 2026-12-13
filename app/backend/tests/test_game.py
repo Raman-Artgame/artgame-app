@@ -100,3 +100,21 @@ def test_start_date(client):
     with db.pool.connection() as conn:
         conn.execute("UPDATE shifts SET checked_at='2026-12-16T12:00:00+05:00' WHERE id=%s", (sid,))
     assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 100
+
+
+def test_role_speed(client):
+    """HEAD 13.12: саппорт набирает опыт за смену медленнее Главного. Множитель — по роли смены, только на опыт за саму смену."""
+    ids = setup(client, {"game.mult.support": 0.8, "game.mult.lead_artist": 1.2, "game.xp.test": 2})
+    client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
+    sid = shift(client, 2000, 5)
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert g["xp"] == 100   # художник: ключа game.mult.artist нет → ×1
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET role_code='support' WHERE id=%s", (sid,))
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert g["xp"] == 80 and next(e for e in g["events"] if e["code"] == "shift5")["xp"] == 80
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET role_code='lead_artist' WHERE id=%s", (sid,))
+        conn.execute("INSERT INTO study_answers (person_id, book, qid, ch, lvl, ok) VALUES (%s, 'b', 'q1', '1', 1, true)", (ids[2000],))
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert g["xp"] == 120 + 2   # тест — без множителя
