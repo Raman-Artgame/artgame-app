@@ -140,3 +140,23 @@ def test_world_map(client):
     assert by["АЛМАТЫ"]["done"] == 1 and by["АЛМАТЫ"]["objects"][0]["done_on"] == "2026-11-20" and by["АЛМАТЫ"]["objects"][0]["people"] == []
     assert m["my"] == {"objects": 1, "cities": 1}
     assert client.get("/api/game/map", headers=hdr(1000)).json()["my"]["objects"] == 0   # HEAD видит карту, сам смен не закрывал
+
+
+def test_balloons_and_open_to_team(client):
+    """HEAD 14.12: ребята получают баллоны за работу; game.open — дата, с которой игра открыта всей команде без галочек."""
+    ids = setup(client)
+    shift(client, 2100, 5)
+    assert client.get("/api/game", headers=hdr(2100)).status_code == 404   # ключа game.open нет — только HEAD и галочки
+    assert client.get("/api/me", headers=hdr(2100)).json()["game_on"] is False
+    with db.pool.connection() as conn:
+        vals = conn.execute("SELECT values FROM constants_versions ORDER BY id DESC LIMIT 1").fetchone()["values"]
+        for day, tag in (("01.01.2099", "o1"), ("01.12.2026", "o2")):
+            vals["game.open"] = {"value": day, "status": "Утверждено", "who": "head"}
+            conn.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)", (tag, Jsonb(vals)))
+            conn.commit()
+            assert (client.get("/api/game", headers=hdr(2100)).status_code == 200) is (tag == "o2")   # дата не наступила — закрыто
+    assert client.get("/api/me", headers=hdr(2100)).json()["game_on"] is True
+    g = client.get("/api/game", headers=hdr(2100)).json()
+    assert (g["xp"], g["bal"], g["bal_got"], g["bal_per100"]) == (100, 50, 50, 50)   # 100 опыта × 50 баллонов за 100
+    assert next(e for e in g["events"] if e["code"] == "shift5")["bal"] == 50
+    assert client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2100)).json()["bal"] == 10

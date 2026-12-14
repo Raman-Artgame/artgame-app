@@ -48,6 +48,9 @@
 body:has(.gm) .party { display: none; }
 .gm .gmbtn:hover { background: #E60041; } .gm .gmbtn.got:hover { background: #F1EFF0; } .gm .gmbtn:disabled:hover { background: #EDEBEC; } .gm .gmit:hover, .gm .gmchips button:hover { background: #fff; } .gm .gmchips button.on:hover { background: #E60041; }
 
+.gmbalnote { display: flex; align-items: center; gap: 6px; font-size: 12.5px; } .gmbalnote .gic { width: 16px; height: 16px; }
+.gmbalx { display: inline-flex; align-items: center; gap: 2px; margin-left: 8px; font-weight: 800; font-size: 13px; color: #18151A; } .gmbalx .gic { width: 14px; height: 14px; }
+
 /* «Мир» — карта на весь экран игры: под шапкой приложения и над нижним блоком; всё остальное лежит поверх карты */
 .gm.gm-world { padding-top: 0; } .gm-world > .gmfoot { background: none !important; padding-top: 0 !important; }
 .gm > .gmw { position: absolute; inset: 0; z-index: 1; overflow: hidden; background: #E4E6EA; }

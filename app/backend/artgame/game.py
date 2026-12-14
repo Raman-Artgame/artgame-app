@@ -14,7 +14,7 @@ game.start — дата, с которой считаем). Ключа нет и
 ботинки, аксессуары), инвентарь — только купленное.
 """
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg.types.json import Jsonb
@@ -30,6 +30,7 @@ RANKS = [("Той", None), ("Райтер", "game.rank.writer"), ("Мастер"
          ("Кинг", "game.rank.king"), ("Легенда", "game.rank.legend")]
 BAL = "game.bal.per100xp"
 START = "game.start"
+OPEN = "game.open"   # дата, с которой игра открыта всей команде (HEAD 14.12: запуск 15.12); ключа нет — только HEAD и галочки
 SINCE = "(%(s)s::timestamptz IS NULL OR {} >= %(s)s::timestamptz)"
 MULT = "game.mult."   # + роль смены: скорость опыта за смену по роли (HEAD 13.12: саппорт набирает медленнее Главного); ключа нет — ×1
 SHIFT = "SELECT count(*) AS n, coalesce(s.role_code, %(r)s) AS role FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND " + SINCE.format("coalesce(s.checked_at, s.ended_at)")
@@ -87,12 +88,32 @@ def cat_of(item: str) -> str | None:
     return k if v in ITEMS.get(k, ()) else None
 
 
+def _day(v) -> str | None:
+    v = str(v or "").strip()
+    for f in ("%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(v, f).date().isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def opened(conn) -> bool:
+    """Игра открыта всей команде: в «Значениях» утверждён ключ game.open с датой, и эта дата наступила (время Казахстана)."""
+    d = _day(constants.latest(conn).get(OPEN))
+    return bool(d) and datetime.now(timezone(timedelta(hours=5))).date().isoformat() >= d
+
+
 def on(p: dict) -> bool:
     """Видит ли человек игру. В «Смотреть как» решает тот, кто смотрит (HEAD), а не тот, на кого смотрят."""
     v = p.get("_view_as")
-    if not v:
-        return is_owner(p) or bool(p.get("game"))
+    if not v and (is_owner(p) or bool(p.get("game"))):
+        return True
     with db.pool.connection() as conn:
+        if opened(conn):
+            return True
+        if not v:
+            return False
         r = conn.execute("SELECT tg_id, game FROM people WHERE id=%s", (v["viewer_id"],)).fetchone()
     return bool(r) and (bool(r["game"]) or (bool(settings.head_tg_id) and r["tg_id"] == settings.head_tg_id))
 
@@ -119,26 +140,21 @@ BY_ROLE = {"shift5", "shift4", "shift3"}   # множитель роли — т�
 
 def _since(vals: dict):
     """game.start — дата запуска (2026-12-15 или 15.12.2026): считаем только то, что после неё. Нет ключа — всё."""
-    v = str(vals.get(START) or "").strip()
-    for f in ("%Y-%m-%d", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(v, f).date().isoformat() + "T00:00:00+05:00"
-        except ValueError:
-            pass
-    return None
+    d = _day(vals.get(START))
+    return d + "T00:00:00+05:00" if d else None
 
 
 def state(conn, p: dict) -> dict:
     vals = constants.latest(conn)
     q = {"p": p["id"], "s": _since(vals), "r": p["role_code"]}
-    ev, xp = [], 0
+    ev, xp, per = [], 0, _n(vals, BAL)   # баллоны идут за опыт: за каждые 100 опыта — game.bal.per100xp баллонов
     for code, key, title, how, sql in EVENTS:
         rows, each = conn.execute(sql, q).fetchall(), _n(vals, key)
         n = sum(r["n"] for r in rows)
         got = sum(round(r["n"] * each * (_mult(vals, r.get("role")) if code in BY_ROLE else 1)) for r in rows)
         mine = round(each * _mult(vals, p["role_code"])) if code in BY_ROLE else each   # «за раз» — для нынешней роли человека
         xp += got
-        ev.append({"code": code, "title": title, "how": how, "n": n, "each": mine, "xp": got})
+        ev.append({"code": code, "title": title, "how": how, "n": n, "each": mine, "xp": got, "bal": mine * per // 100})
     lim = [_n(vals, k) if k else 0 for _, k in RANKS]
     rank = 0
     for i in range(1, len(RANKS)):
@@ -150,7 +166,7 @@ def state(conn, p: dict) -> dict:
     return {"nick": h.get("nick") or "Player", "fit": h.get("fit") or {}, "role": p["role_code"],
             "xp": xp, "rank": rank, "rank_name": RANKS[rank][0], "rank_from": lim[rank], "next": nxt,
             "next_name": RANKS[rank + 1][0] if rank + 1 < len(RANKS) else None,
-            "bal": xp * _n(vals, BAL) // 100 - sum(b["price"] for b in buys),
+            "bal": xp * per // 100 - sum(b["price"] for b in buys), "bal_got": xp * per // 100, "bal_per100": per,
             "events": ev, "inv": [b["item"] for b in buys],
             "shop": [{"cat": c, "title": t, "price": _n(vals, f"game.shop.{c}"),
                       "items": ([f"oc:{x}" for x in OC] if c == "top" else []) + [f"{c}:{x}" for x in ITEMS[c]]} for c, t in CATS],
