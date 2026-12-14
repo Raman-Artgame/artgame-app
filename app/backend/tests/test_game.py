@@ -160,3 +160,17 @@ def test_balloons_and_open_to_team(client):
     assert (g["xp"], g["bal"], g["bal_got"], g["bal_per100"]) == (100, 50, 50, 50)   # 100 опыта × 50 баллонов за 100
     assert next(e for e in g["events"] if e["code"] == "shift5")["bal"] == 50
     assert client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2100)).json()["bal"] == 10
+
+
+def test_open_at_time(client):
+    """HEAD 14.12: «открываем игру всем 15 числа в 16.00» — ключ game.open понимает время (Казахстан, UTC+5)."""
+    from datetime import datetime, timedelta, timezone
+    from artgame import game
+    setup(client, {"game.open": "15.12.2026 16:00"})
+    kz = timezone(timedelta(hours=5))
+    with db.pool.connection() as conn:
+        assert game.opened(conn, datetime(2026, 12, 15, 15, 59, tzinfo=kz)) is False
+        assert game.opened(conn, datetime(2026, 12, 15, 16, 0, tzinfo=kz)) is True
+        assert game.opened(conn, datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc)) is True   # 16:00 в Казахстане
+    assert game._moment("15.12.2026").hour == 0 and game._moment("чепуха") is None
+    assert game._moment("15.12.2026 16:00:00").hour == 16   # так Таблица может показать время

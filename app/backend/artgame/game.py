@@ -98,10 +98,24 @@ def _day(v) -> str | None:
     return None
 
 
-def opened(conn) -> bool:
-    """Игра открыта всей команде: в «Значениях» утверждён ключ game.open с датой, и эта дата наступила (время Казахстана)."""
-    d = _day(constants.latest(conn).get(OPEN))
-    return bool(d) and datetime.now(timezone(timedelta(hours=5))).date().isoformat() >= d
+KZ = timezone(timedelta(hours=5))   # время Казахстана
+
+
+def _moment(v) -> datetime | None:
+    """«15.12.2026 16:00» или «15.12.2026» (тогда с 00:00), время Казахстана."""
+    v = " ".join(str(v or "").split())
+    for f in ("%d.%m.%Y %H:%M", "%d.%m.%Y %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(v, f).replace(tzinfo=KZ)
+        except ValueError:
+            pass
+    return None
+
+
+def opened(conn, now: datetime | None = None) -> bool:
+    """Игра открыта всей команде: в «Значениях» утверждён ключ game.open (дата или дата со временем), и этот момент наступил."""
+    m = _moment(constants.latest(conn).get(OPEN))
+    return bool(m) and (now or datetime.now(KZ)) >= m
 
 
 def on(p: dict) -> bool:
