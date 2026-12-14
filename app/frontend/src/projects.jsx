@@ -136,6 +136,7 @@ function ReportPick({ id, onChange }) {
   if (!d.items.length) return <p className="small muted">В отчётах смен этого объекта пока нет фото и видео.</p>
   const tap = f => {
     if (busy || f.review === 'approved' || f.review === 'rejected') return
+    if (f.not_ready && !f.picked) return setErr('Фото «до» и процесс остаются в отчётах — в Продакшн только готовое (HEAD 14.12).')
     setBusy(f.id); setErr('')
     api(`/files/${f.id}/to-prod${f.picked ? '/off' : ''}`, { method: 'POST' })
       .then(() => { load(); onChange && onChange(); window.dispatchEvent(new Event('artgame:prod')) }, e => setErr(e.message)).finally(() => setBusy(0))
@@ -143,13 +144,13 @@ function ReportPick({ id, onChange }) {
   const n = d.norm, per = n && n.walls ? [n.need_photo / n.walls, n.need_video / n.walls] : null
   const walls = [...new Set(d.items.map(f => f.wall || 0))].sort((a, b) => (a || 99) - (b || 99))
   return <div className="rpick">
-    <p className="small muted">Нажми на кадр — ★ он в Продакшне и сразу идёт в норму. Нажми ещё раз — убрать. HEAD видит выбор и может вернуть.</p>
+    <p className="small muted">Нажми на кадр — ★ он в Продакшне и сразу идёт в норму. Нажми ещё раз — убрать. HEAD видит выбор и может вернуть. В Продакшн — только готовое: «до» и процесс остаются в отчётах.</p>
     {walls.map(w => {
       const its = d.items.filter(f => (f.wall || 0) === w)
       const ph = its.filter(f => f.picked && f.media_type !== 'video').length, vi = its.filter(f => f.picked && f.media_type === 'video').length
       return <div key={w}>
         <p className="small"><b>{w ? `Стена ${w}` : 'Другие кадры'}</b>{w && per ? <span className={ph >= per[0] && vi >= per[1] ? ' ok' : ' muted'}> · фото {ph} из {per[0]} · видео {vi} из {per[1]}</span> : ''}</p>
-        <div className="rgrid">{its.map(f => <button key={f.id} className={'rtile' + (f.picked ? ' on' : '') + (f.review === 'rejected' ? ' off' : '')} onClick={() => tap(f)} disabled={busy === f.id}>
+        <div className="rgrid">{its.map(f => <button key={f.id} className={'rtile' + (f.picked ? ' on' : '') + (f.review === 'rejected' || (f.not_ready && !f.picked) ? ' off' : '')} onClick={() => tap(f)} disabled={busy === f.id}>
           {f.thumb ? <img src={f.thumb} alt="" loading="lazy" /> : f.poster ? <img src={f.poster} alt="" loading="lazy" onError={e => { e.target.style.display = 'none' }} /> : null}
           {f.media_type === 'video' && <i className="rplay">▶</i>}
           <span className="rtag">{[TAG[f.tag], f.by?.split(' ')[0]].filter(Boolean).join(' · ')}</span>

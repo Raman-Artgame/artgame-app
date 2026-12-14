@@ -1012,7 +1012,7 @@ export function Review({ focus }) {
   const notes = useRef({})            // комментарий — без перерисовки, чтобы поле не теряло фокус
   const [rp, setRp] = useState({})   // HEAD 03.12: тип работы в обращении «ошибка в смене» — { appealId: role }
   const [prodN, setProdN] = useState(0)   // HEAD 07.12: «В Продакшн» — ждут решения (загрузки, кадры из отчётов, подбор Claude)
-  useEffect(() => { load(); loadPays(); api('/media?scope=review').then(x => setProdN(x.items.length), () => setProdN(null)) }, [])
+  useEffect(() => { load(); loadPays(); api('/media/review/objects').then(x => setProdN(x.total), () => setProdN(null)) }, [])
   if (!r) return <div className="card muted">Загрузка…</div>
   const cur = r.curator
   const apps = r.appeals || []
@@ -1130,7 +1130,7 @@ export function Review({ focus }) {
   return <>
     <div className="card revsec"><div className="segf">{secs.map(([k, t, n]) =>
       <button key={k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>{t}{n ? <span className="cnt"> {n}</span> : null}</button>)}</div></div>
-    {sec === 'prod' && <ProdReview />}
+    {sec === 'prod' && <ProdReview onCount={setProdN} />}
     {sec === 'all' && prodN > 0 && <div className="card row"><div><b>В Продакшн — ждут решения: {prodN}</b><br /><span className="small muted">загрузки, кадры из отчётов, подбор Claude</span></div>
       <button className="mini" onClick={() => setSec('prod')}>Открыть</button></div>}
     {on('shifts') && <div className="card"><h2>Смены на утверждение</h2>

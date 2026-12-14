@@ -127,6 +127,12 @@ def run(limit: int = PER_RUN) -> dict:
             tags = {k: a.get(k) for k in ("stage", "shot", "ok", "issue", "pillar", "desc", "project", "nice")}
             with db.pool.connection() as conn:
                 conn.execute("UPDATE files SET ai_tags=%s, ai_tagged_at=now() WHERE id=%s", (Jsonb(tags), f["id"]))
+                if tags.get("stage") in ("до", "процесс", "брак"):   # HEAD 14.12: в «Продакшн» только готовое — ждущее решения уходит в отчёты
+                    kept = conn.execute("""UPDATE files SET review='rejected', reviewed_at=now(), review_note='Оставить в отчётах'
+                                           WHERE id=%s AND kind IN ('media','photo') AND review='pending' RETURNING object_id""", (f["id"],)).fetchone()
+                    if kept and kept["object_id"]:
+                        from . import prodladder
+                        prodladder.recheck(conn, kept["object_id"])
                 mktbudget.record(conn, "mediatag", a.get("_usd", 0), None, a.get("_model"))
                 for rid in {x for x in a.get("rubrics") or [] if x in ok_ids}:
                     conn.execute("""INSERT INTO file_tags (file_id, rubric_id, auto) VALUES (%s,%s,true)
