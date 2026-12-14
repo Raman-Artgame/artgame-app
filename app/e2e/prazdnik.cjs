@@ -1,4 +1,4 @@
-// Праздник команды (HEAD 04.12): день рождения ARTGAME 15.12, 16:00 — красный баннер с таймером на самом верху у приглашённых.
+// Праздник команды (HEAD 04.12): день рождения ARTGAME 15.12, 16:00 (с 14.12 — сбор 15:30, миграция 197) — красный баннер с таймером на самом верху у приглашённых.
 // Закрыть нельзя; саппорты не видят, кроме Али Буториной и Индиры; адрес — только с 12:00 15.12; после праздника баннер уходит сам.
 const { chromium } = require('playwright')
 const { execSync } = require('child_process')
@@ -102,7 +102,11 @@ const sql = q => execSync(`psql ${DB} -qAtc "${q}"`).toString().trim()
   // 12:00 15.12 — адрес появляется сам
   sql("UPDATE team_party SET address_open_at = now() - interval '1 minute'")
   const o = await shot(2104, 'prazdnik-5-adres', 390, async p => { await p.getByText('ресторан «Тест»').waitFor() })
-  await o.p.getByText('Открыть в 2ГИС').waitFor()
+  const map = o.p.getByText('Открыть на карте')
+  await map.waitFor()
+  assert.match(await map.getAttribute('href'), /^https:\/\/2gis\.kz\/search\//, 'без ссылки — поиск адреса в 2ГИС')
+  await call(1000, `/party/${adm.party.id}`, { map_url: 'https://2gis.kz/astana/firm/70000001059358307' })
+  assert.equal((await call(2104, '/party')).map_url, 'https://2gis.kz/astana/firm/70000001059358307', 'ссылка HEAD на место')
   await o.ctx.close()
   // после праздника — баннера нет
   sql("UPDATE team_party SET hide_at = now() - interval '1 minute'")

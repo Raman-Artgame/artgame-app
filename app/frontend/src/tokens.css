@@ -2413,6 +2413,7 @@ a.btnlink { display: inline-flex; align-items: center; text-decoration: none; pa
 .partyrows span { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; opacity: .78; padding-top: 2px; }
 .partyrows p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .partyrows a { display: block; margin-top: 2px; color: #fff; text-decoration: underline; font-size: 13px; }
+.partyrows a.partymap { display: inline-block; margin-top: 8px; padding: 7px 14px; border-radius: 99px; background: #fff; color: #E60041; text-decoration: none; font-weight: 800; }
 .party .partyedit { margin-top: 10px; padding: 9px 12px; font-size: 13px; background: rgba(0, 0, 0, .28); }
 .party .partyedit:hover { background: rgba(0, 0, 0, .4); }
 .partybox { margin-top: 10px; padding: 12px; border-radius: var(--r2); background: var(--surface); color: var(--text); }

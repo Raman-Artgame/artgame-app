@@ -50,7 +50,7 @@ export function PartyBanner() {
       {[[d, 'дн'], [two(h), 'ч'], [two(m), 'мин'], [two(s), 'сек']].map(([v, u]) => <div key={u}><b>{v}</b><span>{u}</span></div>)}
     </div> : <div className="partynow">Праздник уже идёт — ждём тебя!</div>}
     <div className="partyrows">
-      <div><span>Где</span>{addr ? <p>{addr}<a href={'https://2gis.kz/almaty/search/' + encodeURIComponent(addr)} target="_blank" rel="noreferrer">Открыть в 2ГИС ›</a></p>
+      <div><span>Где</span>{addr ? <p>{addr}<a className="partymap" href={t.map_url || ('https://2gis.kz/search/' + encodeURIComponent(addr))} target="_blank" rel="noreferrer">Открыть на карте ›</a></p>
         : <p>Пока секрет. Адрес появится здесь сам {dayTime(t.address_open_at)}</p>}</div>
       {t.dress && <div><span>Дресс-код</span><p>{t.dress}</p></div>}
       {t.gift && <div><span>Подарок</span><p>{t.gift}</p></div>}
@@ -66,7 +66,7 @@ function PartyEdit({ onSaved }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const [all, setAll] = useState(false)
-  useEffect(() => { api('/party/admin').then(x => { setA(x); setF({ title: x.party.title, address: x.party.address, lead: x.party.lead, dress: x.party.dress, gift: x.party.gift }) }, e => setMsg(e.message)) }, [])
+  useEffect(() => { api('/party/admin').then(x => { setA(x); setF({ title: x.party.title, address: x.party.address, map_url: x.party.map_url || '', lead: x.party.lead, dress: x.party.dress, gift: x.party.gift }) }, e => setMsg(e.message)) }, [])
   if (!a) return <div className="partybox">{msg || 'Загрузка…'}</div>
   const save = () => { setBusy(true); setMsg('')
     api('/party/' + a.party.id, { method: 'POST', body: f }).then(() => { setMsg('Сохранено'); onSaved() }, e => setMsg(e.message)).finally(() => setBusy(false)) }
@@ -77,6 +77,8 @@ function PartyEdit({ onSaved }) {
   return <div className="partybox">
     <label>Адрес — увидят сами {dayTime(a.party.address_open_at)}</label>
     <textarea rows={2} value={f.address} placeholder="Например: Алматы, пр. Достык 1, ресторан …" onChange={e => setF({ ...f, address: e.target.value })} />
+    <label>Ссылка на место — 2ГИС → «Поделиться» → «Копировать ссылку». Пусто — поиск адреса в 2ГИС</label>
+    <input value={f.map_url} placeholder="https://2gis.kz/…" onChange={e => setF({ ...f, map_url: e.target.value })} />
     <label>Заголовок</label><input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} />
     <label>Приглашение</label><textarea rows={3} value={f.lead} onChange={e => setF({ ...f, lead: e.target.value })} />
     <label>Дресс-код</label><textarea rows={2} value={f.dress} onChange={e => setF({ ...f, dress: e.target.value })} />
