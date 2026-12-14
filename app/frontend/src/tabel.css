@@ -146,3 +146,5 @@ td.tc.hi, td.tc.mid, td.tc.lo, td.tc.nk, td.tc.off { cursor: pointer; }
 .vrec .shutter.on:disabled { opacity: .45; }
 .swall { margin: 6px 0; }
 .latevid { display: grid; gap: 6px; margin-top: 6px; }
+/* HEAD 14.12: видео смены только вертикальное — камера даёт горизонтальный кадр: просим повернуть, «Записать» не нажимается */
+.vrec-turn { position: absolute; left: 16px; right: 16px; top: 42%; padding: 14px; border-radius: 14px; background: rgba(0,0,0,.72); color: #fff; text-align: center; font-size: 16px; font-weight: 600; }

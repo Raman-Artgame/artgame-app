@@ -13,11 +13,11 @@ const call = async (id, path, body) => (await fetch(API + path, { method: body ?
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
 const shots = process.env.SHOTS || '/var/tmp'
 const sql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "${q}"`).toString().trim()
-const BIG = '/tmp/e2e-big-video.webm'
+const BIG = '/tmp/e2e-big-video-v.webm'
 
 ;(async () => {
   if (!fs.existsSync(BIG)) {
-    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1920x1080:rate=30,noise=alls=80:allf=t" -t 12 -c:v libvpx-vp9 -b:v 18M -minrate 18M -maxrate 18M -deadline realtime -cpu-used 8 ${BIG}`) }
+    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1080x1920:rate=30,noise=alls=80:allf=t" -t 12 -c:v libvpx-vp9 -b:v 18M -minrate 18M -maxrate 18M -deadline realtime -cpu-used 8 ${BIG}`) }
     catch { console.log('skip video_bolshoe: нет ffmpeg'); return }
   }
   assert.ok(fs.statSync(BIG).size > 20 * 1048576, 'тестовое видео должно быть больше 20 МБ')
@@ -57,8 +57,8 @@ const BIG = '/tmp/e2e-big-video.webm'
   assert.strictEqual(await p.locator('.why').count(), 0)
   await p.locator('.wallshot').first().screenshot({ path: `${shots}/video-2-gotovo.png` })
   // HEAD 09.12 «правда не загружалось?»: к «Не могу снять» приложение само дописывает попытки и последнюю ошибку
-  const SHORT = '/tmp/e2e-short-video.webm'
-  if (!fs.existsSync(SHORT)) execSync(`ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -t 3 -c:v libvpx-vp9 -deadline realtime ${SHORT}`)
+  const SHORT = '/tmp/e2e-short-video-v.webm'
+  if (!fs.existsSync(SHORT)) execSync(`ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=360x640:rate=25 -t 3 -c:v libvpx-vp9 -deadline realtime ${SHORT}`)
   await p.locator('.wallshot .snapbtns input[type=file]').last().setInputFiles(__dirname + '/chek.png')
   await p.locator('.okline').first().waitFor()
   await p.locator('.planin').fill('Роспись стены в группе')

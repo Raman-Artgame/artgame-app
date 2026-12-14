@@ -25,19 +25,22 @@ const toData = blob => new Promise((ok, no) => {
 // Подсказка: как снять, чтобы и куратор понял, и маркетингу пригодилось
 export function VideoTips({ tag }) {
   return <ul className="vtips">
-    <li><i>📱</i><span><b>Телефон горизонтально</b> — так видео подходит и для проверки, и для рилс</span></li>
+    <li><i>📱</i><span><b>Телефон вертикально</b> — горизонтальное видео приложение не примет (HEAD 14.12: нужно для рилс и сторис)</span></li>
     <li><i>👣</i><span><b>Отойди на 3 шага</b>, чтобы вся стена была в кадре</span></li>
     <li><i>↔️</i><span><b>Медленно веди слева направо</b>, не меньше {VIDEO_SEC} секунд, без зума</span></li>
     {tag === 'after' && <li><i>🎯</i><span><b>С той же точки, что утром</b> — фото «до» будет просвечивать на экране</span></li>}
   </ul>
 }
 
-// длительность файла с камеры телефона (запись в приложении сама держит минимум)
-const duration = url => new Promise(ok => {
+// длительность и размер кадра файла (запись в приложении сама держит минимум); поворот из файла браузер уже учёл
+const probe = url => new Promise(ok => {
   const v = document.createElement('video'); v.preload = 'metadata'
-  v.onloadedmetadata = () => ok(v.duration); v.onerror = () => ok(null); v.src = url
-  setTimeout(() => ok(null), 5000)
+  v.onloadedmetadata = () => ok({ sec: v.duration, w: v.videoWidth, h: v.videoHeight }); v.onerror = () => ok({}); v.src = url
+  setTimeout(() => ok({}), 5000)
 })
+// HEAD 14.12: «чтобы были в вертикальном формате, а не в горизонтальном» — горизонтальное не принимаем (размер не узнали — не держим)
+export const isWide = m => !!(m?.w && m?.h && m.w > m.h * 1.05)
+const WIDE = 'Видео горизонтальное, а нужно вертикальное. Поверни телефон вертикально и сними ещё раз.'
 
 // HEAD 08.12 (Арслан Уразалинов: видео 22 МБ не брало, обрезал — «меньше 8 с», 40 минут сжимал на сторонних сайтах):
 // большое видео из галереи телефон сам пережимает — проигрывает его в фоне и записывает заново 720p, ~1,2 Мбит/с, первые
@@ -118,7 +121,8 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
-    const url = URL.createObjectURL(f), sec = await duration(url)
+    const url = URL.createObjectURL(f), m = await probe(url), sec = m.sec ?? null
+    if (isWide(m)) { URL.revokeObjectURL(url); return fault(WIDE) }
     if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return fault(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
     if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
       URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
@@ -155,7 +159,9 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
         {<><input value={why} onChange={e => { setWhy(e.target.value); setErr('') }} placeholder="Или своя причина: например, стену заставили мебелью" />
           <button className="mini" disabled={why.trim().length < 3} onClick={() => FORGOT.test(why) ? setErr(FORGOT_MSG)
             : set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></>}</div>}
-    {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); set({ data: await toData(b), url: URL.createObjectURL(b) }) }}
+    {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); const url = URL.createObjectURL(b)
+      if (isWide(await probe(url))) { URL.revokeObjectURL(url); return fault(WIDE) }   // HEAD 14.12: только вертикальное
+      set({ data: await toData(b), url }) }}
       fail={m => { setOpen(false); fault(m) }} />}
   </div>
 }
@@ -166,10 +172,11 @@ function Recorder({ ghost, tag, close, done, fail }) {
   const [sec, setSec] = useState(null)   // секунд записано; null — ещё не начали
   const timer = useRef(null)
   const [ready, setReady] = useState(false)
+  const [wide, setWide] = useState(false)   // камера сейчас даёт горизонтальный кадр
   const secRef = useRef(0), cut = useRef(false)
   useEffect(() => {
     let stream, gone = false
-    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 720 }, height: { ideal: 1280 } } })   // вертикально (HEAD 14.12)
       .then(s => {
         stream = s
         if (gone) return s.getTracks().forEach(t => t.stop())
@@ -200,15 +207,17 @@ function Recorder({ ghost, tag, close, done, fail }) {
   const stop = () => { clearInterval(timer.current); rec.current?.state === 'recording' && rec.current.stop() }
   const rec_on = sec != null, short = rec_on && sec < VIDEO_SEC
   return <div className="shooter vrec" role="dialog" aria-label="Запись видео">
-    <video ref={video} playsInline muted autoPlay onPlaying={() => setReady(true)} />
+    <video ref={video} playsInline muted autoPlay onPlaying={() => setReady(true)} onResize={e => setWide(isWide({ w: e.target.videoWidth, h: e.target.videoHeight }))}
+      onLoadedMetadata={e => setWide(isWide({ w: e.target.videoWidth, h: e.target.videoHeight }))} />
+    {wide && !rec_on && <div className="vrec-turn">📱 Поверни телефон вертикально — горизонтальное видео не примется</div>}
     {ghost && <img className="vghost" src={ghost} alt="" />}
     <div className="vrec-top">{rec_on ? <span className="vrec-dot">● 0:{String(sec).padStart(2, '0')}</span>
-      : <span>{tag === 'after' ? 'Встань туда же, где снимал «до»' : 'Вся стена в кадре, телефон горизонтально'}</span>}</div>
+      : <span>{tag === 'after' ? 'Встань туда же, где снимал «до»' : 'Вся стена в кадре, телефон вертикально'}</span>}</div>
     {rec_on && <div className="vrec-bar"><i style={{ width: `${Math.min(1, sec / VIDEO_SEC) * 100}%` }} className={short ? '' : 'ok'} /></div>}
     <div className="shooter-bar">
       <button className="ghost" onClick={close} disabled={rec_on}>✕</button>
       {rec_on ? <button className="shutter on" aria-label="Стоп" disabled={short} onClick={stop} />
-        : <button className="shutter" aria-label="Записать" disabled={!ready} onClick={go} />}
+        : <button className="shutter" aria-label="Записать" disabled={!ready || wide} onClick={go} />}
       <span className="shooter-gap small">{!rec_on ? `от ${VIDEO_SEC} с` : short ? `ещё ${VIDEO_SEC - sec} с · веди слева направо` : 'можно остановить'}</span>
     </div>
   </div>

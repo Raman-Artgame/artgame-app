@@ -12,11 +12,11 @@ const call = async (id, path, body) => (await fetch(API + path, { method: body ?
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
 const shots = process.env.SHOTS || '/var/tmp'
 const sql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "${q}"`).toString().trim()
-const BIG = '/tmp/e2e-cam-video.webm'
+const BIG = '/tmp/e2e-cam-video-v.webm'
 
 ;(async () => {
   if (!fs.existsSync(BIG)) {
-    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=25" -t 10 -c:v libvpx-vp9 -b:v 1M -deadline realtime -cpu-used 8 ${BIG}`) }
+    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=720x1280:rate=25" -t 10 -c:v libvpx-vp9 -b:v 1M -deadline realtime -cpu-used 8 ${BIG}`) }
     catch { console.log('skip kamera_net: нет ffmpeg'); return }
   }
   const size = fs.statSync(BIG).size
@@ -68,9 +68,15 @@ const BIG = '/tmp/e2e-cam-video.webm'
   await w0.locator('.camhelp').waitFor()
   await w0.locator('.camhelp').getByText(/Настройки/).waitFor()
   await w0.screenshot({ path: `${shots}/kamera-net-1-podskazka.png` })
-  await w0.locator('.camhelp input[type=file]').setInputFiles(BIG)
+  // HEAD 14.12: горизонтальное видео не принимаем — понятно, что сделать
+  const WIDE = '/tmp/e2e-cam-video-wide.webm'
+  if (!fs.existsSync(WIDE)) execSync(`ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -t 9 -c:v libvpx-vp9 -deadline realtime ${WIDE}`)
+  await w0.locator('.camhelp input[type=file]').setInputFiles(WIDE)
+  await w0.getByText('Видео горизонтальное, а нужно вертикальное').waitFor()
+  assert.strictEqual(await w0.locator('.vsnap.done').count(), 0)
+  await w0.screenshot({ path: `${shots}/vertikal-1-gorizontalnoe.png` })
+  await w0.locator('.vgal input[type=file]').setInputFiles(BIG)
   await w0.locator('.vsnap.done video').waitFor({ timeout: 30000 })
-  assert.strictEqual(await w0.locator('.camhelp').count(), 0)
   await w0.screenshot({ path: `${shots}/kamera-net-2-iz-galerei.png` })
   console.log('ok kamera_net')
   await b.close()

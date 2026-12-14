@@ -14,11 +14,11 @@ const call = async (id, path, body) => (await fetch(API + path, { method: body ?
   headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': sign(id) }, body: body && JSON.stringify(body) })).json()
 const shots = process.env.SHOTS || '/var/tmp'
 const sql = q => execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -tAc "${q}"`).toString().trim()
-const BIG = '/tmp/e2e-big-video.webm'
+const BIG = '/tmp/e2e-big-video-v.webm'
 
 ;(async () => {
   if (!fs.existsSync(BIG)) {
-    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1920x1080:rate=30,noise=alls=80:allf=t" -t 12 -c:v libvpx-vp9 -b:v 18M -minrate 18M -maxrate 18M -deadline realtime -cpu-used 8 ${BIG}`) }
+    try { execSync(`ffmpeg -y -loglevel error -f lavfi -i "testsrc2=size=1080x1920:rate=30,noise=alls=80:allf=t" -t 12 -c:v libvpx-vp9 -b:v 18M -minrate 18M -maxrate 18M -deadline realtime -cpu-used 8 ${BIG}`) }
     catch { console.log('skip video_original: нет ffmpeg'); return }
   }
   const size = fs.statSync(BIG).size
