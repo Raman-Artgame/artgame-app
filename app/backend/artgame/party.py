@@ -139,7 +139,7 @@ def bot_tick(send, now: datetime | None = None) -> int:
         when = local.strftime("%H:%M")
         if now < t["address_open_at"]:
             # HEAD 15.12 01:03 «прямо сейчас»: время сбора поменялось — разово, сразу, даже ночью (только праздник 15.12)
-            if local.date().isoformat() != "2026-12-15":
+            if local.date().isoformat() != "2026-12-15" or when == "16:00":   # время не поменялось в базе — не врём людям
                 return 0
             opens = t["address_open_at"].astimezone(ZoneInfo("Asia/Almaty")).strftime("%H:%M")
             key = f"party-time:{t['id']}"
