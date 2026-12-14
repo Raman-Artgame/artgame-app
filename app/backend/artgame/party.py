@@ -44,7 +44,7 @@ def _public(t: dict, now: datetime) -> dict:
     open_ = now >= t["address_open_at"]
     return {"id": t["id"], "title": t["title"], "starts_at": t["starts_at"], "address_open_at": t["address_open_at"],
             "hide_at": t["hide_at"], "lead": t["lead"], "dress": t["dress"], "gift": t["gift"],
-            "address": t["address"] if open_ else "", "address_open": open_, "now": now}
+            "address": t["address"] if open_ else "", "map_url": t["map_url"] if open_ else "", "address_open": open_, "now": now}
 
 
 @router.get("")
@@ -69,7 +69,7 @@ def admin(p: dict = Depends(require_head)):
         if not t:
             raise HTTPException(404, "праздника нет")
         people = _people(conn, t["id"])
-    return {"party": {k: t[k] for k in ("id", "title", "starts_at", "address_open_at", "hide_at", "address", "lead", "dress", "gift")},
+    return {"party": {k: t[k] for k in ("id", "title", "starts_at", "address_open_at", "hide_at", "address", "map_url", "lead", "dress", "gift")},
             "people": people, "count": sum(1 for x in people if x["invited"])}
 
 
@@ -77,6 +77,7 @@ class PartyIn(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=80)
     lead: str | None = Field(default=None, max_length=300)
     address: str | None = Field(default=None, max_length=300)
+    map_url: str | None = Field(default=None, max_length=500, pattern=r"^(https://\S+)?$")
     dress: str | None = Field(default=None, max_length=200)
     gift: str | None = Field(default=None, max_length=200)
 
