@@ -5,12 +5,17 @@
    и собираем PDF сами из готовых листов — html2canvas и jsPDF уже на странице, без сети берутся из кэша планшета (sw.js).
    Помощник КП (HEAD 04.12): правки словами — сервер (kpassist.py) возвращает правки, здесь они вписываются в поля как
    руками; «Вернуть как было» откатывает. Листы можно убрать («убери лист О нас»), фото работ — сколько угодно (лист «Фото работ»).
-   Без сети помощник недоступен — так и пишем, ручная правка остаётся. */
+   Без сети помощник недоступен — так и пишем, ручная правка остаётся.
+   Смета (HEAD 14.12): помощник берёт список «позиция, кол-во, цена, сумма» целиком (сумма пустая — кол-во × цена), позиций сколько
+   угодно; «Цены без НДС — НДС сверху»: в итоге «Сумма без НДС → в т.ч. НДС → ИТОГО С НДС» (ставка — из «Значений», vat);
+   «Условия текстом» — абзац под итогом дословно, как написал человек. */
 (function () {
-  var MKEY = 'artgame.kp.mode', IKEY = 'artgame.kp.inc', HKEY = 'artgame.kp.hide'
+  var MKEY = 'artgame.kp.mode', IKEY = 'artgame.kp.inc', HKEY = 'artgame.kp.hide', TKEY = 'artgame.kp.vattop', NKEY = 'artgame.kp.note'
+  var VAT = +((window.ARTGAME_PLACE || {}).vat) || 0   // ставка НДС из «Значений»; нет — «НДС сверху» не предлагаем
   var UNITS = ['м²', 'шт.', 'пог. м', 'услуга', 'компл.']
   var mem = function (k, v) { try { if (v === undefined) return localStorage.getItem(k) || ''; localStorage.setItem(k, v) } catch (e) { return '' } }
   var own = mem(MKEY) === 'own'
+  var vatTop = !!VAT && mem(TKEY) === '1'
   var units = []
   var hidden = {}; mem(HKEY).split(',').forEach(function (k) { if (k === 'sketch' || k === 'about') hidden[k] = 1 })
   var extra = []   // доп. фото работ: data:URL или null (место есть, фото не загружено)
@@ -62,6 +67,7 @@
       host.setAttribute('data-agskip', '1'); if (wrap) host.style.display = 'none'; return
     }
     host.removeAttribute('data-agskip'); if (wrap) host.style.display = ''
+    if (kind === 'calc') { if (vatTop) vatAbove(page); note(page) }
     if (!own) return
     if (kind === 'calc') p1(page)
     else if (kind === 'sketch') p2(page)
@@ -156,6 +162,73 @@
     if (kind === 'photos') { if (on) setPhotos(0); return }
     if (on) hidden[kind] = 1; else delete hidden[kind]
     mem(HKEY, Object.keys(hidden).join(','))
+    rerender()
+  }
+
+  // ---------- НДС сверху и условия текстом (HEAD 14.12, смета) ----------
+  var f0 = function (n) { return Math.round(n).toLocaleString('ru-RU').replace(/\u00a0/g, ' ') }
+  var f2 = function (n) { return (Math.round(n * 100) / 100).toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).replace(/\u00a0/g, ' ') }
+  var nm = function (v) { var x = parseFloat(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.')); return isFinite(x) ? x : 0 }
+  function words(n) {   // как в месте МОП: «Семь миллионов сто сорок семь тысяч девятьсот двадцать»
+    n = Math.floor(n); if (n === 0) return 'Ноль'
+    var u = [['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'], ['', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять']]
+    var teens = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать', 'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать']
+    var tens = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто']
+    var hund = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот']
+    var sc = [[null, null, null, 0], ['тысяча', 'тысячи', 'тысяч', 1], ['миллион', 'миллиона', 'миллионов', 0], ['миллиард', 'миллиарда', 'миллиардов', 0]]
+    var pl = function (x, f) { var a = x % 100, b = x % 10; return a > 10 && a < 20 ? f[2] : b === 1 ? f[0] : b >= 2 && b <= 4 ? f[1] : f[2] }
+    var out = [], i = 0
+    while (n > 0) {
+      var tri = n % 1000
+      if (tri) {
+        var w = [hund[Math.floor(tri / 100)]], t = tri % 100
+        if (t >= 10 && t < 20) w.push(teens[t - 10]); else { w.push(tens[Math.floor(t / 10)]); w.push(u[sc[i][3]][t % 10]) }
+        if (i > 0) w.push(pl(tri, sc[i]))
+        out.unshift(w.filter(Boolean).join(' '))
+      }
+      n = Math.floor(n / 1000); i++
+    }
+    var s = out.join(' '); return s.charAt(0).toUpperCase() + s.slice(1)
+  }
+  function netTotal() {   // как totals() места: сумма кол-во × цена (два варианта — «НДС сверху» не трогает)
+    var r = readItems(), t = 0
+    if (r.some(function (it) { return +it.variant })) return null
+    r.forEach(function (it) { t += nm(it.qty) * nm(it.price) })
+    return t
+  }
+  function vatAbove(page) {
+    var net = netTotal(); if (net == null) return
+    var vat = Math.round(net * VAT) / 100, gross = net + vat
+    leaf(page, 'ЦЕНЫ В ТЕНГЕ, БЕЗ НДС').forEach(function (e) { e.textContent = 'ЦЕНЫ В ТЕНГЕ, БЕЗ НДС · НДС ' + VAT + '% СВЕРХУ' })
+    var l = leaf(page, 'Сумма, ₸')[0], row = l && l.parentElement
+    if (row) {
+      l.textContent = 'Сумма без НДС, ₸'
+      var v = row.cloneNode(true); v.firstChild.textContent = 'В том числе НДС ' + VAT + '%, ₸'; v.lastChild.textContent = f2(vat)
+      row.parentNode.insertBefore(v, row.nextSibling)
+      var card = row.parentElement
+      leaf(card, 'ИТОГО').forEach(function (e) { e.textContent = 'ИТОГО С НДС' })
+      leaf(card, f0(net)).forEach(function (e) { if (e !== row.lastChild) e.textContent = f0(gross) })
+    }
+    var wl = leaf(page, 'Сумма прописью')[0], wv = wl && wl.nextElementSibling
+    // итог в форме слева — тот же, что в КП
+    var so = $('sumOut'), sl = $('sumLabel'), vo = $('vatOut'), vs = $('vatSum')
+    if (so) so.textContent = f0(gross) + ' ₸'; if (sl) sl.textContent = 'Итого с НДС'; if (vo) vo.textContent = f2(vat) + ' ₸'; if (vs) vs.hidden = false
+    if (wv && gross) wv.textContent = words(gross) + ' тенге ' + String(Math.round((gross % 1) * 100)).padStart(2, '0') + ' тиын, в том числе НДС ' + VAT + '%'
+  }
+  function note(page) {
+    var t = $('agNote') ? $('agNote').value.trim() : mem(NKEY).trim()
+    var wl = leaf(page, 'Сумма прописью')[0], rowEl = wl && wl.parentElement && wl.parentElement.parentElement
+    if (!t || !rowEl) return
+    var n = document.createElement('div')
+    n.setAttribute('data-agnote', '1')
+    n.setAttribute('style', 'margin-right: 6px; border-left: 4px solid #E60041; padding: 2px 0 2px 12px; font-size: 12.5px; line-height: 1.45; font-weight: 600; white-space: pre-wrap')
+    n.textContent = t
+    rowEl.parentNode.insertBefore(n, rowEl.nextSibling)
+  }
+  function setVatTop(on) {
+    vatTop = !!VAT && !!on; mem(TKEY, vatTop ? '1' : '')
+    var c = $('agVatTop'); if (c) c.checked = vatTop
+    var v = $('vatOn'); if (vatTop && v && v.checked) { v.checked = false; fire(v, 'change') }
     rerender()
   }
 
@@ -295,6 +368,22 @@
     var inc = document.createElement('fieldset'); inc.id = 'agIncBox'; inc.hidden = true
     inc.innerHTML = '<legend>Что входит в стоимость</legend><label>По строке на пункт. Пусто — блока в КП не будет.<textarea id="agInc" rows="3" placeholder="например: доставка и монтаж"></textarea></label>'
     if (cond && cond.parentNode) cond.parentNode.insertBefore(inc, cond.nextSibling)
+    // «НДС сверху» — рядом с «Цены с НДС 16%»; «Условия текстом» — в «Условиях» (HEAD 14.12, смета)
+    var von = $('vatOn'), vl = von && von.closest('label')
+    if (vl && VAT) {
+      var tl = document.createElement('label'); tl.className = vl.className; tl.id = 'agVatTopL'
+      tl.innerHTML = '<input type="checkbox" id="agVatTop"> Цены без НДС — НДС ' + VAT + '% сверху'
+      vl.parentNode.insertBefore(tl, vl.nextSibling)
+      $('agVatTop').checked = vatTop
+      $('agVatTop').addEventListener('change', function () { setVatTop($('agVatTop').checked) })
+      von.addEventListener('change', function () { if (von.checked && vatTop) setVatTop(false) })
+      if (vatTop && von.checked) { von.checked = false; fire(von, 'change') }
+    }
+    var nb = document.createElement('label'); nb.id = 'agNoteL'
+    nb.innerHTML = 'Условия текстом — под итогом КП, как напишете. Пусто — не будет.<textarea id="agNote" rows="3" placeholder="например: Работы выполняются «под ключ»… Гарантия 3 года… Аванс 50%"></textarea>'
+    if (cond) cond.appendChild(nb)
+    $('agNote').value = mem(NKEY)
+    $('agNote').addEventListener('input', function () { mem(NKEY, $('agNote').value); rerender() })
     // «Ещё фото работ» — после «Фото наших работ»; лист «Фото работ» в превью — после трёх листов КП
     var works = $('w1') && $('w1').closest('fieldset')
     var ph = document.createElement('fieldset'); ph.id = 'agPhotos'
@@ -330,7 +419,7 @@
     var pdf = $('pdfBtn')
     // свой PDF из листов превью: в своём КП, когда лист убран или есть лист «Фото работ» (шаблонный PDF их не знает)
     if (pdf) pdf.addEventListener('click', function (e) {
-      if (!own && !hidden.sketch && !hidden.about && !extra.some(Boolean)) return
+      if (!own && !hidden.sketch && !hidden.about && !extra.some(Boolean) && !vatTop && !$('agNote').value.trim()) return
       e.stopImmediatePropagation(); e.preventDefault(); ownPdf()
     }, true)
     setMode(own)
@@ -341,7 +430,9 @@
   var FLAGS = { coating: 'coating', signed: 'signed', vat: 'vatOn', ai: 'ai' }
   var NAMES = { client: 'заказчик', object: 'объект', service: 'вид работ', num: 'номер КП', date: 'дата КП', days: 'срок, дней', advance: 'предоплата, %',
     warranty: 'гарантия, мес.', valid: 'действует до', concept: 'концепция', desc: 'описание', tech: 'техника', size: 'размер стены', inc: 'что входит в стоимость',
-    var1: 'вариант 1', var2: 'вариант 2', coating: 'защитное покрытие', signed: 'подпись и печать', vat: 'НДС', ai: 'метка «ИИ-концепт»' }
+    var1: 'вариант 1', var2: 'вариант 2', coating: 'защитное покрытие', signed: 'подпись и печать', vat: 'НДС', ai: 'метка «ИИ-концепт»',
+    vatmode: 'НДС', note: 'условия текстом' }
+  var VATMODES = { in: 'цены с НДС', top: 'цены без НДС, НДС сверху', none: 'без НДС' }
   var PAGES = { sketch: '«Эскиз и визуализация»', about: '«О нас»', photos: '«Фото работ»' }
   var snap = null
   var rows = function () { return document.querySelectorAll('#items .item') }
@@ -356,12 +447,18 @@
     var f = {}
     FIELDS.forEach(function (k) { f[k] = val(k) })
     f.inc = $('agInc') ? $('agInc').value : ''
+    f.note = $('agNote') ? $('agNote').value : ''
+    f.vatmode = vatTop ? 'top' : ($('vatOn') && $('vatOn').checked ? 'in' : 'none')
     Object.keys(FLAGS).forEach(function (k) { var e = $(FLAGS[k]); f[k] = !!(e && e.checked) })
     return { mode: own ? 'own' : 'tpl', fields: f, items: readItems(),
       pages: { sketch: !hidden.sketch, about: !hidden.about }, photos: extra.length, photos_uploaded: extra.filter(Boolean).length }
   }
   function setField(k, v) {
-    if (k === 'inc') { var t = $('agInc'); t.value = v; fire(t, 'input'); return }
+    if (k === 'inc' || k === 'note') { var t = $(k === 'inc' ? 'agInc' : 'agNote'); if (t) { t.value = v; fire(t, 'input') } return }
+    if (k === 'vatmode') {
+      if (v === 'top' && VAT) { setVatTop(true); return }
+      setVatTop(false); var c0 = $('vatOn'); if (c0) { c0.checked = v === 'in'; fire(c0, 'change') } return
+    }
     if (FLAGS[k]) { var c = $(FLAGS[k]); if (c) { c.checked = v === true || v === 'true'; fire(c, 'change') } return }
     var e = $(k); if (!e) return
     e.value = v; fire(e, 'input'); if (k === 'var1' || k === 'var2') fire(e, 'change')
@@ -376,7 +473,7 @@
     if (it.unit) { units[i] = it.unit; var s = r.querySelector('select.agunit'); if (s) s.value = it.unit }
   }
   function setCount(n) {   // строки позиций: добавить кнопкой «Добавить позицию», убрать — «Убрать» с конца
-    var guard = 10
+    var guard = 2 * Math.abs(n - rows().length) + 2
     while (rows().length < n && guard--) { var a = $('addItem'); if (!a || a.hidden) break; a.click() }
     while (rows().length > Math.max(1, n) && guard--) { var d = rows()[rows().length - 1].querySelector('[data-del]'); if (!d) break; d.click() }
   }
@@ -388,13 +485,15 @@
     ops.forEach(function (o) {
       if (o.op === 'set') {
         setField(o.field, o.value)
-        var shown = FLAGS[o.field] ? (o.value === 'true' ? 'да' : 'нет') : o.value === '' ? 'убрано' : o.value.length > 60 ? o.value.slice(0, 60) + '…' : o.value
+        var shown = FLAGS[o.field] ? (o.value === 'true' ? 'да' : 'нет') : o.field === 'vatmode' ? VATMODES[o.value] : o.value === '' ? 'убрано' : o.value.length > 60 ? o.value.slice(0, 60) + '…' : o.value
         done.push((NAMES[o.field] || o.field) + ': ' + shown)
+      } else if (o.op === 'clear_items') {
+        var was0 = rows().length; setCount(1); fillRow(0, { name: '', sub: '', qty: '', price: '', variant: 0 }); done.push('позиции очищены (было ' + was0 + ')')
       } else if (o.op === 'add_item') {
         if (o.unit && o.unit !== 'м²' && !own) { setMode(true); done.push('режим «Своё КП» — в нём единицы кроме м²') }
         var free = -1, rs = readItems()
         if (rs.length === 1 && !rs[0].name && !rs[0].qty && !rs[0].price) free = 0   // пустая первая строка — заполняем её
-        if (free < 0) { var before = rows().length; setCount(before + 1); if (rows().length === before) { done.push('× позиция «' + o.name + '» не поместилась (не больше 4)'); return } free = rows().length - 1 }
+        if (free < 0) { var before = rows().length; setCount(before + 1); if (rows().length === before) { done.push('× позиция «' + o.name + '» не добавилась — впишите вручную'); return } free = rows().length - 1 }
         fillRow(free, o)
         done.push('позиция ' + (free + 1) + ': ' + o.name + (o.qty ? ', ' + o.qty + ' ' + (o.unit || units[free] || '') : '') + (o.price ? ' по ' + o.price + ' ₸' : ''))
       } else if (o.op === 'edit_item') {

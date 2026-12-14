@@ -335,6 +335,9 @@ def dl_get(code: str, tok: str, fid: str):
 def inject(html: bytes, code: str, p: dict) -> bytes:
     cfg = {"code": code, "editor": is_editor(p, code), "artifacts": ARTIFACTS,
            "titles": {c: PLACES[c]["title"] for c in ORDER}, "bx": code in BX_PLACES}
+    if code in KP_PLACES:   # ставка НДС из «Значений» для «Цены без НДС — НДС сверху» в КП (HEAD 14.12, смета)
+        from .deal_money import _vat
+        cfg["vat"] = _vat()
     tag = (f'<script>window.ARTGAME_PLACE={json.dumps(cfg, ensure_ascii=False)}</script>'
            '<script src="/api/p/_shim.js"></script>'
            + ('<script src="/api/p/_kp.js"></script>' if code in KP_PLACES else '')
