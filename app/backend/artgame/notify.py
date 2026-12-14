@@ -566,6 +566,11 @@ def main():
         print(f"bx_backfill={bxsync.backfill_once(SEND)}")
     except Exception as ex:  # noqa: BLE001
         print(f"bx_backfill: {ex}")
+    try:   # HEAD 15.12: праздник — время сбора и «адрес в приложении» всем приглашённым, когда открылся адрес
+        from . import party
+        print(f"party={party.bot_tick(SEND)}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"party: {ex}")
     try:
         print(f"stage_outside={stage_outside()}")
     except Exception as ex:  # noqa: BLE001

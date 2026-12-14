@@ -4,7 +4,8 @@
 - Адрес до address_open_at сервер не отдаёт вовсе (не подсмотреть) — вместо него «Адрес откроется …».
 - Кто приглашён: активные сотрудники (и HEAD), кроме основной роли из skip_roles («Саппорт»),
   плюс add_ids (Аля Буторина, Индира), минус drop_ids. Гости пробного дня и тестовые (tg_id <= 0) — не приглашены.
-- Рассылки в бот нет (HEAD 04.12: «не рассылкой, а в приложении на самом верху»).
+- Бот (HEAD 15.12 00:55: «всем в бот написать время, адрес — в приложении»): один раз, когда открылся адрес
+  (address_open_at), каждому приглашённому — время сбора и «адрес в приложении» с кнопкой. Ключ в notices: party:<id>.
 """
 from datetime import datetime, timezone
 
@@ -123,3 +124,36 @@ def who(pid: int, b: WhoIn, p: dict = Depends(require_head)):
         db.audit(conn, p["id"], "party_who", "team_party", pid, {"person_id": b.person_id, "invited": b.invited})
         people = _people(conn, pid)
     return {"people": people, "count": sum(1 for x in people if x["invited"])}
+
+
+def bot_tick(send, now: datetime | None = None) -> int:
+    """Вызывается таймером уведомлений (каждые 15 мин). После открытия адреса — одно сообщение каждому приглашённому."""
+    from zoneinfo import ZoneInfo
+    from .config import settings
+    now = now or datetime.now(timezone.utc)
+    with db.pool.connection() as conn:
+        t = _current(conn)
+        if not t or now < t["address_open_at"] or now >= t["starts_at"]:
+            return 0
+        key = f"party:{t['id']}"
+        when = t["starts_at"].astimezone(ZoneInfo("Asia/Almaty")).strftime("%H:%M")
+        text = (f"🎉 <b>Сегодня — {t['title']}!</b>\n\nСбор гостей в <b>{when}</b>.\n"
+                "Адрес и кнопка «Открыть на карте» — в приложении, в красном баннере на самом верху.")
+        rows = [[{"text": "Открыть адрес", "web_app": {"url": settings.public_origin + "/"}}]]
+        if t.get("map_url"):
+            rows.append([{"text": "Открыть на карте", "url": t["map_url"]}])
+        people = [x for x in _people(conn, t["id"]) if x["invited"]]
+        done = {r["person_id"] for r in conn.execute("SELECT person_id FROM notices WHERE key=%s", (key,)).fetchall()}
+        n = 0
+        for x in people:
+            if x["id"] in done:
+                continue
+            tg = conn.execute("SELECT tg_id FROM people WHERE id=%s", (x["id"],)).fetchone()["tg_id"]
+            try:
+                send(tg, text, rows)
+            except Exception as ex:  # noqa: BLE001 — заблокировал бота и т. п.: не мешаем остальным
+                print(f"party {x['id']}: {ex}")
+            conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (x["id"], key))
+            conn.commit()
+            n += 1
+        return n
