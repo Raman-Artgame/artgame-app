@@ -168,8 +168,8 @@ def test_autopick_to_review(client, team):
     a1 = put("a1", "photo", T("после", 5))
     a2 = put("a2", "photo", T("после", 5))                       # тот же ракурс — после a3
     a3 = put("a3", "photo", T("готово", 4, "деталь крупно"))
-    put("a4", "photo", T("после", 4))
-    b1 = put("b1", "photo", T("до", 3))
+    a4 = put("a4", "photo", T("после", 4))
+    put("b1", "photo", T("до", 3))                                # HEAD 14.12: «до» в Продакшн не берём
     v1 = put("v1", "video", T("после", 4), "video/mp4")
     put("r1", "reels", T("после", 5), "video/mp4")                # рилс не берём (ФОТ)
     put("x1", "photo", T("после", 5, pr=False))                    # не кадр объекта
@@ -177,7 +177,7 @@ def test_autopick_to_review(client, team):
     assert client.post("/api/media/autopick", headers=hdr(2000)).status_code == 403
     assert client.post("/api/media/autopick", headers=hdr(1000)).json() == {"files": 5, "objects": 1}
     q = client.get("/api/media?scope=review", headers=hdr(1000)).json()["items"]
-    assert {x["id"] for x in q} == {a1, a3, a2, b1, v1} and all(x["review_note"] == "Предложил Claude" for x in q)
+    assert {x["id"] for x in q} == {a1, a3, a2, a4, v1} and all(x["review_note"] == "Предложил Claude" for x in q)
     assert client.post("/api/media/autopick", headers=hdr(1000)).json() == {"files": 0, "objects": 0}   # повтор — без дублей
     assert client.post(f"/api/media/{a1}/review", json={"approve": True}, headers=hdr(1000)).status_code == 200
     with db.pool.connection() as c:

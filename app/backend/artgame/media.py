@@ -20,6 +20,19 @@ SQL = """SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS obje
          WHERE f.kind IN ({kinds}) AND f.status='ready' AND {cond} ORDER BY {order} LIMIT {limit}"""
 
 
+# HEAD 14.12: «в продакшн должны попадать только готовые фото, фото "до" не должны попадать». Не готовое — автометка
+# до / процесс / брак (нет автометки — «до» в имени файла), фото «до» смены (shifts.photo_before) и кадры стен с меткой before.
+NOT_READY = """(coalesce(f.ai_tags->>'stage', CASE WHEN f.name ~* '(^|[^а-яё])до([^а-яё]|$)' THEN 'до' END, '') IN ('до', 'процесс', 'брак')
+    OR EXISTS (SELECT 1 FROM shifts s WHERE s.photo_before=f.id)
+    OR EXISTS (SELECT 1 FROM shift_photos x WHERE x.file_id=f.id AND x.tag='before')
+    OR EXISTS (SELECT 1 FROM shift_videos x WHERE x.file_id=f.id AND x.tag='before'))"""
+KEEP_NOTE = "Оставить в отчётах"
+
+
+def not_ready(conn, file_id: int) -> bool:
+    return bool(conn.execute(f"SELECT 1 FROM files f WHERE f.id=%s AND {NOT_READY}", (file_id,)).fetchone())
+
+
 def mtype(f: dict) -> str:
     """Тип для «Продакшн»: у кадров из отчётов смен (kind photo) media_type нет — по mime."""
     return f.get("media_type") or ("video" if (f.get("mime") or "").startswith("video/") else "photo")
@@ -40,7 +53,9 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
     elif scope == "review":
         if not head:
             raise HTTPException(403, "только HEAD")
-        cond, args = "f.review='pending'", []
+        cond, args = f"f.review='pending' AND NOT {NOT_READY}", []   # HEAD 14.12: «до» в ленту не идёт
+        if object_id:   # HEAD 14.12: открывается проектом — файлы одного проекта
+            cond, args = cond + " AND f.object_id=%s", [object_id]
     elif scope == "object" and object_id and type == "video":
         cond, args = ("f.object_id=%s AND f.media_type IN ('video', 'reels')" + ("" if head or can_prod(p) else " AND f.review <> 'rejected'")), [object_id]
     elif scope == "object" and object_id:
@@ -78,7 +93,7 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
 # что автометка признала кадром объекта (project=true, ok=true), и HEAD смотрит глазами каждый файл. Рилс не берём:
 # утверждённый рилс идёт автору в ФОТ.
 PICK_TOTAL = 5      # сколько хотим видеть в «Продакшн» на проект
-PICK_AFTER = 3      # лучших «после/готово»
+PICK_AFTER = 4      # лучших «после/готово» (HEAD 14.12: без «до» — место пары отдано ещё одному «после»)
 AUTO_NOTE = "Предложил Claude"
 
 
@@ -88,10 +103,11 @@ def autopick_one(conn, oid: int) -> int:
     need = PICK_TOTAL - have["ok"] - have["wait"]
     if need <= 0:
         return 0
-    rows = conn.execute("""SELECT id, media_type, mime, ai_tags FROM files
+    rows = conn.execute(f"""SELECT id, media_type, mime, ai_tags FROM files f
                            WHERE object_id=%s AND kind IN ('media','photo') AND status='ready' AND review IS NULL AND drive_id IS NOT NULL
                              AND coalesce(media_type,'photo') IN ('photo','video')   -- HEAD 07.12: и лучшее из отчётов смен
                              AND (ai_tags->>'project')='true' AND (ai_tags->>'ok')='true' AND coalesce((ai_tags->>'nice')::int,0) >= 3
+                             AND NOT {NOT_READY}
                            ORDER BY (ai_tags->>'nice')::int DESC, created_at DESC, id""", (oid,)).fetchall()
     st = lambda r: (r["ai_tags"] or {}).get("stage")
     photos = [r for r in rows if mtype(r) == "photo"]
@@ -101,10 +117,8 @@ def autopick_one(conn, oid: int) -> int:
         if len(pick) < PICK_AFTER and r["ai_tags"].get("shot") not in shots:
             pick.append(r); shots.add(r["ai_tags"].get("shot"))
     pick += [r for r in after if r not in pick][:PICK_AFTER - len(pick)]
-    before = next((r for r in photos if st(r) == "до"), None)
-    if before and pick:                  # пара до/после — только если есть «после»
-        pick.append(before)
-    video = next((r for r in rows if mtype(r) == "video" and int(r["ai_tags"]["nice"]) >= 4), None)
+    # HEAD 14.12: «до» для пары больше не берём — в «Продакшн» только готовое; видео — тоже не «до» и не процесс
+    video = next((r for r in rows if mtype(r) == "video" and int(r["ai_tags"]["nice"]) >= 4 and st(r) in ("после", "готово")), None)
     if video:
         pick.append(video)
     pick = pick[:need]
@@ -129,6 +143,54 @@ def media_autopick(p: dict = Depends(active)):
             k = autopick_one(conn, oid)
         n += k; objs += bool(k)
     return {"files": n, "objects": objs}
+
+
+@router.get("/media/review/objects")
+def review_objects(p: dict = Depends(active)):
+    """HEAD 14.12: «чтобы открывалось проектом — фото и видео на проекте может быть очень много». Список проектов, где что-то
+    ждёт решения: сколько фото/видео, обложка — лучший кадр. Файлы проекта — /media?scope=review&object_id=."""
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    with db.pool.connection() as conn:
+        rows = conn.execute(f"""SELECT f.object_id AS id, o.title, o.city, count(*) AS n,
+                   count(*) FILTER (WHERE coalesce(f.media_type, CASE WHEN f.mime LIKE 'video/%%' THEN 'video' ELSE 'photo' END)='photo') AS photo,
+                   count(*) FILTER (WHERE coalesce(f.media_type, CASE WHEN f.mime LIKE 'video/%%' THEN 'video' END)='video') AS video,
+                   count(*) FILTER (WHERE f.media_type='reels') AS reels,
+                   count(*) FILTER (WHERE f.review_note='{AUTO_NOTE}') AS ai,
+                   (array_agg(f.id ORDER BY (f.mime LIKE 'image/%%') DESC, (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id))[1] AS cover_id
+                FROM files f JOIN objects o ON o.id=f.object_id
+                WHERE f.kind IN ('media','photo') AND f.status='ready' AND f.review='pending' AND NOT {NOT_READY}
+                GROUP BY f.object_id, o.title, o.city ORDER BY f.object_id DESC""").fetchall()
+        covers = {r["id"]: r for r in conn.execute("SELECT * FROM files WHERE id = ANY(%s)", ([r["cover_id"] for r in rows],)).fetchall()}
+    out = []
+    for r in rows:
+        c = covers.get(r["cover_id"])
+        l = links(c) if c else {}
+        out.append({k: r[k] for k in ("id", "title", "city", "n", "photo", "video", "reels", "ai")} | {"cover": l.get("thumb") or l.get("poster")})
+    return {"objects": out, "total": sum(r["n"] for r in rows)}
+
+
+class KeepIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/media/review/keep")
+def review_keep(b: KeepIn, p: dict = Depends(active)):
+    """HEAD 14.12: «Оставить в отчётах» — файл (или все оставшиеся по проекту) уходит из ленты «В Продакшн», остаётся в отчётах
+    на Диске, Claude его больше не предложит. Ничего не удаляется: review='rejected' с пометкой."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "только HEAD")
+    with db.pool.connection() as conn, conn.transaction():
+        rows = conn.execute("""UPDATE files SET review='rejected', reviewed_by=%s, reviewed_at=now(), review_note=%s
+                               WHERE id = ANY(%s) AND kind IN ('media','photo') AND review='pending' RETURNING id, object_id""",
+                            (p["id"], KEEP_NOTE, b.ids)).fetchall()
+        objs = sorted({r["object_id"] for r in rows if r["object_id"]})
+        if rows:
+            db.audit(conn, p["id"], "media_keep_reports", "files", rows[0]["id"], {"files": [r["id"] for r in rows], "objects": objs})
+        from . import prodladder
+        for oid in objs:   # убрали выбор куратора — продакшна может не остаться, лестница снова идёт
+            prodladder.recheck(conn, oid)
+    return {"ok": True, "kept": len(rows)}
 
 
 class ReviewIn(BaseModel):
@@ -203,6 +265,8 @@ def to_prod(file_id: int, p: dict = Depends(active)):
         gip = db.is_gip(conn, f["object_id"], p["id"])
         if not (can_prod(p) or gip) or p.get("_view_as"):
             raise HTTPException(403, "предлагают в Продакшн Главный, Про, Мастер печати и куратор ГИП объекта")
+        if f["review"] is None and not_ready(conn, file_id):   # HEAD 14.12: в Продакшн только готовое
+            raise HTTPException(409, "Фото «до» и процесс остаются в отчётах — в Продакшн только готовое")
         if f["review"] in ("approved", "rejected") or (f["review"] == "pending" and not (gip and f["kind"] == "photo")):   # возвращённое HEAD — не снова
             return {"ok": True, "review": f["review"]}
         # HEAD 10.12: за продакшн отвечает куратор ГИП — он сам выбирает кадры из отчётов ребят, и они сразу идут в норму.
@@ -245,9 +309,10 @@ def report_pick(oid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn:
         if not (p["role_code"] == "head" or db.is_gip(conn, oid, p["id"])):
             raise HTTPException(403, "выбирает куратор ГИП объекта или HEAD")
-        rows = conn.execute("""SELECT f.*, pe.full_name AS by,
+        rows = conn.execute(f"""SELECT f.*, pe.full_name AS by,
                  coalesce(v.wall, sp.wall, CASE WHEN s1.id IS NOT NULL THEN 1 END) AS wall,
-                 coalesce(v.tag, sp.tag, CASE WHEN s1.photo_after=f.id THEN 'after' WHEN s1.id IS NOT NULL THEN 'before' END) AS tag
+                 coalesce(v.tag, sp.tag, CASE WHEN s1.photo_after=f.id THEN 'after' WHEN s1.id IS NOT NULL THEN 'before' END) AS tag,
+                 {NOT_READY} AS not_ready
                FROM files f JOIN people pe ON pe.id=f.uploaded_by
                LEFT JOIN LATERAL (SELECT x.wall, x.tag FROM shift_videos x JOIN shifts s ON s.id=x.shift_id
                                   WHERE x.file_id=f.id AND s.status<>'cancelled' LIMIT 1) v ON true
@@ -258,7 +323,7 @@ def report_pick(oid: int, p: dict = Depends(active)):
                WHERE f.object_id=%s AND f.kind='photo' AND f.status='ready' AND f.drive_id IS NOT NULL
                  AND (v.wall IS NOT NULL OR sp.wall IS NOT NULL OR s1.id IS NOT NULL OR sp.tag IS NULL)
                ORDER BY f.created_at DESC LIMIT 400""", (oid,)).fetchall()
-        items = [{**links(f), "media_type": mtype(f), "wall": f["wall"], "tag": f["tag"],
+        items = [{**links(f), "media_type": mtype(f), "wall": f["wall"], "tag": f["tag"], "not_ready": f["not_ready"],
                   "picked": f["review"] == "approved" or (f["review"] == "pending" and (f["review_note"] or "").startswith(CURATOR))}
                  for f in rows]
         return {"items": items, "norm": prodladder.norm(conn, oid)}

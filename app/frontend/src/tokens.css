@@ -1297,6 +1297,24 @@ button.btnlike { padding: 12px 10px; font-size: 13px; font-weight: 600; margin: 
 .rvtile .rvbtns button.ghost { font-size: 0; width: 46px; }
 .rvtile .rvbtns button.ghost::before { content: '↩'; font-size: 17px; }
 .rvgroup > button { width: 100%; }
+/* HEAD 14.12: «В Продакшн» проектами — список, внутри файлы; у файла «✓ В Продакшн» и «Оставить в отчётах» */
+.rvlist { display: grid; gap: 8px; }
+.rvlist input { margin: 0 0 4px; }
+.rvobjrow { display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 8px;
+  background: var(--dark); border: 1px solid var(--line); border-radius: 12px; color: inherit; min-height: 72px; }
+.rvobjrow .rvcov { width: 56px; height: 56px; border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.06); }
+.rvobjrow .rvcov img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rvobjtxt { min-width: 0; display: grid; gap: 2px; }
+.rvobjtxt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rvn { min-width: 32px; padding: 4px 10px; border-radius: 999px; background: var(--accent2); color: #fff; font-weight: 700; text-align: center; }
+.rvback { width: 100%; margin-bottom: 12px; }
+.rvkeep { display: grid; gap: 6px; }
+.rvkeep button { width: 100%; min-height: 44px; padding: 8px 6px; font-size: 14px; white-space: nowrap; }
+.rvkeep.big { grid-template-columns: 1fr 1fr; }
+.rvkeep.big button { min-height: 48px; font-size: 15px; }
+.rvkeep.big button:nth-child(3) { grid-column: 1 / -1; }
+.rvall { display: grid; gap: 8px; }
+.rvall button { width: 100%; }
 .mstats div[role=button] { cursor: pointer; border: 1px solid transparent; }
 .mstats div.on { border-color: var(--accent); }
 .viewer .vextra .rvbtns button { min-height: 48px; font-size: 16px; }

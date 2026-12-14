@@ -106,6 +106,7 @@ const vids = (pre, n) => Array.from({ length: n }, (_, i) => ({ name: `${pre} ${
   await h.reload()
   await tab(h, 'Проверка')
   await h.getByRole('button', { name: /В Продакшн/ }).first().click()
+  await h.locator('.rvobjrow', { hasText: '№1700' }).click()   // HEAD 14.12: сначала проект, внутри файлы
   const tile = h.locator('.rvtile', { hasText: '📋 из отчёта' }); await tile.waitFor()
   await tile.getByText(/★ куратор Ержан/).waitFor()
   await h.screenshot({ path: `${shots}/prod-proverka-lenta.png`, fullPage: true })

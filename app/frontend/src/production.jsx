@@ -139,59 +139,104 @@ function Mine() {
 }
 
 // HEAD 07.12: одно место — «Проверка» → «В Продакшн» (work.jsx); здесь же — в меню «Продакшн» не дублируем
-export function ProdReview() {
-  const [d, setD] = useState(null)
+// HEAD 14.12: сюда только готовое («до» и процесс сервер не отдаёт); «Оставить в отчётах» — файл уходит из ленты и остаётся
+// в отчётах; открывается проектом: сначала список проектов, внутри файлы (на проекте их может быть очень много).
+export function ProdReview({ onCount }) {
+  const [list, setList] = useState(null)   // проекты, где что-то ждёт решения
   const [msg, setMsg] = useState('')
-  const [obj, setObj] = useState(0)
+  const [obj, setObj] = useState(null)     // открытый проект: {id, title, city}
+  const [items, setItems] = useState(null)
+  const [q, setQ] = useState('')
   const [open, setOpen] = useState(null)
-  const [back, setBack] = useState(null)   // что возвращаем: {x, note}
+  const [back, setBack] = useState(null)   // что возвращаем автору: {x, note}
   const [busy, setBusy] = useState('')
-  const [sure, setSure] = useState(0)      // «Утвердить все» — вторым нажатием
-  const load = () => api('/media?scope=review').then(setD, e => setMsg(e.message))
-  useEffect(() => { load() }, [])
-  if (!d) return <div className="card muted">{msg || 'Загрузка…'}</div>
-  const groups = [...d.items.reduce((m, x) => m.set(x.object_id, [...(m.get(x.object_id) || []), x]), new Map()).entries()]
-  const shown = groups.filter(([id]) => !obj || id === obj)
-  const flat = shown.flatMap(([, l]) => l)
-  const drop = x => setD(v => ({ ...v, items: v.items.filter(i => i.id !== x.id) }))
-  const send = (x, approve, note) => api(`/media/${x.id}/review`, { method: 'POST', body: { approve, note: note || null } }).then(() => drop(x))
-  const decide = async (x, approve, note) => {
-    setMsg(''); setBusy(approve ? 'Утверждаю…' : 'Возвращаю…')
-    const i = flat.findIndex(y => y.id === x.id), next = flat[i + 1] || flat[i - 1] || null
-    try { await send(x, approve, note); if (open && open.id === x.id) setOpen(next); setBack(null) } catch (e) { setMsg(`${x.name}: ${e.message}`) }
+  const [sure, setSure] = useState('')     // «все по проекту» — вторым нажатием: 'ok' | 'keep'
+  const loadList = () => api('/media/review/objects').then(r => { setList(r.objects); onCount && onCount(r.total) }, e => setMsg(e.message))
+  const loadObj = o => api(`/media?scope=review&object_id=${o.id}`).then(r => setItems(r.items), e => setMsg(e.message))
+  useEffect(() => { loadList() }, [])
+  const go = o => { setMsg(''); setSure(''); setItems(null); setObj(o); if (o) loadObj(o); else loadList(); window.scrollTo(0, 0) }
+  // после решения: файл уходит из проекта; проект пуст — назад к списку
+  const gone = ids => {
+    const left = (items || []).filter(i => !ids.includes(i.id))
+    setItems(left)
+    setList(l => (l || []).map(o => o.id === obj.id ? { ...o, n: left.length } : o).filter(o => o.n > 0))
+    onCount && onCount(c => Math.max(0, (typeof c === 'number' ? c : 0) - ids.length))
+    if (!left.length) go(null)
+    return left
+  }
+  const send = (x, approve, note) => api(`/media/${x.id}/review`, { method: 'POST', body: { approve, note: note || null } })
+  const keep = ids => api('/media/review/keep', { method: 'POST', body: { ids } })
+  const decide = async (x, how, note) => {   // how: 'ok' | 'keep' | 'back'
+    setMsg(''); setBusy(how === 'ok' ? 'Утверждаю…' : how === 'keep' ? 'Оставляю в отчётах…' : 'Возвращаю…')
+    const i = items.findIndex(y => y.id === x.id), next = items[i + 1] || items[i - 1] || null
+    try {
+      await (how === 'keep' ? keep([x.id]) : send(x, how === 'ok', note))
+      gone([x.id]); if (open && open.id === x.id) setOpen(next); setBack(null)
+    } catch (e) { setMsg(`${x.name}: ${e.message}`) }
     setBusy('')
   }
-  const all = async list => {
-    setSure(0); setMsg('')
-    for (const [i, x] of list.entries()) {
-      setBusy(`Утверждаю ${i + 1} из ${list.length}…`)
-      try { await send(x, true) } catch (e) { setMsg(`Остановился на «${x.name}»: ${e.message}`); break }
+  const all = async how => {
+    setSure(''); setMsg('')
+    const l = items
+    if (how === 'keep') {
+      setBusy(`Оставляю в отчётах ${l.length}…`)
+      try { await keep(l.map(x => x.id)); gone(l.map(x => x.id)) } catch (e) { setMsg(e.message) }
+      return setBusy('')
     }
-    setBusy('')
+    const done = []
+    for (const [i, x] of l.entries()) {
+      setBusy(`Утверждаю ${i + 1} из ${l.length}…`)
+      try { await send(x, true); done.push(x.id) } catch (e) { setMsg(`Остановился на «${x.name}»: ${e.message}`); break }
+    }
+    gone(done); setBusy('')
   }
   const pick = async () => {
     setMsg(''); setBusy('Подбираю лучшее по всем проектам…')
-    try { const r = await api('/media/autopick', { method: 'POST' }); setMsg(r.files ? `Подобрал: файлов ${r.files}, проектов ${r.objects}. Смотри ниже.` : 'Нечего добавить: в проектах уже есть отобранное.'); await load() }
+    try { const r = await api('/media/autopick', { method: 'POST' }); setMsg(r.files ? `Подобрал: файлов ${r.files}, проектов ${r.objects}. Открой проект ниже.` : 'Нечего добавить: в проектах уже есть отобранное.'); await loadList() }
     catch (e) { setMsg(e.message) }
     setBusy('')
   }
-  // «Нет» кадру из отчёта или подбору Claude — без причины (в отчёте остаётся); загрузке автора — «Вернуть» с причиной
-  const soft = x => x.from_shift || (x.review_note || '').startsWith('Предлож')
-  const btns = x => <div className="seg rvbtns"><button disabled={!!busy} onClick={() => decide(x, true)}>✓ В Продакшн</button>
-    <button className="ghost" disabled={!!busy} aria-label="Нет" onClick={() => soft(x) ? decide(x, false, 'Не для продакшна') : setBack({ x, note: '' })}>{soft(x) ? 'Нет' : '↩ Вернуть'}</button></div>
+  // загрузку автора (не из отчёта и не подбор) можно ещё и вернуть с причиной — в просмотре
+  const soft = x => x.from_shift || (x.review_note || '').startsWith('Предлож') || (x.review_note || '').startsWith('Выбрал(а) куратор ')
+  const btns = (x, big) => <div className={'rvkeep' + (big ? ' big' : '')}>
+    <button disabled={!!busy} onClick={() => decide(x, 'ok')}>✓ В Продакшн</button>
+    <button className="ghost" disabled={!!busy} onClick={() => decide(x, 'keep')}>Оставить в отчётах</button>
+    {big && !soft(x) && <button className="ghost" disabled={!!busy} onClick={() => setBack({ x, note: '' })}>↩ Вернуть автору</button>}</div>
+  const status = (msg || busy) && <div className="card"><p className={'small ' + (msg ? 'why' : 'muted')} style={{ margin: 0 }}>{msg || busy}</p></div>
+
+  if (!obj) {
+    if (!list) return <>{status || <div className="card muted">Загрузка…</div>}</>
+    const t = q.trim().toLowerCase().replace(/^№/, '')
+    const shown = t ? list.filter(o => String(o.id).includes(t) || (o.title || '').toLowerCase().includes(t) || (o.city || '').toLowerCase().includes(t)) : list
+    const total = list.reduce((s, o) => s + o.n, 0)
+    return <>
+      {status}
+      <div className="card"><button className="ghost" disabled={!!busy} onClick={pick}>✨ Подобрать лучшее в «Продакшн»</button>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>Claude возьмёт до 5 лучших на проект: готовые «после» с разных ракурсов и видео. Фото «до» и процесс сюда не попадают. В «Продакшн» — только то, что ты утвердишь.</p></div>
+      {!list.length ? <div className="card"><p className="muted" style={{ margin: 0 }}>Всё разобрано.</p>
+        <p className="small muted">Новый материал появится здесь и цифрой в «Пульте».</p></div>
+        : <div className="card rvlist">
+          <div className="head"><h3>Проекты · {list.length}</h3><span className="small muted">файлов {total}</span></div>
+          {list.length > 6 && <input type="search" placeholder="Номер, название или город" value={q} onChange={e => setQ(e.target.value)} />}
+          {shown.map(o => <button key={o.id} className="rvobjrow" onClick={() => go(o)}>
+            <span className="rvcov">{o.cover ? <img src={o.cover} alt="" loading="lazy" onError={e => { e.target.style.display = 'none' }} /> : null}</span>
+            <span className="rvobjtxt"><b>№{o.id} {o.title}</b>
+              <span className="small muted">{[o.city, o.photo && `фото ${o.photo}`, o.video && `видео ${o.video}`, o.reels && `рилс ${o.reels}`].filter(Boolean).join(' · ')}{o.ai ? ' · ✨ подбор' : ''}</span></span>
+            <span className="rvn">{o.n}</span></button>)}
+          {!shown.length && <p className="small muted">Ничего не нашёл.</p>}
+        </div>}
+    </>
+  }
+
+  const l = items || []
+  const cnt = TYPES.map(([k, t]) => [t.toLowerCase(), l.filter(x => x.media_type === k).length]).filter(c => c[1]).map(c => c.join(' ')).join(' · ')
   return <>
-    {(msg || busy) && <div className="card"><p className={'small ' + (msg ? 'why' : 'muted')} style={{ margin: 0 }}>{msg || busy}</p></div>}
-    <div className="card"><button className="ghost" disabled={!!busy} onClick={pick}>✨ Подобрать лучшее в «Продакшн»</button>
-      <p className="small muted" style={{ margin: '6px 0 0' }}>Claude возьмёт до 5 лучших на проект: 3 «после» с разных ракурсов, «до» для пары и видео. В «Продакшн» попадёт только то, что ты утвердишь.</p></div>
-    {!d.items.length && <div className="card"><p className="muted" style={{ margin: 0 }}>Всё утверждено.</p>
-      <p className="small muted">Новый материал появится здесь и цифрой в «Пульте».</p></div>}
-    {groups.length > 1 && <div className="chips rvobj"><button className={obj ? '' : 'on'} onClick={() => setObj(0)}>Все<span>{d.items.length}</span></button>
-      {groups.map(([id, l]) => <button key={id} className={obj === id ? 'on' : ''} onClick={() => setObj(id)}>№{id}<span>{l.length}</span></button>)}</div>}
-    {shown.map(([id, l]) => {
-      const cnt = TYPES.map(([k, t]) => [t.toLowerCase(), l.filter(x => x.media_type === k).length]).filter(c => c[1]).map(c => c.join(' ')).join(' · ')
-      return <div key={id} className="card rvgroup">
-        <div className="head"><h3>№{id} {l[0].object_title}</h3></div>
-        <p className="small muted">{l[0].object_city ? l[0].object_city + ' · ' : ''}{cnt} · от: {[...new Set(l.map(x => first(x.by)))].join(', ')}</p>
+    <button className="ghost rvback" onClick={() => go(null)}>← Все проекты</button>
+    {status}
+    <div className="card rvgroup">
+      <div className="head"><h3>№{obj.id} {obj.title}</h3></div>
+      {!items ? <p className="small muted">Загружаю файлы проекта…</p> : <>
+        <p className="small muted">{obj.city ? obj.city + ' · ' : ''}{cnt}{l.length ? ' · от: ' + [...new Set(l.map(x => first(x.by)))].join(', ') : ''}</p>
         <div className="rvgrid">{l.map(x => <div key={x.id} className="rvtile">
           <button className="rvpv" onClick={() => setOpen(x)} aria-label={'Открыть ' + x.name}><Pv x={x} /></button>
           <div className="small rvname">{x.review_note === 'Предложил Claude' ? <>✨ {x.ai_stage ? x.ai_stage + ' · ' : ''}{x.ai_desc || x.name}</>
@@ -199,18 +244,21 @@ export function ProdReview() {
               : (x.review_note || '').startsWith('Выбрал(а) куратор ') ? '★ куратор ' + first(x.review_note.replace('Выбрал(а) куратор ', '')) + ' · уже в норме · ' : ''}{x.name}</>}</div>
           {btns(x)}
         </div>)}</div>
-        {l.length > 1 && <button className={sure === id ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === id ? all(l) : setSure(id)}>
-          {sure === id ? `Точно все ${l.length} в Продакшн?` : `✓ Все ${l.length} по проекту — в Продакшн`}</button>}
+        {l.length > 1 && <div className="rvall">
+          <button className={sure === 'ok' ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === 'ok' ? all('ok') : setSure('ok')}>
+            {sure === 'ok' ? `Точно все ${l.length} в Продакшн?` : `✓ Все ${l.length} — в Продакшн`}</button>
+          <button className={sure === 'keep' ? '' : 'ghost'} disabled={!!busy} onClick={() => sure === 'keep' ? all('keep') : setSure('keep')}>
+            {sure === 'keep' ? `Точно все ${l.length} оставить в отчётах?` : `Оставить все ${l.length} в отчётах`}</button></div>}
         {l.some(x => x.media_type === 'reels') && <p className="small muted">Рилс после утверждения — плюсом к оплате автора.</p>}
-      </div>
-    })}
-    <Viewer f={open} onClose={() => setOpen(null)} list={flat.length > 1 ? flat : null} onNav={setOpen}
-      extra={open && <><p className="small" style={{ margin: '0 0 6px' }}>№{open.object_id} {open.object_title} · {TNAME[open.media_type]} · {open.by}</p>{btns(open)}</>} />
+      </>}
+    </div>
+    <Viewer f={open} onClose={() => setOpen(null)} list={l.length > 1 ? l : null} onNav={setOpen}
+      extra={open && <><p className="small" style={{ margin: '0 0 6px' }}>№{open.object_id} {open.object_title} · {TNAME[open.media_type]} · {open.by}</p>{btns(open, true)}</>} />
     {back && <Sheet title="Вернуть автору" onClose={() => setBack(null)}>
       <p className="small muted">{back.x.name} · {back.x.by}. Причину увидит автор в «Моё».</p>
       <div className="chips">{WHY.map(w => <button key={w} className={back.note === w ? 'on' : ''} onClick={() => setBack({ ...back, note: w })}>{w}</button>)}</div>
       <input placeholder="Что не так" value={back.note} onChange={e => setBack({ ...back, note: e.target.value })} />
-      <button disabled={!!busy || back.note.trim().length < 2} onClick={() => decide(back.x, false, back.note.trim())}>↩ Вернуть</button>
+      <button disabled={!!busy || back.note.trim().length < 2} onClick={() => decide(back.x, 'back', back.note.trim())}>↩ Вернуть</button>
     </Sheet>}
   </>
 }
