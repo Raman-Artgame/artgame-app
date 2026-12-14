@@ -133,15 +133,26 @@ def bot_tick(send, now: datetime | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     with db.pool.connection() as conn:
         t = _current(conn)
-        if not t or now < t["address_open_at"] or now >= t["starts_at"]:
+        if not t or now >= t["starts_at"]:
             return 0
-        key = f"party:{t['id']}"
-        when = t["starts_at"].astimezone(ZoneInfo("Asia/Almaty")).strftime("%H:%M")
-        text = (f"🎉 <b>Сегодня — {t['title']}!</b>\n\nСбор гостей в <b>{when}</b>.\n"
-                "Адрес и кнопка «Открыть на карте» — в приложении, в красном баннере на самом верху.")
-        rows = [[{"text": "Открыть адрес", "web_app": {"url": settings.public_origin + "/"}}]]
-        if t.get("map_url"):
-            rows.append([{"text": "Открыть на карте", "url": t["map_url"]}])
+        local = t["starts_at"].astimezone(ZoneInfo("Asia/Almaty"))
+        when = local.strftime("%H:%M")
+        if now < t["address_open_at"]:
+            # HEAD 15.12 01:03 «прямо сейчас»: время сбора поменялось — разово, сразу, даже ночью (только праздник 15.12)
+            if local.date().isoformat() != "2026-12-15":
+                return 0
+            opens = t["address_open_at"].astimezone(ZoneInfo("Asia/Almaty")).strftime("%H:%M")
+            key = f"party-time:{t['id']}"
+            text = (f"⏰ <b>{t['title']}: время сбора поменялось!</b>\n\nСбор гостей сегодня в <b>{when}</b> (а не в 16:00).\n"
+                    f"Адрес появится в приложении в {opens} — в красном баннере на самом верху.")
+            rows = [[{"text": "Открыть приложение", "web_app": {"url": settings.public_origin + "/"}}]]
+        else:
+            key = f"party:{t['id']}"
+            text = (f"🎉 <b>Сегодня — {t['title']}!</b>\n\nСбор гостей в <b>{when}</b>.\n"
+                    "Адрес и кнопка «Открыть на карте» — в приложении, в красном баннере на самом верху.")
+            rows = [[{"text": "Открыть адрес", "web_app": {"url": settings.public_origin + "/"}}]]
+            if t.get("map_url"):
+                rows.append([{"text": "Открыть на карте", "url": t["map_url"]}])
         people = [x for x in _people(conn, t["id"]) if x["invited"]]
         done = {r["person_id"] for r in conn.execute("SELECT person_id FROM notices WHERE key=%s", (key,)).fetchall()}
         n = 0
