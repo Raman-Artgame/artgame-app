@@ -125,6 +125,7 @@ export function flush() {  // одна отправка за раз
 const PHOTO_PATH = /\/(photos|wall-photo)$/
 const PARALLEL = 3
 const isPhoto = x => !x.body.big && PHOTO_PATH.test(x.path)
+const isMedia = x => isPhoto(x) || /\/video(-big)?$/.test(x.path)
 
 function sendOne(x) {
   // слабая сеть: запрос может висеть бесконечно — обрываем и повторяем позже (время — по размеру: видео 3 МБ ≈ 3 мин)
@@ -136,16 +137,25 @@ function sendOne(x) {
 async function doFlush() {
   if (viewAs() && !testAs()) return load().length   // своё неотправленное HEAD отправит, когда вернётся к себе
   await ready
-  let q = load()
-  while (q.length) {
-    let batch = [q[0]]
-    if (isPhoto(q[0])) { let i = 1; while (i < q.length && batch.length < PARALLEL && isPhoto(q[i])) batch.push(q[i++]) }
+  let q = load(), skips = 0
+  const skipped = new Set()
+  for (;;) {
+    const todo = q.filter(x => !skipped.has(x))
+    if (!todo.length) break
+    let batch = [todo[0]]
+    if (isPhoto(todo[0])) { let i = 1; while (i < todo.length && batch.length < PARALLEL && isPhoto(todo[i])) batch.push(todo[i++]) }
     const res = await Promise.all(batch.map(sendOne))
     const gone = new Set()
     let stop = false
     batch.forEach((x, i) => {
       const r = res[i]
-      if (r === 'wait') { stop = true; return }   // сеть/сервер — это фото ждёт следующего раза
+      if (r === 'wait') {   // сеть/сервер — это фото или видео ждёт следующего раза
+        // Арслан 17.12 «не загружаются фото и видео за вчера/сегодня»: одно застрявшее видео держало всю очередь — фото за ним
+        // не уходили сутками. Теперь застрявшее фото/видео пропускаем один раз и шлём остальное; смену и расходы — строго по порядку.
+        if (!isMedia(x) || ++skips > 1) stop = true
+        else skipped.add(x)
+        return
+      }
       if (r !== 'ok') {
         // 4xx — сервер не принял: раньше пропадало молча (HEAD 08.11 «расход никуда не подгрузился») — теперь видно, почему
         const f = failed(); f.unshift({ path: x.path, amount: x.body.amount ?? null, note: x.body.note || '', error: r.message, at: Date.now() })

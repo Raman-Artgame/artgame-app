@@ -119,7 +119,11 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const fromFile = async e => {
     const f = e.target.files?.[0]; e.target.value = ''
     if (!f) return
+    // Елизавета 18.12: «не прикрепляются видео, ничего даже не выходит» — пока телефон открывал видео (до 5 с), а раньше ещё
+    // и переводил его в текст, на экране не было ничего. Теперь сразу видно «Открываю видео…».
+    setErr(''); setBusy('open')
     const url = URL.createObjectURL(f), m = await probe(url), sec = m.sec ?? null
+    setBusy(null)
     if (isWide(m)) { URL.revokeObjectURL(url); return fault(WIDE) }
     if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return fault(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
     if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
@@ -146,7 +150,8 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
       : <label className={'btnlike vbtn' + (optional ? ' ghost' : '')}>🎬 {label}<input type="file" accept="video/*" capture="environment" hidden onChange={fromFile} /></label>}
     {/* HEAD 05.12: «Не могу прикрепить» — снял обычной камерой телефона, а прикрепить было некуда: теперь можно из галереи */}
     <label className="small vgal"><a>🖼 Или выбрать готовое видео из галереи</a><input type="file" accept="video/*" hidden onChange={fromFile} /></label>
-    {busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
+    {busy === 'open' ? <p className="small muted vopen">⏳ Открываю видео…</p>
+      : busy && <p className="small muted vbusy">⏳ Видео большое — сжимаю в телефоне: {busy[0]} из {busy[1]} с. Не закрывай приложение.</p>}
     {err === NO_CAM ? <CamHelp pick={fromFile} /> : err && <p className="small why">{err}</p>}
     {optional ? null : why == null ? <a className="small vskip" onClick={() => setWhy('')}>Не могу снять видео</a>
       : <div className="vwhy">
