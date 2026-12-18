@@ -1,0 +1,18 @@
+/* «Пригласить» (HEAD 08.12): кого зовём → откуда → текст со ссылкой → WhatsApp / Telegram / скопировать */
+.ivhub { display: flex; flex-direction: column; gap: 10px; }
+.ivhub h2 { margin: 2px 0 0; }
+.ivhub h3 { margin: 2px 0 0; font-size: 16px; }
+.ivtop { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.ivtop .mini { width: auto; flex: none; }
+.ivwho, .ivfrom { display: flex; flex-wrap: wrap; gap: 6px; }
+.ivwho button, .ivfrom button { width: auto; padding: 9px 14px; border-radius: 99px; background: var(--alt); color: var(--text); border: 1px solid var(--line); font-size: 14px; font-weight: 600; }
+.ivfrom button { padding: 6px 11px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.ivwho button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ivfrom button.on { background: var(--text); border-color: var(--text); color: var(--bg); }
+.ivlab { margin: 4px 0 -4px; }
+.ivtext { margin: 2px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--alt); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.ivbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ivbtns .btn, .ivbtns button { width: 100%; text-align: center; justify-content: center; }
+.ivnote { margin: 0; }
+.ivknown { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ivknown > .mini { width: auto; align-self: flex-start; }

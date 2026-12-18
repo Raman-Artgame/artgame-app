@@ -1,0 +1,82 @@
+"""TikTok-агент (HEAD 04.12): утверждённый ролик — в черновики TikTok в день выхода, SMM — в бот; «Вышло» по статусу."""
+import time
+from datetime import datetime, timezone
+
+from conftest import hdr
+
+from artgame import db, mkttiktok, notify
+
+
+def test_tiktok_drafts_and_publish(client, monkeypatch):
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    smm = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
+    client.post(f"/api/people/{smm}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
+    sent, calls, puts = [], [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
+    monkeypatch.setattr(mkttiktok, "TOKEN", lambda data: {"access": "A2", "access_until": time.time() + 3600, "refresh": "R2",
+                                                         "refresh_until": time.time() + 9e6, "open_id": "o"})
+    monkeypatch.setattr(mkttiktok, "FETCH", lambda fid: (b"x" * 1000, "video/mp4") if fid == 501 else None)
+    monkeypatch.setattr(mkttiktok, "PUT", lambda url, data, mime, chunk, count: puts.append((url, len(data), chunk, count)))
+
+    def api(token, path, body):
+        calls.append((token, path, body))
+        if path.endswith("init/"):
+            return {"publish_id": "v_inbox_1", "upload_url": "https://up.example/1"}
+        return {"status": "PUBLISH_COMPLETE", "publicaly_available_post_id": [7311]}
+    monkeypatch.setattr(mkttiktok, "API", api)
+    with db.pool.connection() as c:
+        # просроченный доступ — агент сам обновляет по refresh
+        mkttiktok._put(c, "tiktok_auth", {"access": "A1", "access_until": time.time() - 10, "refresh": "R1", "refresh_until": time.time() + 9e6})
+        mkttiktok._put(c, "tiktok_user", {"username": "artgame.kz"})
+        for pid, st, fids in ((801, "approved", [501]), (802, "pending", [501]), (803, "approved", [999])):
+            c.execute("""INSERT INTO mkt_posts (id, title, channel, kind, plan_date, status, author_id, file_ids, caption)
+                         VALUES (%s, %s, 'tiktok', 'reels', current_date, %s, %s, %s, 'Роспись кофейни #artgame')""",
+                      (pid, f"Ролик {pid}", st, smm, fids))
+        c.execute("UPDATE people SET tg_id=2000 WHERE id=%s", (smm,))
+    done = mkttiktok.to_drafts(datetime.now(timezone.utc))
+    assert done == [801]                                    # не утверждённый — ждёт; без видео — ошибка с причиной
+    assert calls[0][0] == "A2" and calls[0][2]["source_info"] == {"source": "FILE_UPLOAD", "video_size": 1000, "chunk_size": 1000, "total_chunk_count": 1}
+    assert puts == [("https://up.example/1", 1000, 1000, 1)]
+    assert any("черновиках TikTok" in t and "#artgame" in t for _, t in sent)
+    with db.pool.connection() as c:
+        assert c.execute("SELECT pub_error FROM mkt_posts WHERE id=803").fetchone()["pub_error"].startswith("нет готового видео")
+        assert mkttiktok._get(c, "tiktok_auth")["refresh"] == "R2"
+    assert mkttiktok.to_drafts() == []                      # второй раз не отправляем
+    assert mkttiktok.check() == 1
+    with db.pool.connection() as c:
+        p = c.execute("SELECT status, url FROM mkt_posts WHERE id=801").fetchone()
+    assert p["status"] == "published" and p["url"] == "https://www.tiktok.com/@artgame.kz/video/7311"
+
+
+def test_chunks():
+    assert mkttiktok._chunks(3_000_000) == (3_000_000, 1)
+    assert mkttiktok._chunks(200 * 1024 * 1024) == (mkttiktok.CHUNK, 20)
+
+
+def test_connect_and_callback(client, monkeypatch):
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    monkeypatch.setattr(mkttiktok.settings, "tiktok_client_key", "ck")
+    monkeypatch.setattr(mkttiktok, "TOKEN", lambda data: {"access": "A", "access_until": time.time() + 3600, "refresh": "R",
+                                                         "refresh_until": time.time() + 9e6, "got": data["code"]})
+    url = client.post("/api/mkt/tiktok/connect", json={}, headers=hdr(1000)).json()["url"]
+    st = url.split("state=")[1]
+    assert "client_key=ck" in url and "video.upload" in url
+    assert "устарела" in client.get("/api/mkt/tiktok/callback", params={"code": "c", "state": "чужая"}).text
+    url = client.post("/api/mkt/tiktok/connect", json={}, headers=hdr(1000)).json()["url"]
+    st = url.split("state=")[1]
+    assert "подключён" in client.get("/api/mkt/tiktok/callback", params={"code": "c1", "state": st}).text
+    assert client.get("/api/mkt/tiktok", headers=hdr(1000)).json()["connected"]
+
+
+def test_keys_from_head(client):
+    """HEAD 04.12: ключи TikTok вставляются в «Площадках», а не на сервере."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    head = hdr(1000)
+    r = client.post("/api/mkt/tiktok/keys", json={"client_key": "awabc123def", "client_secret": "s3cr3t-abcdefghijklmn"}, headers=head)
+    assert r.status_code == 200
+    assert mkttiktok._app() == ("awabc123def", "s3cr3t-abcdefghijklmn")
+    assert client.post("/api/mkt/tiktok/keys", json={"client_key": "a b", "client_secret": "x"}, headers=head).status_code == 422
+    s = client.get("/api/mkt/tiktok", headers=head).json()
+    assert s["keys"] and s["redirect"].endswith("/api/mkt/tiktok/callback") and "secret" not in str(s)
+    u = client.post("/api/mkt/tiktok/connect", json={}, headers=head).json()["url"]
+    assert "client_key=awabc123def" in u

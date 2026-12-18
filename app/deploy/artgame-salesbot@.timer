@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: бот продаж каждые 2 минуты (%i)
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=2min
+
+[Install]
+WantedBy=timers.target
