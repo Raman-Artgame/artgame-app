@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Sheet } from './ui.jsx'
 import { ClientBriefPage } from './brief.jsx'
+import { MeasureView } from './measure.jsx'
 import { cleanTitle, loadToday } from './crm.jsx'
 import { Gallery, Viewer, uploadBig } from './objects.jsx'
 import { CamLabel } from './camera.jsx'
@@ -468,6 +469,7 @@ function TaskSheet({ t, d, team, me, onClose, onDone }) {
       {t.note ? <p className="dtnote">{t.note}</p> : !tags.length && <p className="small muted">МОП ничего не написал — спросите кнопкой «Вопрос МОП».</p>}
       {t.tz_by && <p className="small muted">дополнил(а) {t.tz_by}</p>}</div>
     <ClientBrief t={t} />
+    <MeasureView dealId={t.deal_id} />
     <p className="dtcap dtfiles">Материалы{t.materials ? ` · ${t.materials}` : ''}</p>
     <Materials dealId={t.deal_id} canAdd={mine} />
     <AiDrafts t={t} mine={mine} />

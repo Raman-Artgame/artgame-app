@@ -2578,3 +2578,22 @@ body.web .partywrap { max-width: 760px; }
 .mbtns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 120px; }
 .mbtns > button.mini { margin: 0; }
 .mbtns > button.mini:first-child:not(:last-child):not([aria-label]) { flex-basis: 100%; white-space: nowrap; }
+
+/* Замер на объекте (HEAD 18.12): стены карточками, размеры в ряд, итог площади на виду */
+.msh { margin: 18px 0 4px; font-size: 15px; }
+.mswall { margin: 8px 0; }
+.mshead { display: flex; align-items: center; gap: 8px; }
+.mshead b, .mshead .dtcap { flex: 1; }
+.mshead button { width: auto; }
+.msnums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.msnums.two { grid-template-columns: 1fr 1fr; }
+.msnums label { font-size: 12px; margin-top: 0; }
+.msnums input { min-width: 0; }
+@media (max-width: 420px) { .msnums { grid-template-columns: 1fr 1fr; } }
+.mstotal { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 14px; margin: 10px 0; border-radius: var(--r2); background: var(--alt); border: 1px solid var(--line); }
+.mstotal b { font-size: 20px; }
+.mssave { position: sticky; bottom: 0; background: var(--surface); padding: 10px 0 4px; }
+.mstable { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.mstable td { padding: 5px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+.mstable td:last-child { text-align: right; white-space: nowrap; }
+.msbtn { margin-top: 8px; }
