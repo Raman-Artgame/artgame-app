@@ -52,7 +52,8 @@ PLAN_SCHEMA = {"type": "object", "properties": {"posts": {"type": "array", "item
     "required": ["day", "slot", "pillar", "topic", "angle", "objects", "media", "photos"], "additionalProperties": False}},
     "why": {"type": "string"}}, "required": ["posts", "why"], "additionalProperties": False}
 TEXT_SCHEMA = {"type": "object", "properties": {"texts": {"type": "array", "items": {"type": "object", "properties": {
-    "n": {"type": "integer"}, "text": {"type": "string"}}, "required": ["n", "text"], "additionalProperties": False}}},
+    "n": {"type": "integer"}, "drafts": {"type": "array", "items": {"type": "string"}}, "text": {"type": "string"}},
+    "required": ["n", "drafts", "text"], "additionalProperties": False}}},
     "required": ["texts"], "additionalProperties": False}
 REPLY_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["thanks", "question", "order", "spam", "other"]},
     "draft": {"type": "string"}}, "required": ["kind", "draft"], "additionalProperties": False}
@@ -130,7 +131,7 @@ WAIT = 30            # секунд между контейнером и пуб�
 
 def _ai(kind: str, system: str, user: str, schema: dict, max_tokens: int = 4000) -> dict:
     from . import ai
-    r = ai.client(timeout=150).messages.create(
+    r = ai.client(timeout=600).messages.create(     # Fable думает дольше; всё в фоне (bgjob), экран не ждёт
         model=ai.model(kind), max_tokens=max_tokens, output_config={"format": {"type": "json_schema", "schema": schema}},
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": user}])
     if r.stop_reason == "refusal":
@@ -206,7 +207,7 @@ def per_day() -> int:
 
 
 def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
-    """Opus — план, Sonnet — тексты. HEAD 07.12: сначала фото-банк красивых кадров, посты пишутся ОТ фото.
+    """Fable — план и тексты (HEAD 18.12): на каждый пост 3 разных черновика, в пост — лучший, доведённый. HEAD 07.12: сначала фото-банк красивых кадров, посты пишутся ОТ фото.
     Возвращает [{day, slot, pillar, topic, text, media, objects, photos}]."""
     bank = bank or []
     ctx = context(conn, week)
@@ -221,7 +222,7 @@ def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
               "если этого нет на кадрах. Пост-мысль или вопрос с фото — кадр как настроение, в тексте не описывай того, чего на нём нет, "
               "и объект не называй. Каждый кадр — один раз за неделю. video — готовый ролик объекта: objects — номер объекта "
               "(только если видео > 0), photos пусто. none — чистый текст, photos пусто (не больше трети постов). "
-              "HEAD 04.12: называть наш объект — не больше одного поста из шести.", PLAN_SCHEMA)
+              "HEAD 04.12: называть наш объект — не больше одного поста из шести.", PLAN_SCHEMA, 32000)
     _rec(conn, "threads_plan", plan)
     posts = plan["posts"][:7 * per_day()]
     def shown(p):
@@ -229,7 +230,9 @@ def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
         return f" | на фото: {'; '.join(d)}" if d else ""
     lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}{shown(p)}" for i, p in enumerate(posts))
     txt = AI("threads_post", VOICE, ctx + f"\nНапиши тексты постов по плану (до {MAX} знаков каждый, n — номер). Если указано "
-             "«на фото» — текст только про то, что на этих кадрах:\n" + lst, TEXT_SCHEMA, 8000)
+             "«на фото» — текст только про то, что на этих кадрах.\nНа каждый пост сначала 3 по-настоящему разных черновика (drafts): "
+             "другой заход, другая деталь, другая длина. Потом выбери тот, что сильнее цепляет и меньше всего похож на рекламу и нейросеть, "
+             "доведи его и положи в text (HEAD 18.12: «чтобы сразу были классные варианты»):\n" + lst, TEXT_SCHEMA, 48000)
     _rec(conn, "threads_post", txt)
     by = {t["n"]: t["text"].strip()[:MAX] for t in txt["texts"]}
     return [{**p, "text": by[i]} for i, p in enumerate(posts) if by.get(i)]
