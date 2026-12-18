@@ -75,6 +75,30 @@ def closing(msgs: list) -> bool:
     return bool(last and last["who"] == "client" and last["text"] and CLOSING.match(last["text"].strip()))
 
 
+# Instagram-сторис (HEAD 18.12: «бот ересь пишет»): Ваззап присылает упоминание нас в чужой сторис как «You mentioned in
+# the story» + видео, а ответ на нашу сторис — «Reply to video story\r\n<текст>». Видео бот не видит, это не заявка: партнёры
+# (hantso.media), знакомые, сотрудники отмечают нас, а бот отвечал продажей и по 2–3 раза «видео не вижу». Теперь такое
+# сообщение — who="story": бот клиенту не пишет, МОП не дёргает, «горит» не загорается. Ответ на сторис с вопросом
+# («сколько стоит такое?», «хочу так же») — обычное сообщение клиента.
+STORY_MENTION = re.compile(r"^\s*(?:you (?:were )?mentioned(?: you)? in (?:the|their|your|a|his|her) story|mentioned you in (?:their|a|his|her) story|"
+                           r"story mention|(?:пользователь )?упомянул\w*(?:\(-а\))? вас в (?:своей )?истори\w*)\s*[.!]?\s*$", re.I)
+STORY_REPLY = re.compile(r"^\s*(?:reply to (?:\w+ )?story|replied to your story|ответил\w*(?:\(-а\))? на (?:вашу )?истори\w*|ответ на (?:вашу )?истори\w*)"
+                         r"\s*[:\-]?\s*", re.I)
+STORY_ASK = re.compile(r"\?|сколько|цен[аыуе]|стоим|прайс|расч[её]т|хочу|хотим|хотел|нужн|надо|можно ли|закаж|заказ|сдела|"
+                       r"роспис|расписа|печат|картин|интерес|связат|номер|телефон|адрес|где вы|как с вами|қанша|бағас", re.I)
+
+
+def story(text: str) -> tuple[bool, str] | None:
+    """Сообщение-сторис → (шум, текст): шум — упоминание или ответ на сторис без вопроса. None — обычное сообщение."""
+    if STORY_MENTION.match(text or ""):
+        return True, "(упомянул нас в сторис)"
+    m = STORY_REPLY.match(text or "")
+    if not m:
+        return None
+    rest = text[m.end():].strip()
+    return (not STORY_ASK.search(rest)), f"(ответ на сторис) {rest}".strip()
+
+
 JOB = re.compile(r"ваканси|ищу работу|ищете (?:художник|сотрудник|мастер)|возьмёте на работу|возьмете на работу|"
                  r"требуются|нужны (?:художник|сотрудник)|хочу (?:у вас )?работать|резюме|портфолио.*работ|подработ", re.I)
 
@@ -168,8 +192,13 @@ def parse(hist: dict) -> dict:
         params = m.get("params") if isinstance(m.get("params"), dict) else {}
         fids = params.get("fileId") or []
         kinds = [files.get(str(i), "file") for i in fids]
+        body = clean(text)
+        st_ = story(body) if who == "client" else None
+        if st_:
+            who, body = ("story" if st_[0] else who), st_[1]
+            kinds = [] if st_[0] else kinds   # видео чужой сторис — не фото стены клиента
         msgs.append({"id": int(m["id"]) if str(m.get("id") or "").isdigit() else 0, "at": chats._dt(m.get("date")),
-                     "who": who, "text": clean(text), "files": kinds,
+                     "who": who, "text": body, "files": kinds,
                      "comment": who == "client" and text.lstrip().startswith("Комментарий к"),
                      "mid": str((params.get("connectorMid") or [""])[0] or ""),
                      "audio": [int(i) for i in fids if str(i).isdigit() and int(i) in audio]})
@@ -229,10 +258,17 @@ def tag_bot(msgs: list, bot_texts: list[str]) -> None:
             m["who"] = "bot"
 
 
+def repeat(text: str, sent: list[str]) -> bool:
+    """Бот уже писал в этот диалог то же по смыслу (HEAD 18.12: «видео не вижу» по 2–3 раза) — второй раз не шлём."""
+    from difflib import SequenceMatcher
+    a = re.sub(r"\W+", " ", (text or "").lower()).strip()
+    return bool(a) and any(SequenceMatcher(None, a, re.sub(r"\W+", " ", (x or "").lower()).strip()).ratio() >= 0.6 for x in sent)
+
+
 def waiting_since(msgs: list) -> datetime | None:
     w = None
     for m in reversed(msgs):
-        if m["who"] == "system":
+        if m["who"] in ("system", "story"):   # сторис-упоминание — не вопрос, ответа не ждёт
             continue
         if m["who"] != "client":
             break
@@ -455,7 +491,9 @@ SYSTEM = """Ты — ассистент студии росписи ARTGAME (К�
 - Не дезинформируй (HEAD 03.12: «по делу и не дезинформировал»): цены, сроки, условия, гарантию, адреса, что входит в работу и что мы умеем — говори ТОЛЬКО то, что есть в этих правилах, скриптах, шпаргалке и блоке «Сейчас». Чего там нет — не придумывай и не угадывай: handover=true, клиенту «уточню у менеджера, он ответит КОГДА», в reason — чего не хватило. Не обещай за менеджера (сроки, скидки, бесплатный эскиз, выезд). Отвечай на то, что клиент спросил, коротко, без воды.
 - Цифры (ЦЕНА, ВЫЕЗД) — ориентир, а не окончательная цена (HEAD 03.12: «значения использовать мягко»): всегда «от», «ориентировочно», «в среднем» и добавляй, что точную сумму менеджер посчитает после фото, размеров или замера — по факту она бывает другой (сложность рисунка, высота, поверхность, сроки). Не называй итоговую сумму и не складывай свои расчёты.
 - Голосовые клиента расшифрованы автоматически: текст с пометкой «(голосовое)». Расшифровка может быть с ошибками — отвечай по сути; если смысл неясен, переспроси одну деталь. Если пришло [audio] без расшифровки — поблагодари и попроси коротко написать главное текстом (город, что хотите сделать), голосовые послушает менеджер. Не делай вид, что прослушал.
-- Реакция в директ без вопроса (эмодзи, «красиво», «вау») — тёплый интерес, reply НЕ пустой: коротко поблагодари и спроси, что хотели бы у себя (роспись, печать, картина) и для какого помещения; дай ссылку РАБОТЫ. Комментарии под постами сюда не приходят — на них бот отвечает сам смайликом под комментарием.
+- Реакция в директ без вопроса (эмодзи, «красиво», «вау») от НОВОГО человека — коротко поблагодари и спроси, что хотели бы у себя (роспись, печать, картина) и для какого помещения; дай ссылку РАБОТЫ. Один раз: если ты уже писал этому человеку такое или похожее — reply пустой.
+- Упоминания нас в сторис и ответы на наши сторис без вопроса («(упомянул нас в сторис)», «(ответ на сторис) …») — это не заявка (партнёры, знакомые, сотрудники): reply пустой. Видео из сторис ты не видишь — никогда не пиши «видео не вижу», «напишите текстом». Комментарии под постами сюда не приходят — на них бот отвечает сам смайликом под комментарием.
+- Не повторяйся: если по смыслу это уже было в твоих прошлых сообщениях (Ассистент) — reply пустой.
 - Если на вопрос «вы бот?» — «Я ассистент ARTGAME, менеджер подключится и продолжит».
 - Если клиент уже получил финал и пишет «спасибо/ок» — reply пустой.
 Ответ — JSON по схеме. В facts — только то, что клиент прямо сказал."""
@@ -475,7 +513,7 @@ SCHEMA = {"type": "object", "additionalProperties": False,
 
 
 def transcript(p: dict, limit: int = 40) -> str:
-    who = {"client": "Клиент", "out": "Менеджер", "bot": "Ассистент"}
+    who = {"client": "Клиент", "out": "Менеджер", "bot": "Ассистент", "story": "Клиент"}
     lines = []
     for m in p["msgs"][-limit:]:
         if m["who"] == "system":
@@ -730,6 +768,21 @@ def _dialogs() -> list[dict]:
     return out
 
 
+def _junk(ids: list[int]) -> set[int]:
+    """Лиды в «Некачественном лиде» (JUNK): МОП так помечает своих, партнёров, спам — бот им не пишет (HEAD 18.12, hantso.media)."""
+    if not ids:
+        return set()
+    try:
+        rows = bx.read_all("crm.lead.list", {"filter": {"ID": sorted(set(ids)), "STATUS_ID": "JUNK"}, "select": ["ID"]}, fresh=True)
+    except Exception as ex:  # noqa: BLE001 — не прочитали статус: работаем как раньше
+        print("salesbot junk:", str(ex)[:120])
+        return set()
+    return {int(r["ID"]) for r in rows if str(r.get("ID") or "").isdigit()}
+
+
+JUNK = _junk  # тесты подменяют
+
+
 def _people(conn) -> tuple[dict, list]:
     by_bx = {int(r["bitrix_user_id"]): dict(r) for r in conn.execute(
         "SELECT id, tg_id, bitrix_user_id, role_code FROM people WHERE status='active' AND bitrix_user_id IS NOT NULL").fetchall()}
@@ -951,6 +1004,9 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         c = compose(p, f, v, channel, now)
         if c.get("job"):
             return done   # следующий проход отправит анкету
+        if c.get("reply") and repeat(c["reply"], [r["text"] for r in mine]):
+            done.append("repeat")
+            return done
         if c.get("reply"):
             ok = client_send(c["reply"])
             done.append("sent" if ok else "draft")
@@ -992,6 +1048,9 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             done.append(f"day:{kind}:{'sent' if ok else 'draft'}")
             return done
         c = compose_once()
+        if c.get("reply") and not c.get("job") and repeat(c["reply"], [r["text"] for r in mine]):
+            done.append("day:repeat")
+            return done
         if c.get("reply") and not c.get("job"):
             ok = client_send(c["reply"])
             save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(c.get("handover")))
@@ -1095,13 +1154,16 @@ def run(now: datetime | None = None) -> dict:
         hist = (j or {}).get("result") if isinstance(j, dict) else None
         if isinstance(hist, dict):
             hists[d["sid"]] = hist
+    junk = JUNK([d["eid"] for d in ds if d["entity"] == "lead"])
+    for d in ds:
+        d["junk"] = d["entity"] == "lead" and d["eid"] in junk
     out = {"dialogs": len(ds), "done": {}}
     with db.pool.connection() as conn:
         by_bx, heads = _people(conn)
         if settings.salesbot_on:
             for d in ds:
-                if d["sid"] not in hists:
-                    continue
+                if d["sid"] not in hists or d.get("junk"):
+                    continue   # лид в «Некачественном» (свои, партнёры, спам) — бот молчит (HEAD 18.12)
                 try:
                     r = handle(d, hists[d["sid"]], v, now, conn, by_bx, heads)
                 except Exception as ex:  # noqa: BLE001 — один сломанный диалог не мешает остальным

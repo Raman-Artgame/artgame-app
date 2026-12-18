@@ -65,7 +65,7 @@ def tail(msgs: list) -> list:
     """Сообщения клиента после нашего последнего (то, на что сейчас отвечаем)."""
     out = []
     for m in reversed(msgs):
-        if m["who"] == "system":
+        if m["who"] in ("system", "story"):
             continue
         if m["who"] != "client":
             break
@@ -320,6 +320,10 @@ def from_dialog(res: dict) -> list:
         kinds = [files.get(str(i), "file") for i in fids]
         t = salesbot.clean(text)
         t = re.sub(r"^SYSTEM WZ\s*=+\s*", "", t)
+        st_ = salesbot.story(t) if who == "client" else None
+        if st_:
+            who, t = ("story" if st_[0] else who), st_[1]
+            kinds = [] if st_[0] else kinds
         out.append({"id": int(m.get("id") or 0), "at": chats._dt(m.get("date")), "who": who, "text": t, "files": kinds,
                     "audio": [int(i) for i in fids if str(i).isdigit() and files.get(str(i)) == "audio"]})
     out.sort(key=lambda x: (x["at"].timestamp() if x["at"] else 0, x["id"]))

@@ -338,6 +338,8 @@ def run(conn, dialogs: list[dict], hists: dict, v: dict, now: datetime) -> dict:
         if not isinstance(hist, dict):
             continue
         seen.add(d["sid"])
+        if d.get("junk"):
+            continue   # «Некачественный лид» — свои/партнёры/спам, не горит (HEAD 18.12)
         try:
             ent_id = str((hist.get("chat") or {}).get(str(hist.get("chatId")), {}).get("entityId") or "")
             line = ent_id.split("|")[1] if ent_id.count("|") >= 2 else ""
