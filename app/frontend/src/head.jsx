@@ -93,7 +93,6 @@ export function Pulse({ me, pulse, go }) {
   const fbList = fb ?? p.feedback ?? [], fbNew = fbList.filter(f => f.status === 'new').length
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
-    p.design_late?.length && { list: p.design_late, t: `Дизайн просрочен: ${p.design_late.length}`, s: 'срок эскиза прошёл · дизайнеру бот напоминает каждое утро · нажмите — список', hot: true, red: true },
     p.advances?.length && { act: 'adv', t: `Просят аванс: ${p.advances.length}`, s: 'в пределах наработанного за месяц · одобрить или отказать здесь, выплатить — в ФОТ', hot: true },
     p.contracts?.length && { act: 'contracts', t: `Договоры на утверждение: ${p.contracts.length}`, s: 'открыть файл · «Утвердить» — ляжет в сделку, МОП отправит клиенту · «Вернуть» — с комментарием', hot: true },
     p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
