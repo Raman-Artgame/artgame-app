@@ -10,6 +10,7 @@ import { DoneBox, WallsLine, normText } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
 import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
+import { MeasureView } from './measure.jsx'
 import { TalentBase } from './hrbase.jsx'
 
 // «Проекты» — общая вкладка (HEAD 06.11): кто где находится и сколько дней осталось до сдачи. Данные — сделки в работе
@@ -235,6 +236,7 @@ function ProjectCard({ x, me, back, openDeal }) {
     {!mkt && x.id > 0 && <ProdBox key={prodKey} id={x.id} me={me} />}
     {me && x.id > 0 && (mkt || me.role_code === 'head' || isGip(x, me)) && <ShootsBox id={x.id} />}
     {!mkt && <>
+    {me && x.id > 0 && <MeasureView dealId={x.id} card />}
     {me && x.id > 0 && <DesignBox id={x.id} me={me} obj={{ id: x.id, title: x.title }} />}
     {me && x.id > 0 && <MaterialsBox id={x.id} head={me.role_code === 'head' && !me._view_as} />}
     {me && x.id > 0 && <TripBox id={x.id} />}

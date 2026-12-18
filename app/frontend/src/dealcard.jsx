@@ -16,6 +16,7 @@ import { CatalogSend } from './catalogs.jsx'
 import { ReplyBox, takeReply } from './reply.jsx'
 import { STEP_SCR } from './steplines.jsx'
 import { FromTalks } from './fromtalks.jsx'
+import { MeasureBox, MeasureSheet } from './measure.jsx'
 
 // Карточка сделки = единственное рабочее поле МОП (HEAD 06.11, вариант А). Тёмная шапка с шагами, нажатие на шаг открывает
 // его панель: Клиент → Расчёт → КП → Договор → Оплата → В работе. Расчёт считает сервер по «Значениям» и пишет в Битрикс;
@@ -691,6 +692,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       {moreActs && <div className="dealbtns wrapbtns moreacts">
         <button className="ghost" onClick={() => setSheet({ kind: 'fill' })}>Заполнить карточку</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты</button>
+        <button className="ghost" onClick={() => setSheet({ kind: 'measure' })}>Замер</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'note' })}>Заметка</button>
         <button className="ghost" onClick={() => setSheet({ kind: 'stage' })}>Стадия</button>
         {d.can_manager && <button className="ghost" onClick={() => setSheet({ kind: 'manager' })}>МОП сделки</button>}
@@ -710,6 +712,8 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       <div className="hint"><div><b>Шаг 1–3.</b> Ответить в течение 30 минут, узнать помещение, город, площадь и фото стены; назвать ориентир по лестнице цены; договориться о следующем касании.</div></div>
       <Qualify key={d.modified} d={d} onDone={() => load(true)} />
       <button className="ghost clientbtn" onClick={() => setSheet({ kind: 'client' })}>Клиент и реквизиты: {c.type || 'Физлицо'}{c.name ? ' · ' + c.name : ''}</button>
+      {/* замер на объекте (HEAD 18.12): размеры по стенам, фото, поверхность, пожелания — видят дизайнер и бригада */}
+      <MeasureBox key={'ms' + d.modified} d={d} onSaved={said} />
     </div>}
     {cur === 'client' && <CatalogSend d={d} portal={portal} />}
     {cur === 'calc' && <CalcSum d={d} saved={calc} open={setTools} onDone={said} />}
@@ -788,6 +792,7 @@ export function DealCard({ id, back, place, openTools, openProject }) {
       onClient={() => setSheet({ kind: 'client' })} onStep={k => { setSheet(null); setPanel(k) }} onProd={() => setSheet({ kind: 'prod' })}
       onDesign={() => { setSheet(null); setTimeout(() => document.querySelector('.dtdeal')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50) }} />}
     {sheet?.kind === 'prod' && <ProductionSheet dealId={d.id} noAdvance={sheet.noAdvance} onClose={() => setSheet(null)} onDone={said} onFill={() => setSheet({ kind: 'fill' })} />}
+    {sheet?.kind === 'measure' && <MeasureSheet dealId={d.id} deal={d} onClose={() => setSheet(null)} onSaved={(r, t) => said(t)} />}
     {sheet?.kind === 'note' && <NoteSheet d={d} initial={sheet.text} onClose={() => setSheet(null)} onDone={said} />}
     {sheet?.kind === 'pay' && <PaySheet d={d} slot={sheet.slot} onClose={() => setSheet(null)} onDone={said} />}
   </>
