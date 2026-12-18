@@ -54,8 +54,7 @@ def pulse(p: dict = Depends(require_head)):
         # кандидаты (HEAD 26.11): новые анкеты и те, кто ждёт ответа дольше 2 дней («ответим за 2 дня»)
         from .folderguard import problems as folder_problems   # сторож папок сделок (HEAD 27.11)
         folders = folder_problems(conn)
-        from .designtasks import late as design_late_tasks   # сроки дизайна (HEAD 28.11)
-        design_late = design_late_tasks(conn)
+        # сроки дизайна на Пульт больше не идут (HEAD 18.12 «не перегружай»): их видит Главный дизайнер на доске, дизайнеру напоминает бот
         from . import crewlimit   # лимит людей на объекте (HEAD 30.11)
         crew_more, shifts_over = crewlimit.pending(conn), crewlimit.shifts_over(conn)
         from .kpsum import asks as kp_sum_asks   # сумма из файла КП — только с «да» HEAD (04.12)
@@ -99,7 +98,7 @@ def pulse(p: dict = Depends(require_head)):
         week = one("""SELECT count(*) FILTER (WHERE status='approved') AS approved, count(*) FILTER (WHERE status='rejected') AS rejected,
                              count(DISTINCT person_id) AS people
                       FROM shifts WHERE started_at > now() - interval '7 days' AND status<>'cancelled'""")
-    return {"advances": advances, "contracts": contracts, "kp_sums": kp_sums, "folders": folders, "design_late": design_late, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
+    return {"advances": advances, "contracts": contracts, "kp_sums": kp_sums, "folders": folders, "crew_more": crew_more, "shifts_over": shifts_over, "no_crew": no_crew, "pending": pending, "review": {**rv, "expenses_sum": float(rv["expenses_sum"]), "payments_sum": float(rv["payments_sum"])},
             "catalogs": catalogs, "closing": closing, "design_wait": design_wait, "media": media, "posts": posts, "adrep": adrep, "hr": {"new": hr["new"], "waiting": hr["waiting"], "trial_late": hr["trial_late"], "guest_wait": hr["guest_wait"], "trial_done": hr["trial_done"], "co_new": hr["co_new"], "interview_late": hr["interview_late"], "noapp": hr["noapp"], "agree_late": hr.get("agree_late", 0)}, "feedback": feedback, "script_props": script_props, "dm": dm,
             "bills": bills, "today": today, "team": team, "feed": feed, "week": week}
 
