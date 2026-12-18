@@ -495,3 +495,44 @@ def test_lead_taken_when_human_answered(client, monkeypatch):
         assert sb.take_answered(c, ds, {1: human, 2: botonly, 3: human}) == [501]
     upd = [p for m, p in calls if m == "crm.lead.update"]
     assert upd == [{"id": 501, "fields": {"STATUS_ID": "UC_CNPAQ4"}, "params": {"REGISTER_SONET_EVENT": "Y"}}]
+
+
+def test_instagram_story_mentions_silent(env):
+    """HEAD 18.12: упоминание в сторис и ответ на сторис без вопроса (партнёр hantso.media, знакомые) — бот не пишет
+    продажей и не повторяет «видео не вижу»; МОП не дёргает. Ответ на сторис с вопросом — обычный клиент."""
+    tgs, sent = env
+    ig = WZ.replace("whatsapp/77001112233", "instagram/liko")
+    h = hist([("system", ig, t(30, 21)), ("client", "Reply to video story\r\nГде то я это уже видел", t(30, 21, 40), [9])], line="5")
+    p = sb.parse(h)
+    assert p["msgs"][-1]["who"] == "story" and sb.waiting_since(p["msgs"]) is None
+    assert go(h, t(30, 21, 42)) == [] and not sent
+    h = hist([("system", ig, t(30, 21)), ("client", "You mentioned in the story", t(30, 21, 40), [9])], line="5")
+    assert go(h, t(30, 21, 42), sid=2) == [] and go(h, t(30, 12, 42), sid=2) == [] and not sent and not tgs
+    h = hist([("system", ig, t(30, 21)), ("client", "Reply to story\nСколько стоит такая роспись?", t(30, 21, 40))], line="5")
+    assert sb.parse(h)["msgs"][-1]["who"] == "client"
+    assert go(h, t(30, 21, 42), sid=3) == ["sent"]
+    assert sb.story("Пользователь упомянул вас в своей истории")[0] is True
+
+
+def test_bot_does_not_repeat_itself():
+    assert sb.repeat("Марианна, видео из сторис я, к сожалению, не вижу. Напишите текстом, что вас интересует.",
+                     ["Марианна, спасибо! К сожалению, я не вижу видео из сторис. Напишите, пожалуйста, текстом, что вас интересует."])
+    assert not sb.repeat("В каком городе объект?", ["Здравствуйте! Пришлите фото стены."])
+
+
+def test_junk_lead_silent(client, monkeypatch):
+    """Лид в «Некачественном» (свои, партнёры) — бот не пишет и «горит» не загорается."""
+    from artgame import bx, db, hot
+    from artgame.config import settings
+    if db.pool is None:
+        pytest.skip("нужна база")
+    monkeypatch.setattr(settings, "salesbot_on", True)
+    monkeypatch.setattr(sb, "_dialogs", lambda: [{"sid": 1, "entity": "lead", "eid": 7092, "bx_user": 0}])
+    monkeypatch.setattr(sb, "JUNK", lambda ids: {7092})
+    monkeypatch.setattr(bx, "read_many", lambda *a, **k: ({"s1": {"result": hist([("client", "Привет", t(30, 21))])}}, ""))
+    monkeypatch.setattr(sb, "handle", lambda *a, **k: (_ for _ in ()).throw(AssertionError("свой — бот молчит")))
+    seen = []
+    monkeypatch.setattr(hot, "run", lambda conn, ds, hists, v, now: seen.extend(d["junk"] for d in ds) or {})
+    monkeypatch.setattr(sb, "take_answered", lambda *a: [])
+    sb.run()
+    assert seen == [True]

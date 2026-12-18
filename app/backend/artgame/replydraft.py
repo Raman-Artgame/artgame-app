@@ -120,7 +120,7 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
                 _cache.pop(k, None)
     wait = salesbot.waiting_since(p["msgs"])
     shown = [m for m in p["msgs"] if m["who"] != "system" and (m["text"] or m["files"])][-4:]
-    who = {"client": "client", "out": "mop", "bot": "bot"}
+    who = {"client": "client", "out": "mop", "bot": "bot", "story": "client"}
     return {
         "intent": c.get("intent") or "",
         "label": c.get("label") or "",
