@@ -710,11 +710,15 @@ def closing_unprod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
             raise HTTPException(404, "нет такого фото")
         if f["review"] != "approved":
             return {"ok": True, "prod": False}
-        if f["prod_drive_id"] and f["prod_drive_id"] != f["drive_id"]:
-            try:
+        try:
+            if f["prod_drive_id"] and f["prod_drive_id"] != f["drive_id"]:
                 drive.Drive().trash(f["prod_drive_id"])
-            except Exception as ex:  # noqa: BLE001
-                raise drive.fail(ex)
+            elif f["prod_drive_id"] and f.get("media_type") != "reels":   # своё HEAD лежит прямо в «Продакшн» (18.12) — перенести в «Отчёты»
+                d = drive.Drive()
+                obj = conn.execute("SELECT * FROM objects WHERE id=%s", (deal_id,)).fetchone()
+                d.move(f["drive_id"], drive.folder_of(conn, obj, "media", d))
+        except Exception as ex:  # noqa: BLE001
+            raise drive.fail(ex)
         conn.execute("UPDATE files SET review=NULL, reviewed_by=NULL, reviewed_at=NULL, prod_drive_id=NULL WHERE id=%s", (file_id,))
         db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": False, "via": "closing_unprod", "deal": deal_id,
                                                                    "trashed": f["prod_drive_id"]})

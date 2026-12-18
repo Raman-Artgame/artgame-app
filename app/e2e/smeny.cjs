@@ -19,6 +19,9 @@ async function page(b, id, name, android) {
   await p.addInitScript(([d, name]) => { window.Telegram = { WebApp: { initData: d, initDataUnsafe: { user: { first_name: name } }, ready() {} } } }, [d, name])
   await p.route('https://telegram.org/**', r => r.fulfill({ body: '' }))
   p.on('dialog', dl => dl.accept('Нет чека'))
+  // HEAD 18.12: видео смены уходит прямо в Google (ссылка загрузки от сервера) — здесь Google подменён
+  let up = 0
+  await p.route('https://upload.example/**', r => r.fulfill({ json: { id: 'drvBIGV' + String(++up).padStart(6, '0') } }))
   await p.goto('http://127.0.0.1:4173/')
   return { p, ctx }
 }

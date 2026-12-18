@@ -292,6 +292,12 @@ def ensure_folders(conn, obj: dict, d: Drive | None = None) -> dict:
         folders = {"v": FOLDERS_V}
     if all(k in folders for k in SUBFOLDERS) and obj.get("drive_folder"):
         return folders
+    # HEAD 18.12: фото уходят по три сразу — первые фото нового объекта не должны создать «МЕДИА / Отчёты» дважды.
+    # Один создаёт папки, остальные ждут и берут готовое (из базы или найдут на Диске по имени).
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (7_400_000_000 + obj["id"],))
+    fresh = conn.execute("SELECT drive_folder, folders FROM objects WHERE id=%s", (obj["id"],)).fetchone()
+    if fresh and fresh["drive_folder"] and (fresh["folders"] or {}).get("v") == FOLDERS_V and all(k in fresh["folders"] for k in SUBFOLDERS):
+        return dict(fresh["folders"])
     d = d or Drive()
     root = obj.get("drive_folder") or d.project_folder(obj)
     if not obj.get("drive_folder"):

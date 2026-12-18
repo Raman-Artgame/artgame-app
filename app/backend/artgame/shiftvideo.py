@@ -94,6 +94,8 @@ def add_video(shift_uid: UUID, b: VideoIn, p: dict = Depends(active)):
 # «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео стены не уходило совсем. Теперь телефон, который не сжал,
 # шлёт оригинал: сервер выдаёт ссылку загрузки Google, телефон грузит прямо туда частями и в фоне (обрыв — продолжает с места),
 # потом сообщает «готово», и видео встаёт к стене смены как обычное. Сервер сам файл не пропускает.
+# HEAD 18.12 («загрузка видео очень медленная»): так теперь уходит ЛЮБОЕ видео смены, и сжатое тоже — прямо в Google, без
+# base64 (+33 %) и без второго перегона «наш сервер → Google». add_video с video= остаётся для старых черновиков в телефонах.
 MAX_ORIG = 1_000_000_000   # 1 ГБ: минута 4K с iPhone ~400 МБ, с запасом
 
 
@@ -131,7 +133,7 @@ def big_start(shift_uid: UUID, b: BigVideoIn, request: Request, p: dict = Depend
         name = f"{datetime.now().strftime('%Y-%m-%d %H-%M')} {p['full_name']} — видео {TAG_RU[b.tag]} смены" + (f", стена {b.wall}" if b.wall > 1 else "")
         f = conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, note, status, uploaded_by)
                             VALUES (%s,%s,'photo',%s,%s,%s,%s,'uploading',%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
-                         (uid, obj["id"], name, mime, b.size, f"видео {TAG_RU[b.tag]} смены, без сжатия", p["id"])).fetchone() \
+                         (uid, obj["id"], name, mime, b.size, f"видео {TAG_RU[b.tag]} смены", p["id"])).fetchone() \
             or conn.execute("SELECT * FROM files WHERE client_uid=%s", (uid,)).fetchone()
         if f["status"] == "ready":   # загрузка дошла, а «готово» потерялось — ставим к стене
             _bind(conn, p, s, b.wall, b.tag, f["id"], b.close_kept)

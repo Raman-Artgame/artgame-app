@@ -1,4 +1,5 @@
 """API для сквозного теста: Google Диск подменён памятью."""
+import re
 import uvicorn
 from fastapi import Body, Request
 
@@ -17,7 +18,7 @@ from datetime import date as _date  # noqa: E402
 _team.PHOTO_MUST_FROM = _date(2100, 1, 1)   # селфи обязательно с 13.12 (HEAD 12.12) — проверяет pytest, сценарии экрана не держим
 _main.NDA_ON_ROLE = False      # соглашение маркетолога при входе проверяет pytest, сценарии экрана его не проходят
 
-STORE, PENDING = {}, {}
+STORE, PENDING, SESSIONS = {}, [], []   # PENDING — начатые загрузки по порядку (18.12: «Продакшн» грузит по два файла сразу)
 
 
 class FakeDrive:
@@ -61,12 +62,19 @@ class FakeDrive:
             im = Image.new("RGBA", (2400, 1400), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
             d.ellipse((300, 150, 2100, 1250), fill=(230, 0, 65, 255)); d.rectangle((900, 500, 1500, 900), fill=(20, 20, 30, 255))
             buf = BytesIO(); im.save(buf, "PNG"); data = buf.getvalue()
-        PENDING["next"] = {"parents": [parent], "size": str(size), "mimeType": mime, "data": data, "name": name}
-        return "https://upload.example/session"
+        k = len(SESSIONS)
+        SESSIONS.append({"parents": [parent], "size": str(size), "mimeType": mime, "data": data, "name": name})
+        PENDING.append(SESSIONS[k])
+        return f"https://upload.example/session/{k}"
 
     def meta(self, fid):
         if fid not in STORE and fid.startswith("drvBIG"):
-            STORE[fid] = PENDING.pop("next")
+            m = re.fullmatch(r"drvBIGS(\d+)", fid)   # тест вернул id по номеру сессии загрузки — файлы шли параллельно (18.12)
+            if m:
+                STORE[fid] = SESSIONS[int(m[1])]
+                PENDING.remove(STORE[fid])
+            else:
+                STORE[fid] = PENDING.pop()   # последняя начатая: брошенные загрузки (без сети) не мешают
         return STORE[fid]
 
     def move(self, fid, parent, name=None):

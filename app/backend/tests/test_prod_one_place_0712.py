@@ -17,9 +17,15 @@ def _shift_file(by: int, mime="image/jpeg") -> int:
 
 
 def test_head_upload_goes_straight_to_prod(client, team):  # noqa: F811
+    n0 = len(FakeDrive.store)
     r = upload(client, 1000, "video").json()
     assert r["review"] == "approved"
     assert sum(v["parents"] == ["deal-731/МЕДИА/Продакшн/Видео"] for v in FakeDrive.store.values()) == 1
+    # HEAD 18.12: своё грузится прямо в «Продакшн» — без копии из «Отчётов» (на Диске один файл, ждать копию не надо)
+    assert len(FakeDrive.store) == n0 + 1
+    with db.pool.connection() as c:
+        f = c.execute("SELECT drive_id, prod_drive_id FROM files WHERE id=%s", (r["id"],)).fetchone()
+    assert f["prod_drive_id"] == f["drive_id"]
     assert r["id"] not in {x["id"] for x in client.get("/api/media?scope=review", headers=hdr(1000)).json()["items"]}
 
 

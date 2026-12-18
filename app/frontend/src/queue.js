@@ -119,26 +119,44 @@ export function flush() {  // одна отправка за раз
   return running
 }
 
+// HEAD 18.12 («загрузка фото очень медленная»): фото шли строго по одному — каждое ждало, пока сервер отдаст его в Google
+// (1–3 с), и 10 фото смены ехали полминуты. Теперь фото, которые стоят подряд, уходят по три сразу. «Начать»/«Закончить»,
+// расходы и видео — по одному и по порядку, как раньше: фото к смене всегда идут после самой смены.
+const PHOTO_PATH = /\/(photos|wall-photo)$/
+const PARALLEL = 3
+const isPhoto = x => !x.body.big && PHOTO_PATH.test(x.path)
+
+function sendOne(x) {
+  // слабая сеть: запрос может висеть бесконечно — обрываем и повторяем позже (время — по размеру: видео 3 МБ ≈ 3 мин)
+  const size = x.body.video?.length || x.body.photo?.length || x.body.data?.length || x.body.photo_after?.length || 0
+  return x.body.big ? sendBig(x)
+    : api(x.path, { method: 'POST', body: x.body, timeout: 45000 + size / 20 }).then(() => 'ok', e => (!e.status || e.status >= 500) ? 'wait' : e)
+}
+
 async function doFlush() {
   if (viewAs() && !testAs()) return load().length   // своё неотправленное HEAD отправит, когда вернётся к себе
   await ready
   let q = load()
   while (q.length) {
-    // слабая сеть: запрос может висеть бесконечно — обрываем и повторяем позже (время — по размеру: видео 3 МБ ≈ 3 мин)
-    const size = q[0].body.video?.length || q[0].body.photo?.length || q[0].body.photo_after?.length || 0
-    const res = q[0].body.big ? await sendBig(q[0])
-      : await api(q[0].path, { method: 'POST', body: q[0].body, timeout: 45000 + size / 20 }).then(() => 'ok', e => (!e.status || e.status >= 500) ? 'wait' : e)
-    if (res === 'wait') break   // сеть/сервер — ждём
-    if (res !== 'ok') {
-      const e = res
-      // 4xx — сервер не принял: раньше пропадало молча (HEAD 08.11 «расход никуда не подгрузился») — теперь видно, почему
-      const f = failed(); f.unshift({ path: q[0].path, amount: q[0].body.amount ?? null, note: q[0].body.note || '', error: e.message, at: Date.now() })
-      try { localStorage.setItem(FKEY, JSON.stringify(f.slice(0, 20))) } catch {}
-      window.dispatchEvent(new CustomEvent('artgame:dropped', { detail: e.message }))
-    }
-    const sent = q[0]
-    if (sent.body.big) blobDel(sent.body.client_uid)
-    q = load().filter(x => x !== sent); await save(q)   // пока отправляли, могли добавить новое — не затираем
+    let batch = [q[0]]
+    if (isPhoto(q[0])) { let i = 1; while (i < q.length && batch.length < PARALLEL && isPhoto(q[i])) batch.push(q[i++]) }
+    const res = await Promise.all(batch.map(sendOne))
+    const gone = new Set()
+    let stop = false
+    batch.forEach((x, i) => {
+      const r = res[i]
+      if (r === 'wait') { stop = true; return }   // сеть/сервер — это фото ждёт следующего раза
+      if (r !== 'ok') {
+        // 4xx — сервер не принял: раньше пропадало молча (HEAD 08.11 «расход никуда не подгрузился») — теперь видно, почему
+        const f = failed(); f.unshift({ path: x.path, amount: x.body.amount ?? null, note: x.body.note || '', error: r.message, at: Date.now() })
+        try { localStorage.setItem(FKEY, JSON.stringify(f.slice(0, 20))) } catch {}
+        window.dispatchEvent(new CustomEvent('artgame:dropped', { detail: r.message }))
+      }
+      if (x.body.big) blobDel(x.body.client_uid)
+      gone.add(x)
+    })
+    if (gone.size) { q = load().filter(x => !gone.has(x)); await save(q) }   // пока отправляли, могли добавить новое — не затираем
+    if (stop) break
   }
   return q.length
 }

@@ -30,6 +30,8 @@ async function tab(p, name) {
   await nav.locator('button').last().click()
   await p.locator('.sheetbox').getByRole('button', { name, exact: true }).click()
 }
+// id файла в Google — по номеру сессии загрузки: «Продакшн» грузит по два файла сразу (HEAD 18.12)
+const gid = r => 'drvBIGS' + r.request().url().split('/').pop().padStart(6, '0')
 const vids = (pre, n) => Array.from({ length: n }, (_, i) => ({ name: `${pre} ${i + 1}.mp4`, mimeType: 'video/mp4', buffer: Buffer.from('MP4-' + 'x'.repeat(i + 1)) }))
 
 ;(async () => {
@@ -49,7 +51,7 @@ const vids = (pre, n) => Array.from({ length: n }, (_, i) => ({ name: `${pre} ${
   let big = 300, fail = true
   await s.route('https://upload.example/**', r => {
     if (fail && big === 301) { fail = false; return r.fulfill({ status: 403, body: 'no' }) }
-    return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'drvBIG00000' + (big++) }) })
+    return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: gid(r, big++) }) })
   })
   await tab(s, 'Проекты')
   await s.locator('.pcard', { hasText: '1700' }).first().click()
@@ -70,7 +72,7 @@ const vids = (pre, n) => Array.from({ length: n }, (_, i) => ({ name: `${pre} ${
 
   // 2. Главный: галерея объекта → «Видео» — пачкой
   const l = await open(b, 3100)
-  await l.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'drvBIG00000' + (big++) }) }))
+  await l.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: gid(r, big++) }) }))
   await tab(l, 'Проекты')
   await l.locator('.pcard', { hasText: '1700' }).first().click()
   await l.locator('.segf button', { hasText: /^Видео$/ }).first().click()
@@ -83,7 +85,7 @@ const vids = (pre, n) => Array.from({ length: n }, (_, i) => ({ name: `${pre} ${
   assert.strictEqual(mine.length, 3)
   // 3. HEAD 07.12: «почему в Продакшн я не могу загрузить через проект?» — кнопка во вкладке «Продакшн», у HEAD сразу утверждено
   const h = await open(b, 1000)
-  await h.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'drvBIG00000' + (big++) }) }))
+  await h.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: gid(r, big++) }) }))
   await tab(h, 'Проекты')
   await h.locator('.pcard', { hasText: '1700' }).first().click()
   await h.locator('.segf button', { hasText: /^Продакшн$/ }).first().click()

@@ -12,6 +12,10 @@ class Conn:
 
     def execute(self, sql, args=None):
         self.sql.append((sql, args))
+        return self
+
+    def fetchone(self):   # ensure_folders перечитывает папки после замка (18.12) — в базе их ещё нет
+        return None
 
 
 def fake_bitrix(monkeypatch, deal):

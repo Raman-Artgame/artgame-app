@@ -41,8 +41,7 @@ def test_design_deadlines(client, dz, monkeypatch):  # noqa: F811
     assert "ждёт клиента" in txt[6000] and "Столовая" in txt[6000] and 7100 not in txt
     assert notify.design_deadlines(at(8, 11)) == 0
     assert notify.design_deadlines(at(10, 10)) == 2          # 6 дней ожидания — второе напоминание МОП
-    # Пульт HEAD: просроченные списком
+    # Пульт HEAD: просроченный дизайн больше не показываем (HEAD 18.12) — это у Главного дизайнера
     with db.pool.connection() as c:
         c.execute("UPDATE design_tasks SET deadline = current_date - 2 WHERE id=%s", (b["id"],))
-    late = client.get("/api/head/pulse", headers=hdr(1000)).json()["design_late"]
-    assert [x["id"] for x in late] == [1601] and "Спортзал" in late[0]["title"] and "без дизайнера" in late[0]["title"]
+    assert "design_late" not in client.get("/api/head/pulse", headers=hdr(1000)).json()

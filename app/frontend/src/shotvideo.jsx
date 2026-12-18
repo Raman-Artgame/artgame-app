@@ -14,13 +14,10 @@ const pickMime = () => ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs
   .find(m => { try { return MediaRecorder.isTypeSupported(m) } catch { return false } }) || ''
 
 // у файла из галереи тип бывает пустым (Android) — сервер принимает только video/…: ставим по расширению
-const vtype = f => /^video\//.test(f.type || '') ? f.type : /\.(mov|qt)$/i.test(f.name || '') ? 'video/quicktime' : 'video/mp4'
-const toData = blob => new Promise((ok, no) => {
-  const r = new FileReader()
-  r.onload = () => ok(String(r.result).replace(/^data:([^;,]*)[^,]*,/, `data:${vtype(blob)};base64,`))   // «;codecs=…» серверу не нужен
-  r.onerror = () => no(r.error)
-  r.readAsDataURL(blob)
-})
+const vtype = f => /^video\//.test(f.type || '') ? f.type.split(';')[0] : /\.(mov|qt)$/i.test(f.name || '') ? 'video/quicktime' : 'video/mp4'
+// HEAD 18.12 («загрузка фото и видео очень медленная»): видео больше не превращаем в текст (base64, +33 % к размеру) и не гоним
+// через наш сервер. Файл лежит в телефоне как есть и уходит прямо в Google частями (queue.enqueueBig), сервер только выдаёт ссылку.
+const asVideo = b => new Blob([b], { type: vtype(b) })
 
 // Подсказка: как снять, чтобы и куратор понял, и маркетингу пригодилось
 export function VideoTips({ tag }) {
@@ -81,7 +78,8 @@ export const shrink = (file, onSec) => new Promise((ok, no) => {
 export const hasVid = v => !!(v?.data || v?.big)
 export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, vid, opts) {
   const base = `/shifts/by-uid/${shiftUid}/video`, meta = { client_uid: uuid(), wall, tag, close_kept }
-  if (vid?.big) return enqueueBig(base + '-big', meta, vid.big)
+  if (vid?.big) return enqueueBig(base + '-big', meta, asVideo(vid.big))   // любое видео — прямо в Google (HEAD 18.12)
+  // vid.data — старый черновик формы (до 18.12), видео уже текстом: уходит как раньше, через сервер
   return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
 }
 
@@ -128,18 +126,18 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
       URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
       try {
         const b = await shrink(f, (n, all) => setBusy([n, all]))
-        setBusy(null); return set({ data: await toData(b), url: URL.createObjectURL(b) })
+        setBusy(null); return set({ big: b, url: URL.createObjectURL(b) })
       } catch {
         // HEAD 10.12 (стена 2: «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео не ушло совсем):
         // не сжалось — берём оригинал как есть; уйдёт после «Закончить» частями и в фоне, пока есть сеть
         setBusy(null); return set({ big: f, url: URL.createObjectURL(f), mb: Math.round(f.size / 1048576) })
       }
     }
-    setErr(''); set({ data: await toData(f), url })
+    setErr(''); set({ big: f, url })
   }
   if (value?.data || value?.big) return <div className="vsnap done">
     <video src={value.url} playsInline muted controls preload="metadata" />
-    {value.big && <p className="small muted">Видео большое ({value.mb} МБ), телефон не сжал — уйдёт как есть, частями и в фоне. Догрузку видно в «Кабинете».</p>}
+    {value.mb && <p className="small muted">Видео большое ({value.mb} МБ), телефон не сжал — уйдёт как есть, частями и в фоне. Догрузку видно в «Кабинете».</p>}
     <div className="row small"><span>✓ Видео «{tag === 'after' ? 'после' : 'до'}» снято</span><a onClick={() => { URL.revokeObjectURL(value.url); set(null) }}>Переснять</a></div>
   </div>
   if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>
@@ -161,7 +159,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
             : set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></>}</div>}
     {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); const url = URL.createObjectURL(b)
       if (isWide(await probe(url))) { URL.revokeObjectURL(url); return fault(WIDE) }   // HEAD 14.12: только вертикальное
-      set({ data: await toData(b), url }) }}
+      set({ big: b, url }) }}
       fail={m => { setOpen(false); fault(m) }} />}
   </div>
 }

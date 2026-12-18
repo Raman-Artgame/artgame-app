@@ -198,13 +198,14 @@ class ReviewIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
-def approve(conn, f: dict, p: dict, via: str = "review") -> str | None:
+def approve(conn, f: dict, p: dict, via: str = "review", in_prod: bool = False) -> str | None:
     """В «Продакшн»: копия в «МЕДИА / Продакшн / Фото|Видео» (рилс уже лежит в «МЕДИА / Рилс» — второй копии нет),
-    review=approved; продакшн пришёл — лестница куратору стоп. Звать внутри транзакции, f — строка files FOR UPDATE."""
+    review=approved; продакшн пришёл — лестница куратору стоп. Звать внутри транзакции, f — строка files FOR UPDATE.
+    in_prod — файл уже загружен прямо в «Продакшн» (своё HEAD, files.own_prod): копии нет."""
     if f["review"] == "approved":
         return f.get("prod_drive_id")
     mt = mtype(f)
-    if mt == "reels":
+    if mt == "reels" or in_prod:
         prod_id = f["drive_id"]
     else:
         obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
