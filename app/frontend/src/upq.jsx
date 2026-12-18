@@ -10,28 +10,37 @@ export const isImg = f => (f.type || '').startsWith('image/') || /\.(jpe?g|png|h
 const TNAME = { photo: 'Фото', video: 'Видео', reels: 'Рилс' }
 
 let seq = 0
+const UP_PARALLEL = 2
 // item: { obj, file, type, extra?, after?, err? } — after(файл) после загрузки; — err сразу: файл не подходит (например, не видео)
 export function useUpQueue(onFinish) {
   const [q, setQ] = useState([])
-  const qr = useRef([]), running = useRef(false), alive = useRef(true)
+  const qr = useRef([]), running = useRef(0), alive = useRef(true)
   useEffect(() => () => { alive.current = false }, [])
   const upd = (id, patch) => { qr.current = qr.current.map(x => x.id === id ? { ...x, ...patch } : x); alive.current && setQ(qr.current) }
-  const run = async () => {
-    if (running.current) return
-    running.current = true
+  // HEAD 18.12 («загрузка очень медленная»): два файла сразу, а не строго по одному — пока один ждёт ответа сервера
+  // (ссылка загрузки, сверка на Диске), второй уже едет в Google; на хорошей сети пачка уходит заметно быстрее.
+  const one = async it => {
+    upd(it.id, { st: 'run', pct: 0 })
+    let shown = 0
+    try {
+      const f = await uploadBig(it.obj, 'media', it.file, p => { if (p - shown >= 0.01 || p === 1) { shown = p; upd(it.id, { pct: p }) } }, { media_type: it.type, ...(it.extra || {}) })
+      if (it.after && f?.id) await it.after(f)   // HEAD: своё сразу в «Продакшн» (утверждение)
+      upd(it.id, { st: 'ok', pct: 1 })
+    } catch (e) { upd(it.id, { st: 'err', err: e.message || 'не загрузилось' }) }
+  }
+  const run = () => {
     for (;;) {
+      if (running.current >= UP_PARALLEL) return
       const it = qr.current.find(x => x.st === 'wait')
       if (!it) break
-      upd(it.id, { st: 'run', pct: 0 })
-      let shown = 0
-      try {
-        const f = await uploadBig(it.obj, 'media', it.file, p => { if (p - shown >= 0.01 || p === 1) { shown = p; upd(it.id, { pct: p }) } }, { media_type: it.type, ...(it.extra || {}) })
-        if (it.after && f?.id) await it.after(f)   // HEAD: своё сразу в «Продакшн» (утверждение)
-        upd(it.id, { st: 'ok', pct: 1 })
-      } catch (e) { upd(it.id, { st: 'err', err: e.message || 'не загрузилось' }) }
+      running.current += 1
+      upd(it.id, { st: 'run', pct: 0 })   // сразу «run», чтобы второй поток не взял тот же файл
+      one(it).finally(() => {
+        running.current -= 1
+        if (qr.current.some(x => x.st === 'wait')) return run()
+        if (!running.current && alive.current && onFinish) onFinish(qr.current)
+      })
     }
-    running.current = false
-    if (alive.current && onFinish) onFinish(qr.current)
   }
   const add = items => {
     qr.current = [...qr.current, ...items.map(x => ({ ...x, id: ++seq, st: x.err ? 'err' : 'wait', pct: 0, err: x.err || '', fatal: !!x.err }))]

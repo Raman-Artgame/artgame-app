@@ -205,6 +205,14 @@ class UploadIn(BaseModel):
     note: str | None = None
 
 
+def own_prod(p: dict, f: dict) -> bool:
+    """HEAD 18.12 («загрузка очень медленная»): своё фото/видео HEAD сразу идёт в «Продакшн» (07.12). Раньше файл ложился в
+    «Отчёты», а после загрузки Диск копировал его в «Продакшн» — для видео в сотни МБ это ещё десятки секунд ожидания на
+    телефоне и двойное место на Диске. Теперь своё HEAD грузится прямо в «МЕДИА / Продакшн / Фото|Видео», без копии."""
+    return (f["kind"] == "media" and f.get("media_type") in ("photo", "video") and f.get("review") == "pending"
+            and p["role_code"] == "head" and not p.get("_view_as"))
+
+
 @router.post("/objects/{object_id}/uploads")
 def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Depends(active)):
     """Большой файл (дизайн, документ, видео): сервер выдаёт ссылку, телефон грузит прямо в Google."""
@@ -246,7 +254,8 @@ def start_upload(object_id: int, body: UploadIn, request: Request, p: dict = Dep
                 return {"file_id": f["id"], "done": True}
         try:
             d = drive.Drive()
-            url = d.resumable(drive.folder_of(conn, obj, body.kind, d, body.media_type), body.name, body.mime, body.size, origin)
+            url = d.resumable(drive.folder_of(conn, obj, "prod" if own_prod(p, f) else body.kind, d, body.media_type),
+                              body.name, body.mime, body.size, origin)
         except Exception as ex:
             raise drive.fail(ex)
         return {"file_id": f["id"], "upload_url": url}
@@ -269,7 +278,10 @@ def finish_upload(file_id: int, body: DoneIn, p: dict = Depends(active)):
         try:
             d = drive.Drive()
             m = d.meta(body.drive_id)
-            folder = drive.folder_of(conn, obj, f["kind"], d, f.get("media_type"))
+            own = own_prod(p, f)
+            folder = drive.folder_of(conn, obj, "prod" if own else f["kind"], d, f.get("media_type"))
+            if own and folder not in m.get("parents", []):   # начато до 18.12 — файл в «Отчётах», дальше копия, как раньше
+                own, folder = False, drive.folder_of(conn, obj, f["kind"], d, f.get("media_type"))
         except Exception as ex:
             raise drive.fail(ex)
         if folder not in m.get("parents", []) or int(m.get("size", -1)) != f["size"]:
@@ -282,7 +294,7 @@ def finish_upload(file_id: int, body: DoneIn, p: dict = Depends(active)):
             from .media import approve
             try:
                 with conn.transaction():
-                    approve(conn, f, p, via="head_upload")
+                    approve(conn, f, p, via="head_upload", in_prod=own)
                 f = conn.execute("SELECT * FROM files WHERE id=%s", (file_id,)).fetchone()
             except Exception as ex:  # noqa: BLE001 — Диск не скопировал: файл загружен, останется в ленте «В Продакшн»
                 print(f"head upload {file_id}: {ex}", file=sys.stderr)
