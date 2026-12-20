@@ -45,7 +45,7 @@ def pulse(p: dict = Depends(require_head)):
         feedback = conn.execute(   # «Обращения» (HEAD 08.11): новые и в работе
             """SELECT f.id, f.kind, f.text, f.place, f.status, f.created_at, f.att_ids, pe.full_name, r.title AS role_title
                FROM feedback f JOIN people pe ON pe.id=f.person_id LEFT JOIN roles r ON r.code=f.role_code
-               WHERE f.status<>'done' ORDER BY f.status='work', f.created_at DESC LIMIT 20""").fetchall()
+               WHERE f.status<>'done' ORDER BY array_position(ARRAY['new','work','claude'], f.status), f.created_at DESC LIMIT 20""").fetchall()
         from .feedback import with_files
         feedback = with_files(conn, feedback)   # скриншоты и фото (HEAD 03.12)
         media = one("SELECT count(*) AS n FROM files WHERE kind='media' AND status='ready' AND review='pending'")["n"]

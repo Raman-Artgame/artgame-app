@@ -38,3 +38,37 @@ def test_feedback_files(client, team):  # noqa: F811
     assert client.post("/api/feedback", json=bad, headers=hdr(2000)).status_code == 400
     a = client.post(f"/api/feedback/{r['id']}", json={"status": "done", "answer": "Сделано"}, headers=hdr(1000)).json()
     assert a["status"] == "done" and len(a["files"]) == 2
+
+
+def test_feedback_head_bot_and_claude(client, team, monkeypatch):  # noqa: F811
+    """HEAD 20.12: обращение сразу HEAD в бот («Беру» / «Открыть»), автору «Принято, №N»; «Передать Claude» — пакет и статус."""
+    from artgame import notify
+    sent = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text, rows)))
+    body = {"kind": "bug", "text": "Видео не грузится", "place": "Смена", "screen": "390×844", "files": [{"name": "экран.png", "data": PNG}],
+            "errors": [{"path": "/api/shifts", "error": "413 слишком большой", "at": "2026-12-20T10:00:00Z"}]}
+    r = client.post("/api/feedback", json=body, headers={**hdr(2000), "User-Agent": "iPhone Safari"}).json()
+    fid = r["id"]
+    head = [x for x in sent if x[0] == 1000]
+    assert len(head) == 1 and f"№{fid}" in head[0][1] and "Видео не грузится" in head[0][1]
+    assert head[0][2][0][0]["callback_data"] == f"fb_take_{fid}" and head[0][2][0][1]["web_app"]["url"].endswith(f"/?go=fb:{fid}")
+    assert any(x[0] == 2000 and f"№{fid} принято" in x[1] for x in sent)
+    # «Беру» из бота: только HEAD, второй раз — «уже в работе»
+    from artgame import feedback
+    assert feedback.on_button(2000, f"fb_take_{fid}")[0] == "Берёт только HEAD"
+    assert feedback.on_button(1000, "чужое") is None
+    assert feedback.on_button(1000, f"fb_take_{fid}")[0].startswith(f"Взял №{fid}")
+    assert "уже в работе" in feedback.on_button(1000, f"fb_take_{fid}")[0]
+    assert any(x[0] == 2000 and "взял в работу" in x[1] for x in sent)
+    # «Передать Claude»: пакет со всем нужным, статус «У Claude», только HEAD
+    assert client.post(f"/api/feedback/{fid}/claude", headers=hdr(2000)).status_code == 403
+    pk = client.post(f"/api/feedback/{fid}/claude", headers=hdr(1000)).json()
+    t = pk["text"]
+    for part in (f"Обращение №{fid}", "Видео не грузится", "Где: Смена", "iPhone Safari", "390×844", "413 слишком большой", "экран.png", "/api/chatfiles/"):
+        assert part in t, part
+    assert len(pk["files"]) == 1
+    pulse = client.get("/api/head/pulse", headers=hdr(1000)).json()["feedback"]
+    assert pulse[0]["status"] == "claude"
+    assert client.get("/api/feedback/my", headers=hdr(2000)).json()["items"][0]["status"] == "claude"
+    a = client.post(f"/api/feedback/{fid}", json={"status": "done", "answer": "Починили, обнови приложение"}, headers=hdr(1000)).json()
+    assert a["status"] == "done" and any(x[0] == 2000 and "Починили" in x[1] for x in sent)

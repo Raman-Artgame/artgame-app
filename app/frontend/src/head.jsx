@@ -45,6 +45,11 @@ export function Pulse({ me, pulse, go }) {
   const [spend, setSpend] = useState(null)   // «+ Расход» (HEAD 12.11): форма журнала денег прямо на Пульте
   const [spent, setSpent] = useState('')
   const [askOpen, setAskOpen] = useState(null)   // раскрытый список сделок в «Ждёт вашего решения»
+  const [fbFocus, setFbFocus] = useState(null)   // бот «Открыть» обращение (HEAD 20.12): раскрыть «Обращения» на нём
+  useEffect(() => {
+    const pick = () => { try { const v = sessionStorage.getItem('artgame.fb.open'); if (v) { sessionStorage.removeItem('artgame.fb.open'); setFbFocus(+v); setAskOpen('fb') } } catch { /* */ } }
+    pick(); window.addEventListener('artgame:fb', pick); return () => window.removeEventListener('artgame:fb', pick)
+  }, [])
   const [remind, setRemind] = useState(null)     // «Напомнить МОП» про пустой «Объект» (HEAD 28.11): null | 'busy' | текст итога
   const [hints, setHints] = useState(null)   // подсказки ботов-аналитиков по МОП за сегодня (26.11)
   const [hall, setHall] = useState({})       // «ещё N» раскрыто у менеджера (28.11)
@@ -174,7 +179,7 @@ export function Pulse({ me, pulse, go }) {
       {a.act === 'bills' && askOpen === (a.act || a.t) && <div className="crewasks">{!billD ? <p className="small muted">Загрузка…</p> : billD.err ? <p className="small why">{billD.err}</p>
         : <Bills d={billD} dueOnly onPaid={() => window.dispatchEvent(new Event('artgame:pulse'))} />}
         <button className="ghost mini" onClick={() => go('fin:cash')}>Все постоянные оплаты ›</button></div>}
-      {a.act === 'fb' && askOpen === (a.act || a.t) && <FeedbackInbox bare items={fbList} reload={() => api('/head/pulse').then(x => setFb(x.feedback))} />}
+      {a.act === 'fb' && askOpen === (a.act || a.t) && <FeedbackInbox bare focus={fbFocus} items={fbList} reload={() => api('/head/pulse').then(x => setFb(x.feedback))} />}
       {a.act === 'adv' && askOpen === (a.act || a.t) && <div className="crewasks">{p.advances.map(x => <div key={x.id} className="crewask">
         <b>{x.name} · {money(x.amount)}</b>
         <p className="small muted">{new Date(x.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })} · можно было {money(x.can_at_ask)}</p>

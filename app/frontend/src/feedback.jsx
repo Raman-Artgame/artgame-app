@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api, uuid } from './api.js'
 import { shrink } from './work.jsx'
+import { failed } from './queue.js'
 
 // «Написать обращение» (HEAD 08.11): у всех в «Кабинете» — ошибка, доработка, вопрос. HEAD видит в «Пульте», ответ приходит сюда и в бот.
 const KIND = [['bug', '🐞 Ошибка'], ['idea', '💡 Доработка'], ['question', '❓ Вопрос'], ['other', '✉️ Другое']]
 const KT = Object.fromEntries(KIND)
-const ST = { new: 'отправлено', work: 'в работе', done: 'готово' }
+const ST = { new: 'отправлено', work: 'в работе', claude: 'чиним', done: 'готово' }
+const HST = { new: 'новое', work: 'в работе', claude: 'у Claude', done: 'готово' }
 const dm = s => new Date(s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 
 // Скриншоты и фото (Ануар, «да» HEAD 03.12): до 5 штук; фото сжимаются на телефоне, PDF и прочее — до 20 МБ.
@@ -51,8 +53,10 @@ export function Feedback() {
   useEffect(() => { load() }, [])
   const send = () => {
     setBusy(true); setMsg('')
-    api('/feedback', { method: 'POST', body: { ...v, text: v.text.trim(), client_uid: uid, files: att.map(a => ({ name: a.name, data: a.data })) } })
-      .then(() => { set({ kind: 'bug', text: '', place: '' }); setAtt([]); setUid(uuid()); setOpen(false); setMsg('Отправлено HEAD. Ответ придёт сюда и в бот.'); load() }, e => setMsg(e.message))
+    // HEAD 20.12: с обращением — размер экрана и что телефон не смог отправить за сутки (для починки, человек ничего не заполняет)
+    const errors = failed().filter(e => Date.now() - (e.at || 0) < 864e5).slice(0, 10).map(e => ({ ...e, at: new Date(e.at).toISOString() }))
+    api('/feedback', { method: 'POST', body: { ...v, text: v.text.trim(), client_uid: uid, files: att.map(a => ({ name: a.name, data: a.data })), screen: `${innerWidth}×${innerHeight}`, errors } })
+      .then(r => { set({ kind: 'bug', text: '', place: '' }); setAtt([]); setUid(uuid()); setOpen(false); setMsg(`Обращение №${r.id} отправлено HEAD. Ответ придёт сюда и в бот.`); load() }, e => setMsg(e.message))
       .finally(() => setBusy(false))
   }
   return <div className="card fb">
@@ -72,7 +76,7 @@ export function Feedback() {
     </div>}
     {msg && <p className="small ok">{msg}</p>}
     {items.length > 0 && <div className="fblist">{items.map(f => <div key={f.id} className="fbrow">
-      <div className="small muted">{KT[f.kind]} · {dm(f.created_at)}{f.place ? ' · ' + f.place : ''}</div>
+      <div className="small muted">№{f.id} · {KT[f.kind]} · {dm(f.created_at)}{f.place ? ' · ' + f.place : ''}</div>
       <div>{f.text}</div>
       <FbFiles files={f.files} />
       {f.answer && <div className="fbans"><b>HEAD:</b> {f.answer}</div>}
@@ -81,21 +85,65 @@ export function Feedback() {
   </div>
 }
 
+// Копирование: Clipboard API, а где его нет (WebView Telegram) — через выделенный текст
+async function copy(t) {
+  try { await navigator.clipboard.writeText(t); return true } catch { /* ниже */ }
+  try { const a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); const ok = document.execCommand('copy'); a.remove(); return ok } catch { return false }
+}
+
+// «Передать Claude» (HEAD 20.12): пакет для чата проекта — текст со всеми данными + фото.
+// Телефон: «Поделиться» → приложение Claude (текст и фото сразу). Компьютер: «Скопировать» + «Скачать файлы».
+function ClaudePack({ pk, close }) {
+  const [blobs, setBlobs] = useState(null)
+  const [msg, setMsg] = useState('')
+  const canShare = !!navigator.share
+  useEffect(() => {   // файлы заранее: «Поделиться» должен сработать сразу по нажатию (iPhone не ждёт загрузок)
+    let live = true
+    Promise.all((pk.files || []).map(f => fetch(f.url).then(r => r.blob()).then(b => new File([b], f.name, { type: b.type })).catch(() => null)))
+      .then(x => live && setBlobs(x.filter(Boolean)))
+    return () => { live = false }
+  }, [pk.id])
+  const share = async () => {
+    const files = blobs && blobs.length && navigator.canShare?.({ files: blobs }) ? blobs : []
+    try { await navigator.share(files.length ? { text: pk.text, files } : { text: pk.text }); setMsg('Отправлено. В Claude допиши, если нужно, и жми «Отправить».') }
+    catch (e) { if (e?.name !== 'AbortError') { const ok = await copy(pk.text); setMsg(ok ? 'Поделиться не вышло — текст скопирован, вставь в чат проекта.' : 'Не вышло — выдели текст ниже и скопируй.') } }
+  }
+  const cp = async () => setMsg(await copy(pk.text) ? 'Скопировано. Вставь в чат проекта Claude' + (pk.files?.length ? ' и приложи файлы.' : '.') : 'Не скопировалось — выдели текст ниже и скопируй.')
+  return <div className="fbclaude">
+    <div className="small muted">Пакет для Claude №{pk.id}{pk.files?.length ? ` · файлов ${pk.files.length}` : ''}</div>
+    <div className="qbtns">
+      {canShare && <button className="mini" onClick={share}>📤 Отправить в Claude</button>}
+      <button className={canShare ? 'ghost mini' : 'mini'} onClick={cp}>📋 Скопировать текст</button>
+      {(pk.files || []).map((f, i) => <a key={i} className="btn ghost mini" href={f.url} download={f.name} target="_blank" rel="noreferrer">⬇ {f.name}</a>)}
+      <button className="ghost mini" onClick={close}>Свернуть</button>
+    </div>
+    {msg && <p className="small ok">{msg}</p>}
+    <textarea readOnly rows={6} value={pk.text} onFocus={e => e.target.select()} />
+  </div>
+}
+
 // В «Пульте» HEAD: новые и в работе — ответить, взять в работу, закрыть.
-export function FeedbackInbox({ items, reload, bare }) {   // bare — внутри строки «Обращения» на Пульте (HEAD 08.12), без своей карточки
+export function FeedbackInbox({ items, reload, bare, focus }) {   // bare — внутри строки «Обращения» на Пульте (HEAD 08.12), без своей карточки
   const [ans, setAns] = useState({})
+  const [pk, setPk] = useState(null)       // пакет «Передать Claude» (HEAD 20.12)
+  const [busy, setBusy] = useState(null)
+  useEffect(() => { if (focus) setTimeout(() => document.getElementById('fb' + focus)?.scrollIntoView({ block: 'center' }), 300) }, [focus])
   if (!items?.length) return null
   const act = (id, body) => api(`/feedback/${id}`, { method: 'POST', body }).then(reload, e => alert(e.message))
+  const take = id => api(`/feedback/${id}/take`, { method: 'POST' }).then(reload, e => alert(e.message))
+  const toClaude = id => { setBusy(id); api(`/feedback/${id}/claude`, { method: 'POST' }).then(r => { setPk(r); reload() }, e => alert(e.message)).finally(() => setBusy(null)) }
   return <div className={bare ? 'fb fbbare' : 'card fb'}>{!bare && <h3>Обращения · {items.length}</h3>}
-    {items.map(f => <div key={f.id} className="fbrow">
-      <div className="small muted">{KT[f.kind]} · {f.full_name}{f.role_title ? ' · ' + f.role_title : ''} · {dm(f.created_at)}{f.place ? ' · ' + f.place : ''}</div>
+    {items.map(f => <div key={f.id} id={'fb' + f.id} className={'fbrow' + (focus === f.id ? ' fbfocus' : '')}>
+      <div className="small muted">№{f.id} · {KT[f.kind]} · {f.full_name}{f.role_title ? ' · ' + f.role_title : ''} · {dm(f.created_at)}{f.place ? ' · ' + f.place : ''}</div>
       <div>{f.text}</div>
       <FbFiles files={f.files} />
+      {pk?.id === f.id && <ClaudePack pk={pk} close={() => setPk(null)} />}
       <textarea rows={2} placeholder="Ответ (придёт человеку в бот)" value={ans[f.id] || ''} onChange={e => setAns({ ...ans, [f.id]: e.target.value })} />
       <div className="qbtns">
-        {f.status === 'new' && <button className="ghost mini" onClick={() => act(f.id, { status: 'work', answer: ans[f.id] || null })}>В работу</button>}
+        {f.status === 'new' && <button className="ghost mini" onClick={() => take(f.id)}>✋ Беру</button>}
+        {pk?.id !== f.id && <button className="ghost mini" disabled={busy === f.id} onClick={() => toClaude(f.id)}>{busy === f.id ? 'Собираю…' : '🤖 Передать Claude'}</button>}
         <button className="mini" onClick={() => act(f.id, { status: 'done', answer: ans[f.id] || null })}>Готово</button>
-        {f.status === 'work' && <span className="tag">в работе</span>}
+        {f.status !== 'new' && <span className="tag">{HST[f.status]}</span>}
       </div>
     </div>)}
   </div>
