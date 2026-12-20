@@ -72,6 +72,8 @@ def test_meta_loader(client, monkeypatch):
     assert r["history"] and sum(1 for c in calls if c == "act_1/insights") > 60 and sum(1 for c in calls if c == "178/insights") == 120
     assert r["ok"] and r["errors"] == [] and r["ads"]["days"] == 4 and set(r["ads"]["months"]) == {"2026-10", "2026-11"}
     assert r["ig"]["followers"] == 3600 and r["ig"]["media"] == 2
+    with db.pool.connection() as c:   # «лучшее за 30 дней» считается от сегодня — рилс 20.11 двигаем к сегодня, чтобы тест не зависел от даты
+        c.execute("UPDATE mkt_ig_media SET posted_at = now() - interval '4 days' WHERE id='m1'")
     d = client.get("/api/mkt/meta?ym=2026-11", headers=hdr(1000)).json()
     kzt = [a for a in d["ads"] if a["currency"] == "KZT"][0]
     assert (kzt["spend"], kzt["impressions"], kzt["clicks"], kzt["upto"]) == (12000.5, 2000, 75, "2026-11-02")
