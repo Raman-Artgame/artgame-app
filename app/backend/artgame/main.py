@@ -1,4 +1,5 @@
 """ARTGAME API. Вход: Telegram initData в заголовке X-Telegram-Init-Data."""
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -160,14 +161,16 @@ def health():
     return {"ok": True, "env": settings.env_name, "places": places.key_ok()}
 
 
+NAME_OK = re.compile(r"[A-Za-z0-9\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u0370-\u03FF\u0400-\u0482\u048A-\u052F\u1E00-\u1EFF\-'’.,()\u00B7]")
+
+
 def clean_name(x: str | None) -> str:
-    """Имя без украшений из Telegram (HEAD 21.12: у Али Нуриден значок и «столбик» наезжали на соседние строки Пульта).
-    Убираем надстрочные значки (҈ ҉, «зальго»), эмодзи, символы и невидимые знаки; буквы, цифры и знаки препинания остаются
-    (цифры дальше ловит проверка анкеты). Сначала NFC, чтобы «й», «ё» и казахские буквы остались целыми."""
-    import re
+    """Имя без украшений из Telegram (HEAD 21.12: у Али Нуриден значок ¤ и «столбик» надстрочных знаков наезжали на соседние строки).
+    Оставляем только латиницу, кириллицу (с казахскими буквами), греческие, цифры (их дальше ловит проверка анкеты),
+    пробел и простую пунктуацию — всё прочее убираем. Тот же список — в миграции 204. Сначала NFC, чтобы «й», «ё» остались целыми."""
     import unicodedata
     x = unicodedata.normalize("NFC", x or "")
-    x = "".join(" " if c.isspace() else c if unicodedata.category(c)[0] in "LNP" else "" for c in x)
+    x = "".join(" " if c.isspace() else c if NAME_OK.fullmatch(c) else "" for c in x)
     return re.sub(r"\s+", " ", x).strip()
 
 
