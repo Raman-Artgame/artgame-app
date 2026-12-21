@@ -317,7 +317,7 @@ const dshort = t => new Date(String(t).slice(0, 10) + 'T12:00').toLocaleDateStri
 const KINDS = { road: 'дорога', workshop: 'мастерская', night: 'ночь' }
 const nSm = n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'смена' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'смены' : 'смен')
 const ymTitle = ym => new Date(ym + '-15').toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' })
-function PayeeCard({ id, ym, onClose }) {
+function PayeeCard({ id, ym, mark, onClose }) {
   const [m, setM] = useState(ym)
   const [k, setK] = useState(null)
   const [e, setE] = useState('')
@@ -346,10 +346,13 @@ function PayeeCard({ id, ym, onClose }) {
       {k.other.length > 0 && <><div className="paysec">Остальное</div>
         {k.other.map((a, i) => <div key={a.id || 'd' + i} className={'small wline' + (a.pending ? ' muted' : '')}><span><b>{a.what}</b>{a.detail ? ' · ' + a.detail : ''}{a.pending ? ' · не в начислено' : ''}</span>
           <span className="nowrap">{money(a.amount)}</span></div>)}</>}
-      {!k.projects.length && !k.other.length && <p className="small muted">За этот месяц начислений нет.</p>}
+      {k.own_checks?.length > 0 && <><div className="paysec">Чеки «свои деньги» (по понедельникам)<b>{money(k.own_checks.reduce((s, x) => s + x.amount, 0))}</b></div>
+        {k.own_checks.map(x => <div key={'o' + x.id} className="small wline"><span>{dshort(x.day)} · {x.what}{x.object ? ' · ' + x.object : ''}{x.note ? ' · ' + x.note : ''}{x.paid ? ' · ✓ выплачен' : ' · к выплате'}</span>
+          <span className="nowrap">{money(x.amount)}</span></div>)}</>}
+      {!k.projects.length && !k.other.length && !k.own_checks?.length && <p className="small muted">За этот месяц начислений нет.</p>}
       <div className="paysec">Выплаты<b>{money(k.paid)}</b></div>
-      {k.payments.map(x => <div key={x.id} className="small wline"><span>{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''} · {x.official ? 'официально' : 'неофициально'}
-        {x.account_code === 'cash' && (x.ack_at ? ' · получил' : ' · ждёт «Получил»')}{x.receipt_url && <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></>}</span>
+      {k.payments.map(x => <div key={x.id} className={'small wline' + (x.id === mark ? ' pmark' : '')}><span>{x.id === mark && <b>эта выплата → </b>}{dshort(x.op_date)} · {x.account}{x.advance ? ' · аванс' : ''} · {x.official ? 'официально' : 'неофициально'}
+        {x.account_code === 'cash' && (x.ack_at ? ' · получил' : ' · ждёт «Получил»')}{x.receipt_url && <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></>}{x.id === mark && x.note && <span className="muted"> · {x.note}</span>}</span>
         <span className="nowrap">{money(+x.amount)}</span></div>)}
       {!k.payments.length && <p className="small muted">Выплат за этот месяц не было.</p>}
       <p className="small muted">Сумма по смене — по ставкам «Значений» на сегодня; итог — как начислено при пересчёте месяца.</p>
@@ -625,6 +628,7 @@ function Monday({ d, onPaid }) {
   const [busy, setBusy] = useState(0)
   const load = () => api('/fin/weekly').then(setW, err(setE))
   useEffect(() => { load() }, [])
+  const [open, setOpen] = useState(null)   // HEAD 21.12: «открывать тем, кому выплачено, и смотреть, за что» — сводка человека за месяц выплаты
   const [rc, setRc] = useState(null)   // {payee_id, receipt} — чек перевода перед «Выплачено» (HEAD 10.11)
   const pay = r => {
     setBusy(r.payee_id); setE('')
@@ -653,9 +657,11 @@ function Monday({ d, onPaid }) {
           <div className="seg"><button disabled={busy === r.payee_id} onClick={() => pay(r)}>Выплачено {money(r.total)}</button><button className="ghost" onClick={() => setRc(null)}>Отмена</button></div></div>}
       </div>)}
     {w && w.paid?.length > 0 && <details className="paidlog"><summary className="small">Уже выплачено (45 дней): {w.paid.length}</summary>
-      {w.paid.map(x => <div key={x.id} className="row"><div><b>{x.name}</b> · {money(+x.amount)}
+      <p className="small muted">Нажми на человека — откроется, за что выплачено: проекты, смены, чеки за этот месяц.</p>
+      {w.paid.map(x => <div key={x.id} className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(x)}><div><b>{x.name}</b> · {money(+x.amount)} <span className="small">›</span>
         <div className="small muted">{new Date(x.op_date + 'T12:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })} · {x.account} · за {x.period}{x.account_code === 'cash' ? (x.ack_at ? ' · получил ' + new Date(x.ack_at).toLocaleDateString('ru-RU') : ' · ждёт «Получил»')
-          : x.receipt_url ? <> · <a href={x.receipt_url}>чек</a></> : ' · без чека'}</div></div></div>)}</details>}
+          : x.receipt_url ? <> · <a href={x.receipt_url} onClick={ev => ev.stopPropagation()}>чек</a></> : ' · без чека'}</div></div></div>)}</details>}
+    {open && <PayeeCard id={open.payee_id} ym={open.period} mark={open.id} onClose={() => setOpen(null)} />}
   </div>
 }
 

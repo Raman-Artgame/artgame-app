@@ -153,6 +153,13 @@ async function tab(p, name) {
   await mon.getByText('Всё выплачено.').waitFor()
   await mon.locator('summary', { hasText: 'Уже выплачено' }).click()
   await mon.locator('.paidlog .row', { hasText: 'Плотник Арман' }).getByText('чек').waitFor()
+  // HEAD 21.12: «открывать тем, кому выплачено, и смотреть, за что» — нажал на строку выплаты → сводка человека за месяц, эта выплата отмечена
+  await mon.locator('.paidlog .row', { hasText: 'Плотник Арман' }).locator('b', { hasText: 'Плотник Арман' }).click()
+  const slip = h.locator('.sheet .pslip')
+  await slip.locator('.pmark', { hasText: 'эта выплата' }).getByText(/12\s000/).waitFor()
+  await slip.getByText(/✓ выплачен/).waitFor()                       // у плотника только чек «свои деньги» — он и виден
+  await h.waitForTimeout(400); await h.screenshot({ path: `${shots}/fin-za-chto-vyplacheno.png` })
+  await h.keyboard.press('Escape'); await slip.waitFor({ state: 'detached' })
   const fot = h.locator('.card', { hasText: 'Пересчитать' })
   await h.getByRole('button', { name: 'Пересчитать' }).click()
   // HEAD 24.11: ФОТ — сверху «осталось выплатить», вкладки «Осталось / Выплачено / Все»; у человека — что начислено и каждая выплата
