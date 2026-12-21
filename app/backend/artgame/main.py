@@ -160,10 +160,20 @@ def health():
     return {"ok": True, "env": settings.env_name, "places": places.key_ok()}
 
 
+def clean_name(x: str | None) -> str:
+    """Имя без украшений из Telegram (HEAD 21.12: у Али Нуриден значок и «столбик» наезжали на соседние строки Пульта).
+    Убираем надстрочные значки (҈ ҉, «зальго»), эмодзи, символы и невидимые знаки; буквы, цифры и знаки препинания остаются
+    (цифры дальше ловит проверка анкеты). Сначала NFC, чтобы «й», «ё» и казахские буквы остались целыми."""
+    import re
+    import unicodedata
+    x = unicodedata.normalize("NFC", x or "")
+    x = "".join(" " if c.isspace() else c if unicodedata.category(c)[0] in "LNP" else "" for c in x)
+    return re.sub(r"\s+", " ", x).strip()
+
+
 def tidy_name(x: str | None) -> str | None:
     """«глеб  ФОКИН» → «Глеб Фокин»: лишние пробелы убрать, каждое слово (и часть после дефиса) — с заглавной (HEAD 27.11)."""
-    import re
-    x = re.sub(r"\s+", " ", (x or "").strip())
+    x = clean_name(x)
     return " ".join("-".join(w[:1].upper() + w[1:].lower() for w in part.split("-")) for part in x.split(" ")) or None
 
 
@@ -193,6 +203,7 @@ def register(body: RegisterIn, user: dict = Depends(tg_user)):
     """Сам по ссылке. Статус pending, пока HEAD не назначит роль. HEAD узнаётся по ARTGAME_HEAD_TG_ID."""
     tg_id = int(user["id"])
     is_head = settings.head_tg_id and tg_id == settings.head_tg_id
+    body.full_name = clean_name(body.full_name) or body.full_name.strip()   # без значков и «столбиков» из Telegram (HEAD 21.12)
     with db.pool.connection() as conn:
         existing = load_person(conn, tg_id)
         if existing:
