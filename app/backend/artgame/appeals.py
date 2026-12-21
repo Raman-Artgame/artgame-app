@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db, drive
@@ -60,6 +60,7 @@ class AppealIn(BaseModel):
     zone_code: str | None = None
     workshop: str | None = Field(default=None, max_length=60)
     role: str | None = None
+    to_object_id: int | None = None   # HEAD 21.12: «ошибка в смене» — нажал не тот объект, выбирает верный
     start_time: str | None = Field(default=None, pattern=r"^\d{1,2}:\d{2}$")
     hours: float | None = Field(default=None, gt=0, le=48)
     area_m2: float | None = Field(default=None, ge=0)
@@ -167,11 +168,18 @@ def add_appeal(b: AppealIn, p: dict = Depends(active)):
                     old["role"], data["role"] = was, b.role
                 if b.start_time:
                     _hm(b.start_time)
+                if b.to_object_id and b.to_object_id != obj:   # не тот объект (HEAD 21.12, Кай: Косшы вместо Экибастуза)
+                    if target["kind"] == "workshop" or not obj:
+                        raise HTTPException(400, "Смена мастерской — без объекта, его не меняем")
+                    check_zone(conn, p, zone, b.to_object_id, past=True)
+                    if target["kind"] == "road" and not is_trip(conn, p["id"], b.to_object_id):
+                        raise HTTPException(400, "Дорога считается только на командировочный объект — этот не командировочный")
+                    old["object_id"], data["object_id"] = obj, b.to_object_id
             else:
                 old = {"amount": float(target["amount"]), "note": target["note"], "status": target["status"]}
                 data = {k: v for k, v in {"amount": b.amount, "note": (b.note or "").strip() or None}.items() if v is not None}
             if not any(old.get(k) != v for k, v in data.items()) and target["status"] != "rejected":
-                raise HTTPException(400, "Напиши, что исправить: тип работы, часы, м², сумму или описание")
+                raise HTTPException(400, "Напиши, что исправить: объект, тип работы, часы, м², сумму или описание")
         elif b.kind == "shift_late":
             day = _check_day(b.day)
             shop = bool(b.workshop)
@@ -240,6 +248,9 @@ def out(conn, a: dict) -> dict:
     if a["kind"] == "shift_fix" and d.get("role"):   # «тип работы»: было → стало — названиями ролей
         t = role_titles(conn, [d["role"], (a["old"] or {}).get("role")])
         a["role_titles"] = t
+    if a["kind"] == "shift_fix" and "object_id" in d:   # объект: было → стало — названиями
+        ids = [d["object_id"], (a["old"] or {}).get("object_id")]
+        a["object_titles"] = {str(r["id"]): f"№{r['id']} · {r['title']}" for r in conn.execute("SELECT id, title FROM objects WHERE id = ANY(%s)", (ids,)).fetchall()}
     if d.get("category"):
         c = conn.execute("SELECT title FROM expense_categories WHERE code=%s", (d["category"],)).fetchone()
         a["category_title"] = c["title"] if c else d["category"]
@@ -277,10 +288,13 @@ def review_appeals(conn, p: dict) -> list[dict]:
         a = out(conn, a)
         if a["kind"] == "shift_fix":   # HEAD 03.12: тип работы можно поставить прямо при утверждении — у кого несколько ролей
             a.update(role_pick(conn, a))
+        if a["kind"] == "shift_fix":   # HEAD 21.12: смена перенесена на другой объект — откуда, кто, когда
+            from .shiftmove import moves_of
+            a["moves"] = moves_of(conn, [a["target_id"]], "shift_move", "shifts").get(a["target_id"], [])
         if a["kind"] == "expense_fix":   # HEAD 08.12: расход перенесён на другой проект — откуда, кто, когда
             from .shiftmove import moves_of
             a["moves"] = moves_of(conn, [a["target_id"]]).get(a["target_id"], [])
-        elif a["kind"] == "expense_late":
+        elif a["kind"] in ("expense_late", "shift_late"):
             from .shiftmove import moves_of
             a["moves"] = moves_of(conn, [a["id"]], "appeal_move", "appeals").get(a["id"], [])
         a["stage"] = stage_of(a)
@@ -309,7 +323,7 @@ def rate_appeal(aid: int, b: RateIn, p: dict = Depends(active)):
 
 
 @router.post("/appeals/{aid}/decide")
-def decide(aid: int, d: Decision, p: dict = Depends(active)):
+def decide(aid: int, d: Decision, bg: BackgroundTasks, p: dict = Depends(active)):
     """HEAD утверждает (запись появляется / исправляется) или отклоняет с причиной."""
     if p["role_code"] != "head":
         raise HTTPException(403, "утверждает HEAD")
@@ -370,6 +384,12 @@ def decide(aid: int, d: Decision, p: dict = Depends(active)):
                  a["submitted_at"], a["cur_by"], a["cur_at"], a["cur_ok"], a["cur_note"], p["id"], note, pay_ym, aid)).fetchone()["id"]
         elif a["kind"] == "shift_fix":
             s = conn.execute("SELECT * FROM shifts WHERE id=%s FOR UPDATE", (a["target_id"],)).fetchone()
+            if x.get("object_id") and x["object_id"] != s["object_id"]:   # не тот объект: смена и её фото — на верный (HEAD 21.12)
+                from .shiftmove import _move_files, move_shift
+                o, pics = move_shift(conn, p, s["id"], x["object_id"])
+                if pics:
+                    bg.add_task(_move_files, o, pics)
+                s = conn.execute("SELECT * FROM shifts WHERE id=%s", (s["id"],)).fetchone()
             st = s["started_at"].astimezone(TZ)
             h, m = _hm(x.get("start_time"), (st.hour, st.minute))
             start = st.replace(hour=h, minute=m, second=0, microsecond=0)

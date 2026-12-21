@@ -5,7 +5,7 @@ import { api, testAs, uuid, viewAs } from './api.js'
 import { clearFailed, draftDel, draftGet, draftPut, enqueue, failed, flush, pending, queueInfo, queued, unsaved } from './queue.js'
 import { startViewAs } from './head.jsx'
 import { BOSS, HINT_TITLE, hintsFor } from './hints.js'
-import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
+import { MoveShift, MoveExpense, Moves, ObjSearch } from './shiftmove.jsx'
 import { CamLabel } from './camera.jsx'
 import { MAX_WALLS, VideoSnap, VideoTips, WallShot, hasVid, sendVideo, tiny, wallReady } from './shotvideo.jsx'
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
@@ -817,15 +817,17 @@ function RateBox({ path, stars, done }) {
 }
 
 const AK = { shift_late: 'Не внёс смену', expense_late: 'Не внёс расход', shift_fix: 'Ошибка в смене', expense_fix: 'Ошибка в расходе' }
-const FIELD = { start_time: 'начало', hours: 'часов', area_m2: 'м²', work_done: 'сделал', amount: 'сумма', note: 'комментарий', role: 'тип работы' }
+const FIELD = { object_id: 'объект', start_time: 'начало', hours: 'часов', area_m2: 'м²', work_done: 'сделал', amount: 'сумма', note: 'комментарий', role: 'тип работы' }
 const fv = (k, x) => x == null || x === '' ? '—' : k === 'amount' ? money(x) : k === 'hours' ? String(x).replace('.', ',') + ' ч' : String(x)
 const dshort = x => new Date(x).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 export function AppealView({ a }) {
   const d = a.data || {}
+  // HEAD 21.12: показываем только то, что правда меняется (было «Дорога на объект → Дорога на объект»)
+  const nm = (k, x) => k === 'role' ? a.role_titles?.[x] || x : k === 'object_id' ? a.object_titles?.[x] || `№${x}` : fv(k, x)
   return <>
     <div><b>{AK[a.kind]}</b> · {dshort(a.day)} · {a.object_title}{a.closed && <span className="tag draft">месяц закрыт</span>}</div>
     <div className="small">Почему: {a.why}</div>
-    {a.old ? <div className="small">{Object.keys(d).map(k => <div key={k}>{FIELD[k] || k}: <s className="muted">{k === 'role' ? a.role_titles?.[a.old[k]] || a.old[k] : fv(k, a.old[k])}</s> → <b>{k === 'role' ? a.role_titles?.[d[k]] || d[k] : fv(k, d[k])}</b></div>)}
+    {a.old ? <div className="small">{Object.keys(d).filter(k => String(a.old[k] ?? '') !== String(d[k] ?? '')).map(k => <div key={k}>{FIELD[k] || k}: <s className="muted">{nm(k, a.old[k])}</s> → <b>{nm(k, d[k])}</b></div>)}
       {a.old.status === 'rejected' && <div className="muted">запись была отклонена</div>}</div>
       : a.kind === 'shift_late' ? <div className="small">с {d.start_time}, {fv('hours', d.hours)}{d.area_m2 ? ` · ${d.area_m2} м²` : ''}{d.workshop ? ` · ${d.workshop}` : ''} · {d.work_done}</div>
       : <div className="small">{money(d.amount)} · {a.category_title || d.category} · {d.paid_by === 'own' ? 'свои' : 'компании'}{d.note ? ` · ${d.note}` : ''}
@@ -845,11 +847,15 @@ function FixAppeal({ k, x, done, roles = [] }) {
     : { amount: String(+x.amount), note: x.note || '' })
   const [why, setWhy] = useState('')
   const [err, setErr] = useState('')
+  const [objs, setObjs] = useState(null)   // HEAD 21.12: «не туда нажал» — верный объект из актуальных
+  const [obj, setObj] = useState(null)
+  const canObj = k === 'shift' && x.object_id && x.kind !== 'workshop'
+  const pickObj = () => api('/work/dict').then(r => setObjs((r.backfill?.objects || []).filter(o => o.id && o.id !== x.object_id)), e => setErr(e.message))
   if (!open) return <a className="small fixlink" onClick={() => setOpen(true)}>Ошибка? Обращение</a>
   const num = t => t.replace(',', '.').replace(/[^\d.]/g, '')
   const send = () => {
     const body = k === 'shift' ? { start_time: v.start_time || null, hours: v.hours ? +v.hours : null, area_m2: v.area_m2 === '' ? null : +v.area_m2, work_done: v.work_done,
-      role: v.role || null }
+      role: v.role || null, to_object_id: obj?.id || null }
       : { amount: v.amount ? +v.amount : null, note: v.note }
     api('/appeals', { method: 'POST', body: { client_uid: uuid(), kind: k + '_fix', target_id: x.id, why, ...body } })
       .then(() => { setOpen(false); done('Обращение ушло: сначала куратору, потом HEAD.') }, e => setErr(e.message))
@@ -857,6 +863,9 @@ function FixAppeal({ k, x, done, roles = [] }) {
   return <div className="fixbox">
     <p className="small muted">Напиши, как правильно. Пока HEAD не утвердит, запись не меняется.</p>
     {k === 'shift' ? <>
+      {canObj ? <><label className="muted small">Объект</label>
+        {objs ? <><ObjSearch list={objs} value={obj} onPick={setObj} />{!obj && <a className="small" onClick={() => setObjs(null)}>оставить {x.object_title}</a>}</>
+          : <div className="movepick"><b>{x.object_title}</b><a className="small" onClick={pickObj}>не тот объект? выбрать верный</a></div>}</> : null}
       {roles.length > 1 && <><label className="muted small">Тип работы — за какую роль смена</label>
         <div className="chips rolepick">{roles.map(([r, t]) => <button key={r} className={v.role === r ? 'on' : ''} onClick={() => set({ ...v, role: r })}>{t}</button>)}</div></>}
       <div className="pair"><div><label className="muted small">Начали в</label><input type="time" value={v.start_time} onChange={e => set({ ...v, start_time: e.target.value })} /></div>
@@ -1097,6 +1106,7 @@ export function Review({ focus }) {
         <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
       <Moves moves={a.moves} />
       {!cur && (a.kind === 'expense_fix' || a.kind === 'expense_late') && <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />}
+      {!cur && (a.kind === 'shift_fix' || (a.kind === 'shift_late' && !a.data?.workshop)) && a.object_id ? <MoveExpense what={a.kind === 'shift_fix' ? 'смену и фото' : 'обращение и фото'} path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} /> : null}
       {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>

@@ -132,3 +132,55 @@ def test_move_expense(client, team, monkeypatch):  # noqa: F811
     r = client.post(f"/api/appeals/{b['id']}/decide", json={"approve": True}, headers=hdr(1000)).json()
     with db.pool.connection() as c:
         assert c.execute("SELECT object_id FROM expenses WHERE id=%s", (r["result_id"],)).fetchone()["object_id"] == 1711
+
+
+def test_appeal_fix_object(client, team, monkeypatch):  # noqa: F811
+    """HEAD 21.12 (Кай: смена записана на «Школу Косшы», а была в Экибастузе): в «Ошибке в смене» сотрудник сам выбирает
+    верный объект; после ✓ HEAD смена и её фото переезжают. HEAD может и сам перенести кнопкой у обращения."""
+    from artgame import drive
+    monkeypatch.setattr(drive, "Drive", Moving)
+    y = _today() - timedelta(days=1)
+    monkeypatch.setattr(settings, "backfill_from", (y - timedelta(days=5)).isoformat())
+    monkeypatch.setattr(settings, "backfill_until", _today().isoformat())
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, status) VALUES (733, 'Экибастуз', 'Астана', 'UC_AV00QK', 'active')")
+        c.execute("INSERT INTO objects (id, title, city, bitrix_stage, status) VALUES (734, 'Третий', 'Астана', 'UC_AV00QK', 'active')")
+    body = {"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural", "day": y.isoformat(), "hours": 8, "work_done": "Стена"}
+    s = client.post("/api/shifts/past", json={**body, "photo_after": JPEG}, headers=hdr(5000)).json()
+    fix = {"client_uid": str(uuid.uuid4()), "kind": "shift_fix", "target_id": s["id"], "why": "Не тот объект нажал"}
+    # только объект, остальное как было — этого достаточно для обращения
+    a = client.post("/api/appeals", json={**fix, "to_object_id": 733, "work_done": "Стена"}, headers=hdr(5000)).json()
+    assert a["old"]["object_id"] == 731 and a["data"]["object_id"] == 733
+    assert a["object_titles"] == {"731": "№731 · " + a["object_title"], "733": "№733 · Экибастуз"}
+    # пока HEAD не утвердил — смена на старом объекте
+    with db.pool.connection() as c:
+        assert c.execute("SELECT object_id FROM shifts WHERE id=%s", (s["id"],)).fetchone()["object_id"] == 731
+    r = client.post(f"/api/appeals/{a['id']}/decide", json={"approve": True}, headers=hdr(1000))
+    assert r.status_code == 200, r.text
+    with db.pool.connection() as c:
+        assert c.execute("SELECT object_id, status FROM shifts WHERE id=%s", (s["id"],)).fetchone() == {"object_id": 733, "status": "approved"}
+        assert {f["object_id"] for f in c.execute("SELECT object_id FROM files WHERE kind='photo'").fetchall()} == {733}
+        assert c.execute("SELECT count(*) AS n FROM audit_log WHERE action='shift_move'").fetchone()["n"] == 1
+    # закрытый объект выбрать нельзя
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET closed_at=now() WHERE id=734")
+    bad = client.post("/api/appeals", json={**fix, "client_uid": str(uuid.uuid4()), "to_object_id": 734}, headers=hdr(5000))
+    assert bad.status_code == 400
+    with db.pool.connection() as c:
+        c.execute("UPDATE objects SET closed_at=NULL WHERE id=734")
+    # HEAD сам переносит смену прямо из обращения (сотрудник объект не менял)
+    b = client.post("/api/appeals", json={**fix, "client_uid": str(uuid.uuid4()), "hours": 4}, headers=hdr(5000)).json()
+    assert client.post(f"/api/appeals/{b['id']}/move", json={"object_id": 734}, headers=hdr(5000)).status_code == 403
+    r = client.post(f"/api/appeals/{b['id']}/move", json={"object_id": 734}, headers=hdr(1000)).json()
+    assert r["object_title"] == "Третий"
+    rv = [x for x in client.get("/api/review", headers=hdr(1000)).json()["appeals"] if x["id"] == b["id"]][0]
+    assert rv["object_title"] == "Третий" and rv["moves"][-1]["from"] == 733 and rv["moves"][-1]["to"] == 734
+    # «не внёс смену» — HEAD переносит обращение, фото переезжают сразу
+    late = {"client_uid": str(uuid.uuid4()), "kind": "shift_late", "why": "Не было связи", "day": (y - timedelta(days=1)).isoformat(),
+            "object_id": 731, "zone_code": "mural", "start_time": "09:00", "hours": 6, "work_done": "Фон", "photos": [JPEG]}
+    c2 = client.post("/api/appeals", json=late, headers=hdr(5000)).json()
+    r = client.post(f"/api/appeals/{c2['id']}/move", json={"object_id": 733}, headers=hdr(1000))
+    assert r.status_code == 200, r.text
+    with db.pool.connection() as c:
+        fid = c.execute("SELECT data FROM appeals WHERE id=%s", (c2["id"],)).fetchone()["data"]["photo_id"]
+        assert c.execute("SELECT object_id FROM files WHERE id=%s", (fid,)).fetchone()["object_id"] == 733

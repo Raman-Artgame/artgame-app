@@ -49,18 +49,18 @@ export function ProjectSpend({ done, cancel, ExpenseForm }) {
 
 // Расход не на том проекте (HEAD 08.12: Маликов 20.11 — «Каллиграфия доработка» вместо «Школа Косшы»): HEAD переносит кнопкой.
 // path — /expenses/{id}/move или /appeals/{id}/move (обращение по расходу на проверке). Чек переезжает в «РАСХОДЫ ЧЕКИ» новой сделки.
-export function MoveExpense({ path, from, onMoved }) {
+export function MoveExpense({ path, from, onMoved, what = 'расход' }) {
   const [list, setList] = useState(null)
   const [to, setTo] = useState(null)
   const [msg, setMsg] = useState('')
-  if (!list) return <a className="small movelink" onClick={() => api('/head/move-targets').then(r => setList(r.filter(o => o.id !== from)), e => setMsg(e.message))}>
+  if (!list) return <a className="small movelink" onClick={() => api('/head/move-targets').then(r => setList(r.filter(o => o.id !== from && (what === 'расход' || o.id))), e => setMsg(e.message))}>
     Перенести на другой проект{msg ? ' · ' + msg : ''}</a>
   const go = () => api(path, { method: 'POST', body: { object_id: to.id } })
     .then(r => { setMsg(`Перенесено: ${objName({ id: r.object_id, title: r.object_title })}.`); setTimeout(onMoved, 1200) }, e => setMsg(e.message))
   return <div className="moveshift">
     <ObjSearch list={list} value={to} onPick={setTo} />
     <div className="seg"><button className="ghost mini" onClick={() => { setList(null); setTo(null) }}>Отмена</button>
-      <button className="mini" disabled={!to} onClick={go}>Перенести расход</button></div>
+      <button className="mini" disabled={!to} onClick={go}>Перенести {what}</button></div>
     {msg && <p className="small muted">{msg}</p>}
   </div>
 }

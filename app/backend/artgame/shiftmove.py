@@ -5,6 +5,7 @@
 import sys
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from . import db, drive, sync_objects
@@ -42,32 +43,40 @@ def _move_files(obj: dict, ids: list[str]) -> None:
         print("shift move drive:", e, file=sys.stderr)
 
 
+def move_shift(conn, p: dict, sid: int, object_id: int) -> tuple[dict, list[str]]:
+    """Смена (и все её фото) — на другой объект в базе. Возвращает объект и id файлов на Диске для переноса в фоне."""
+    s = conn.execute("SELECT * FROM shifts WHERE id=%s FOR UPDATE", (sid,)).fetchone()
+    if not s or s["status"] == "cancelled":
+        raise HTTPException(404, "Смена не найдена")
+    o = conn.execute("SELECT * FROM objects WHERE id=%s", (object_id,)).fetchone()
+    if not o:
+        raise HTTPException(404, "Нет такого объекта")
+    if s["object_id"] == object_id:
+        raise HTTPException(400, "Смена уже на этом объекте")
+    if o["closed_at"] and object_id != 0:
+        raise HTTPException(409, "Этот проект уже закрыт — смены на него не вносятся")
+    trip = object_id != 0 and is_trip(conn, s["person_id"], object_id)
+    if s["kind"] == "road" and not trip:   # HEAD 21.12 (Кай: дорога записана на Косшы, а была в Экибастуз) — дорогу только на командировочный
+        raise HTTPException(400, "Дорога считается только на командировочный объект — этот не командировочный")
+    files = conn.execute("""SELECT id, drive_id FROM files WHERE id = ANY(
+                              SELECT unnest(ARRAY[%s::bigint, %s::bigint]) UNION SELECT file_id FROM shift_photos WHERE shift_id=%s)""",
+                         (s["photo_before"], s["photo_after"], sid)).fetchall()
+    conn.execute("UPDATE shifts SET object_id=%s, trip=%s WHERE id=%s", (object_id, trip, sid))
+    if files:
+        conn.execute("UPDATE files SET object_id=%s WHERE id = ANY(%s)", (object_id, [f["id"] for f in files]))
+    # обращение по этой смене, которое ещё ждёт решения, — показываем уже с новым объектом
+    conn.execute("UPDATE appeals SET object_id=%s WHERE kind='shift_fix' AND target_id=%s AND status='submitted'", (object_id, sid))
+    db.audit(conn, p["id"], "shift_move", "shifts", sid, {"from": s["object_id"], "to": object_id, "files": [f["id"] for f in files]})
+    return o, [f["drive_id"] for f in files if f["drive_id"]]
+
+
 @router.post("/shifts/{sid}/move")
 def move(sid: int, b: MoveIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     with db.pool.connection() as conn, conn.transaction():
-        s = conn.execute("SELECT * FROM shifts WHERE id=%s FOR UPDATE", (sid,)).fetchone()
-        if not s or s["status"] == "cancelled":
-            raise HTTPException(404, "Смена не найдена")
-        if s["kind"] == "road":
-            raise HTTPException(400, "Дорогу командировки не переносим")
-        o = conn.execute("SELECT * FROM objects WHERE id=%s", (b.object_id,)).fetchone()
-        if not o:
-            raise HTTPException(404, "Нет такого объекта")
-        if s["object_id"] == b.object_id:
-            raise HTTPException(400, "Смена уже на этом объекте")
-        if o["closed_at"] and b.object_id != 0:
-            raise HTTPException(409, "Этот проект уже закрыт — смены на него не вносятся")
-        files = conn.execute("""SELECT id, drive_id FROM files WHERE id = ANY(
-                                  SELECT unnest(ARRAY[%s::bigint, %s::bigint]) UNION SELECT file_id FROM shift_photos WHERE shift_id=%s)""",
-                             (s["photo_before"], s["photo_after"], sid)).fetchall()
-        conn.execute("UPDATE shifts SET object_id=%s, trip=%s WHERE id=%s", (b.object_id, b.object_id != 0 and is_trip(conn, s["person_id"], b.object_id), sid))
-        if files:
-            conn.execute("UPDATE files SET object_id=%s WHERE id = ANY(%s)", (b.object_id, [f["id"] for f in files]))
-        db.audit(conn, p["id"], "shift_move", "shifts", sid, {"from": s["object_id"], "to": b.object_id, "files": [f["id"] for f in files]})
-    ids = [f["drive_id"] for f in files if f["drive_id"]]
+        o, ids = move_shift(conn, p, sid, b.object_id)
     if ids and b.object_id != 0:   # без объекта папки сделки нет — на Диске фото остаются, где были
         bg.add_task(_move_files, o, ids)
-    return {"ok": True, "files": len(files), "object_id": b.object_id, "object_title": SHOP0 if b.object_id == 0 else o["title"]}
+    return {"ok": True, "files": len(ids), "object_id": b.object_id, "object_title": SHOP0 if b.object_id == 0 else o["title"]}
 
 
 # ---------- фото с объекта не на том объекте (HEAD 14.11: в 1611 фото добавляли через «Добавить фото с объекта», без смены) ----------
@@ -194,24 +203,51 @@ def move_expense(eid: int, b: MoveIn, bg: BackgroundTasks, p: dict = Depends(req
 
 @router.post("/appeals/{aid}/move")
 def move_appeal(aid: int, b: MoveIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
-    """Обращение по расходу на проверке: «ошибка в расходе» — переносим сам расход; «не внёс расход» — расход появится уже на нужном проекте."""
-    drive_id = None
+    """Обращение на проверке не на том проекте. «Ошибка в расходе / смене» — переносим саму запись (смену — с фото);
+    «не внёс расход / смену» — запись появится уже на нужном проекте (чек и фото переезжают сразу)."""
+    drive_id, pics = None, []
     with db.pool.connection() as conn, conn.transaction():
         a = conn.execute("SELECT * FROM appeals WHERE id=%s AND status='submitted' FOR UPDATE", (aid,)).fetchone()
-        if not a or a["kind"] not in ("expense_fix", "expense_late"):
-            raise HTTPException(404, "Обращение по расходу на проверке не найдено")
+        if not a:
+            raise HTTPException(404, "Обращение на проверке не найдено")
+        x = a["data"] or {}
         if a["kind"] == "expense_fix":
             _e, o, drive_id = _move_expense(conn, p, a["target_id"], b.object_id)
+        elif a["kind"] == "shift_fix":   # HEAD 21.12: «ошибка в смене» — объект тоже можно поправить
+            if b.object_id == 0:
+                raise HTTPException(400, "Выберите объект")
+            o, pics = move_shift(conn, p, a["target_id"], b.object_id)
+            if "object_id" in x:   # сотрудник просил другой объект — HEAD решил сам, просьба больше не нужна
+                old = dict(a["old"] or {})
+                old.pop("object_id", None)
+                x = dict(x)
+                x.pop("object_id")
+                conn.execute("UPDATE appeals SET data=%s, old=%s WHERE id=%s", (Jsonb(x), Jsonb(old), aid))
         else:
             if a["object_id"] == b.object_id:
                 raise HTTPException(400, "Обращение уже на этом проекте")
-            o = _target(conn, b.object_id)
-            fid = (a["data"] or {}).get("receipt_file_id")
-            if fid:
-                f = conn.execute("UPDATE files SET object_id=%s WHERE id=%s RETURNING drive_id", (b.object_id, fid)).fetchone()
-                drive_id = f and f["drive_id"]
+            if a["kind"] == "shift_late":
+                if b.object_id == 0 or x.get("workshop"):
+                    raise HTTPException(400, "Смена мастерской — без проекта")
+                o = conn.execute("SELECT * FROM objects WHERE id=%s", (b.object_id,)).fetchone()
+                if not o:
+                    raise HTTPException(404, "Нет такого объекта")
+                if o["closed_at"]:
+                    raise HTTPException(409, "Этот проект уже закрыт — смены на него не вносятся")
+                ids = [i for i in [x.get("photo_id"), *(x.get("photo_ids") or [])] if i]
+                if ids:
+                    pics = [r["drive_id"] for r in conn.execute("UPDATE files SET object_id=%s WHERE id = ANY(%s) RETURNING drive_id",
+                                                                 (b.object_id, ids)).fetchall() if r["drive_id"]]
+            else:
+                o = _target(conn, b.object_id)
+                fid = x.get("receipt_file_id")
+                if fid:
+                    f = conn.execute("UPDATE files SET object_id=%s WHERE id=%s RETURNING drive_id", (b.object_id, fid)).fetchone()
+                    drive_id = f and f["drive_id"]
             conn.execute("UPDATE appeals SET object_id=%s WHERE id=%s", (b.object_id, aid))
             db.audit(conn, p["id"], "appeal_move", "appeals", aid, {"from": a["object_id"], "to": b.object_id})
     if drive_id and b.object_id != 0:
         bg.add_task(_move_receipt, o, drive_id)
+    if pics:
+        bg.add_task(_move_files, o, pics)
     return {"ok": True, "object_id": b.object_id, "object_title": SHOP0 if b.object_id == 0 else o["title"]}
