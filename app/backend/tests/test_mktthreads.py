@@ -2,12 +2,20 @@
 комментарии — черновик ответа по кнопке, заказ — МОП; статистика; отдельный бюджет 10 $."""
 from datetime import date, datetime, timezone
 
+import pytest
+
 from conftest import hdr
 
 from artgame import mktbeauty, db, mktbudget, mktthreads, notify
 
 
-def test_agent(client, monkeypatch):
+@pytest.fixture
+def week0712(monkeypatch):
+    """Экран Threads показывает неделю «сегодня» −7…+14 дней; тесты планируют неделю 07.12 — «сегодня» для экрана = 08.12."""
+    monkeypatch.setattr(mktthreads, "_now", lambda: datetime(2026, 12, 8, 0, 1, tzinfo=mktthreads.TZ))
+
+
+def test_agent(client, monkeypatch, week0712):
     out, calls = [], []
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: out.append((tg, text, rows)))
     monkeypatch.setattr(mktthreads, "WAIT", 0)
@@ -139,7 +147,7 @@ def test_connect_and_media(client, monkeypatch):
     assert posts[2]["media_type"] == "CAROUSEL" and posts[2]["text"] == "Было — стало" and posts[2]["children"].count(",") == 1
 
 
-def test_plan_with_media(client, monkeypatch):
+def test_plan_with_media(client, monkeypatch, week0712):
     """HEAD 04.12: посты Threads с фото — агент выбирает объект и формат, фото подбираются по автометкам; «Собрать заново»."""
     import json as _j
     from datetime import date as _d
@@ -213,7 +221,7 @@ def test_plan_with_media(client, monkeypatch):
         assert c.execute("SELECT count(*) AS n FROM mkt_posts WHERE agent='threads' AND status='cancelled'").fetchone()["n"] == 2
 
 
-def test_full_auto(client, monkeypatch):
+def test_full_auto(client, monkeypatch, week0712):
     """HEAD 04.12: «полная автоматика» — план недели сразу утверждён и выходит сам; пост можно снять до выхода."""
     from datetime import date as _d
     out = []

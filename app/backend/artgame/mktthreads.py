@@ -617,10 +617,15 @@ def _see(p: dict):
         raise HTTPException(403, "Threads — у HEAD и у кого есть эта площадка")
 
 
+def _now() -> datetime:
+    """Сейчас по Алматы; в тестах подменяется, чтобы экран показывал неделю теста."""
+    return datetime.now(TZ)
+
+
 @router.get("/mkt/threads")
 def screen(p: dict = Depends(active)):
     _see(p)
-    week = _monday(datetime.now(TZ).date())
+    week = _monday(_now().date())
     job = bgjob.get("threads_run")              # до постов: «готово» не должно обогнать сами посты недели
     with db.pool.connection() as conn:
         posts = conn.execute("""SELECT m.id, m.title, m.caption, m.plan_date, m.at_time, m.status, m.pillar, m.url, m.pub_error, m.review_note, m.file_ids,
@@ -682,7 +687,7 @@ def run_now(b: RunIn | None = None, p: dict = Depends(active)):
 def approve_now(p: dict = Depends(active)):
     if p["role_code"] != "head":
         raise HTTPException(403, "утверждает только HEAD")
-    return {"n": approve_all(_monday(datetime.now(TZ).date()), p)}
+    return {"n": approve_all(_monday(_now().date()), p)}
 
 
 def _photos_pick(n: int) -> dict:
