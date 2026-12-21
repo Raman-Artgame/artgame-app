@@ -89,7 +89,7 @@ def weekly(p: dict = Depends(require_head)):
         rows = due(conn, p)
         # что уже выплатили (HEAD 10.11: «как отслеживать, что уже оплатили»): последние выплаты с датой и чеком перевода
         paid = [with_receipt(x) for x in conn.execute(
-            """SELECT l.id, l.op_date, l.amount, l.period, l.note, l.receipt_file_id, l.account_code, l.ack_at, f.name, a.title AS account
+            """SELECT l.id, l.payee_id, l.op_date, l.amount, l.period, l.note, l.receipt_file_id, l.account_code, l.ack_at, f.name, a.title AS account
                FROM fin_ledger l JOIN fin_payees f ON f.id=l.payee_id JOIN fin_accounts a ON a.code=l.account_code
                WHERE l.article_code='payroll' AND l.status='active' AND l.op_date >= current_date - 45
                ORDER BY l.op_date DESC, l.id DESC LIMIT 60""").fetchall()]

@@ -106,6 +106,16 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
             pr = proj(e["object_id"], e["title"], e["city"])
             pr["checks"].append({"id": e["id"], "day": e["created_at"].astimezone(TZ).date().isoformat(), "what": e["cat"], "amount": _f(e["amount"])})
             pr["checks_sum"] = pr.get("checks_sum", 0) + _f(e["amount"])   # чеки — справочно, в ФОТ месяца не входят
+        # HEAD 21.12: «открывать тем, кому выплачено, и смотреть, за что» — у кого к выплате только чеки «свои деньги»
+        # (не саппорт: чеков нет в начислении), сводка была пустой. Показываем одобренные чеки месяца с отметкой «выплачен».
+        own = [{"id": e["id"], "day": e["created_at"].astimezone(TZ).date().isoformat(), "what": e["cat"], "object": e["title"] or "",
+                "note": e["note"] or "", "amount": _f(e["amount"]), "paid": e["payout_status"] == "paid"}
+               for e in conn.execute(
+                   """SELECT e.id, e.amount, e.created_at, e.note, e.payout_status, c.title AS cat, o.title FROM expenses e
+                      JOIN expense_categories c ON c.code=e.category LEFT JOIN objects o ON o.id=e.object_id
+                      WHERE e.person_id=%s AND e.paid_by='own' AND e.status='approved' AND NOT (e.id = ANY(%s::bigint[]))
+                        AND coalesce(e.pay_ym, to_char(e.created_at AT TIME ZONE 'Asia/Almaty', 'YYYY-MM'))=%s
+                      ORDER BY e.created_at""", (f["person_id"], exp_ids, ym)).fetchall()] if f["person_id"] else []
         piece = sum(_f(a["amount"]) for a in accs if a["kind"] == "piece" and a["status"] == "active")
         other = [{"id": a["id"], "kind": a["kind"], "what": KIND.get(a["kind"], a["kind"]), "detail": a["detail"], "amount": _f(a["amount"]),
                   "pending": a["status"] == "pending"} for a in accs if a["kind"] not in ("piece", "reimburse", "prod_hold")]
@@ -115,7 +125,7 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
         deals, warn = _mop_deals(f["bitrix_user_id"], ym) if f["scheme"] == "mop" and f["bitrix_user_id"] else ([], "")
         pays = [with_receipt(x) for x in conn.execute(
             """SELECT l.id, l.op_date, l.amount, l.account_code, a.title AS account, l.ack_at, l.receipt_file_id, l.official,
-                      l.note LIKE 'Аванс:%%' AS advance FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code
+                      l.note, l.note LIKE 'Аванс:%%' AS advance FROM fin_ledger l JOIN fin_accounts a ON a.code=l.account_code
                WHERE l.period=%s AND l.payee_id=%s AND l.article_code='payroll' AND l.status='active' ORDER BY l.op_date, l.id""",
             (ym, pid)).fetchall()]
         cks = checks_by(conn, ym)
@@ -128,4 +138,4 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
     return {"payee": {"id": f["id"], "name": f["name"], "group": GROUP_TITLE[f["grp"]], "scheme": f["scheme"]},
             "months": months, "month": ym, "accrued": accrued, "paid": paid, "official": sum(_f(x["amount"]) for x in pays if x["official"]),
             "left": round(accrued - paid, 2), "checks": ck, "projects": plist, "shifts": len(shifts), "hours": round(sum(x["hours"] for x in plist), 1), "other": other, "deals": deals,
-            "payments": pays, "warn": warn}
+            "payments": pays, "own_checks": own, "warn": warn}
