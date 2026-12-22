@@ -123,7 +123,7 @@ const uid = () => require('crypto').randomUUID()
 
   // 4б) «Команда» (HEAD 22.12): рейтинг по опыту, первые трое на пьедестале, своё место сверху, герой крупно; баллонов других нет
   const crew = [['Кай Тестовый', 'support', 6, 'KAI', { hat: 'beanie' }], ['Ангелина Тестовая', 'lead_artist', 4, 'Geli', { acc: 'phones' }], ['Владимир Сайлаубаев', 'artist_pro', 3, 'Liko', { hat: 'capb', acc: 'drone' }],
-    ['Индира Тестовая', 'artist', 1, null, {}], ['Саппорт Новый', 'support', 0, null, {}]]
+    ['Индира Тестовая', 'artist', 1, null, {}], ['Ануар Тестовый', 'mop', 7, 'Deal', { hat: 'capb' }], ['Анна Тестовая', 'mop', 1, null, {}], ['Саппорт Новый', 'support', 0, null, {}]]
   crew.forEach(([n, role, k, nick, fit], i) => {
     sql(`INSERT INTO people (tg_id, full_name, role_code, status, game) VALUES (${5000 + i}, '${n}', '${role}', 'active', true)`)
     if (nick) sql(`INSERT INTO game_hero (person_id, nick, fit) SELECT id, '${nick}', '${JSON.stringify(fit).replace(/"/g, '\\"')}' FROM people WHERE tg_id=${5000 + i}`)
@@ -136,6 +136,12 @@ const uid = () => require('crypto').randomUUID()
   assert.ok(/Ты на 4 месте/.test(await p.locator('.gmme').innerText()) && /До 3 места: 120 XP/.test(await p.locator('.gmme').innerText()), 'своё место сразу сверху')
   assert.ok(/Саппорт Новый/.test(await p.locator('.gmpr').last().innerText()) && /^—/.test(await p.locator('.gmpr').last().innerText()), 'без опыта — в конце, без места')
   assert.strictEqual(await p.locator('.gmpage .bal').count(), 0, 'баллонов других людей нет')
+  assert.strictEqual(await p.locator('.gmpage').getByText('Ануар').count(), 0, 'продажи — не в рейтинге мастерской')
+  await p.locator('.gmchips').getByRole('button', { name: 'Дилеры' }).click()
+  assert.ok(/Ануар Тестовый/.test(await p.locator('.gmp.p1').innerText()) && await p.locator('.gmp').count() === 2, 'дилеры — своим списком')
+  await fits(p, 'дилеры'); await p.screenshot({ path: `${shots}/igra-17-dilery.png` })
+  await p.locator('.gmp.p1').click(); assert.ok(/Дилер/.test(await p.locator('.gmcard').innerText()), 'ранг продаж'); await p.getByRole('button', { name: 'К рейтингу' }).click()
+  await p.locator('.gmchips').getByRole('button', { name: 'Мастерская' }).click()
   for (const w of [390, 360]) {
     await p.setViewportSize({ width: w, height: 844 }); await p.waitForTimeout(800); await fits(p, `команда ${w}`)
     assert.ok(await p.evaluate(() => [...document.querySelectorAll('.gmmenu button')].every(x => x.scrollWidth <= x.clientWidth + 1)), `ширина ${w}: шесть подписей нижнего блока помещаются`)
@@ -152,7 +158,7 @@ const uid = () => require('crypto').randomUUID()
   await p.setViewportSize({ width: 1600, height: 900 }); await p.waitForTimeout(900); await p.screenshot({ path: `${shots}/igra-15-komanda-pk.png` })
   await p.locator('.gmp.p1').click(); await p.waitForTimeout(800); await p.screenshot({ path: `${shots}/igra-16-geroy-pk.png` })
   await p.context().close()
-  sql(`UPDATE people SET game=false WHERE tg_id BETWEEN 5000 AND 5004`)
+  sql(`UPDATE people SET game=false WHERE tg_id BETWEEN 5000 AND 5006`)
 
   // 5) HEAD: игра в «Ещё», свой герой, список незаданных ключей; галочка «Игра (тест)» в «Команде»
   p = await open(1000)

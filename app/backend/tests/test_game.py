@@ -224,3 +224,22 @@ def test_one_day_one_shift(client):
     assert (ev["shift5"], ev["shift4"], ev["photo"], g["xp"]) == (1, 1, 1, 190)   # 4-го — лучшая 5★ и фото другой записи, 6-го — 4★
     assert (g["bal"], g["bal_got"], g["bal_spent"], len(g["inv"])) == (0, 95, 120, 2)
     assert client.get("/api/game/team", headers=hdr(2000)).json()["people"][0]["xp"] == 190
+
+
+def test_sales_apart(client):
+    """HEAD 22.12: у продаж своя лестница (Стажёр → Дилер → …) и свой рейтинг; маркетинг пока не играет."""
+    ids = setup(client, {"game.open": "01.12.2026", "game.xp.kp": 200})
+    shift(client, 2000, 5)
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE people SET role_code='mop' WHERE id=%s", (ids[2100],))
+        conn.execute("INSERT INTO people (tg_id, full_name, role_code, status) VALUES (2400, 'Маркетинг', 'marketer', 'active')")
+        conn.execute("INSERT INTO study_answers (person_id, book, qid, ch, lvl, ok) VALUES (%s, 'b', 'q1', '1', 1, true)", (ids[2100],))
+    with db.pool.connection() as conn:
+        vals = conn.execute("SELECT values FROM constants_versions ORDER BY id DESC LIMIT 1").fetchone()["values"]
+        vals["game.xp.test"] = {"value": "200", "status": "Утверждено", "who": "head"}
+        conn.execute("INSERT INTO constants_versions (checksum, values) VALUES ('s2', %s)", (Jsonb(vals),))
+    g = client.get("/api/game", headers=hdr(2100)).json()
+    assert (g["xp"], g["rank_name"], g["next_name"]) == (200, "Дилер", "Хантер")
+    t = {x["name"]: x for x in client.get("/api/game/team", headers=hdr(2000)).json()["people"]}
+    assert (t["P2100"]["group"], t["P2100"]["place"], t["P2100"]["rank_name"]) == ("sales", 1, "Дилер")
+    assert (t["P2000"]["group"], t["P2000"]["place"]) == ("art", 1) and "Маркетинг" not in t

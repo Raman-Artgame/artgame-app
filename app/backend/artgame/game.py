@@ -28,6 +28,9 @@ router = APIRouter(prefix="/api/game")
 
 RANKS = [("Той", None), ("Райтер", "game.rank.writer"), ("Мастер", "game.rank.master"),
          ("Кинг", "game.rank.king"), ("Легенда", "game.rank.legend")]
+# У продаж своя лестница (HEAD 22.12: «у Ануара отдельная история, Дилер»): значки и пороги те же, названия свои — как в артефакте «Игра»
+SALES = {"mop", "mop_vip"}
+SALES_RANKS = ["Стажёр", "Дилер", "Хантер", "Клоузер", "Легенда"]
 BAL = "game.bal.per100xp"
 START = "game.start"
 OPEN = "game.open"   # дата, с которой игра открыта всей команде (HEAD 14.12: запуск 15.12); ключа нет — только HEAD и галочки
@@ -178,6 +181,10 @@ def tally(conn, vals: dict, who: dict[int, str | None]) -> dict[int, dict[str, t
     return out
 
 
+def _name(role: str | None, rank: int) -> str:
+    return SALES_RANKS[rank] if role in SALES else RANKS[rank][0]
+
+
 def _rank(vals: dict, xp: int) -> tuple[int, list[int]]:
     """Опыт → номер ранга и пороги всех рангов."""
     lim = [_n(vals, k) if k else 0 for _, k in RANKS]
@@ -203,8 +210,8 @@ def state(conn, p: dict) -> dict:
     spent = sum(b["price"] for b in buys)
     h = conn.execute("SELECT nick, fit FROM game_hero WHERE person_id=%s", (p["id"],)).fetchone() or {}
     return {"nick": h.get("nick") or "Player", "fit": h.get("fit") or {}, "role": p["role_code"],
-            "xp": xp, "rank": rank, "rank_name": RANKS[rank][0], "rank_from": lim[rank], "next": nxt,
-            "next_name": RANKS[rank + 1][0] if rank + 1 < len(RANKS) else None,
+            "xp": xp, "rank": rank, "rank_name": _name(p["role_code"], rank), "rank_from": lim[rank], "next": nxt,
+            "next_name": _name(p["role_code"], rank + 1) if rank + 1 < len(RANKS) else None,
             "bal": max(0, xp * per // 100 - spent), "bal_got": xp * per // 100, "bal_spent": spent,   # опыт могли пересчитать вниз: вещи остаются, минуса не показываем
              "bal_per100": per,
             "events": ev, "inv": [b["item"] for b in buys],
@@ -223,7 +230,8 @@ def game(p: dict = Depends(player)):
 @router.get("/team")
 def team(p: dict = Depends(player)):
     """«Команда» (HEAD 22.12: «да, делаем такой экран, даже с рейтингом»): герои тех, кто играет, по местам — по опыту.
-    Равный опыт — одно место. Без опыта — без места, в конце списка. HEAD сам принимает смены, поэтому в рейтинге его нет;
+    Рейтинга два: «Мастерская» и «Дилеры» — у продаж опыт за сделки, со сменами его не сравниваем (HEAD 22.12).
+    Маркетинг пока не играет (HEAD 24.11) — его в списках нет. Равный опыт — одно место. Без опыта — без места, в конце списка. HEAD сам принимает смены, поэтому в рейтинге его нет;
     гостей и тестовых сотрудников — тоже. Баллоны, покупки и «за что опыт» других людей не отдаём: это видно только в своей игре."""
     with db.pool.connection() as conn:
         vals = constants.latest(conn)
@@ -231,16 +239,19 @@ def team(p: dict = Depends(player)):
             SELECT pe.id, pe.full_name, coalesce(nullif(pe.acting_role, 'head'), pe.role_code) AS role, r.title AS role_title, h.nick, h.fit
               FROM people pe LEFT JOIN game_hero h ON h.person_id = pe.id
               LEFT JOIN roles r ON r.code = coalesce(nullif(pe.acting_role, 'head'), pe.role_code)
-             WHERE pe.status = 'active' AND pe.role_code <> 'head' AND pe.tg_id > 0 AND pe.guest_until IS NULL AND (%s OR pe.game)""",
+             WHERE pe.status = 'active' AND pe.role_code NOT IN ('head', 'marketer') AND pe.tg_id > 0 AND pe.guest_until IS NULL AND (%s OR pe.game)""",
                             (opened(conn),)).fetchall()
         sums = {i: sum(x for _, x in ev.values()) for i, ev in tally(conn, vals, {r["id"]: r["role"] for r in rows}).items()}
-    out = []
+    out, last = [], {}   # last: группа → (сколько уже, последнее место, его опыт)
     for r in sorted(rows, key=lambda r: (-sums[r["id"]], r["full_name"])):
         xp = sums[r["id"]]
         rank = _rank(vals, xp)[0]
-        place = (out[-1]["place"] if out and out[-1]["xp"] == xp else len(out) + 1) if xp else None
+        grp = "sales" if r["role"] in SALES else "art"
+        n, was, was_xp = last.get(grp, (0, 0, None))
+        place = (was if was_xp == xp else n + 1) if xp else None
+        last[grp] = (n + 1, place, xp)
         out.append({"id": r["id"], "place": place, "name": r["full_name"], "nick": None if r["nick"] in (None, "Player") else r["nick"],
-                    "role": r["role"], "role_title": r["role_title"], "xp": xp, "rank": rank, "rank_name": RANKS[rank][0],
+                    "role": r["role"], "role_title": r["role_title"], "xp": xp, "rank": rank, "rank_name": _name(r["role"], rank), "group": grp,
                     "fit": r["fit"] or {}, "me": r["id"] == p["id"]})
     return {"people": out, "since": (_since(vals) or "")[:10] or None}
 
