@@ -18,7 +18,7 @@ import { Marketing } from './marketing.jsx'
 import { Design, Units } from './design.jsx'
 import { DUTIES, GROW, POLICY } from './duties.js'
 import { PayRules } from './payrules.jsx'
-import { MyXTasks } from './xtasks.jsx'
+import { MyXTasks, setXtName, xtName } from './xtasks.jsx'
 import { TeamPath, countOf, markLabel, markOf, useMarks } from './grow.jsx'
 import { Feedback } from './feedback.jsx'
 import { Chat, useUnread } from './dm.jsx'
@@ -115,7 +115,7 @@ const STUDY = {
   mop: () => ({ home: 'ucheb', hide: ['test', 'job'] }),
   chief: () => ({ home: 'top' }),   // Книга главного художника (HEAD 11.11): своя страница, без вкладок места   // «Правила игры» — только в «Кабинете» (HEAD 09.11)
 }
-const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip', 'game'])
+const PLAIN = new Set(['tabel', 'today', 'leads', 'deals', 'projects', 'month', 'pays', 'cats', 'gip', 'game', 'xt'])
 
 // Единое рабочее поле МОП (HEAD 06.11): вся работа по клиенту — в карточке сделки; «Место» МОП стало «Учёбой»
 // (учебник, тест, правила игры); общая вкладка «Проекты» — кто где и сколько дней осталось.
@@ -158,6 +158,7 @@ function Main({ me, onMe, web, logout }) {
   const go = t => { if (t === 'deals') setDealId(null); if (t === 'leads') setLeadId(null)
     if (t.startsWith('deal:')) { openDeal(+t.slice(5)); return }
     if (t.startsWith('fb:')) { try { sessionStorage.setItem('artgame.fb.open', t.slice(3)) } catch { /* */ } setTab('home'); setTimeout(() => window.dispatchEvent(new Event('artgame:fb')), 0); return }   // бот «Открыть» обращение (HEAD 20.12)
+    if (t === 'xt' && isHead) { setTab('home'); let n = 0; const f = () => { const el = document.querySelector('.card.xtasks'); el ? el.scrollIntoView({ block: 'start' }) : ++n < 20 && setTimeout(f, 300) }; setTimeout(f, 300); return }   // бот «Открыть» и строка Пульта: доп. задания (HEAD 22.12)
     if (t.startsWith('project:')) { openProject(+t.slice(8)); return }
     if (t.startsWith('lead:')) { openLead(+t.slice(5)); return }   // рубрика «Отдел продаж» (HEAD 28.11)
     if (t.startsWith('review')) { setReviewView(t.slice(7) || null); setTab('review'); return }
@@ -169,7 +170,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -212,6 +213,9 @@ function Main({ me, onMe, web, logout }) {
     ...(KIT.has(role) ? [['kit', 'Сбор']] : []),
     ...(role === 'head' ? [['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
   // HEAD 09.12: «Команда» у руководителей среднего звена (Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП) — перед «Чатом»
+  // «Задачи от HEAD» (HEAD 22.12): отдельный раздел у любого, кому HEAD включил галочку в «Команде»; стоит перед «Кабинетом»
+  setXtName(me.xt_name)
+  if (me.xt_on && !isHead && !me.guest_until) tabs0.splice(Math.max(0, tabs0.findIndex(x => x[0] === 'mine')), 0, ['xt', xtName()])
   const tabs1 = me.team_lead && !isHead && !me.guest_until ? (i => i < 0 ? [...tabs0, ['people', 'Команда']] : [...tabs0.slice(0, i), ['people', 'Команда'], ...tabs0.slice(i)])(tabs0.findIndex(x => x[0] === 'chat')) : tabs0
   // Игра (HEAD 10.12): вкладка только у HEAD и у тех, кому он открыл; остальные её не видят
   const tabs = me.game_on && !me.guest_until ? [...tabs1, ['game', 'Игра']] : tabs1
@@ -225,7 +229,7 @@ function Main({ me, onMe, web, logout }) {
   const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
   const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
-  const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'mine', 'study', 'place']
+  const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'xt', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
   // Гость (HEAD 28.11 «недельный тестовый доступ»): только смена и кабинет (правила, ТБ, мои данные, мои выплаты); героя, рангов,
   // учёбы, расходов и чата нет — всё откроется, когда HEAD примет в команду
@@ -275,9 +279,10 @@ function Main({ me, onMe, web, logout }) {
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
         tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && isHead ? <Tabel /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
+        tab === 'xt' ? <MyXTasks /> :
         tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
-        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} /><MyXTasks />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
-        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}<MyXTasks />{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
+        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
+        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>
@@ -468,6 +473,7 @@ function Safety({ print }) {
 }
 
 const ICON = {
+  xt: 'M5 4h14v16H5zM8.5 9l1.5 1.5L12.5 8M14.5 9.5h2M8.5 15l1.5 1.5 2.5-2.5M14.5 15.5h2',
   game: 'M7 8h10a4 4 0 0 1 4 4v3a3 3 0 0 1-5.4 1.8L14.5 15h-5l-1.1 1.8A3 3 0 0 1 3 15v-3a4 4 0 0 1 4-4zM8 11v3M6.5 12.5h3M15.5 11.5h.01M17.5 13.5h.01',   // игра (HEAD 10.12)
   today: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 5v5l3 2', leads: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0',
   deals: 'M3 4h18l-7 8v6l-4 2v-8z', month: 'M4 20v-8m6 8V5m6 15v-5M3 20h18', place: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',

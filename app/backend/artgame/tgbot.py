@@ -69,6 +69,9 @@ async def tg_hook(request: Request, x_telegram_bot_api_secret_token: str = Heade
             if r is None:   # аванс: «Одобрить / Отказать» (HEAD 13.12)
                 from . import advances
                 r = advances.on_button(who, data)
+            if r is None:   # доп. задание: «Принять» (HEAD 22.12)
+                from . import xtasks
+                r = xtasks.on_button(who, data)
             if r is None:   # обращение команды: «Беру» (HEAD 20.12)
                 from . import feedback
                 r = feedback.on_button(who, data)

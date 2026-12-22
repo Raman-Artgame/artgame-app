@@ -1,4 +1,4 @@
-import { HeadXTasks } from './xtasks.jsx'
+import { HeadXTasks, xtName } from './xtasks.jsx'
 import React, { useEffect, useState } from 'react'
 import { FeedbackInbox } from './feedback.jsx'
 import { api, setViewAs, viewAs } from './api.js'
@@ -99,6 +99,7 @@ export function Pulse({ me, pulse, go }) {
   const asks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.advances?.length && { act: 'adv', t: `Просят аванс: ${p.advances.length}`, s: 'в пределах наработанного за месяц · одобрить или отказать здесь, выплатить — в ФОТ', hot: true },
+    p.xtasks > 0 && { k: 'xt', t: `${xtName()}: ${p.xtasks}`, s: 'поставить сумму или принять готовое — блок ниже', hot: true },
     p.contracts?.length && { act: 'contracts', t: `Договоры на утверждение: ${p.contracts.length}`, s: 'открыть файл · «Утвердить» — ляжет в сделку, МОП отправит клиенту · «Вернуть» — с комментарием', hot: true },
     p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
     p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
