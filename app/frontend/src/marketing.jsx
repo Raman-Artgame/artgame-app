@@ -87,7 +87,7 @@ export function Marketing({ me, pending }) {
       {job === 'lead' && <button className={view === 'check' ? 'on' : ''} onClick={() => setView('check')}>Проверка{toCheck ? <span>{toCheck}</span> : null}</button>}
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
-    {view === 'review' || view === 'check' ? <Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads head={head} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
+    {view === 'review' || view === 'check' ? <>{view === 'review' && <IdeaQueue key={'i' + tick} />}<Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /></> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads head={head} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
       view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={(dt, out) => setEdit({ ...(dt ? { plan_date: dt } : {}), ...(out ? { out: true } : {}) })} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
@@ -459,6 +459,32 @@ function uploadReady(file, onProgress) {
       x.onerror = () => fail(new Error('нет сети'))
       x.send(file)
     }).then(g => api(`/mkt/uploads/${r.file_id}/done`, { method: 'POST', body: { drive_id: g.id } })))
+}
+
+// HEAD 22.12: сценарии и ТЗ агентства — тоже в «На утверждение», рядом с публикациями (без WhatsApp)
+function IdeaQueue() {
+  const [items, setItems] = useState([])
+  const [note, setNote] = useState({})
+  const [msg, setMsg] = useState('')
+  const [open, setOpen] = useState({})
+  useEffect(() => { api('/mkt/ideas').then(r => setItems(r.items.filter(x => x.status === 'pending')), () => {}) }, [])
+  if (!items.length) return null
+  const go = (x, approve) => api(`/mkt/ideas/${x.id}/review`, { method: 'POST', body: { approve, note: note[x.id] || null } })
+    .then(() => { setItems(v => v.filter(y => y.id !== x.id)); setMsg(''); window.dispatchEvent(new Event('artgame:pulse')) }, e => setMsg(e.message))
+  return <div className="card ideaq">
+    <h3 className="mktpart">Сценарии на утверждение · {items.length}</h3>
+    {items.map(x => <div key={x.id} className="ideaqi">
+      <b>{x.title}</b>
+      <div className="small muted">{x.author}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.rubric ? ` · ${x.rubric}` : ''}</div>
+      {x.doc_url && <a className="small" href={x.doc_url} target="_blank" rel="noreferrer">📄 Открыть ТЗ ↗</a>}
+      {x.text && <p className={'mktcap' + (open[x.id] ? '' : ' clamp')} onClick={() => setOpen({ ...open, [x.id]: !open[x.id] })}>{x.text}</p>}
+      {note[x.id] === undefined ? <div className="seg"><button onClick={() => go(x, true)}>Утверждаю</button><button className="ghost" onClick={() => setNote({ ...note, [x.id]: '' })}>Вернуть с правкой</button></div>
+        : <><textarea rows={2} autoFocus placeholder="Что поправить — увидит автор" value={note[x.id]} onChange={e => setNote({ ...note, [x.id]: e.target.value })} />
+          <div className="seg"><button disabled={!note[x.id].trim()} onClick={() => go(x, false)}>Вернуть автору</button>
+            <button className="ghost" onClick={() => { const n = { ...note }; delete n[x.id]; setNote(n) }}>Отмена</button></div></>}
+    </div>)}
+    {msg && <p className="small why">{msg}</p>}
+  </div>
 }
 
 // HEAD: лента «На утверждение» вместо WhatsApp — публикация на весь экран, «Утверждаю» / «Вернуть», следующая сама.
@@ -1349,7 +1375,7 @@ function SeriesSheet({ x, people, onClose, onSaved }) {
 function IdeaEditor({ x, d, sr, can, onClose, onSaved }) {
   const kinds = d?.kinds || {}
   const [b, setB] = useState({ title: x.title || '', text: x.text || '', kind: x.kind || 'reels', object_id: x.object_id || '', rubric_id: x.rubric_id || '',
-    series_id: x.series_id || '', person_id: x.person_id || '' })
+    series_id: x.series_id || '', person_id: x.person_id || '', doc_url: x.doc_url || '' })
   const [objs, setObjs] = useState([])
   const [msg, setMsg] = useState('')
   const [note, setNote] = useState(null)      // HEAD возвращает: что поправить
@@ -1358,14 +1384,16 @@ function IdeaEditor({ x, d, sr, can, onClose, onSaved }) {
   const set = (k, v) => setB(s => ({ ...s, [k]: v }))
   const st = x.status || 'new'
   const body = () => ({ ...b, object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id ? +b.rubric_id : null,
-    series_id: b.series_id ? +b.series_id : null, person_id: b.person_id ? +b.person_id : null })
+    series_id: b.series_id ? +b.series_id : null, person_id: b.person_id ? +b.person_id : null, doc_url: b.doc_url.trim() || null })
   const fail = e => setMsg(e.message)
   const save = (then) => b.title.trim() ? api(x.id ? `/mkt/ideas/${x.id}` : '/mkt/ideas', { method: 'POST', body: body() }).then(r => then ? then(r.id) : onSaved(), fail) : setMsg('Назови идею.')
-  const submit = () => !b.text.trim() ? setMsg('Напиши сценарий.') : !b.rubric_id ? setMsg('Выбери рубрику.') : save(id => api(`/mkt/ideas/${id}/submit`, { method: 'POST' }).then(onSaved, fail))
+  const submit = () => !b.text.trim() && !b.doc_url.trim() ? setMsg('Напиши сценарий или вставь ссылку на ТЗ.') : b.doc_url.trim() && !/^https:\/\/\S+$/.test(b.doc_url.trim()) ? setMsg('Ссылка на ТЗ должна начинаться с https://') : !b.rubric_id ? setMsg('Выбери рубрику.') : save(id => api(`/mkt/ideas/${id}/submit`, { method: 'POST' }).then(onSaved, fail))
   const review = approve => api(`/mkt/ideas/${x.id}/review`, { method: 'POST', body: { approve, note } }).then(onSaved, fail)
   const toShoot = () => shoot.shoot_date ? api(`/mkt/ideas/${x.id}/shoot`, { method: 'POST', body: { shoot_date: shoot.shoot_date, at_time: shoot.at_time || null, place: shoot.place || null } })
     .then(r => r.warn ? setMsg(r.warn) || setShoot({ done: r }) : setShoot({ done: r }), fail) : setMsg('Поставь дату съёмки.')
-  if (shoot?.done) return <Sheet title="Съёмка поставлена" onClose={onSaved}>
+  const gip = shoot?.done?.status === 'proposed'
+  if (shoot?.done) return <Sheet title={gip ? 'Съёмка предложена' : 'Съёмка поставлена'} onClose={onSaved}>
+    {gip && <p className="small">Куратор ГИП объекта получил сообщение: подтвердит или предложит другую дату. Ответ придёт тебе в бот, статус — в «Съёмках».</p>}
     <p>Папка исходников на Диске:</p><p className="mktcap">{shoot.done.folder}</p>
     <p className="small muted">Внутри лежит сценарий. Снятое грузи в «Медиа → Загрузить снятое» или прямо в эту папку.</p>
     {msg && <p className="small why">{msg}</p>}
@@ -1382,6 +1410,8 @@ function IdeaEditor({ x, d, sr, can, onClose, onSaved }) {
     <select aria-label="Рубрика" value={b.rubric_id} onChange={e => set('rubric_id', e.target.value)}><option value="">— рубрика на Диске —</option>
       {(d?.rubrics || []).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select>
     <textarea rows={b.text.length > 300 ? 12 : 7} placeholder="Сценарий: кадры, текст, музыка, кто в кадре" value={b.text} onChange={e => set('text', e.target.value)} />
+    <input placeholder="Ссылка на ТЗ (Google Doc), если сценарий там" inputMode="url" value={b.doc_url} onChange={e => set('doc_url', e.target.value)} />
+    {/^https:\/\/\S+$/.test(b.doc_url.trim()) && <a className="small" href={b.doc_url.trim()} target="_blank" rel="noreferrer">📄 Открыть ТЗ ↗</a>}
     <select value={b.object_id} onChange={e => set('object_id', e.target.value)}><option value="">Вне проектов</option>
       {objs.map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}</option>)}</select>
     {(st === 'pending' || st === 'approved') && !d?.head && <p className="small muted">Если поменять сценарий, он снова уйдёт в черновики и на утверждение.</p>}

@@ -101,6 +101,29 @@ def test_idea_approval_to_shoot(client, team):
     assert client.post(f"/api/mkt/ideas/{h}/submit", headers=hdr(1000)).json() == {"status": "approved"}
 
 
+def test_agency_tz_to_object_shoot(client, team, monkeypatch):
+    """HEAD 22.12: ТЗ агентства ссылкой → «На утверждение» у HEAD → вернул/утвердил (бот автору) → съёмка на объекте ждёт ГИП."""
+    from artgame import notify, projcard
+    sent, told = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
+    monkeypatch.setattr(projcard, "_tell", lambda conn, pid, text: told.append((pid, text)))
+    rub = {r["title"]: r["id"] for r in client.get("/api/mkt/rubrics", headers=hdr(2000)).json()}
+    doc = "https://docs.google.com/document/d/abc/edit"
+    assert client.post("/api/mkt/ideas", json={"title": "x", "doc_url": "javascript:alert(1)"}, headers=hdr(2100)).status_code == 422
+    i = client.post("/api/mkt/ideas", json={"title": "Первый рилс — Yakuza Sushi", "doc_url": doc, "rubric_id": rub["Эксперт"],
+                                            "object_id": 731}, headers=hdr(2100)).json()["id"]
+    assert client.post(f"/api/mkt/ideas/{i}/submit", headers=hdr(2100)).json() == {"status": "pending"}     # без текста, но со ссылкой на ТЗ
+    assert any(tg == 1000 and doc in t for tg, t in sent)
+    assert client.get("/api/head/pulse", headers=hdr(1000)).json()["posts"] >= 1
+    client.post(f"/api/mkt/ideas/{i}/review", json={"approve": False, "note": "второй сценарий короче"}, headers=hdr(1000))
+    assert any(tg == 2100 and "второй сценарий короче" in t for tg, t in sent)
+    client.post(f"/api/mkt/ideas/{i}/submit", headers=hdr(2100))
+    client.post(f"/api/mkt/ideas/{i}/review", json={"approve": True}, headers=hdr(1000))
+    r = client.post(f"/api/mkt/ideas/{i}/shoot", json={"shoot_date": "2026-12-23", "at_time": "12:00"}, headers=hdr(2100)).json()
+    assert r["status"] == "proposed" and told and "Кафе Алма" in told[0][1]
+    assert client.get("/api/mkt/ideas", headers=hdr(2100)).json()["items"][0]["doc_url"] == doc
+
+
 def test_ad_creative_saved_on_approve(client, team):
     with db.pool.connection() as c:
         c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type)

@@ -2603,3 +2603,7 @@ body.web .partywrap { max-width: 760px; }
 .fb .fbclaude { display: grid; gap: 6px; justify-self: stretch; padding: 10px; border-radius: 10px; border: 1px dashed var(--accent); background: var(--dark2); }
 .fb .fbclaude textarea { font-size: 12px; font-family: ui-monospace, Menlo, monospace; }
 .fb .fbrow.fbfocus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+
+.ideaq .ideaqi { border-top: 1px solid var(--line, #333); padding: 10px 0; display: grid; gap: 6px; }
+.ideaq .ideaqi:first-of-type { border-top: 0; }
+.ideaq .clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }

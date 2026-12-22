@@ -49,7 +49,8 @@ def pulse(p: dict = Depends(require_head)):
         from .feedback import with_files
         feedback = with_files(conn, feedback)   # скриншоты и фото (HEAD 03.12)
         media = one("SELECT count(*) AS n FROM files WHERE kind='media' AND status='ready' AND review='pending'")["n"]
-        posts = one("SELECT count(*) AS n FROM mkt_posts WHERE status='pending'")["n"]   # публикации на утверждение (HEAD 14.11)
+        posts = one("""SELECT (SELECT count(*) FROM mkt_posts WHERE status='pending')
+                              + (SELECT count(*) FROM mkt_ideas WHERE status='pending') AS n""")["n"]   # публикации и сценарии на утверждение (HEAD 14.11, 22.12)
         adrep = one("SELECT count(*) AS n FROM mkt_ad_reports WHERE status='pending'")["n"]   # отчёты таргетолога (HEAD 26.11)
         # кандидаты (HEAD 26.11): новые анкеты и те, кто ждёт ответа дольше 2 дней («ответим за 2 дня»)
         from .folderguard import problems as folder_problems   # сторож папок сделок (HEAD 27.11)

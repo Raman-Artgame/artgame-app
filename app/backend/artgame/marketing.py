@@ -628,6 +628,7 @@ class IdeaIn(BaseModel):
     series_id: int | None = None      # постоянная рубрика «Идей» (HEAD 03.12)
     person_id: int | None = None      # кого снимаем
     status: str | None = Field(default=None, pattern="^(new|work|done|dropped)$")   # None — не менять
+    doc_url: str | None = Field(default=None, max_length=500, pattern=r"^(https://\S+)?$")   # ТЗ агентства (Google Doc), HEAD 22.12
 
 
 @router.get("/mkt/ideas")
@@ -664,17 +665,19 @@ def idea_save(b: IdeaIn, idea_id: int | None = None, p: dict = Depends(active)):
                 raise HTTPException(404)
             st = b.status or cur["status"]
             # сценарий поменяли после отправки или утверждения — снова черновик: HEAD утверждает то, что реально снимут
-            if cur["status"] in ("pending", "approved") and p["role_code"] != "head" and (b.text or "") != (cur["text"] or ""):
+            if cur["status"] in ("pending", "approved") and p["role_code"] != "head" and (
+                    (b.text or "") != (cur["text"] or "") or (b.doc_url or "") != (cur.get("doc_url") or "")):
                 st = "new"
             elif cur["status"] in ("pending", "approved") and b.status in (None, "new", "work", "done"):
                 st = cur["status"]      # утверждение не снимается сменой статуса; «в съёмке» ставит кнопка «В съёмку»
             r = conn.execute("""UPDATE mkt_ideas SET title=%s, text=%s, kind=%s, object_id=%s, rubric_id=%s, series_id=%s, person_id=%s,
-                                       status=%s, updated_at=now() WHERE id=%s RETURNING id""",
-                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, st, idea_id)).fetchone()
+                                       status=%s, doc_url=%s, updated_at=now() WHERE id=%s RETURNING id""",
+                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, st, b.doc_url or None, idea_id)).fetchone()
         else:
-            r = conn.execute("""INSERT INTO mkt_ideas (title, text, kind, object_id, rubric_id, series_id, person_id, status, author_id)
-                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, b.status or "new", p["id"])).fetchone()
+            r = conn.execute("""INSERT INTO mkt_ideas (title, text, kind, object_id, rubric_id, series_id, person_id, status, author_id, doc_url)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                             (b.title.strip(), b.text, b.kind, b.object_id, b.rubric_id, b.series_id, b.person_id, b.status or "new", p["id"],
+                              b.doc_url or None)).fetchone()
         db.audit(conn, p["id"], "mkt_idea_save", "mkt_ideas", r["id"], {"title": b.title, "status": b.status})
     return {"id": r["id"]}
 

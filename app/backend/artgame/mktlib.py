@@ -338,8 +338,8 @@ def idea_submit(idea_id: int, p: dict = Depends(active)):
         r = _idea(conn, idea_id)
         if r["status"] not in ("new", "rejected", "dropped"):
             raise HTTPException(409, "идея уже отправлена")
-        if not (r["text"] or "").strip():
-            raise HTTPException(400, "напиши сценарий")
+        if not (r["text"] or "").strip() and not r.get("doc_url"):
+            raise HTTPException(400, "напиши сценарий или приложи ссылку на ТЗ")
         if not r["rubric_id"] and r["series_id"]:      # HEAD 07.12: из постоянной рубрики — папка Диска по умолчанию, без лишнего выбора
             rid = conn.execute("SELECT rubric_id FROM mkt_series WHERE id=%s", (r["series_id"],)).fetchone()
             if rid and rid["rubric_id"]:
@@ -351,6 +351,9 @@ def idea_submit(idea_id: int, p: dict = Depends(active)):
         conn.execute("UPDATE mkt_ideas SET status=%s, reviewed_by=%s, reviewed_at=%s, review_note=NULL, updated_at=now() WHERE id=%s",
                      ("approved" if head else "pending", p["id"] if head else None, datetime.now(timezone.utc) if head else None, idea_id))
         db.audit(conn, p["id"], "mkt_idea_submit", "mkt_ideas", idea_id, {"title": r["title"]})
+    if not head:   # HEAD 22.12: сценарий агентства ждёт HEAD — сообщение в бот, решение в «На утверждение»
+        from . import mktnotify
+        mktnotify.on_idea(idea_id, "pending", p)
     return {"status": "approved" if head else "pending"}
 
 
@@ -373,6 +376,8 @@ def idea_review(idea_id: int, b: ReviewIn, p: dict = Depends(active)):
         conn.execute("UPDATE mkt_ideas SET status=%s, reviewed_by=%s, reviewed_at=now(), review_note=%s, updated_at=now() WHERE id=%s",
                      (st, p["id"], b.note, idea_id))
         db.audit(conn, p["id"], "mkt_idea_review", "mkt_ideas", idea_id, {"approve": b.approve, "note": b.note})
+    from . import mktnotify
+    mktnotify.on_idea(idea_id, st, p, b.note)
     return {"status": st}
 
 
@@ -393,9 +398,16 @@ def idea_to_shoot(idea_id: int, b: ToShootIn, p: dict = Depends(active)):
             raise HTTPException(409, "в съёмку идёт только утверждённый HEAD сценарий")
         rub = conn.execute("SELECT title FROM mkt_rubrics WHERE id=%s", (r["rubric_id"],)).fetchone()
         name = f"{b.shoot_date} {_safe(r['title'])}"
+        # HEAD 22.12: съёмку на объекте подтверждает Куратор ГИП (как «Предложить съёмку» в карточке проекта); HEAD ставит сразу
+        st = "proposed" if r["object_id"] and p["role_code"] != "head" else "planned"
         s = conn.execute("""INSERT INTO mkt_shoots (title, shoot_date, at_time, object_id, place, idea_id, note, status, author_id, rubric_id, folder_name)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,'planned',%s,%s,%s) RETURNING id""",
-                         (r["title"], b.shoot_date, b.at_time, r["object_id"], b.place, idea_id, None, p["id"], r["rubric_id"], name)).fetchone()
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                         (r["title"], b.shoot_date, b.at_time, r["object_id"], b.place, idea_id, None, st, p["id"], r["rubric_id"], name)).fetchone()
+        if st == "proposed":
+            from .projcard import ask_gip
+            o = conn.execute("SELECT id, title, gip_person_id, gip2_person_id FROM objects WHERE id=%s", (r["object_id"],)).fetchone()
+            if o:
+                ask_gip(conn, o, p, r["title"], b.shoot_date, b.at_time)
         conn.execute("UPDATE mkt_ideas SET status='work', updated_at=now() WHERE id=%s", (idea_id,))
         db.audit(conn, p["id"], "mkt_idea_shoot", "mkt_shoots", s["id"], {"idea": idea_id, "date": str(b.shoot_date)})
     warn = ""
@@ -408,7 +420,7 @@ def idea_to_shoot(idea_id: int, b: ToShootIn, p: dict = Depends(active)):
             conn.execute("UPDATE mkt_shoots SET drive_folder=%s WHERE id=%s", (folder, s["id"]))
     except Exception:  # noqa: BLE001
         warn = "Съёмка поставлена. Папку на Диске создать не удалось — она появится при первой загрузке исходника."
-    return {"shoot_id": s["id"], "folder": f"{rub['title']} / Исходники / {name}", "warn": warn}
+    return {"shoot_id": s["id"], "folder": f"{rub['title']} / Исходники / {name}", "warn": warn, "status": st}
 
 
 # ---------- «Уже выходило»: готовый ролик с Диска → вышедшая публикация (HEAD 01.12: «папкой Вышло заняться полноценно») ----------

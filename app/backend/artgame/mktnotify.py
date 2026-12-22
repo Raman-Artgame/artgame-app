@@ -164,3 +164,27 @@ def daily(now: datetime | None = None) -> int:
                     sent += _send(h["tg_id"], f"🤖 ИИ маркетинга: потрачено {b['spent']} из {b['budget']:g} $ за месяц. Кончится — кнопки ИИ ждут 1-го числа. "
                                               "Поднять лимит — ключ ai.budget.marketing в «Значениях».")
     return sent
+
+
+def on_idea(idea_id: int, to: str, by: dict, note: str | None = None) -> int:
+    """Сценарий (HEAD 22.12: ТЗ агентства — в приложении): ушёл HEAD → HEAD; HEAD решил → автору."""
+    sent = 0
+    try:
+        with db.pool.connection() as conn:
+            r = conn.execute("""SELECT i.*, a.tg_id AS author_tg, a.full_name AS author, o.title AS object_title FROM mkt_ideas i
+                                JOIN people a ON a.id=i.author_id LEFT JOIN objects o ON o.id=i.object_id WHERE i.id=%s""", (idea_id,)).fetchone()
+            if not r:
+                return 0
+            t = f"«{r['title']}»" + (f" ({r['object_title']})" if r["object_title"] else "")
+            if to == "pending":
+                for h in _people(conn, "role_code='head'"):
+                    sent += _send(h["tg_id"], f"🎬 Сценарий на утверждение: {t}, автор {r['author']}."
+                                              + (f"\nТЗ: {r['doc_url']}" if r["doc_url"] else "")
+                                              + "\n«Маркетинг» → «На утверждение»: «Утверждаю» или «Вернуть» с правкой.", [_app_row()])
+            elif r["author_id"] != by.get("id") and r["author_tg"]:
+                txt = (f"✅ HEAD утвердил сценарий {t}. Дальше: «Идеи» → «В съёмку» → дата — ГИП объекта подтвердит." if to == "approved"
+                       else f"↩️ HEAD вернул сценарий {t}: {note or 'без причины'}. Поправь в «Идеях» и отправь снова.")
+                sent += _send(r["author_tg"], txt, [_app_row()])
+    except Exception as ex:  # noqa: BLE001 — уведомление не ломает утверждение
+        print("mktnotify idea:", str(ex)[:120])
+    return sent

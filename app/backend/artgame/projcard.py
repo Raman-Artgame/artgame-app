@@ -202,13 +202,18 @@ def obj_shoot_propose(oid: int, b: ShootPropose, p: dict = Depends(active)):
                          (b.title.strip(), b.shoot_date, b.at_time, oid, b.note, st, p["id"],
                           p["id"] if st == "planned" else None, datetime.now(timezone.utc) if st == "planned" else None)).fetchone()
         db.audit(conn, p["id"], "shoot_propose", "mkt_shoots", r["id"], {"object": oid, "date": str(b.shoot_date)})
-        if st == "proposed":   # Куратора ГИП нет — подтверждает HEAD, ему и сообщение (раньше не уходило никому)
-            tos = [g for g in (o["gip_person_id"], o["gip2_person_id"]) if g] or [
-                (conn.execute("SELECT id FROM people WHERE role_code='head' AND status='active' ORDER BY id LIMIT 1").fetchone() or {}).get("id")]
-            for to in tos:
-                _tell(conn, to, f"🎥 {p['full_name']} предлагает съёмку на объекте «{o['title']}»: {b.shoot_date:%d.%m}"
-                      f"{' ' + b.at_time if b.at_time else ''} — {b.title}. Подтвердите в «Проектах» → «Съёмки на моих объектах».")
+        if st == "proposed":
+            ask_gip(conn, o, p, b.title, b.shoot_date, b.at_time)
     return {"id": r["id"], "status": st}
+
+
+def ask_gip(conn, o: dict, p: dict, title: str, when: date, at_time: str | None) -> None:
+    """Съёмку на объекте подтверждает Куратор ГИП; нет ГИП — HEAD. Сообщение в бот (и из «Идей» → «В съёмку», HEAD 22.12)."""
+    tos = [g for g in (o["gip_person_id"], o["gip2_person_id"]) if g] or [
+        (conn.execute("SELECT id FROM people WHERE role_code='head' AND status='active' ORDER BY id LIMIT 1").fetchone() or {}).get("id")]
+    for to in tos:
+        _tell(conn, to, f"🎥 {p['full_name']} предлагает съёмку на объекте «{o['title']}»: {when:%d.%m}"
+              f"{' ' + at_time if at_time else ''} — {title}. Подтвердите в «Проектах» → «Съёмки на моих объектах».")
 
 
 @router.get("/shoots/mine")

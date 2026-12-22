@@ -134,7 +134,7 @@ export function Pulse({ me, pulse, go }) {
     p.dm?.unread && { k: 'chat', t: `Чат: новых ${p.dm.unread}`, s: `от ${p.dm.people} чел. · ответить`, hot: true, red: true },
     p.media && { k: 'review:prod', t: `В Продакшн — ждут решения: ${p.media}`, s: '«Проверка» → «В Продакшн»: загрузки, кадры из отчётов, подбор Claude' },
     p.adrep && { k: 'mkt:adrep', t: `Отчёты таргетолога: ${p.adrep}`, s: 'сверка с Meta и Битриксом — «Принято» или «Вернуть с вопросом»' },
-    p.posts && { k: 'mkt', t: `Публикации на утверждение: ${p.posts}`, s: 'контент-план маркетинга — «Утверждаю» или «Вернуть»' },
+    p.posts && { k: 'mkt', t: `Маркетинг на утверждение: ${p.posts}`, s: 'публикации и сценарии — «Утверждаю» или «Вернуть»' },
   ].filter(Boolean)
   const curating = r.curating ? `Ещё ${r.curating} ждут оценки куратора (до 24 ч), потом придут сюда` : ''
   const name = (me.full_name || '').split(' ')[0]

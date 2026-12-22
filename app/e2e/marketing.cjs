@@ -105,16 +105,16 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await shot(m, 'mkt-5-sent')
   await m.locator('.sheetbox .x').click()
 
-  // 4. HEAD: на Пульте «Публикации на утверждение: 1» → «Маркетинг → На утверждение» → «Утверждаю»
+  // 4. HEAD: на Пульте «Маркетинг на утверждение: 1» → «Маркетинг → На утверждение» → «Утверждаю»
   const h = await open(b, 1000)
-  await h.getByText('Публикации на утверждение: 1').waitFor()
+  await h.getByText('Маркетинг на утверждение: 1').waitFor()
   await shot(h, 'mkt-6-head-pulse')
   // ещё две сторис на тот же день и одна на другой — для ленты и «Утвердить все»
   for (const [t, dd] of [['Сторис: утро на объекте', '20'], ['Сторис: отзыв клиента', '20'], ['Пост: команда', '22']]) {
     const x = await call(2600, '/mkt/posts', { title: t, kind: t.startsWith('Пост') ? 'post' : 'stories', plan_date: day.slice(0, 8) + dd, caption: 'Текст для ' + t })
     await call(2600, `/mkt/posts/${x.id}/submit`, {})
   }
-  await h.getByText('Публикации на утверждение: 1').click()
+  await h.getByText('Маркетинг на утверждение: 1').click()
   await h.locator('.mktfeed').getByText('1 из 4').waitFor()
   await h.locator('.mktfeed').getByRole('button', { name: 'Утверждаю' }).waitFor()
   await noScroll(h); await shot(h, 'mkt-7-head-feed')
