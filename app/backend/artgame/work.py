@@ -355,6 +355,12 @@ def shift_role(p: dict, zone: str, want: str | None = None) -> str:
     return cur if cur in pick or not pick else pick[0]
 
 
+def shift_role_on(conn, p: dict, zone: str, at: datetime, want: str | None = None) -> str:
+    """shift_role на день смены: должность могла смениться с даты (HEAD 22.12, role_changes)."""
+    from .rolechange import role_on
+    return role_on(conn, p["id"], at.astimezone(TZ).date(), shift_role(p, zone, want))
+
+
 class FinishIn(BaseModel):
     client_uid: UUID                    # тот же, что при «Начать»: офлайн-очередь шлёт по порядку, ID смены телефону не нужен
     ended_at: datetime
@@ -451,7 +457,7 @@ def start_shift(b: StartIn, p: dict = Depends(active)):
                                    time_edited, time_note)
                VALUES (%s,%s,%s,%s,%s,%s,%s,'open',%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (client_uid) DO NOTHING RETURNING *""",
             (b.client_uid, p["id"], b.object_id, b.zone_code, b.started_at, b.geo_lat, b.geo_lon, ph, False if shop else is_trip(conn, p["id"], b.object_id),
-             shift_role(p, b.zone_code, b.role), "workshop" if shop else "work", b.workshop.strip() if shop else None, bool(note), note)).fetchone()
+             shift_role_on(conn, p, b.zone_code, b.started_at, b.role), "workshop" if shop else "work", b.workshop.strip() if shop else None, bool(note), note)).fetchone()
         if not row:
             row = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (b.client_uid,)).fetchone()
         else:
@@ -568,7 +574,7 @@ def past_shift(b: PastIn, p: dict = Depends(active)):
                                    trip, role_code, backfill, kind, task)
                VALUES (%s,%s,%s,%s,%s,%s,'submitted',%s,%s,%s,%s,%s,true,%s,%s) RETURNING *""",
             (b.client_uid, p["id"], b.object_id, b.zone_code, start, start + timedelta(hours=b.hours), b.area_m2, b.work_done, ph,
-             False if shop else is_trip(conn, p["id"], b.object_id), shift_role(p, b.zone_code, b.role),
+             False if shop else is_trip(conn, p["id"], b.object_id), shift_role_on(conn, p, b.zone_code, start, b.role),
              "workshop" if shop else "work", b.workshop.strip() if shop else None)).fetchone()
         db.audit(conn, p["id"], "shift_past", "shifts", row["id"], {"day": b.day.isoformat()})
         return _shift_out(conn, row)
@@ -656,7 +662,7 @@ def road_day(b: RoadIn, p: dict = Depends(active)):
             """INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status, kind, trip, work_done, note, photo_after, role_code)
                VALUES (%s,%s,%s,%s,%s,%s,'submitted','road',true,%s,%s,%s,%s) RETURNING *""",
             (b.client_uid, p["id"], b.object_id, b.zone_code, start, start + timedelta(hours=float(hours)),
-             "Дорога " + ("на объект" if b.direction == "there" else "обратно"), b.note, ph, shift_role(p, b.zone_code))).fetchone()
+             "Дорога " + ("на объект" if b.direction == "there" else "обратно"), b.note, ph, shift_role_on(conn, p, b.zone_code, start))).fetchone()
         db.audit(conn, p["id"], "shift_road", "shifts", row["id"], {"direction": b.direction})
         return _shift_out(conn, row)
 

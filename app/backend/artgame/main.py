@@ -289,7 +289,7 @@ def profile(body: ProfileIn, p: dict = Depends(current_person)):
 def people(_: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         rows = conn.execute(
-            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.can_gip, p.game, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, p.guest_until, p.onboard_from, p.photo_at, p.created_at AS since, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
+            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.can_gip, p.game, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, (SELECT jsonb_build_object('role', rc.to_role, 'on', rc.from_date) FROM role_changes rc WHERE rc.person_id=p.id AND rc.status='active' AND rc.applied_at IS NULL ORDER BY rc.from_date LIMIT 1) AS role_next, p.guest_until, p.onboard_from, p.photo_at, p.created_at AS since, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
                       coalesce(array_agg(z.zone_code ORDER BY z.zone_code) FILTER (WHERE z.zone_code IS NOT NULL), '{}') AS zones
                FROM people p LEFT JOIN person_zones z ON z.person_id = p.id
                GROUP BY p.id ORDER BY p.created_at""").fetchall()
@@ -343,6 +343,9 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
                 # HEAD 07.12 «о неразглашении норм идея, добавляй»: маркетолог по общей ссылке — при входе соглашение о неразглашении и ИС
                 from .onboard import require
                 require(conn, person_id)
+            if was["role_code"] != body.role_code:
+                from .rolechange import cancel_pending
+                cancel_pending(conn, person_id)
             # повышение: роль стала той, что исполнял, — «и.о.» снимается само (запись остаётся в журнале)
             conn.execute("""UPDATE people SET acting_role=NULL, acting_since=NULL, acting_promo=NULL, acting_note=NULL
                             WHERE id=%s AND acting_role=%s""", (person_id, body.role_code))

@@ -179,6 +179,14 @@ def upsert(conn, deals: list[dict]) -> list[int]:
 
 def main():
     p = db.open_pool()
+    try:   # должность с даты (HEAD 22.12) — своей транзакцией, от остального не зависит
+        from . import rolechange
+        with p.connection() as conn, conn.transaction():
+            n = rolechange.apply_due(conn)
+        if n:
+            print("role_change:", n)
+    except Exception as ex:   # noqa: BLE001
+        print("role change:", ex)
     try:   # пробные дни кандидатов: напоминание накануне в 18:00 и куратору об оценке (HEAD 28.11) — не зависит от Битрикса
         from . import hrbot
         with p.connection() as conn, conn.transaction():

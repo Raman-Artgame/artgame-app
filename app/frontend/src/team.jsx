@@ -147,6 +147,7 @@ export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead 
   useEffect(() => { const k = e => e.key === 'Escape' && close(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [])
   const w = d?.work, wh = d?.layers
   const role = [p.acting_role ? `${ROLE[p.role_code] || '—'} · и.о. ${ROLE[p.acting_role]}` : ROLE[p.role_code] || 'роль не назначена',
+    p.role_next && `с ${d2(p.role_next.on)} — ${ROLE[p.role_next.role]}`,
     (p.extra_roles || [])[0] && `+ ${ROLE[p.extra_roles[0]]}`, p.city].filter(Boolean).join(' · ')
   const ph = p7(p.phone)
   const ev = d?.events || []
