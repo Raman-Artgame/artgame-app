@@ -43,6 +43,7 @@ import { NewVersionBar } from './update.jsx'
 import { registerSW } from './offline.js'
 import { NetBar, OfflineBox } from './offlinebox.jsx'
 import { DaysOff, MyMonth, Tabel } from './tabel.jsx'
+import { MyPlan } from './plan.jsx'
 import { PartyBanner } from './party.jsx'
 
 // Маркетинг (HEAD 01.12): на плашке — должность в отделе, а не общее «Маркетолог»
@@ -282,8 +283,8 @@ function Main({ me, onMe, web, logout }) {
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
         tab === 'xt' ? <MyXTasks /> :
         tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
-        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
-        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
+        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><MyPlan /><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
+        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}{(art || prn) && <MyPlan />}{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>

@@ -279,4 +279,7 @@ def gip_today(p: dict = Depends(active)):
                         "last": sh["last"].isoformat() if sh["last"] else None, "done_on": o["done_on"].isoformat() if o["done_on"] else None,
                         "prod": pr["has"], "todo": todo})
         out.sort(key=lambda x: (-sum(t["hot"] for t in x["todo"]), -x["id"]))
-        return {"objects": out, "todo": sum(len(x["todo"]) for x in out)}
+        # «План» (HEAD 22.12): куратору — когда HEAD включил его хотя бы на одном его объекте
+        plan = bool(conn.execute("""SELECT 1 FROM objects o JOIN plan_objects x ON x.object_id=o.id AND x.is_on
+                                    WHERE o.status='active' AND %s IN (o.gip_person_id, o.gip2_person_id) LIMIT 1""", (p["id"],)).fetchone())
+        return {"objects": out, "todo": sum(len(x["todo"]) for x in out), "plan": plan}

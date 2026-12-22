@@ -351,6 +351,9 @@ def tick(conn, now: datetime | None = None) -> dict:
     from . import tabel   # воскресенье вечером: «отметь выходные на неделю» (HEAD 01.12)
     if tabel.tick(conn, now):
         n["dayoff"] = 1
+    from . import plan   # «План»: вечером «Завтра ты на…», в пятницу — пустая неделя (HEAD 22.12)
+    if plan.tick(conn):
+        n["plan"] = 1
     from . import staffing   # «Нужны люди»: за сутки не набрали — HEAD
     if staffing.tick(conn, now):
         n["staff_late"] = 1

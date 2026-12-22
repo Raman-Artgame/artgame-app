@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Sheet } from './ui.jsx'
+import { Plan } from './plan.jsx'
 import './tabel.css'
 
 // Табель месяца (HEAD 01.12: «как табель: кто где и как был, какая выработка… база лидерборда»). Всё — из смен, руками не ведётся.
@@ -92,7 +93,15 @@ function csv(t) {
   a.click()
 }
 
+// «Факт» — что было (из смен), «План» — кто где вперёд (HEAD 22.12). Что открыто — помнит вкладка браузера
 export function Tabel() {
+  const [v, setV] = useState(() => sessionStorage.getItem('artgame.tabel') || 'fact')
+  const pick = k => { setV(k); sessionStorage.setItem('artgame.tabel', k) }
+  const sw = <div className="chips plsw">{[['fact', 'Факт'], ['plan', 'План']].map(([k, n]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{n}</button>)}</div>
+  return v === 'plan' ? <Plan title="Табель" sw={sw} /> : <Fact sw={sw} />
+}
+
+function Fact({ sw }) {
   const [m, setM] = useState(ym())
   const [zone, setZone] = useState('')
   const [obj, setObj] = useState('')
@@ -105,7 +114,7 @@ export function Tabel() {
   const groups = t ? [...new Set(t.rows.map(r => r.group))] : []
   const dayIso = d => `${m}-${String(d).padStart(2, '0')}`
   return <>
-    <div className="card tzcard"><div className="tztop"><h2>Табель</h2><MonthBar m={m} setM={setM} /></div>
+    <div className="card tzcard"><div className="tztop"><div className="plhd"><h2>Табель</h2>{sw}</div><MonthBar m={m} setM={setM} /></div>
       <p className="small muted">Собирается сам из смен. Нажми клетку — объект, время, этап, м², звёзды и фото за день.</p>
       <div className="tzbar">
         <div className="chips">{ZONES.map(([k, n]) => <button key={k} className={zone === k ? 'on' : ''} onClick={() => setZone(k)}>{n}</button>)}</div>
