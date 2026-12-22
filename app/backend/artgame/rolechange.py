@@ -37,9 +37,11 @@ def own_hour(pe: dict, started_at: datetime):
     return pe["hour_rate"]
 
 
-def cancel_pending(conn, person_id: int) -> None:
-    """HEAD сам сменил роль в «Команде» — запланированное больше не действует."""
-    conn.execute("UPDATE role_changes SET status='cancelled' WHERE person_id=%s AND status='active' AND applied_at IS NULL", (person_id,))
+def cancel_pending(conn, person_id: int, role: str) -> None:
+    """HEAD сам сменил роль в «Команде» — запланированное больше не действует. Кроме наступившего плана на эту же роль:
+    его доведёт apply_due (смены с даты плана, личная ставка, порядок выплат)."""
+    conn.execute("UPDATE role_changes SET status='cancelled' WHERE person_id=%s AND status='active' AND applied_at IS NULL "
+                 "AND NOT (to_role=%s AND from_date <= %s)", (person_id, role, _today()))
 
 
 def apply_due(conn, today: date | None = None) -> int:
@@ -50,7 +52,7 @@ def apply_due(conn, today: date | None = None) -> int:
                              ORDER BY from_date, id FOR UPDATE SKIP LOCKED""", (today or _today(),)).fetchall():
         pid, to = c["person_id"], c["to_role"]
         pe = conn.execute("SELECT role_code, hour_rate FROM people WHERE id=%s FOR UPDATE", (pid,)).fetchone()
-        if pe["role_code"] != c["from_role"]:   # роль уже другая — HEAD решил иначе
+        if pe["role_code"] not in (c["from_role"], to):   # роль третья — HEAD решил иначе; уже новая — досчитать смены и выплаты
             conn.execute("UPDATE role_changes SET status='cancelled' WHERE id=%s", (c["id"],))
             continue
         conn.execute("""UPDATE people SET role_code=%s, extra_roles=array_remove(extra_roles, %s), updated_at=now() WHERE id=%s""", (to, to, pid))

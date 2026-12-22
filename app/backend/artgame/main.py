@@ -345,7 +345,7 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
                 require(conn, person_id)
             if was["role_code"] != body.role_code:
                 from .rolechange import cancel_pending
-                cancel_pending(conn, person_id)
+                cancel_pending(conn, person_id, body.role_code)
             # повышение: роль стала той, что исполнял, — «и.о.» снимается само (запись остаётся в журнале)
             conn.execute("""UPDATE people SET acting_role=NULL, acting_since=NULL, acting_promo=NULL, acting_note=NULL
                             WHERE id=%s AND acting_role=%s""", (person_id, body.role_code))

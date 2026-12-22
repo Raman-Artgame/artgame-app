@@ -116,3 +116,23 @@ def test_manual_role_cancels_plan(client, team):  # noqa: F811
     client.post(f"/api/people/{pid}", json={"role_code": "support"}, headers=hdr(1000))
     assert _apply(date(2026, 11, 22)) == 0
     assert client.get("/api/me", headers=hdr(7400)).json()["role_code"] == "support"
+
+
+def test_head_changed_role_by_hand(client, team):  # noqa: F811
+    """22.12: HEAD сам поставил роль в «Команде» до выкладки — план на ту же роль всё равно досчитывает смены и выплаты."""
+    _consts()
+    sql = (Path(__file__).parent.parent / "migrations/206_role_changes_manual.sql").read_text()
+    pid = _person(client, 7500, "Индира Урынгалиева", "support")
+    client.post(f"/api/people/{pid}", json={"hour_rate": 1100}, headers=hdr(1000))
+    _shift(client, 7500, "mural", 14)
+    _shift(client, 7500, "mural", 16)
+    _approve(pid)
+    _row(client, "2026-11", pid)
+    client.post(f"/api/people/{pid}", json={"role_code": "artist"}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute(sql.replace("(79,", f"({pid},").replace("2026-12-15", "2026-11-15"))
+        c.execute(sql.replace("(79,", f"({pid},").replace("2026-12-15", "2026-11-15"))
+        assert c.execute("SELECT count(*) AS n FROM role_changes").fetchone()["n"] == 1
+    assert _apply(date(2026, 11, 22)) == 1 and _apply(date(2026, 11, 22)) == 0
+    r, k = _row(client, "2026-11", pid)
+    assert k["piece"] == 11000 + 15000 and r["pay_rule"] == "month"
