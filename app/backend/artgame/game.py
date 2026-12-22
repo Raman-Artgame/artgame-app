@@ -33,15 +33,22 @@ START = "game.start"
 OPEN = "game.open"   # дата, с которой игра открыта всей команде (HEAD 14.12: запуск 15.12); ключа нет — только HEAD и галочки
 SINCE = "(%(s)s::timestamptz IS NULL OR {} >= %(s)s::timestamptz)"
 MULT = "game.mult."   # + роль смены: скорость опыта за смену по роли (HEAD 13.12: саппорт набирает медленнее Главного); ключа нет — ×1
-SHIFT = "SELECT count(*) AS n, coalesce(s.role_code, %(r)s) AS role FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND " + SINCE.format("coalesce(s.checked_at, s.ended_at)")
+# Смены для игры (HEAD 22.12, «Да, поправить»): по дню работы, а не приёмки; один день (Казахстан) — как одна смена, берём
+# лучшую по звёздам; дорога опыта не даёт. ph — в этот день есть фото-отчёт без замечаний. На оплату смен это не влияет.
+DAY = "(s.started_at AT TIME ZONE 'UTC' + interval '5 hours')::date"
+SHIFT = f"""SELECT count(*) AS n, coalesce(s.role_code, %(r)s) AS role FROM (
+        SELECT DISTINCT ON ({DAY}) s.role_code, s.cur_stars,
+               bool_or(EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id = s.id AND c.status = 'ok')) OVER (PARTITION BY {DAY}) AS ph
+          FROM shifts s WHERE s.person_id=%(p)s AND s.status='approved' AND s.kind <> 'road' AND """ + SINCE.format("s.started_at") + f"""
+         ORDER BY {DAY}, coalesce(s.cur_stars, 3) DESC, s.id) s WHERE """
 
 # код · ключ в «Значениях» · название · где это делается в приложении · запрос «сколько раз»
 EVENTS = [
-    ("shift5", "game.xp.shift5", "Смена принята на 5★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 5 GROUP BY 2"),
-    ("shift4", "game.xp.shift4", "Смена принята на 4★", "Смена → куратор оценил → HEAD принял", SHIFT + " AND s.cur_stars = 4 GROUP BY 2"),
-    ("shift3", "game.xp.shift3", "Смена принята (3★ или без оценки)", "Смена → HEAD принял", SHIFT + " AND (s.cur_stars = 3 OR s.cur_stars IS NULL) GROUP BY 2"),
+    ("shift5", "game.xp.shift5", "Смена принята на 5★", "Смена → куратор оценил → HEAD принял", SHIFT + "s.cur_stars = 5 GROUP BY 2"),
+    ("shift4", "game.xp.shift4", "Смена принята на 4★", "Смена → куратор оценил → HEAD принял", SHIFT + "s.cur_stars = 4 GROUP BY 2"),
+    ("shift3", "game.xp.shift3", "Смена принята (3★ или без оценки)", "Смена → HEAD принял", SHIFT + "(s.cur_stars = 3 OR s.cur_stars IS NULL) GROUP BY 2"),
     ("photo", "game.xp.photo", "Фото-отчёт смены без замечаний", "Смена → фото до и после",
-     SHIFT + " AND EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id = s.id AND c.status = 'ok') GROUP BY 2"),
+     SHIFT + "s.ph GROUP BY 2"),
     ("test", "game.xp.test", "Вопрос теста освоен", "Учёба → тест главы",
      "SELECT count(DISTINCT (a.book, a.qid)) AS n FROM study_answers a WHERE a.person_id=%(p)s AND a.ok AND " + SINCE.format("a.at")),
     ("read", "game.xp.read", "Глава учебника прочитана", "Учёба → учебник",
@@ -193,11 +200,13 @@ def state(conn, p: dict) -> dict:
     rank, lim = _rank(vals, xp)
     nxt = lim[rank + 1] if rank + 1 < len(RANKS) and lim[rank + 1] else None
     buys = conn.execute("SELECT item, price FROM game_buys WHERE person_id=%s ORDER BY id", (p["id"],)).fetchall()
+    spent = sum(b["price"] for b in buys)
     h = conn.execute("SELECT nick, fit FROM game_hero WHERE person_id=%s", (p["id"],)).fetchone() or {}
     return {"nick": h.get("nick") or "Player", "fit": h.get("fit") or {}, "role": p["role_code"],
             "xp": xp, "rank": rank, "rank_name": RANKS[rank][0], "rank_from": lim[rank], "next": nxt,
             "next_name": RANKS[rank + 1][0] if rank + 1 < len(RANKS) else None,
-            "bal": xp * per // 100 - sum(b["price"] for b in buys), "bal_got": xp * per // 100, "bal_per100": per,
+            "bal": max(0, xp * per // 100 - spent), "bal_got": xp * per // 100, "bal_spent": spent,   # опыт могли пересчитать вниз: вещи остаются, минуса не показываем
+             "bal_per100": per,
             "events": ev, "inv": [b["item"] for b in buys],
             "shop": [{"cat": c, "title": t, "price": _n(vals, f"game.shop.{c}"),
                       "items": ([f"oc:{x}" for x in OC] if c == "top" else []) + [f"{c}:{x}" for x in ITEMS[c]]} for c, t in CATS],
