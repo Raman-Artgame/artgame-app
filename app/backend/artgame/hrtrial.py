@@ -545,9 +545,10 @@ def move(cid: int, b: MoveIn, p: dict = Depends(active)):
 
 def evaluators(conn) -> list[list]:
     return [[r["id"], r["full_name"]] for r in conn.execute(
-        # HEAD 08.12 «почему Анны нет»: оценивать может и тот, у кого галочка «Может быть куратором ГИП» или вторая роль Главного/Про (Анна — МОП)
+        # HEAD 08.12 «почему Анны нет»: оценивать может и тот, у кого галочка «Может быть куратором ГИП» или вторая роль Главного/Про (Анна — МОП);
+        # HEAD 22.12 «почему Ангелины нет»: и.о. (acting_role) — с правами новой роли, как в gip.CAN_GIP_SQL
         """SELECT id, full_name FROM people WHERE status='active'
-             AND (role_code = ANY(%(r)s) OR can_gip OR extra_roles && %(r)s::text[]) ORDER BY full_name""", {"r": list(EVALUATORS)})]
+             AND (role_code = ANY(%(r)s) OR acting_role = ANY(%(r)s) OR can_gip OR extra_roles && %(r)s::text[]) ORDER BY full_name""", {"r": list(EVALUATORS)})]
 
 
 def objects(conn) -> list[dict]:

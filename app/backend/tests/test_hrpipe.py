@@ -139,6 +139,18 @@ def test_evaluators_include_can_gip_and_extra_role(client):
     assert "Анна Тарапата" in names and "Ира Вторая" in names and "Оля МОП" not in names
 
 
+def test_evaluators_include_acting_lead(client):
+    """HEAD 22.12: Ангелина (Художник, и.о. Главного) — в списке куратора пробной; художник без и.о. — нет."""
+    from artgame import hrtrial
+    client.post("/api/register", json={"full_name": "Ангелина Исполняющая"}, headers=hdr(5201))
+    client.post("/api/register", json={"full_name": "Лев Художник"}, headers=hdr(5202))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='artist', acting_role='lead_artist' WHERE tg_id=5201")
+        c.execute("UPDATE people SET status='active', role_code='artist' WHERE tg_id=5202")
+        names = [n for _, n in hrtrial.evaluators(c)]
+    assert "Ангелина Исполняющая" in names and "Лев Художник" not in names
+
+
 def test_lead_team_access(client):
     """HEAD 09.12: «Команда» у среднего звена — база людей без комментариев, «Позвать на проект»; статусы и приём — только HEAD."""
     client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
