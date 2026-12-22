@@ -138,7 +138,7 @@ export function MyWheel({ me }) {
 
 // ---------- карточка сотрудника на весь экран ----------
 const RING = { head: 'gold', lead_artist: 'gold', artist_pro: 'gold', print_master: 'gold', lead_designer: 'gold' }
-export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead }) {
+export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead, contacts }) {
   const [d, setD] = useState(null), [err, setErr] = useState('')
   const [rate, setRate] = useState(false), [set, setSet] = useState(!!openSettings), [all, setAll] = useState(false)
   const [notes, setNotes] = useState([])
@@ -170,6 +170,7 @@ export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead 
       </div>
     </div>
     <div className="tmbody">
+      {contacts && <p className="tmphone">{ph ? <b>+{ph.replace(/^(\d)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5')}</b> : <span className="muted">Телефон не указан</span>}{p.tg_username && <span className="muted"> · @{p.tg_username}</span>}</p>}
       {ph && <div className="tmcall"><a className="btn" href={`tel:+${ph}`}>Позвонить</a>
         <a className="btn ghost" href={`https://wa.me/${ph}`} target="_blank" rel="noreferrer">WhatsApp</a>
         <a className="btn ghost" href={p.tg_username ? `https://t.me/${p.tg_username}` : `https://t.me/+${ph}`} target="_blank" rel="noreferrer">Telegram</a></div>}
