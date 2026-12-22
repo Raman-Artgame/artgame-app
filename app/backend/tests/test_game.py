@@ -174,3 +174,34 @@ def test_open_at_time(client):
         assert game.opened(conn, datetime(2026, 12, 15, 11, 0, tzinfo=timezone.utc)) is True   # 16:00 в Казахстане
     assert game._moment("15.12.2026").hour == 0 and game._moment("чепуха") is None
     assert game._moment("15.12.2026 16:00:00").hour == 16   # так Таблица может показать время
+
+
+def test_team_rating(client):
+    """HEAD 22.12: «Команда» — герои и рейтинг по опыту. Место сходится с опытом человека, баллоны других не отдаём."""
+    ids = setup(client, {"game.open": "01.12.2026", "game.mult.lead_artist": 1.2})
+    shift(client, 2000, 5)
+    shift(client, 2100, 5)
+    with db.pool.connection() as conn:   # новичок без опыта, гость и тестовый сотрудник
+        for tg, name, guest in ((2200, "Без опыта", None), (2300, "Гость", "2099-01-01"), (-5, "Тест · Саппорт", None)):
+            conn.execute("INSERT INTO people (tg_id, full_name, role_code, status, guest_until) VALUES (%s, %s, 'support', 'active', %s)", (tg, name, guest))
+    client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2100))
+    client.post("/api/game/fit", json={"fit": {"hat": "capb"}}, headers=hdr(2100))
+    client.post("/api/game/nick", json={"nick": "Neo"}, headers=hdr(2100))
+    t = client.get("/api/game/team", headers=hdr(2000)).json()["people"]
+    assert [(x["name"], x["place"], x["xp"]) for x in t] == [("P2000", 1, 100), ("P2100", 1, 100), ("P3000", None, 0), ("Без опыта", None, 0)]
+    assert [x["me"] for x in t] == [True, False, False, False]
+    assert (t[1]["nick"], t[1]["fit"], t[0]["nick"]) == ("Neo", {"hat": "capb"}, None)
+    assert not {"bal", "bal_got", "inv", "events"} & set(t[1])
+    shift(client, 2100, 4)
+    t = client.get("/api/game/team", headers=hdr(2000)).json()["people"]
+    assert [(x["name"], x["place"]) for x in t[:2]] == [("P2100", 1), ("P2000", 2)]
+    assert t[0]["xp"] == client.get("/api/game", headers=hdr(2100)).json()["xp"] == 180 and t[0]["rank_name"] == "Райтер"
+    assert client.get("/api/game/team", headers=hdr(1000)).json()["people"][0]["name"] == "P2100"   # HEAD видит, сам не в рейтинге
+
+
+def test_team_closed(client):
+    """Пока игра не открыта всем: рейтинг закрыт без доступа, а в нём — только люди с галочкой."""
+    ids = setup(client)
+    client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
+    assert client.get("/api/game/team", headers=hdr(2100)).status_code == 404
+    assert [x["name"] for x in client.get("/api/game/team", headers=hdr(2000)).json()["people"]] == ["P2000"]
