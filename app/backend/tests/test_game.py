@@ -25,9 +25,9 @@ def setup(client, extra=None):
     return ids
 
 
-def shift(client, tg, stars):
+def shift(client, tg, stars, day=4):
     sid = client.post("/api/shifts", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural",
-                                           "started_at": T0, "ended_at": T1}, headers=hdr(tg)).json()["id"]
+                                           "started_at": T0.replace("-04T", f"-{day:02}T"), "ended_at": T1.replace("-04T", f"-{day:02}T")}, headers=hdr(tg)).json()["id"]
     assert client.post(f"/api/shift/{sid}/rate", json={"stars": stars, "note": "за аккуратный контур"}, headers=hdr(3000)).status_code == 200
     assert client.post(f"/api/shift/{sid}/review", json={"approve": True}, headers=hdr(1000)).status_code == 200
     return sid
@@ -63,7 +63,7 @@ def test_xp_rank_shop_inventory(client):
     g = client.get("/api/game", headers=hdr(2000)).json()
     assert (g["xp"], g["rank_name"], g["bal"], g["next"]) == (0, "Той", 0, 150)
     shift(client, 2000, 5)
-    s4 = shift(client, 2000, 4)
+    s4 = shift(client, 2000, 4, 5)
     g = client.get("/api/game", headers=hdr(2000)).json()
     ev = {e["code"]: e for e in g["events"]}
     assert (ev["shift5"]["n"], ev["shift5"]["xp"], ev["shift4"]["xp"], g["xp"]) == (1, 100, 80, 180)
@@ -94,11 +94,11 @@ def test_start_date(client):
     sid = shift(client, 2000, 5)
     g = client.get("/api/game", headers=hdr(2000)).json()
     assert g["since"] == "2026-12-15"
-    with db.pool.connection() as conn:   # принята до запуска — не считается; после — считается
-        conn.execute("UPDATE shifts SET checked_at='2026-12-14T12:00:00+05:00' WHERE id=%s", (sid,))
+    with db.pool.connection() as conn:   # отработана до запуска, а принята после — не считается (HEAD 22.12)
+        conn.execute("UPDATE shifts SET started_at='2026-12-14T23:00:00+05:00', ended_at='2026-12-15T03:00:00+05:00', checked_at='2026-12-20T12:00:00+05:00' WHERE id=%s", (sid,))
     assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 0
     with db.pool.connection() as conn:
-        conn.execute("UPDATE shifts SET checked_at='2026-12-16T12:00:00+05:00' WHERE id=%s", (sid,))
+        conn.execute("UPDATE shifts SET started_at='2026-12-15T00:00:00+05:00', ended_at='2026-12-15T08:00:00+05:00' WHERE id=%s", (sid,))
     assert client.get("/api/game", headers=hdr(2000)).json()["xp"] == 100
 
 
@@ -192,7 +192,7 @@ def test_team_rating(client):
     assert [x["me"] for x in t] == [True, False, False, False]
     assert (t[1]["nick"], t[1]["fit"], t[0]["nick"]) == ("Neo", {"hat": "capb"}, None)
     assert not {"bal", "bal_got", "inv", "events"} & set(t[1])
-    shift(client, 2100, 4)
+    shift(client, 2100, 4, 5)
     t = client.get("/api/game/team", headers=hdr(2000)).json()["people"]
     assert [(x["name"], x["place"]) for x in t[:2]] == [("P2100", 1), ("P2000", 2)]
     assert t[0]["xp"] == client.get("/api/game", headers=hdr(2100)).json()["xp"] == 180 and t[0]["rank_name"] == "Райтер"
@@ -205,3 +205,22 @@ def test_team_closed(client):
     client.post(f"/api/people/{ids[2000]}", json={"game": True}, headers=hdr(1000))
     assert client.get("/api/game/team", headers=hdr(2100)).status_code == 404
     assert [x["name"] for x in client.get("/api/game/team", headers=hdr(2000)).json()["people"]] == ["P2000"]
+
+
+def test_one_day_one_shift(client):
+    """HEAD 22.12: один день — одна смена (лучшая по звёздам), дорога без опыта; пересчёт вниз не уводит баллоны в минус."""
+    ids = setup(client, {"game.open": "01.12.2026", "game.xp.photo": 10})
+    a, b, c, d = (shift(client, 2000, st, day) for st, day in ((4, 4), (5, 5), (4, 6), (5, 7)))
+    client.post("/api/game/buy", json={"item": "oc:#E60041"}, headers=hdr(2000))
+    client.post("/api/game/buy", json={"item": "hat:capb"}, headers=hdr(2000))
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    assert (g["xp"], g["bal"], g["bal_spent"]) == (360, 60, 120)
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET started_at='2026-12-04T20:00:00+05:00', ended_at='2026-12-05T02:00:00+05:00' WHERE id=%s", (b,))   # вторая запись 4 декабря
+        conn.execute("UPDATE shifts SET kind='road' WHERE id=%s", (d,))
+        conn.execute("INSERT INTO shift_photo_checks (shift_id, status) VALUES (%s, 'ok')", (a,))
+    g = client.get("/api/game", headers=hdr(2000)).json()
+    ev = {e["code"]: e["n"] for e in g["events"]}
+    assert (ev["shift5"], ev["shift4"], ev["photo"], g["xp"]) == (1, 1, 1, 190)   # 4-го — лучшая 5★ и фото другой записи, 6-го — 4★
+    assert (g["bal"], g["bal_got"], g["bal_spent"], len(g["inv"])) == (0, 95, 120, 2)
+    assert client.get("/api/game/team", headers=hdr(2000)).json()["people"][0]["xp"] == 190

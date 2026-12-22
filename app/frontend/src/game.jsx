@@ -81,11 +81,12 @@ export default function Game({ me }) {
     {scr === 'tasks' && <div className="gmpage">
       <h2>Задачи</h2><p className="gmsub">Опыт и баллоны даёт настоящая работа в приложении. {g.since ? `Считаем с ${g.since.slice(8, 10)}.${g.since.slice(5, 7)}.` : ''}</p>
       {cur}
-      {g.bal_per100 > 0 && <p className="gmnote gmbalnote"><i className="gic bal" />За каждые 100 опыта — {fmt(g.bal_per100)} баллонов. Заработано баллонов: {fmt(g.bal_got)}, потрачено в магазине: {fmt(g.bal_got - g.bal)}.</p>}
+      {g.bal_per100 > 0 && <p className="gmnote gmbalnote"><i className="gic bal" />За каждые 100 опыта — {fmt(g.bal_per100)} баллонов. Заработано баллонов: {fmt(g.bal_got)}, потрачено в магазине: {fmt(g.bal_spent)}.</p>}
       {g.events.map(e => <div key={e.code} className={'gmrow' + (e.n ? ' done' : '')}>
         <div><b>{e.title}</b><small>{e.how}</small></div>
         <div className="gmxp">{e.each ? <><b>+{fmt(e.each)}</b>{e.bal > 0 && <span className="gmbalx"><i className="gic bal" />+{fmt(e.bal)}</span>}<small>{e.n ? `× ${e.n} = ${fmt(e.xp)}` : 'за раз'}</small></> : <small>значение не задано</small>}</div>
       </div>)}
+      <p className="gmnote">Смена считается по дню работы. Один день — одна смена, даже если записей несколько. Дорога опыта не даёт.</p>
       <p className="gmnote">На ставки и выплаты игра не влияет.</p>
       {g.missing.length > 0 && <div className="gmwarn"><b>Видно только HEAD.</b> В «Значениях» не заданы или не утверждены ключи: {g.missing.join(', ')}. Пока их нет, эти события дают 0.</div>}
     </div>}
