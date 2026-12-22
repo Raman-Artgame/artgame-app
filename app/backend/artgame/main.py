@@ -241,7 +241,11 @@ def register(body: RegisterIn, user: dict = Depends(tg_user)):
 @app.get("/api/me")
 def me(p: dict = Depends(current_person)):
     # селфи (HEAD 08.12): ссылка на своё фото и «попросить при входе»
-    return {**p, "photo_url": team.photo_url(p["id"], p.get("photo_at")), "photo_ask": team.photo_ask(p), "photo_must": team.photo_must(), "team_lead": team.is_lead(p), "team_people_only": team.people_only(p),
+    day_open = False
+    if work.no_shift(p):   # HEAD 22.12: «Смены» у дизайнеров нет; вкладка — только закончить день, начатый раньше
+        with db.pool.connection() as conn:
+            day_open = bool(conn.execute("SELECT 1 FROM shifts WHERE person_id=%s AND status='open' LIMIT 1", (p["id"],)).fetchone())
+    return {**p, "day_open": day_open, "photo_url": team.photo_url(p["id"], p.get("photo_at")), "photo_ask": team.photo_ask(p), "photo_must": team.photo_must(), "team_lead": team.is_lead(p), "team_people_only": team.people_only(p),
             "game_on": p["status"] == "active" and game.on(p), "owner": is_owner(p)}   # вкладка «Игра»: только HEAD и кому он открыл (HEAD 10.12)
 
 

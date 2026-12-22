@@ -220,7 +220,8 @@ export function ShiftForm({ done }) {
   if (!d) return <div className="card muted">Загрузка…</div>
   // HEAD 11.11: «Прошлая смена» — и когда текущая идёт (Ажар не могла внести прошлый день); пересекаться по времени сервер не даст
   if (open) return <><QueueStatus /><Running o={open} d={d} done={t => { saveOpen(null); setOpen(null); done(t) }} />
-    {d.backfill?.open && <PastShift d={d} done={done} />}</>
+    {d.backfill?.open && !d.no_shift && <PastShift d={d} done={done} />}</>
+  if (d.no_shift) return <><QueueStatus /><div className="card"><h2>Смена</h2><p className="muted">Смену у дизайнеров убрали — отмечать день больше не нужно.</p></div></>   // HEAD 22.12
   return <><QueueStatus /><StartShift d={d} checked={checked} onStarted={o => { saveOpen(o); setOpen(o) }} onRoad={done} />
     {d.backfill?.open && <PastShift d={d} done={done} />}</>
 }
@@ -884,7 +885,7 @@ function FixAppeal({ k, x, done, roles = [] }) {
 
 // «Не внёс вовремя»: смена или расход за прошедший день (до 60 дней) — через обращение.
 function LateAppeal({ d, done, close }) {
-  const [kind, setKind] = useState('shift_late')
+  const [kind, setKind] = useState(d.no_shift ? 'expense_late' : 'shift_late')   // у дизайнеров — только расход (HEAD 22.12)
   const objs = d.backfill?.objects?.length ? d.backfill.objects : d.objects.filter(o => o.id)
   const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), start_time: '09:00', hours: '10', area_m2: '', work_done: '',
     workshop: '', amount: '', category: d.categories[0]?.code, paid_by: 'own', note: '' })
@@ -905,8 +906,8 @@ function LateAppeal({ d, done, close }) {
     try { await api('/appeals', { method: 'POST', body }); done('Обращение ушло: сначала куратору, потом HEAD.') } catch (e) { setErr(e.message || String(e)) } finally { setBusy(false) }
   }
   return <div className="fixbox">
-    <div className="segf"><button className={kind === 'shift_late' ? 'on' : ''} onClick={() => setKind('shift_late')}>Смену</button>
-      <button className={kind === 'expense_late' ? 'on' : ''} onClick={() => setKind('expense_late')}>Расход</button></div>
+    {!d.no_shift && <div className="segf"><button className={kind === 'shift_late' ? 'on' : ''} onClick={() => setKind('shift_late')}>Смену</button>
+      <button className={kind === 'expense_late' ? 'on' : ''} onClick={() => setKind('expense_late')}>Расход</button></div>}
     <label className="muted small">За какой день</label><input type="date" min={min} max={tday()} value={v.day} onChange={e => set({ ...v, day: e.target.value })} />
     {kind === 'shift_late' && d.workshop && <div className="segf"><button className={shop ? '' : 'on'} onClick={() => set({ ...v, workshop: '' })}>На объекте</button>
       <button className={shop ? 'on' : ''} onClick={() => set({ ...v, workshop: d.workshop[0] })}>{d.workshop_title || 'Мастерская'}</button></div>}

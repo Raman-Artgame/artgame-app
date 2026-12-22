@@ -142,7 +142,7 @@ function Main({ me, onMe, web, logout }) {
   // раздел и открытая карточка (сделка, лид, проект) живут в sessionStorage этой вкладки браузера; новая вкладка/вход — как раньше
   const whereKey = 'artgame.where.' + me.id + '.' + role + '.' + (viewAs() || '')
   const [was] = useState(() => { try { return JSON.parse(sessionStorage.getItem(whereKey) || 'null') || {} } catch { return {} } })
-  const [tab, setTab] = useState(was.tab ? was.tab : isHead ? 'home' : me.guest_until ? 'shift' : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : gipRole ? 'gip' : 'shift')
+  const [tab, setTab] = useState(was.tab ? was.tab : isHead ? 'home' : me.guest_until ? (dz && !me.day_open ? 'mine' : 'shift') : DEAL_ROLES.has(role) ? 'today' : role === 'carpenter' ? 'stock' : dz ? 'design' : mkt ? 'mkt' : gipRole ? 'gip' : 'shift')
   const [dealId, setDealId] = useState(() => was.tab === 'deals' && openCard('deal') || null)
   const [leadId, setLeadId] = useState(was.tab === 'leads' && was.lead || null)
   const [reviewView, setReviewView] = useState(null)   // HEAD 28.11: строка Пульта открывает свой раздел «Проверки»
@@ -195,7 +195,7 @@ function Main({ me, onMe, web, logout }) {
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
     ['study', 'Учёба'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
-    dz ? [['design', 'Дизайн'], ['shift', 'Смена'], ['cats', 'Каталоги'],   // HEAD 05.12: дизайнеры отмечают рабочий день (сверхурочные — у Главного)
+    dz ? [['design', 'Дизайн'], ...(me.day_open ? [['shift', 'Смена']] : []), ['cats', 'Каталоги'],   // HEAD 22.12: смены у дизайнеров нет; вкладка — только закончить день, начатый раньше
       ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
    [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
     ...(mopPlace && sales ? [['tools', role === 'head' ? 'Расчёт и КП' : 'Расчёт и документы']] : []),   // HEAD 04.12: и у HEAD — своё КП, планшет без сети   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
@@ -230,7 +230,7 @@ function Main({ me, onMe, web, logout }) {
   // Гость (HEAD 28.11 «недельный тестовый доступ»): только смена и кабинет (правила, ТБ, мои данные, мои выплаты); героя, рангов,
   // учёбы, расходов и чата нет — всё откроется, когда HEAD примет в команду
   const guest = !!me.guest_until && !isHead
-  const menu = guest ? [['shift', 'Смена'], ['mine', 'Кабинет']] : isHead ? [['home', 'Пульт'], ...HEAD_FIRST.map(k => tabs.find(x => x[0] === k)).filter(Boolean),
+  const menu = guest ? [...(dz && !me.day_open ? [] : [['shift', 'Смена']]), ['mine', 'Кабинет']] : isHead ? [['home', 'Пульт'], ...HEAD_FIRST.map(k => tabs.find(x => x[0] === k)).filter(Boolean),
     ...HEAD_MORE.map(k => tabs.find(x => x[0] === k)).filter(Boolean)] : ordered
   // в «Кабинете» — обе роли; у «и.о.» — исполняемая и основная; у каждой — «Как подняться» (HEAD 09.11)
   const dcodes = [...new Set([...(me.acting ? [role] : []), ...(me.roles?.length ? me.roles : [role])])].filter(r => DUTIES[r])

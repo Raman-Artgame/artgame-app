@@ -1,10 +1,9 @@
 """КПД дизайна (HEAD 05.12): отчёт в конце рабочего дня обязателен (строки + скрин), лента дня, сводка HEAD, Малика без сверхурочных."""
-import uuid
 from datetime import datetime, timedelta
 
 from artgame import db, designday
 from conftest import hdr
-from test_design_overtime import _consts
+from test_design_overtime import _consts, open_day
 from test_production import VALS, Copying, team  # noqa: F401
 from test_xtasks import PNG
 
@@ -12,10 +11,7 @@ SHOT = [{"name": "s.png", "data": PNG}]
 
 
 def _day(client, tg, day, start, end, report, files=SHOT):
-    uid = str(uuid.uuid4())
-    s = client.post("/api/shifts/start", json={"client_uid": uid, "object_id": 0, "zone_code": "design",
-                                               "started_at": f"{day}T{start}:00+05:00", "workshop": "Рабочий день"}, headers=hdr(tg))
-    assert s.status_code == 200, s.text
+    uid = open_day(tg, f"{day}T{start}:00+05:00")
     return uid, lambda rep=report, fl=files: client.post("/api/shifts/finish", json={
         "client_uid": uid, "ended_at": f"{day}T{end}:00+05:00", "work_done": "день", "report": rep, "report_files": fl}, headers=hdr(tg))
 
@@ -67,10 +63,7 @@ def test_feed_groups_by_deal(client, team):  # noqa: F811
     pid = client.post("/api/register", json={"full_name": "Глеб Л"}, headers=hdr(7402)).json()["id"]
     client.post(f"/api/people/{pid}", json={"role_code": "lead_designer", "zones": ["design"]}, headers=hdr(1000))
     now = datetime.now(designday.TZ)
-    uid = str(uuid.uuid4())
-    assert client.post("/api/shifts/start", json={"client_uid": uid, "object_id": 0, "zone_code": "design",
-                                                  "started_at": (now - timedelta(hours=5)).isoformat(), "workshop": "Рабочий день"},
-                       headers=hdr(7402)).status_code == 200
+    open_day(7402, (now - timedelta(hours=5)).isoformat())
     with db.pool.connection() as c:
         for h, act, data in ((4.5, "design_ai_sketch", {"deal": 1765}), (4, "file_add", {"kind": "design", "object": 1765}),
                              (0.5, "proj_msg_add", {"object": 1801})):
@@ -96,3 +89,15 @@ def test_monthly_notice_once(client, team, monkeypatch):  # noqa: F811
     assert designday.remind(lambda *a: sent.append(a), go, at) == 0             # второй раз — нет
     assert "КПД дизайна за ноябрь" in sent[0][1] and sent[0][2][0][0]["go"] == "people:kpd"
     assert designday.remind(lambda *a: sent.append(a), go, datetime(2026, 12, 2, 12, tzinfo=designday.TZ)) == 0
+
+
+def test_kpd_without_days(client, team):  # noqa: F811
+    """HEAD 22.12: смен у дизайнеров нет — в сводке остаются эскизы, сроки и правки."""
+    pid = client.post("/api/register", json={"full_name": "Малика Н"}, headers=hdr(7404)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "designer_asst", "zones": ["design"]}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO design_tasks (deal_id, deal_title, title, stage, designer_id, created_by, deadline, approved_at, rounds)
+                     VALUES (1801, 'Кофейня', 'фасад', 'done', %s, %s, '2027-01-10', '2027-01-05 12:00+05', 1)""", (pid, pid))
+        m = designday.month(c, "2027-01")
+    t = designday.summary_text(m)
+    assert "утверждено 1" in t and "не отмечено" not in t and "Флаги" not in t and " ч " not in t, t

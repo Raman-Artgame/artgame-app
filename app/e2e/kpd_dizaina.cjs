@@ -63,10 +63,9 @@ async function tab(p, name) {
         VALUES (gen_random_uuid(), ${a.id}, 88731, 'mural', '${ym}-01 09:00+05', '${ym}-01 21:00+05', 'approved', 'work', 'фон', 6, 8, 3, 'artist'),
                (gen_random_uuid(), ${a.id}, 88731, 'mural', '${ym}-02 09:00+05', '${ym}-02 19:00+05', 'approved', 'work', 'контур', 8, 8, 3, 'artist');`)
   // Малика: день начат 8 ч назад; в приложении — ИИ-эскиз и файл по 1801, потом пусто
-  const uid = crypto.randomUUID()
-  const st = await call(7311, '/shifts/start', { client_uid: uid, object_id: 0, zone_code: 'design', workshop: 'Рабочий день',
-    started_at: new Date(Date.now() - 8 * 3600e3).toISOString(), pressed_at: new Date().toISOString() })
-  assert.strictEqual(st.kind, 'workshop', JSON.stringify(st))
+  // HEAD 22.12: новый день дизайнер не начнёт — этот начат раньше, его ещё можно закончить
+  psql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, status, kind, task, role_code)
+        VALUES (gen_random_uuid(), ${m.id}, 0, 'design', now() - interval '8 hours', 'open', 'workshop', 'Рабочий день', 'designer_asst');`)
   psql(`INSERT INTO audit_log (at, person_id, action, entity, entity_id, data) VALUES
         (now() - interval '7.5 hours', ${m.id}, 'design_ai_sketch', 'x', '1', '{"deal": 1801}'),
         (now() - interval '6 hours', ${m.id}, 'file_add', 'files', '1', '{"kind": "design", "object": 1801}');`)

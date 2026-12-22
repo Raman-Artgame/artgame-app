@@ -8,6 +8,8 @@
 - Сводка месяца: часы по видам и сделкам, эскизы отправлены/утверждены, часов на задачу (и среднее по дизайнерам), в срок,
   круги правок, отвлечения на задачи HEAD, дни сверх рабочего дня с флагом 🟢/🟡/🔴. Флаги — только для анализа:
   на обкатке (HEAD 05.12) все сверхурочные засчитываются, деньги считает finance.
+- HEAD 22.12: смену у дизайнеров убрали (work.no_shift). Новых дней и отчётов нет, прошлые остаются в сводке; без дней —
+  только эскизы, сроки и правки.
 """
 import uuid
 from collections import defaultdict
@@ -240,22 +242,23 @@ def summary_text(m: dict) -> str:
     from .payday import month_name
     lines = [f"📐 <b>КПД дизайна за {month_name(m['ym'])}</b>"]
     for x in m["people"]:
-        if not x["days"]:
-            lines.append(f"\n<b>{x['name']}</b>: рабочих дней не отмечено.")
-            continue
         k = x["by_kind"]
-        lines.append(f"\n<b>{x['name']}</b>: {x['days']} дн., {x['hours']:g} ч (в среднем {x['avg_day']:g} ч в день)"
+        if not x["days"]:   # HEAD 22.12: смен у дизайнеров нет — остаются эскизы, сроки, правки
+            lines.append(f"\n<b>{x['name']}</b>")
+        else:
+            lines.append(f"\n<b>{x['name']}</b>: {x['days']} дн., {x['hours']:g} ч (в среднем {x['avg_day']:g} ч в день)"
                      + (f", сверхурочные {x['over_h']:g} ч за {x['over_days']} дн. — 🟢{x['flags']['green']} 🟡{x['flags']['yellow']} 🔴{x['flags']['red']}"
                         if x["overtime_on"] and x["over_days"] else ""))
-        lines.append(f"Сделки {k['deal']:g} ч · доп. задания {k['xtask']:g} ч · задачи HEAD {k['head']:g} ч · прочее {k['other']:g} ч"
-                     + (f" · без отчёта {x['no_report']} дн." if x["no_report"] else ""))
+            lines.append(f"Сделки {k['deal']:g} ч · доп. задания {k['xtask']:g} ч · задачи HEAD {k['head']:g} ч · прочее {k['other']:g} ч"
+                         + (f" · без отчёта {x['no_report']} дн." if x["no_report"] else ""))
         lines.append(f"Эскизов отправлено {x['sent']}, утверждено {x['done']}"
                      + (f", в среднем {x['per_task']:g} ч на задачу" if x["per_task"] else "")
                      + (f", в срок {x['on_time']}%" if x["on_time"] is not None else "")
                      + (f", правок {x['rounds']:g} круга" if x["rounds"] is not None else "") + ".")
     if m["team_per_task"]:
         lines.append(f"\nСреднее по дизайнерам: {m['team_per_task']:g} ч на задачу.")
-    lines.append("Флаги — только для анализа, сверхурочные на обкатке засчитываются все. Подробно — «Команда» → «КПД дизайна».")
+    flags = "Флаги — только для анализа, сверхурочные на обкатке засчитываются все. " if any(x["days"] for x in m["people"]) else ""
+    lines.append(flags + "Подробно — «Команда» → «КПД».")
     return "\n".join(lines)
 
 
@@ -273,7 +276,7 @@ def remind(send, go, now: datetime | None = None) -> int:
             return 0
         # HEAD 05.12: команда целиком (табель, смены, сделки МОП) + дизайн подробно — двумя сообщениями, каждое один раз
         for key, build, text, has in ((f"teamkpd:{ym}", teamkpd.month, teamkpd.summary_text, lambda m: any(r["days"] for r in m["rows"]) or m["mop"]),
-                                      (f"designkpd:{ym}", month, summary_text, lambda m: any(x["days"] for x in m["people"]))):
+                                      (f"designkpd:{ym}", month, summary_text, lambda m: any(x["days"] or x["sent"] or x["done"] for x in m["people"]))):
             if conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (head["id"], key)).fetchone():
                 continue
             m = build(conn, ym)
