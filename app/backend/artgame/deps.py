@@ -71,20 +71,8 @@ def current_person(x_telegram_init_data: str = Header(default=""), authorization
     return _onboard({**p, "roles": roles_of(p)})
 
 
-DESIGN_ROLES = {"lead_designer", "designer_asst"}
-
-
-def design_zone(p: dict) -> dict:
-    """HEAD 22.12 «почему у дизайнера смена как у художника»: зона «Дизайн» идёт от роли, галочку в «Команде» могли не поставить."""
-    zones = p.get("zones") or []
-    if "design" in zones or not DESIGN_ROLES & set(p.get("roles") or [p["role_code"]]):
-        return p
-    return {**p, "zones": sorted([*zones, "design"])}
-
-
 def _onboard(p: dict) -> dict:
     """Знакомство после «Принять» (HEAD 26.11): что ещё не прочитано — приложение показывает шаги, смены закрыты."""
-    p = design_zone(p)
     if not p.get("onboard_from"):
         return {**p, "onboard": []}
     from .onboard import pending

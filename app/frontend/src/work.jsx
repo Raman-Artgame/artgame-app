@@ -233,7 +233,7 @@ const tday = () => { const t = new Date(); return new Date(t - t.getTimezoneOffs
 function PastShift({ d, done }) {
   const b = d.backfill
   const [open, setOpen] = useState(false)
-  const [v, set] = useState({ object_id: '', zone_code: zoneOf(d, d.role), day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: d.workshop_zone === 'design' ? d.workshop[0] : '' })
+  const [v, set] = useState({ object_id: '', zone_code: zoneOf(d, d.role), day: '', start_time: '09:00', end_time: '19:00', plus: '', area_m2: '', work_done: '', workshop: '' })
   const shop = !!v.workshop   // мастерская без проекта (печать, HEAD 09.11)
   const [pics, setPics] = useState([])     // сколько угодно фото из галереи (HEAD 09.11)
   const [busy, setBusy] = useState(false)
@@ -266,7 +266,7 @@ function PastShift({ d, done }) {
       <button className="ghost mini">{open ? 'Свернуть' : 'Внести'}</button></div>
     {open && <>
       <label className="muted">Дата</label><input type="date" min={b.from} max={tday()} value={v.day} onChange={e => set({ ...v, day: e.target.value })} />
-      {d.workshop && d.workshop_zone !== 'design' && <div className="segf"><button className={shop ? '' : 'on'} onClick={() => set({ ...v, workshop: '' })}>На объекте</button>
+      {d.workshop && <div className="segf"><button className={shop ? '' : 'on'} onClick={() => set({ ...v, workshop: '' })}>На объекте</button>
         <button className={shop ? 'on' : ''} onClick={() => set({ ...v, workshop: d.workshop[0] })}>{shopLabel(d)}</button></div>}
       {shop ? <><label className="muted">Что делал</label>
         <div className="chips">{d.workshop.map(t => <button key={t} className={v.workshop === t ? 'on' : ''} onClick={() => set({ ...v, workshop: t })}>{t}</button>)}</div></> : <>
@@ -887,7 +887,7 @@ function LateAppeal({ d, done, close }) {
   const [kind, setKind] = useState('shift_late')
   const objs = d.backfill?.objects?.length ? d.backfill.objects : d.objects.filter(o => o.id)
   const [v, set] = useState({ day: '', object_id: objs[0]?.id, zone_code: zoneOf(d, d.role), start_time: '09:00', hours: '10', area_m2: '', work_done: '',
-    workshop: d.workshop_zone === 'design' ? d.workshop[0] : '', amount: '', category: d.categories[0]?.code, paid_by: 'own', note: '' })
+    workshop: '', amount: '', category: d.categories[0]?.code, paid_by: 'own', note: '' })
   const [why, setWhy] = useState('')
   const [pic, setPic] = useState(null)
   const [pics, setPics] = useState([])   // HEAD 22.11: к забытой смене — несколько фото, а не одно
@@ -908,7 +908,7 @@ function LateAppeal({ d, done, close }) {
     <div className="segf"><button className={kind === 'shift_late' ? 'on' : ''} onClick={() => setKind('shift_late')}>Смену</button>
       <button className={kind === 'expense_late' ? 'on' : ''} onClick={() => setKind('expense_late')}>Расход</button></div>
     <label className="muted small">За какой день</label><input type="date" min={min} max={tday()} value={v.day} onChange={e => set({ ...v, day: e.target.value })} />
-    {kind === 'shift_late' && d.workshop && d.workshop_zone !== 'design' && <div className="segf"><button className={shop ? '' : 'on'} onClick={() => set({ ...v, workshop: '' })}>На объекте</button>
+    {kind === 'shift_late' && d.workshop && <div className="segf"><button className={shop ? '' : 'on'} onClick={() => set({ ...v, workshop: '' })}>На объекте</button>
       <button className={shop ? 'on' : ''} onClick={() => set({ ...v, workshop: d.workshop[0] })}>{d.workshop_title || 'Мастерская'}</button></div>}
     {shop ? <div className="chips">{d.workshop.map(t => <button key={t} className={v.workshop === t ? 'on' : ''} onClick={() => set({ ...v, workshop: t })}>{t}</button>)}</div> : <>
       <label className="muted small">Объект</label>
