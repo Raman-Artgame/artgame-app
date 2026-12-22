@@ -5,6 +5,8 @@
 (обычное утверждение сценариев mkt_ideas: «На утверждение» → «Утверждаю» / «Вернуть с правкой»). В карточке съёмки видно
 оба ответа, правки HEAD и переписку по этой съёмке — без WhatsApp. «Идеи» остаются для задумок без объекта и даты.
 """
+import hashlib
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -38,6 +40,33 @@ def add_pack(conn, shoot_id: int, oid: int, p: dict, doc_url: str | None, scen: 
     return ids
 
 
+# ── «Принято» от исполнителей (агентство 22.12) ──────────────────────────────────────────────────────────────────────────
+def fingerprint(conn, s: dict) -> str:
+    """Дата, время, ТЗ и сценарии (их тексты) — что исполнитель видел, когда нажал «Принято»."""
+    sc = conn.execute("SELECT id, md5(coalesce(text,'')||coalesce(doc_url,'')) AS h FROM mkt_ideas WHERE shoot_id=%s AND status<>'dropped' ORDER BY id",
+                      (s["id"],)).fetchall()
+    raw = f"{s['shoot_date']}|{s['at_time'] or ''}|{s['doc_url'] or ''}|" + ",".join(f"{r['id']}:{r['h']}" for r in sc)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def ack_state(conn, s: dict) -> dict:
+    """Кто должен подтвердить: Куратор ГИП объекта (один или два). Нет ГИП — дату ставит HEAD, отдельного «Принято» нет."""
+    need = [g for g in (s.get("gip_person_id"), s.get("gip2_person_id")) if g]
+    fp = fingerprint(conn, s)
+    rows = {r["person_id"]: r for r in conn.execute(
+        "SELECT a.person_id, a.fp, a.at, pe.full_name FROM mkt_shoot_acks a JOIN people pe ON pe.id=a.person_id WHERE a.shoot_id=%s", (s["id"],))}
+    names = {r["id"]: r["full_name"] for r in conn.execute("SELECT id, full_name FROM people WHERE id = ANY(%s)", (need,))} if need else {}
+    who = [{"id": g, "name": names.get(g, "ГИП"), "ok": g in rows and rows[g]["fp"] == fp,
+            "stale": g in rows and rows[g]["fp"] != fp, "at": rows[g]["at"] if g in rows else None} for g in need]
+    ready = s["status"] == "planned" and all(w["ok"] for w in who)
+    return {"fp": fp, "who": who, "ready": ready}
+
+
+def put_ack(conn, sid: int, person_id: int, fp: str) -> None:
+    conn.execute("""INSERT INTO mkt_shoot_acks (shoot_id, person_id, fp) VALUES (%s,%s,%s)
+                    ON CONFLICT (shoot_id, person_id) DO UPDATE SET fp=EXCLUDED.fp, at=now()""", (sid, person_id, fp))
+
+
 def _room_shoot(conn, sid: int, p: dict) -> dict:
     s = conn.execute("""SELECT s.*, o.title AS object_title, o.gip_person_id, o.gip2_person_id, a.full_name AS author
                         FROM mkt_shoots s LEFT JOIN objects o ON o.id=s.object_id JOIN people a ON a.id=s.author_id WHERE s.id=%s""", (sid,)).fetchone()
@@ -57,11 +86,13 @@ def room(sid: int, p: dict = Depends(active)):
                             (sid, s["idea_id"] or 0)).fetchall()
         msgs = conn.execute("""SELECT m.id, m.text, m.created_at, m.person_id, pe.full_name AS who, pe.role_code
                                FROM mkt_shoot_msgs m JOIN people pe ON pe.id=m.person_id WHERE m.shoot_id=%s ORDER BY m.id""", (sid,)).fetchall()
+        acks = ack_state(conn, s)
         gip = conn.execute("SELECT string_agg(full_name, ', ') AS n FROM people WHERE id = ANY(%s)",
                            ([g for g in (s["gip_person_id"], s["gip2_person_id"]) if g],)).fetchone()["n"]
     return {"shoot": {k: s[k] for k in ("id", "title", "shoot_date", "at_time", "status", "alt_date", "alt_note", "note", "object_id",
                                         "object_title", "author", "doc_url")},
-            "gip": gip, "scenarios": scen, "msgs": msgs, "me": p["id"],
+            "gip": gip, "scenarios": scen, "msgs": msgs, "me": p["id"], "acks": acks,
+            "can_ack": p["id"] in [w["id"] for w in acks["who"]] and s["status"] == "planned",
             "can_edit": p["role_code"] in MKT, "head": p["role_code"] == "head"}
 
 
@@ -106,7 +137,30 @@ def add_scenarios(sid: int, b: ScenAdd, p: dict = Depends(active)):
         if b.doc_url:
             conn.execute("UPDATE mkt_shoots SET doc_url=%s, updated_at=now() WHERE id=%s", (b.doc_url, sid))
         ids = add_pack(conn, sid, s["object_id"], p, b.doc_url or s["doc_url"], b.scenarios, s["title"])
+        if s["status"] == "planned":   # ТЗ поменялось после «Принято» — ГИП ознакамливается заново
+            from .projcard import _tell
+            for g in {s["gip_person_id"], s["gip2_person_id"]} - {None, p["id"]}:
+                _tell(conn, g, f"📄 К съёмке «{s['title']}» {s['shoot_date']:%d.%m} добавили ТЗ или сценарий. Посмотрите и нажмите «Принято» "
+                      "в «Проектах» → «Съёмки на моих объектах».")
     if p["role_code"] != "head":
         from . import mktnotify
         mktnotify.on_pack(sid, ids, p)
+    return room(sid, p)
+
+
+@router.post("/shoots/{sid}/ack")
+def ack(sid: int, p: dict = Depends(active)):
+    """Куратор ГИП: «Принято» — ознакомился с ТЗ и сценариями, дата и всё согласовано. Автору съёмки — сообщение в бот."""
+    with db.pool.connection() as conn, conn.transaction():
+        s = _room_shoot(conn, sid, p)
+        if p["id"] not in (s["gip_person_id"], s["gip2_person_id"]):
+            raise HTTPException(403, "«Принято» нажимает Куратор ГИП объекта")
+        if s["status"] != "planned":
+            raise HTTPException(409, "Сначала подтвердите дату")
+        put_ack(conn, sid, p["id"], fingerprint(conn, s))
+        db.audit(conn, p["id"], "shoot_ack", "mkt_shoots", sid, {})
+        st = ack_state(conn, s)
+        from .projcard import _tell
+        _tell(conn, s["author_id"], f"👌 {p['full_name']}: ТЗ к съёмке «{s['title']}» {s['shoot_date']:%d.%m} прочитал, всё принято."
+              + (" Все подтвердили — можно выезжать." if st["ready"] else ""))
     return room(sid, p)

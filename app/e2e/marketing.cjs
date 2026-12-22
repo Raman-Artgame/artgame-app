@@ -438,7 +438,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await my.getByText('ждут ответа 1').waitFor()
   await noScroll(g); await shot(g, 'mkt-40-gip-shoots')
   await my.getByRole('button', { name: 'Подтверждаю' }).click()
-  await my.getByText('в плане').waitFor()
+  await my.getByText('принято ✅').waitFor()
   assert.strictEqual((await call(3000, '/shoots/mine')).waiting, 0)
   // 10. «Итоги» (HEAD 26.11): ссылка из «Вышло» связана с постом Instagram, разбивка по рубрикам, «куда двигаться», недельный вывод
   psql("INSERT INTO mkt_ig_media (id, kind, permalink, posted_at, views, reach, likes, comments, saved, shares) VALUES ('e2e1', 'REELS', 'https://www.instagram.com/reel/abc/', now() - interval '1 day', 15300, 9100, 400, 31, 52, 18)")

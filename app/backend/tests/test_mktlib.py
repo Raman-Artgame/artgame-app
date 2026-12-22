@@ -158,6 +158,36 @@ def test_shoot_in_one_place(client, team, monkeypatch):
     assert len(room["scenarios"]) == 3
 
 
+def test_shoot_accepted_by_gip(client, team, monkeypatch):
+    """Агентство 22.12: «Принято» от Куратора ГИП (ТЗ прочитал), старое «Принято» гаснет, если ТЗ или дата поменялись."""
+    from artgame import notify, projcard
+    told = []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: None)
+    monkeypatch.setattr(projcard, "_tell", lambda conn, pid, text: told.append((pid, text)))
+    with db.pool.connection() as c:
+        gid = c.execute("UPDATE objects SET gip_person_id=(SELECT id FROM people WHERE full_name='Художник') WHERE id=731 RETURNING gip_person_id").fetchone()["gip_person_id"]
+    doc = "https://docs.google.com/document/d/tz/edit"
+    r = client.post("/api/objects/731/shoots", json={"title": "Yakuza", "shoot_date": "2026-12-23", "doc_url": doc,
+                                                     "scenarios": [{"title": "Рилс", "text": "x"}]}, headers=hdr(2100)).json()
+    assert any(pid == gid and doc in t for pid, t in told)          # ссылка на ТЗ — в сообщении ГИП
+    room = client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()
+    assert not room["acks"]["ready"] and room["acks"]["who"][0]["id"] == gid
+    assert client.post(f"/api/shoots/{r['id']}/ack", headers=hdr(2100)).status_code == 403     # агентство само не принимает
+    assert client.post(f"/api/shoots/{r['id']}/answer", json={"ok": True}, headers=hdr(3000)).status_code == 200
+    room = client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()
+    assert room["acks"]["ready"]                                     # «Подтверждаю» = дата + ТЗ прочитано
+    items = client.get("/api/objects/731/shoots", headers=hdr(2100)).json()["items"]
+    assert [x["ready"] for x in items if x["id"] == r["id"]] == [True]
+    # добавили сценарий — «Принято» больше не действует, ГИП получает сообщение и жмёт снова
+    told.clear()
+    room = client.post(f"/api/shoots/{r['id']}/scenarios", json={"scenarios": [{"title": "Ещё", "text": "y"}]}, headers=hdr(2100)).json()
+    assert not room["acks"]["ready"] and room["acks"]["who"][0]["stale"] and any(pid == gid for pid, _ in told)
+    mine = client.get("/api/shoots/mine", headers=hdr(3000)).json()
+    assert [x["need_ack"] for x in mine["items"] if x["id"] == r["id"]] == [True] and mine["waiting"] >= 1
+    room = client.post(f"/api/shoots/{r['id']}/ack", headers=hdr(3000)).json()
+    assert room["acks"]["ready"]
+
+
 def test_ad_creative_saved_on_approve(client, team):
     with db.pool.connection() as c:
         c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type)

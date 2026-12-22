@@ -189,6 +189,10 @@ def obj_shoots(oid: int, p: dict = Depends(active)):
                                       a.full_name AS author, c.full_name AS confirmed_name
                                FROM mkt_shoots s JOIN people a ON a.id=s.author_id LEFT JOIN people c ON c.id=s.confirmed_by
                                WHERE s.object_id=%s AND s.status<>'cancelled' ORDER BY s.shoot_date DESC, s.id DESC""", (oid,)).fetchall()
+        from .shootroom import ack_state
+        for r in rows:   # «Принято» исполнителей (агентство 22.12)
+            a = ack_state(conn, {**r, "gip_person_id": o["gip_person_id"], "gip2_person_id": o["gip2_person_id"]})
+            r["ready"], r["wait_ack"] = a["ready"], [w["name"] for w in a["who"] if not w["ok"]]
         hint = None
         if p["role_code"] in MKT:   # HEAD 07.12: у маркетинга в карточке — что снять на этом этапе (та же подсказка, что на доске «Съёмки»)
             from .marketing import object_hint
@@ -235,14 +239,19 @@ def my_shoots(p: dict = Depends(active)):
     на его объектах, от вчера и дальше. HEAD — по объектам без Куратора ГИП (подтверждает за него)."""
     head = p["role_code"] == "head"
     with db.pool.connection() as conn:
-        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.object_id, s.doc_url, (SELECT count(*) FROM mkt_shoot_msgs m WHERE m.shoot_id=s.id) AS msgs,
+        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.object_id, s.doc_url, o.gip_person_id, o.gip2_person_id, (SELECT count(*) FROM mkt_shoot_msgs m WHERE m.shoot_id=s.id) AS msgs,
                                       o.title AS object_title, o.city AS object_city, a.full_name AS author
                                FROM mkt_shoots s JOIN objects o ON o.id=s.object_id JOIN people a ON a.id=s.author_id
                                WHERE s.status IN ('proposed','planned') AND s.object_id <> 0 AND s.shoot_date >= current_date - 1
                                  AND """ + ("coalesce(o.gip_person_id, o.gip2_person_id) IS NULL" if head else "%s IN (o.gip_person_id, o.gip2_person_id)") + """
                                ORDER BY s.status <> 'proposed', s.shoot_date, s.at_time NULLS LAST, s.id""",
                             () if head else (p["id"],)).fetchall()
-    return {"items": rows, "waiting": sum(1 for r in rows if r["status"] == "proposed" and not r["alt_date"])}
+        from .shootroom import ack_state
+        for r in rows:
+            a = ack_state(conn, r)
+            r["ready"] = a["ready"]
+            r["need_ack"] = r["status"] == "planned" and any(w["id"] == p["id"] and not w["ok"] for w in a["who"])
+    return {"items": rows, "waiting": sum(1 for r in rows if (r["status"] == "proposed" and not r["alt_date"]) or r["need_ack"])}
 
 
 def _shoot(conn, sid: int) -> dict:
@@ -265,7 +274,12 @@ def shoot_answer(sid: int, b: ShootAnswer, p: dict = Depends(active)):
         if b.ok:
             conn.execute("""UPDATE mkt_shoots SET status='planned', confirmed_by=%s, confirmed_at=now(), alt_date=NULL, updated_at=now()
                             WHERE id=%s""", (p["id"], sid))
-            text = f"✅ {p['full_name']} подтвердил съёмку «{s['title']}» {s['shoot_date']:%d.%m} на объекте «{s['object_title']}»."
+            from .shootroom import fingerprint, put_ack
+            if p["id"] in (s["gip_person_id"], s["gip2_person_id"]):   # «Подтверждаю» = дата подходит и ТЗ прочитано (агентство 22.12)
+                put_ack(conn, sid, p["id"], fingerprint(conn, {**s, "status": "planned"}))
+            text = f"✅ {p['full_name']} подтвердил съёмку «{s['title']}» {s['shoot_date']:%d.%m} на объекте «{s['object_title']}»"
+            text += " и прочитал ТЗ — можно выезжать." if s.get("doc_url") or conn.execute(
+                "SELECT 1 FROM mkt_ideas WHERE shoot_id=%s", (sid,)).fetchone() else "."
         else:
             if not b.alt_date:
                 raise HTTPException(400, "Укажите другую дату")

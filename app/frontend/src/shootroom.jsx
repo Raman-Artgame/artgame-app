@@ -53,6 +53,10 @@ export function ShootRoom({ id, onChanged }) {
   const gipSt = s.status === 'proposed' ? (s.alt_date ? `ГИП предлагает ${dm(s.alt_date)}${s.alt_note ? ': ' + s.alt_note : ''}` : 'ждёт ГИП') : s.status === 'done' ? 'снято' : s.status === 'cancelled' ? 'отменена' : 'дата подтверждена'
   return <div className="shroom">
     <div className="small"><b>Дата:</b> {dm(s.shoot_date)}{s.at_time ? ' · ' + s.at_time : ''} · <span className={s.status === 'proposed' ? 'why' : 'okc'}>{gipSt}</span>{d.gip ? ` · ГИП ${d.gip}` : s.object_id ? ' · ГИП нет — подтверждает HEAD' : ''}</div>
+    {d.acks?.who.length > 0 && <div className="small"><b>Исполнители:</b> {d.acks.ready
+      ? <span className="okc">✅ Принято — можно выезжать</span>
+      : <span className="why">⏳ Ожидаем подтверждения: {d.acks.who.filter(w => !w.ok).map(w => w.name + (w.stale ? ' (ТЗ или дата изменились после его «Принято»)' : '')).join(', ')}</span>}</div>}
+    {d.can_ack && !d.acks.who.find(w => w.id === d.me)?.ok && <button onClick={() => api(`/shoots/${id}/ack`, { method: 'POST' }).then(done, fail)}>👌 Принято: ТЗ прочитал, всё согласовано</button>}
     {s.doc_url && <a className="small" href={s.doc_url} onClick={e => { e.preventDefault(); openLink(s.doc_url) }}>📄 Открыть ТЗ ↗</a>}
     <div className="shscen">{d.scenarios.map(x => <div key={x.id} className="shsc">
       <div className="mktadh"><b>{x.title}</b><span className={'badge ' + (SST[x.status]?.[1] || '')}>{SST[x.status]?.[0] || x.status}</span></div>

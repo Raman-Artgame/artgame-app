@@ -363,7 +363,7 @@ function ShootsBox({ id }) {
       <div className="row"><div><b>{dmy2(x.shoot_date)}{x.at_time ? ' · ' + x.at_time : ''} · {x.title}</b>
         <div className="small muted">{[x.author, x.note].filter(Boolean).join(' · ')}</div>
         {x.alt_date && <div className="small why">ГИП предлагает {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''}</div>}</div>
-        <span className={'small nowrap ' + (x.status === 'proposed' ? 'muted' : 'ok')}>{x.status === 'proposed' ? 'ждёт ГИП' : x.status === 'done' ? 'снято' : 'в плане'}</span></div>
+        <span className={'small nowrap ' + (x.status === 'proposed' || (x.status === 'planned' && !x.ready) ? 'muted' : 'ok')}>{x.status === 'proposed' ? 'ждёт ГИП' : x.status === 'done' ? 'снято' : x.ready ? 'принято ✅' : 'ждём «Принято»'}</span></div>
       {x.status === 'proposed' && d.can_confirm && !x.alt_date && (alt === x.id
         ? <div className="altd"><input type="date" onChange={e => (x._d = e.target.value)} /><input placeholder="Почему другая дата" onChange={e => (x._n = e.target.value)} />
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
@@ -400,12 +400,13 @@ function MyShoots() {
       <div className="row"><div><b>{dmy2(x.shoot_date)}{x.at_time ? ' · ' + x.at_time : ''} · {x.title}</b>
         <div className="small muted">{[`№ ${x.object_id} ${cleanTitle(x.object_title, x.object_id)}`, x.author, x.note].filter(Boolean).join(' · ')}</div>
         {x.alt_date && <div className="small why">Вы предложили {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''} — ждём ответа маркетинга</div>}</div>
-        <span className={'small nowrap ' + (x.status === 'proposed' ? 'muted' : 'ok')}>{x.status === 'proposed' ? 'ждёт вас' : 'в плане'}</span></div>
+        <span className={'small nowrap ' + (x.status === 'proposed' || x.need_ack ? 'muted' : 'ok')}>{x.status === 'proposed' || x.need_ack ? 'ждёт вас' : 'принято ✅'}</span></div>
+      {x.need_ack && <div className="seg"><button onClick={() => api(`/shoots/${x.id}/ack`, { method: 'POST' }).then(load, e => setMsg(e.message))}>👌 Принято: ТЗ прочитал, всё согласовано</button></div>}
       {x.status === 'proposed' && !x.alt_date && (alt === x.id
         ? <div className="altd"><input type="date" onChange={e => (x._d = e.target.value)} /><input placeholder="Почему другая дата" onChange={e => (x._n = e.target.value)} />
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
-        : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
+        : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю{x.doc_url ? ', ТЗ прочитал' : ''}</button></div>)}
       <RoomToggle x={x} room={room} setRoom={setRoom} />
       {isOpen(x, room) && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
