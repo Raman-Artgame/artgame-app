@@ -14,6 +14,15 @@ def _consts(**kv):
                          jsonb_build_object('value', %s::text, 'status', 'Утверждено', 'who', 'head'))""", (k, str(v)))
 
 
+def open_day(tg, at, uid=None):
+    """День, начатый до 22.12 (HEAD убрал смену у дизайнеров): через API новый уже не начать — кладём в базу."""
+    uid = uid or str(uuid.uuid4())
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, status, kind, task, role_code)
+                     SELECT %s, id, 0, 'design', %s, 'open', 'workshop', 'Рабочий день', role_code FROM people WHERE tg_id=%s""", (uid, at, tg))
+    return uid
+
+
 def test_design_day_and_overtime(client, team):  # noqa: F811
     pid = client.post("/api/register", json={"full_name": "Глеб"}, headers=hdr(7300)).json()["id"]
     client.post(f"/api/people/{pid}", json={"role_code": "lead_designer", "zones": ["design"]}, headers=hdr(1000))
@@ -21,11 +30,7 @@ def test_design_day_and_overtime(client, team):  # noqa: F811
     assert d["workshop_zone"] == "design" and d["workshop"][0] == "Рабочий день"
     # рабочий день 10:00–21:00 (11 ч) и 10:00–18:00 (8 ч)
     for day, end in (("2026-11-03", "21:00"), ("2026-11-04", "18:00")):
-        uid = str(uuid.uuid4())
-        s = client.post("/api/shifts/start", json={"client_uid": uid, "object_id": 0, "zone_code": "design",
-                                                   "started_at": f"{day}T10:00:00+05:00", "workshop": "Рабочий день"}, headers=hdr(7300))
-        assert s.status_code == 200, s.text
-        assert s.json()["kind"] == "workshop"
+        uid = open_day(7300, f"{day}T10:00:00+05:00")
         h = 11 if end == "21:00" else 8
         f = client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": f"{day}T{end}:00+05:00", "work_done": "Эскизы по брифам",
                                                     "report": [{"kind": "other", "hours": h, "note": "Эскизы по брифам"}],
@@ -49,3 +54,28 @@ def test_design_day_and_overtime(client, team):  # noqa: F811
     rate = client.get("/api/fin/my", params={"ym": "2026-11"}, headers=hdr(7300)).json()["rate"]
     assert any(x["label"].startswith("Сверхурочный час") and x["amount"] == 1500 for x in rate)
     assert not any("Единица" in x["label"] for x in rate)
+
+
+def test_designers_have_no_shift(client, team):  # noqa: F811
+    """HEAD 22.12: «у дизайнера смену убираем» — новый день не начать, начатый закончить можно; вторая роль художника — как была."""
+    for tg, body in ((7310, {"role_code": "designer_asst", "zones": ["mural"]}),
+                     (7311, {"role_code": "lead_designer", "zones": ["design", "mural"], "extra_roles": ["artist"]})):
+        pid = client.post("/api/register", json={"full_name": f"Дизайнер {tg}"}, headers=hdr(tg)).json()["id"]
+        client.post(f"/api/people/{pid}", json=body, headers=hdr(1000))
+        h = hdr(tg)
+        assert client.get("/api/work/dict", headers=h).json()["no_shift"] is True
+        assert client.get("/api/me", headers=h).json()["day_open"] is False
+        base = {"object_id": 0, "zone_code": "design", "workshop": "Рабочий день"}
+        for path, x in (("/api/shifts/start", {"started_at": "2026-11-05T10:00:00+05:00"}),
+                        ("/api/shifts/past", {"day": "2026-11-05", "hours": 9, "work_done": "эскизы"}),
+                        ("/api/appeals", {"kind": "shift_late", "why": "забыл внести", "day": "2026-12-20", "start_time": "10:00", "hours": 9, "work_done": "эскизы"})):
+            r = client.post(path, json={"client_uid": str(uuid.uuid4()), **base, **x}, headers=h)
+            assert r.status_code == 400 and "убрали" in r.json()["detail"], (path, r.text)
+        uid = open_day(tg, "2026-11-03T10:00:00+05:00")
+        assert client.get("/api/me", headers=h).json()["day_open"] is True
+        assert client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": "2026-11-03T18:00:00+05:00", "work_done": "день",
+                                                       "report": [{"kind": "other", "hours": 8, "note": "Эскизы"}],
+                                                       "report_files": [{"name": "s.png", "data": PNG}]}, headers=h).status_code == 200
+        assert client.get("/api/me", headers=h).json()["day_open"] is False
+    d = client.get("/api/work/dict", headers={**hdr(7311), "X-Act-Role": "artist"}).json()
+    assert d["no_shift"] is False and d["workshop_zone"] == "mural"

@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db, drive
-from .work import (DIRECT_SQL, need_receipt_note, HAS_CUR_SQL, SHOP, TZ, WORKSHOP_TITLE, check_workshop, Decision, RateIn, active, cats_for,
+from .work import (DIRECT_SQL, need_receipt_note, HAS_CUR_SQL, SHOP, TZ, WORKSHOP_TITLE, check_shift, check_workshop, Decision, RateIn, active, cats_for,
                    STAR_ROLES, PRINT_ROLES, SHIFT_ROLES, check_rate, check_zone, head_rate, _pre, is_trip, overlap, review_filter, shift_role, shift_role_on, stage_of, _photo)
 
 router = APIRouter(prefix="/api")
@@ -181,6 +181,7 @@ def add_appeal(b: AppealIn, p: dict = Depends(active)):
             if not any(old.get(k) != v for k, v in data.items()) and target["status"] != "rejected":
                 raise HTTPException(400, "Напиши, что исправить: объект, тип работы, часы, м², сумму или описание")
         elif b.kind == "shift_late":
+            check_shift(p)
             day = _check_day(b.day)
             shop = bool(b.workshop)
             obj, zone = (0 if shop else b.object_id), b.zone_code or ""

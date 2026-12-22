@@ -162,6 +162,7 @@ def work_dict(p: dict = Depends(active)):
             "zones": p["zones"],
             "printer": consts.latest(conn).get("print.tech.printer"),
             "role": p["role_code"],
+            "no_shift": no_shift(p),   # дизайнеры (HEAD 22.12)
             "crew_only": only_support(p),   # саппорт видит только объекты, куда поставили (HEAD 30.11)
             "workshop": WORKSHOP_TASKS_BY[workshop_zone(p)] if workshop_zone(p) else None,
             "workshop_zone": workshop_zone(p), "workshop_title": WORKSHOP_TITLE.get(workshop_zone(p) or ""),
@@ -278,6 +279,7 @@ def add_shift(s: ShiftIn, p: dict = Depends(active)):
         dup = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (s.client_uid,)).fetchone()
         if dup:
             return dup
+        check_shift(p)
         check_zone(conn, p, s.zone_code, s.object_id)
         crew_gate(conn, p, s.object_id)
         if s.complexity and s.complexity not in COMPLEXITY:
@@ -337,6 +339,20 @@ def workshop_zone(p: dict) -> str | None:
         if roles & set(rs) and z in (p.get("zones") or []):
             return z
     return None
+
+
+NO_SHIFT = "Смену у дизайнеров убрали — отмечать день больше не нужно"
+
+
+def no_shift(p: dict) -> bool:
+    """HEAD 22.12: «у дизайнера смену убираем». Начатый раньше день закончить можно, новый — нет; прошлые дни остаются.
+    Считаем по роли, в которой человек сейчас: вторая роль художника — смены художника как были."""
+    return p["role_code"] in DESIGN_DAY_ROLES
+
+
+def check_shift(p: dict) -> None:
+    if no_shift(p):
+        raise HTTPException(400, NO_SHIFT)
 
 
 def check_workshop(p: dict, zone: str) -> None:
@@ -433,6 +449,7 @@ def start_shift(b: StartIn, p: dict = Depends(active)):
         dup = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (b.client_uid,)).fetchone()
         if dup:
             return _shift_out(conn, dup)
+        check_shift(p)
         shop = bool(b.workshop)
         if shop:   # мастерская: без объекта, только печать (HEAD 09.11)
             b.object_id = 0
@@ -548,6 +565,7 @@ def past_shift(b: PastIn, p: dict = Depends(active)):
         dup = conn.execute("SELECT * FROM shifts WHERE client_uid=%s", (b.client_uid,)).fetchone()
         if dup:
             return _shift_out(conn, dup)
+        check_shift(p)
         shop = bool(b.workshop)
         if shop:
             b.object_id, b.area_m2 = 0, None

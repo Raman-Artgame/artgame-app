@@ -70,20 +70,18 @@ function Person({ x, team }) {
   const k = x.by_kind, all = x.reported || 1
   return <div className="card dzkpd">
     <div className="row"><h3>{x.name}</h3><span className="small muted">{x.role === 'lead_designer' ? 'Главный дизайнер' : 'Дизайнер'}</span></div>
-    {!x.days ? <p className="small muted">Рабочих дней в этом месяце не отмечено.</p> : <>
       <div className="dzstats">
-        <div><b>{x.days}</b><span>дней</span></div>
-        <div><b>{h1(x.hours)}</b><span>часов, ~{h1(x.avg_day)} в день</span></div>
-        {x.overtime_on && <div><b>{h1(x.over_h)}</b><span>сверхурочных, {x.over_days} дн. {FLAG.green}{x.flags.green} {FLAG.yellow}{x.flags.yellow} {FLAG.red}{x.flags.red}</span></div>}
+        {x.days > 0 && <><div><b>{x.days}</b><span>дней</span></div>
+        <div><b>{h1(x.hours)}</b><span>часов, ~{h1(x.avg_day)} в день</span></div></>}
+        {x.days > 0 && x.overtime_on && <div><b>{h1(x.over_h)}</b><span>сверхурочных, {x.over_days} дн. {FLAG.green}{x.flags.green} {FLAG.yellow}{x.flags.yellow} {FLAG.red}{x.flags.red}</span></div>}
         <div><b>{x.sent}/{x.done}</b><span>эскизов отправлено / утверждено</span></div>
-        <div><b>{x.per_task != null ? h1(x.per_task) : '—'}</b><span>ч на задачу{team && x.per_task ? `, среднее ${h1(team)}` : ''}</span></div>
+        {x.per_task != null && <div><b>{h1(x.per_task)}</b><span>ч на задачу{team && x.per_task ? `, среднее ${h1(team)}` : ''}</span></div>}
         <div><b>{x.on_time != null ? x.on_time + '%' : '—'}</b><span>в срок{x.rounds != null ? `, правок ${h1(x.rounds)}` : ''}</span></div>
       </div>
-      <div className="dzbar">{Object.keys(KIND).map(c => k[c] > 0 && <i key={c} className={'k-' + c} style={{ width: (100 * k[c] / all) + '%' }} title={KIND[c]} />)}</div>
+      {x.days > 0 && <><div className="dzbar">{Object.keys(KIND).map(c => k[c] > 0 && <i key={c} className={'k-' + c} style={{ width: (100 * k[c] / all) + '%' }} title={KIND[c]} />)}</div>
       <div className="small dzlegend">{Object.entries(KIND).map(([c, t]) => <span key={c}><i className={'k-' + c} />{t} {h1(k[c])} ч</span>)}{x.no_report ? <span className="why">без отчёта {x.no_report} дн.</span> : null}</div>
       {x.deals.length > 0 && <details><summary className="small">Часы по сделкам</summary>{x.deals.map(d => <div key={d.ref} className="small dzdeal"><span>{d.title}</span><b>{h1(d.hours)} ч</b></div>)}</details>}
-      <details><summary className="small">По дням</summary>{x.day_list.map(d => <Day key={d.id} d={d} />)}</details>
-    </>}
+      <details><summary className="small">По дням</summary>{x.day_list.map(d => <Day key={d.id} d={d} />)}</details></>}
   </div>
 }
 
