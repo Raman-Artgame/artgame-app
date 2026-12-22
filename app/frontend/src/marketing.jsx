@@ -48,7 +48,8 @@ const day = s => s ? new Date(s + 'T00:00').toLocaleDateString('ru-RU', { weekda
 
 // Задача в отделе (HEAD 14.11): руководитель видит всё и проверяет первой; остальные — свои вкладки и свои действия.
 const JOB = { lead: 'Руководитель отдела', smm: 'Контент и публикации', stories: 'Сторис и баннеры', target: 'Таргет', video: 'Съёмка' }
-const TABS = { stories: ['plan', 'story', 'media', 'places', 'brand'], target: ['ads', 'adrep', 'plan', 'places', 'brand'], video: ['shoots', 'ideas', 'media', 'plan', 'places', 'brand'] }
+// Евгения (таргет) 22.12 не видела «Медиа» и искала новое на Диске — таргету нужен материал для креативов
+const TABS = { stories: ['plan', 'story', 'media', 'places', 'brand'], target: ['ads', 'adrep', 'plan', 'media', 'places', 'brand'], video: ['shoots', 'ideas', 'media', 'plan', 'places', 'brand'] }
 // «Как тут работать» по ролям (HEAD 07.12: «подробную инструкцию механики… чтобы не было трудностей»). Та же инструкция — документом у HEAD.
 const PATH = '\n\nПуть публикации: «+ Публикация» → заполнить → «Сохранить» → открыть → «Отправить на утверждение» → ответ HEAD придёт в бот → выложить в срок → «Вышло» со ссылкой. Вернули — «Править», исправить, отправить снова.'
 const ABOUT = {
