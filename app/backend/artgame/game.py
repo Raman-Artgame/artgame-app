@@ -158,22 +158,39 @@ def _since(vals: dict):
     return d + "T00:00:00+05:00" if d else None
 
 
-def state(conn, p: dict) -> dict:
-    vals = constants.latest(conn)
-    q = {"p": p["id"], "s": _since(vals), "r": p["role_code"]}
-    ev, xp, per = [], 0, _n(vals, BAL)   # баллоны идут за опыт: за каждые 100 опыта — game.bal.per100xp баллонов
-    for code, key, title, how, sql in EVENTS:
-        rows, each = conn.execute(sql, q).fetchall(), _n(vals, key)
-        n = sum(r["n"] for r in rows)
-        got = sum(round(r["n"] * each * (_mult(vals, r.get("role")) if code in BY_ROLE else 1)) for r in rows)
-        mine = round(each * _mult(vals, p["role_code"])) if code in BY_ROLE else each   # «за раз» — для нынешней роли человека
-        xp += got
-        ev.append({"code": code, "title": title, "how": how, "n": n, "each": mine, "xp": got, "bal": mine * per // 100})
+def tally(conn, vals: dict, who: dict[int, str | None]) -> dict[int, dict[str, tuple[int, int]]]:
+    """Люди {id: роль} → по каждому {событие: (сколько раз, опыт)}. Один счёт и для своего героя, и для рейтинга команды:
+    место в рейтинге всегда сходится с опытом на экране человека. Запрос — один на событие, сколько бы людей ни было."""
+    out: dict = {i: {} for i in who}
+    q = {"s": _since(vals), "ids": list(who), "roles": list(who.values())}
+    for code, key, _, _, sql in EVENTS:
+        one, each = sql.replace("%(p)s", "zz.id").replace("%(r)s", "zz.role"), _n(vals, key)
+        for r in conn.execute(f"SELECT zz.id AS pid, x.* FROM unnest(%(ids)s::bigint[], %(roles)s::text[]) AS zz(id, role), LATERAL ({one}) x", q):
+            n, xp = out[r["pid"]].get(code, (0, 0))
+            out[r["pid"]][code] = (n + r["n"], xp + round(r["n"] * each * (_mult(vals, r.get("role")) if code in BY_ROLE else 1)))
+    return out
+
+
+def _rank(vals: dict, xp: int) -> tuple[int, list[int]]:
+    """Опыт → номер ранга и пороги всех рангов."""
     lim = [_n(vals, k) if k else 0 for _, k in RANKS]
     rank = 0
     for i in range(1, len(RANKS)):
         if lim[i] and xp >= lim[i] and rank == i - 1:
             rank = i
+    return rank, lim
+
+
+def state(conn, p: dict) -> dict:
+    vals = constants.latest(conn)
+    ev, xp, per = [], 0, _n(vals, BAL)   # баллоны идут за опыт: за каждые 100 опыта — game.bal.per100xp баллонов
+    done = tally(conn, vals, {p["id"]: p["role_code"]})[p["id"]]
+    for code, key, title, how, _ in EVENTS:
+        each, (n, got) = _n(vals, key), done.get(code, (0, 0))
+        mine = round(each * _mult(vals, p["role_code"])) if code in BY_ROLE else each   # «за раз» — для нынешней роли человека
+        xp += got
+        ev.append({"code": code, "title": title, "how": how, "n": n, "each": mine, "xp": got, "bal": mine * per // 100})
+    rank, lim = _rank(vals, xp)
     nxt = lim[rank + 1] if rank + 1 < len(RANKS) and lim[rank + 1] else None
     buys = conn.execute("SELECT item, price FROM game_buys WHERE person_id=%s ORDER BY id", (p["id"],)).fetchall()
     h = conn.execute("SELECT nick, fit FROM game_hero WHERE person_id=%s", (p["id"],)).fetchone() or {}
@@ -184,7 +201,7 @@ def state(conn, p: dict) -> dict:
             "events": ev, "inv": [b["item"] for b in buys],
             "shop": [{"cat": c, "title": t, "price": _n(vals, f"game.shop.{c}"),
                       "items": ([f"oc:{x}" for x in OC] if c == "top" else []) + [f"{c}:{x}" for x in ITEMS[c]]} for c, t in CATS],
-            "since": q["s"] and q["s"][:10], "missing": [k for k in KEYS if not _n(vals, k)] if is_owner(p) or p.get("_view_as") else [],
+            "since": (_since(vals) or "")[:10] or None, "missing": [k for k in KEYS if not _n(vals, k)] if is_owner(p) or p.get("_view_as") else [],
             "ro": bool(p.get("_view_as"))}
 
 
@@ -192,6 +209,31 @@ def state(conn, p: dict) -> dict:
 def game(p: dict = Depends(player)):
     with db.pool.connection() as conn:
         return state(conn, p)
+
+
+@router.get("/team")
+def team(p: dict = Depends(player)):
+    """«Команда» (HEAD 22.12: «да, делаем такой экран, даже с рейтингом»): герои тех, кто играет, по местам — по опыту.
+    Равный опыт — одно место. Без опыта — без места, в конце списка. HEAD сам принимает смены, поэтому в рейтинге его нет;
+    гостей и тестовых сотрудников — тоже. Баллоны, покупки и «за что опыт» других людей не отдаём: это видно только в своей игре."""
+    with db.pool.connection() as conn:
+        vals = constants.latest(conn)
+        rows = conn.execute("""
+            SELECT pe.id, pe.full_name, coalesce(nullif(pe.acting_role, 'head'), pe.role_code) AS role, r.title AS role_title, h.nick, h.fit
+              FROM people pe LEFT JOIN game_hero h ON h.person_id = pe.id
+              LEFT JOIN roles r ON r.code = coalesce(nullif(pe.acting_role, 'head'), pe.role_code)
+             WHERE pe.status = 'active' AND pe.role_code <> 'head' AND pe.tg_id > 0 AND pe.guest_until IS NULL AND (%s OR pe.game)""",
+                            (opened(conn),)).fetchall()
+        sums = {i: sum(x for _, x in ev.values()) for i, ev in tally(conn, vals, {r["id"]: r["role"] for r in rows}).items()}
+    out = []
+    for r in sorted(rows, key=lambda r: (-sums[r["id"]], r["full_name"])):
+        xp = sums[r["id"]]
+        rank = _rank(vals, xp)[0]
+        place = (out[-1]["place"] if out and out[-1]["xp"] == xp else len(out) + 1) if xp else None
+        out.append({"id": r["id"], "place": place, "name": r["full_name"], "nick": None if r["nick"] in (None, "Player") else r["nick"],
+                    "role": r["role"], "role_title": r["role_title"], "xp": xp, "rank": rank, "rank_name": RANKS[rank][0],
+                    "fit": r["fit"] or {}, "me": r["id"] == p["id"]})
+    return {"people": out, "since": (_since(vals) or "")[:10] or None}
 
 
 @router.get("/map")

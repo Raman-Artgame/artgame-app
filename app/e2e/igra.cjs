@@ -120,7 +120,39 @@ const uid = () => require('crypto').randomUUID()
   assert.ok(pin.x > cd.x + cd.width || pin.y + pin.height < cd.y, 'ПК: карточка города не закрывает сам город')
   await p.screenshot({ path: `${shots}/igra-12-mir-pk-gorod.png` })
   await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(600)
+
+  // 4б) «Команда» (HEAD 22.12): рейтинг по опыту, первые трое на пьедестале, своё место сверху, герой крупно; баллонов других нет
+  const crew = [['Кай Тестовый', 'support', 6, 'KAI', { hat: 'beanie' }], ['Ангелина Тестовая', 'lead_artist', 4, 'Geli', { acc: 'phones' }], ['Владимир Сайлаубаев', 'artist_pro', 3, 'Liko', { hat: 'capb', acc: 'drone' }],
+    ['Индира Тестовая', 'artist', 1, null, {}], ['Саппорт Новый', 'support', 0, null, {}]]
+  crew.forEach(([n, role, k, nick, fit], i) => {
+    sql(`INSERT INTO people (tg_id, full_name, role_code, status, game) VALUES (${5000 + i}, '${n}', '${role}', 'active', true)`)
+    if (nick) sql(`INSERT INTO game_hero (person_id, nick, fit) SELECT id, '${nick}', '${JSON.stringify(fit).replace(/"/g, '\\"')}' FROM people WHERE tg_id=${5000 + i}`)
+    if (k) sql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, role_code, started_at, ended_at, checked_at, status, cur_stars) SELECT gen_random_uuid(), id, 731, 'mural', role_code, '2026-12-01T09:00+05'::timestamptz + g * interval '1 day', '2026-12-01T19:00+05'::timestamptz + g * interval '1 day', now(), 'approved', 5 FROM people, generate_series(1, ${k}) g WHERE tg_id=${5000 + i}`)
+  })
+  await p.locator('.gmmenu').getByRole('button', { name: 'Команда' }).click()
+  await p.locator('.gmpod').waitFor()
+  assert.deepStrictEqual((await p.locator('.gmp').allInnerTexts()).map(t => t.split('\n')[0]), ['1', '2', '3'], 'первые трое')
+  assert.ok(/Кай Тестовый/.test(await p.locator('.gmp.p1').innerText()), 'первый — у кого больше опыта')
+  assert.ok(/Ты на 4 месте/.test(await p.locator('.gmme').innerText()) && /До 3 места: 120 XP/.test(await p.locator('.gmme').innerText()), 'своё место сразу сверху')
+  assert.ok(/Саппорт Новый/.test(await p.locator('.gmpr').last().innerText()) && /^—/.test(await p.locator('.gmpr').last().innerText()), 'без опыта — в конце, без места')
+  assert.strictEqual(await p.locator('.gmpage .bal').count(), 0, 'баллонов других людей нет')
+  for (const w of [390, 360]) {
+    await p.setViewportSize({ width: w, height: 844 }); await p.waitForTimeout(800); await fits(p, `команда ${w}`)
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll('.gmmenu button')].every(x => x.scrollWidth <= x.clientWidth + 1)), `ширина ${w}: шесть подписей нижнего блока помещаются`)
+    await p.screenshot({ path: `${shots}/igra-13-komanda-${w}.png` })
+  }
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.locator('.gmpr', { hasText: 'Индира' }).scrollIntoViewIfNeeded(); await p.screenshot({ path: `${shots}/igra-13-komanda-niz.png` })
+  await p.locator('.gmp.p3').click(); await p.locator('.gmbig svg').waitFor(); await p.waitForTimeout(800)
+  assert.ok(/Liko/.test(await p.locator('.gmcard').innerText()) && /Дрон/i.test(await p.locator('.gmone').innerText()), 'герой крупно: ник и что надето')
+  const [bg, bc] = [await box('.gmbig svg'), await box('.gmcard')]
+  assert.ok(bg.y + bg.height <= bc.y + 1, 'карточка не закрывает ноги героя')
+  await fits(p, 'герой человека'); await p.screenshot({ path: `${shots}/igra-14-geroy-cheloveka.png` })
+  await p.getByRole('button', { name: 'К рейтингу' }).click(); await p.locator('.gmpod').waitFor()
+  await p.setViewportSize({ width: 1600, height: 900 }); await p.waitForTimeout(900); await p.screenshot({ path: `${shots}/igra-15-komanda-pk.png` })
+  await p.locator('.gmp.p1').click(); await p.waitForTimeout(800); await p.screenshot({ path: `${shots}/igra-16-geroy-pk.png` })
   await p.context().close()
+  sql(`UPDATE people SET game=false WHERE tg_id BETWEEN 5000 AND 5004`)
 
   // 5) HEAD: игра в «Ещё», свой герой, список незаданных ключей; галочка «Игра (тест)» в «Команде»
   p = await open(1000)

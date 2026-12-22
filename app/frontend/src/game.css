@@ -24,8 +24,8 @@
 .gmbar { background: #fff; border-radius: 18px; padding: 10px 14px 12px; display: grid; gap: 7px; }
 .gmbar > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; } .gmbar > div span:last-child { color: #7C777A; font-weight: 600; white-space: nowrap; }
 .gmbar > i { display: block; height: 8px; border-radius: 99px; background: #EDEBEC; overflow: hidden; } .gmbar > i b { display: block; height: 100%; border-radius: 99px; background: #E60041; }
-.gmmenu { display: grid; grid-template-columns: repeat(5, 1fr); background: #fff; border-radius: 22px; padding: 9px 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .05); }
-.gm .gmmenu button { background: none; border: 0; display: grid; justify-items: center; gap: 3px; font-size: 11px; color: #8b8689; cursor: pointer; padding: 2px 0; min-height: 44px; }
+.gmmenu { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); background: #fff; border-radius: 22px; padding: 9px 4px; box-shadow: 0 2px 10px rgba(0, 0, 0, .05); }
+.gm .gmmenu button { background: none; border: 0; display: grid; justify-items: center; gap: 3px; font-size: 10px; color: #8b8689; cursor: pointer; padding: 2px 0; min-height: 44px; }
 .gm .gmmenu button.on { color: #E60041; font-weight: 700; }
 .gmpage { display: grid; gap: 10px; align-content: start; padding-bottom: 8px; }
 .gmpage h2 { margin: 2px 0 0; font-size: 24px; line-height: 1.1; color: #18151A; } .gmsub { margin: -6px 0 2px; font-size: 13px; color: #7C777A; }
@@ -77,6 +77,26 @@ body:has(.gm) .party { display: none; }
 .gm .gmwit:hover { background: #fff; } .gmwit b { display: block; font-size: 14px; white-space: nowrap; }
 .gmwth { width: 44px; height: 44px; border-radius: 12px; background: #F1EFF0; color: #E60041; display: grid; place-items: center; flex: none; }
 
+/* «Команда» — рейтинг (HEAD 22.12): пьедестал первых трёх, ниже список, герой крупно по нажатию */
+.gm .gmme { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; align-items: baseline; width: 100%; background: #18151A; color: #fff; border-radius: 16px; padding: 12px 14px; min-height: 44px; text-align: left; cursor: pointer; }
+.gm .gmme:hover { background: #18151A; } .gmme b { font-size: 15px; } .gmme span { font-size: 12.5px; color: #D5D1D3; }
+.gmpod { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 8px; align-items: end; }
+.gm .gmp { position: relative; display: grid; justify-items: center; align-content: end; gap: 3px; background: #fff; border-radius: 18px; padding: 10px 6px 12px; min-width: 0; text-align: center; cursor: pointer; }
+.gm .gmp:hover, .gm .gmpr:hover { background: #fff; } .gmp.p1 { order: 2; } .gmp.p2 { order: 1; } .gmp.p3 { order: 3; }
+.gmpim { display: grid; place-items: center; height: 120px; width: 100%; } .gmp.p1 .gmpim { height: 164px; } .gmpim svg { height: 100%; width: auto; max-width: 100%; }
+.gmpn { font-style: normal; font-weight: 800; font-size: 14px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: #EDEBEC; color: #18151A; margin-top: -14px; position: relative; box-shadow: 0 0 0 3px #fff; }
+.gmp.p1 .gmpn { background: #E60041; color: #fff; }
+.gmp b { font-size: 13px; line-height: 1.2; min-height: 2.4em; max-width: 100%; overflow-wrap: anywhere; } .gmp small { font-size: 12.5px; font-weight: 700; color: #7C777A; } .gmp.p1 small { color: #E60041; }
+.gm .gmp.me, .gm .gmpr.me { box-shadow: inset 0 0 0 2px #18151A; }
+.gmlist { display: grid; gap: 6px; }
+.gm .gmpr { width: 100%; display: grid; grid-template-columns: 24px 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; background: #fff; border-radius: 16px; padding: 8px 14px 8px 10px; text-align: left; cursor: pointer; }
+.gmpr > i { font-style: normal; font-weight: 800; font-size: 14px; text-align: center; color: #7C777A; font-variant-numeric: tabular-nums; }
+.gmpav { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: #F1EFF0; display: block; } .gmpav svg { width: 100%; height: 100%; display: block; }
+.gmpr b { display: block; font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; } .gmpr small { display: block; font-size: 12px; color: #7C777A; } .gmprx { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gm .gmback { justify-self: start; background: #fff; border-radius: 999px; padding: 0 16px; min-height: 44px; font-weight: 700; font-size: 14px; cursor: pointer; } .gm .gmback:hover { background: #fff; }
+.gmbig { display: block; position: relative; height: max(240px, calc(100dvh - 460px)); } .gmbig svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gmcard { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 12px; align-items: center; background: #fff; border-radius: 18px; padding: 12px 14px; } .gmcard b { display: block; font-size: 17px; } .gmcard small { display: block; font-size: 13px; color: #7C777A; }
+
 /* Компьютер (от 1100 px, как всё приложение): раскладка макета дизайнера для ПК — слева аватар и ник, справа валюты, герой по центру
    на всю высоту, полоса опыта и нижний блок во всю ширину внизу. Телефон не меняется. */
 @media (min-width: 1100px) {
@@ -103,4 +123,7 @@ body:has(.gm) .party { display: none; }
   .gmstage { height: 260px; } .gmstage svg { max-height: 258px; }
   .gmtoast { left: 50%; right: auto; transform: translateX(-50%); min-width: 320px; text-align: center; }
   .gmwcard { right: auto; width: 440px; bottom: 116px; max-height: min(62%, 560px); } .gmwrow { bottom: 112px; } .gmwzoom { top: 92px; }
+  .gmpod { max-width: 760px; width: 100%; margin: 0 auto; gap: 16px; } .gmpim { height: 190px; } .gmp.p1 .gmpim { height: 250px; } .gmp b { font-size: 16px; } .gmp small { font-size: 14px; }
+  .gmlist { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .gmpr b { font-size: 15px; }
+  .gmcard { width: 100%; max-width: 560px; margin: 0 auto; grid-template-columns: 72px minmax(0, 1fr); } .gmone .gmnote { text-align: center; }
 }

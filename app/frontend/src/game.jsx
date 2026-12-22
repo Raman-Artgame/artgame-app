@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { HERO_DEFS, WARD, bgScene, hero } from './gamehero.js'
 import World from './gameworld.jsx'
+import Crew from './gamecrew.jsx'
 import './gameart.css'
 import './game.css'
 
@@ -17,10 +18,11 @@ const fmt = n => String(Math.round(n || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '
 const ic = d => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: d }} />
 const ICO = { hero: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
   world: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
+  crew: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3"/>',
   tasks: '<circle cx="12" cy="13" r="8"/><circle cx="12" cy="13" r="4"/><path d="M12 13l7-8M19 5h-3M19 5v3"/>',
   inv: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
   shop: '<path d="M3 4h2.5l2.2 11h10.6l2-8H6.4"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>' }
-const MENU = [['hero', 'Герой'], ['world', 'Мир'], ['tasks', 'Задачи'], ['inv', 'Инвентарь'], ['shop', 'Магазин']]
+const MENU = [['hero', 'Герой'], ['world', 'Мир'], ['crew', 'Команда'], ['tasks', 'Задачи'], ['inv', 'Инвентарь'], ['shop', 'Магазин']]
 
 const nameOf = item => { const [k, v] = [item.slice(0, item.indexOf(':')), item.slice(item.indexOf(':') + 1)]; return k === 'oc' ? `Худи, ${OCN[v] || ''}` : (WARD[k] || {})[v] || v }
 // вещь → что передать рисунку героя и что записать в образ
@@ -75,6 +77,7 @@ export default function Game({ me }) {
       <Svg className="gmhero" html={big} />
     </>}
     {scr === 'world' && <World />}
+    {scr === 'crew' && <Crew draw={draw} crop={crop} nameOf={nameOf} />}
     {scr === 'tasks' && <div className="gmpage">
       <h2>Задачи</h2><p className="gmsub">Опыт и баллоны даёт настоящая работа в приложении. {g.since ? `Считаем с ${g.since.slice(8, 10)}.${g.since.slice(5, 7)}.` : ''}</p>
       {cur}
