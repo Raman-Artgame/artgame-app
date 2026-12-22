@@ -331,7 +331,10 @@ ZONE_ROLES = {"print": PRINT_ROLES, "mural": MURAL_ROLES, "design": DESIGN_DAY_R
 
 
 def workshop_zone(p: dict) -> str | None:
-    """Зона смены без объекта: печать — если есть роль печати, иначе роспись. None — такой смены у человека нет."""
+    """Зона смены без объекта: печать — если есть роль печати, иначе роспись. None — такой смены у человека нет.
+    Сейчас в роли дизайнера — всегда «Рабочий день», даже если вторая роль — художник (HEAD 22.12)."""
+    if p["role_code"] in DESIGN_DAY_ROLES and "design" in (p.get("zones") or []):
+        return "design"
     roles = set(p.get("roles") or [p["role_code"]])
     for z, rs in ZONE_ROLES.items():
         if roles & set(rs) and z in (p.get("zones") or []):

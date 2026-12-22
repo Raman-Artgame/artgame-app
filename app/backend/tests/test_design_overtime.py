@@ -49,3 +49,20 @@ def test_design_day_and_overtime(client, team):  # noqa: F811
     rate = client.get("/api/fin/my", params={"ym": "2026-11"}, headers=hdr(7300)).json()["rate"]
     assert any(x["label"].startswith("Сверхурочный час") and x["amount"] == 1500 for x in rate)
     assert not any("Единица" in x["label"] for x in rate)
+
+
+def test_designer_never_gets_artist_shift(client, team):  # noqa: F811
+    """HEAD 22.12: у дизайнера без зоны «Дизайн» (или со второй ролью художника) «Смена» показывала форму росписи."""
+    for tg, body in ((7310, {"role_code": "designer_asst", "zones": []}),
+                     (7311, {"role_code": "designer_asst", "zones": ["mural"]}),
+                     (7312, {"role_code": "lead_designer", "zones": ["design", "mural"], "extra_roles": ["artist"]})):
+        pid = client.post("/api/register", json={"full_name": f"Дизайнер {tg}"}, headers=hdr(tg)).json()["id"]
+        client.post(f"/api/people/{pid}", json=body, headers=hdr(1000))
+        d = client.get("/api/work/dict", headers=hdr(tg)).json()
+        assert d["workshop_zone"] == "design" and d["workshop"][0] == "Рабочий день", body
+        s = client.post("/api/shifts/start", json={"client_uid": str(uuid.uuid4()), "object_id": 0, "zone_code": "design",
+                                                   "started_at": "2026-11-03T10:00:00+05:00", "workshop": "Рабочий день"}, headers=hdr(tg))
+        assert s.status_code == 200, s.text
+    # переключился на роль художника («Я сейчас») — смена художника
+    d = client.get("/api/work/dict", headers={**hdr(7312), "X-Act-Role": "artist"}).json()
+    assert d["workshop_zone"] == "mural"
