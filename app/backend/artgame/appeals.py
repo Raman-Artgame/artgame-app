@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from . import db, drive
 from .work import (DIRECT_SQL, need_receipt_note, HAS_CUR_SQL, SHOP, TZ, WORKSHOP_TITLE, check_workshop, Decision, RateIn, active, cats_for,
-                   STAR_ROLES, PRINT_ROLES, SHIFT_ROLES, check_rate, check_zone, head_rate, _pre, is_trip, overlap, review_filter, shift_role, stage_of, _photo)
+                   STAR_ROLES, PRINT_ROLES, SHIFT_ROLES, check_rate, check_zone, head_rate, _pre, is_trip, overlap, review_filter, shift_role, shift_role_on, stage_of, _photo)
 
 router = APIRouter(prefix="/api")
 MAX_DAYS = 60
@@ -204,7 +204,7 @@ def add_appeal(b: AppealIn, p: dict = Depends(active)):
                                  AND coalesce(data->>'start_time','') = %s""", (p["id"], day, obj, f"{h}:{m:02d}")).fetchone():
                 raise HTTPException(409, "Такое обращение уже подано — дождись решения")
             data = {"start_time": f"{h}:{m:02d}", "hours": b.hours, "area_m2": None if shop else b.area_m2, "work_done": b.work_done.strip(),
-                    "workshop": b.workshop.strip() if shop else None, "role": shift_role(p, zone, b.role)}
+                    "workshop": b.workshop.strip() if shop else None, "role": shift_role_on(conn, p, zone, start, b.role)}
             if pics and not shop:
                 fids = [_photo(conn, p, obj, b.client_uid, "appeal" if i == 0 else f"appeal{i}", x, "по обращению",
                                pre=pres[i] if i < len(pres) else None) for i, x in enumerate(pics)]
@@ -330,6 +330,7 @@ def decide(aid: int, d: Decision, bg: BackgroundTasks, p: dict = Depends(active)
     if not d.approve and not (d.reason or "").strip():
         raise HTTPException(400, "reason required")
     from .finance import now_ym, one_shift_pay, rate_role, vals
+    from .rolechange import own_hour
     with db.pool.connection() as conn, conn.transaction():
         a = conn.execute("SELECT * FROM appeals WHERE id=%s AND status='submitted' FOR UPDATE", (aid,)).fetchone()
         if not a:
@@ -405,11 +406,11 @@ def decide(aid: int, d: Decision, bg: BackgroundTasks, p: dict = Depends(active)
                              (start, end, x.get("area_m2", s["area_m2"]), x.get("work_done") or s["work_done"], p["id"], note, aid,
                               s["status"] != "approved" and closed, cur, a["cur_by"], a["cur_at"], a["cur_note"], s["id"]))
             else:   # принятая смена закрытого месяца: смену не трогаем, разница — строкой ФОТ текущего месяца
-                pe = conn.execute("SELECT role_code, print_exam_on, hour_rate FROM people WHERE id=%s", (s["person_id"],)).fetchone()
+                pe = conn.execute("SELECT role_code, print_exam_on, hour_rate, past_hour_rate, past_hour_until FROM people WHERE id=%s", (s["person_id"],)).fetchone()
                 v = vals(conn)
                 role = rate_role(s["role_code"] or pe["role_code"], pe["print_exam_on"], s["started_at"])
                 role_new = rate_role(new_role or pe["role_code"], pe["print_exam_on"], s["started_at"])
-                own = pe["hour_rate"]
+                own = own_hour(pe, s["started_at"])
                 delta = round(one_shift_pay(v, role_new, s["kind"], start, end, own)[0] - one_shift_pay(v, role, s["kind"], s["started_at"], s["ended_at"], own)[0], 2)
         else:   # expense_fix
             e = conn.execute("SELECT * FROM expenses WHERE id=%s FOR UPDATE", (a["target_id"],)).fetchone()

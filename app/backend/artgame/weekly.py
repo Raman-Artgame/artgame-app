@@ -102,13 +102,14 @@ def weekly_detail(payee_id: int, p: dict = Depends(require_head)):
     по месяцам — каждый чек (дата, статья, объект, комментарий, сумма, фото) и, у саппортов, каждая принятая смена
     (дата, объект, часы, сумма по ставке) плюс уже выплаченное за месяц. Ничего не меняет: расчёт в транзакции с откатом."""
     from .finance import one_shift_pay, rate_role, vals
+    from .rolechange import own_hour
     with db.pool.connection() as conn:
         with conn.transaction(force_rollback=True):
             rows = due(conn, p, payee_id)
             if not rows:
                 return {"months": []}
             r = rows[0]
-            pe = conn.execute("SELECT role_code, print_exam_on, hour_rate FROM people WHERE id=%s", (r["person_id"],)).fetchone()
+            pe = conn.execute("SELECT role_code, print_exam_on, hour_rate, past_hour_rate, past_hour_until FROM people WHERE id=%s", (r["person_id"],)).fetchone()
             v = vals(conn)
             months = []
             for x in r["lines"]:
@@ -129,7 +130,7 @@ def weekly_detail(payee_id: int, p: dict = Depends(require_head)):
                                              AND ((s.pay_ym IS NULL AND s.started_at >= %s AND s.started_at < %s) OR s.pay_ym=%s)
                                              ORDER BY s.started_at""", (r["person_id"], t0, t1, x["ym"])).fetchall():
                         role = rate_role(s["role_code"] or pe["role_code"], pe["print_exam_on"], s["started_at"])
-                        pay = one_shift_pay(v, role, s["kind"], s["started_at"], s["ended_at"], pe["hour_rate"])[0] + _f(s["bonus"])
+                        pay = one_shift_pay(v, role, s["kind"], s["started_at"], s["ended_at"], own_hour(pe, s["started_at"]))[0] + _f(s["bonus"])
                         h = (s["ended_at"] - s["started_at"]).total_seconds() / 3600 if s["ended_at"] else None
                         m["shifts"].append({"id": s["id"], "started_at": s["started_at"], "object_title": s["object_title"], "kind": s["kind"],
                                             "hours": round(h, 1) if h else None, "pay": round(pay, 2)})

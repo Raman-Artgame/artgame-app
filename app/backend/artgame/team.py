@@ -111,6 +111,11 @@ def is_lead(p: dict) -> bool:
     return bool({p.get("role_code"), *(p.get("extra_roles") or [])} & LEAD_ROLES) or bool(p.get("can_gip"))
 
 
+def people_only(p: dict) -> bool:
+    """HEAD 22.12: Главному дизайнеру в «Команде» — только люди с контактами и «Мои кандидаты», без «Базы» и «Подрядчиков»."""
+    return p.get("role_code") == "lead_designer"
+
+
 def need_lead(p: dict) -> None:
     if not (p.get("role_code") == "head" or is_lead(p)):
         raise HTTPException(403, "«Команда» — у HEAD и руководителей: Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП")

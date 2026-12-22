@@ -485,7 +485,7 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
     one = "" if who is None else " AND payee_id IN (SELECT id FROM fin_payees WHERE person_id = ANY(%s))"
     conn.execute("UPDATE fin_accruals SET status='cancelled' WHERE period=%s AND status IN ('active','pending') AND kind <> 'manual'" + one,
                  (ym,) if who is None else (ym, who))
-    payees_ = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate, pe.bitrix_user_id FROM fin_payees f LEFT JOIN people pe ON pe.id=f.person_id
+    payees_ = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate, pe.past_hour_rate, pe.past_hour_until, pe.bitrix_user_id FROM fin_payees f LEFT JOIN people pe ON pe.id=f.person_id
                               WHERE f.status='active'""" + ("" if who is None else " AND f.person_id = ANY(%s)"),
                            () if who is None else (who,)).fetchall()
     revenue, rev_warn = (None, "")
@@ -510,8 +510,10 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
     xt_by = xtasks.accruals(conn, ym)
     reels_by, rwarn = media.reels_accruals(conn, v, t0, t1)
     warn += rwarn
+    from .rolechange import own_hour, role_on
     for f in payees_:
-        role = f["role_code"]
+        # должность на последний день месяца (HEAD 22.12): повышение с 1 января не меняет декабрьский минимум
+        role = role_on(conn, f["person_id"], (t1 - timedelta(days=1)).date(), f["role_code"])
         if f["scheme"] == "shifts" and f["person_id"]:
             # по обращению за закрытый месяц (HEAD 11.11) смена считается в месяце, когда HEAD её утвердил (pay_ym)
             shifts = conn.execute("""SELECT id, started_at, ended_at, bonus, kind, trip, role_code, pay_ym, object_id FROM shifts WHERE person_id=%s AND status='approved'
@@ -524,14 +526,14 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
             shifts = [s for s in shifts if s["object_id"] not in frozen]
             if held:
                 hold = sum(one_shift_pay(v, rate_role(s["role_code"] or role, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"],
-                                         s["ended_at"], f["hour_rate"])[0] + _f(s["bonus"]) for s in held)
+                                         s["ended_at"], own_hour(f, s["started_at"]))[0] + _f(s["bonus"]) for s in held)
                 acc(f["id"], "prod_hold", hold, f"{len(held)} смен заморожено до продакшна: № " + ", ".join(str(x) for x in sorted({s["object_id"] for s in held}))
                     + " — загрузите фото и видео, начислится само", ",".join(str(s["id"]) for s in held), status="pending")
             piece, bonus, missing = 0.0, 0.0, ""
             by_role: dict[str, int] = {}
             for s in shifts:   # две роли (HEAD 08.11): каждая смена — по ставке своей роли
                 r = s["role_code"] or role
-                pay, miss = one_shift_pay(v, rate_role(r, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"], s["ended_at"], f["hour_rate"])
+                pay, miss = one_shift_pay(v, rate_role(r, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"], s["ended_at"], own_hour(f, s["started_at"]))
                 missing = miss or missing
                 piece += pay
                 bonus += _f(s["bonus"])

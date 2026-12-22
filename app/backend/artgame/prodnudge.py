@@ -219,12 +219,13 @@ def shift_money(conn, person_id: int, shifts: list[dict]) -> None:
     if not any(s["status"] == "approved" for s in shifts):
         return
     from .finance import _f, one_shift_pay, rate_role
+    from .rolechange import own_hour
     v = consts.latest(conn)
-    pe = conn.execute("SELECT role_code, print_exam_on, hour_rate FROM people WHERE id=%s", (person_id,)).fetchone()
+    pe = conn.execute("SELECT role_code, print_exam_on, hour_rate, past_hour_rate, past_hour_until FROM people WHERE id=%s", (person_id,)).fetchone()
     for s in shifts:
         if s["status"] != "approved" or not s.get("ended_at"):
             continue
         pay, miss = one_shift_pay(v, rate_role(s.get("role_code") or pe["role_code"], pe["print_exam_on"], s["started_at"]), s.get("kind"),
-                                  s["started_at"], s["ended_at"], pe["hour_rate"])
+                                  s["started_at"], s["ended_at"], own_hour(pe, s["started_at"]))
         if pay and not miss:
             s["pay"] = round(pay + _f(s.get("bonus")), 2)

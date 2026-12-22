@@ -138,7 +138,7 @@ export function MyWheel({ me }) {
 
 // ---------- карточка сотрудника на весь экран ----------
 const RING = { head: 'gold', lead_artist: 'gold', artist_pro: 'gold', print_master: 'gold', lead_designer: 'gold' }
-export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead }) {
+export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead, contacts }) {
   const [d, setD] = useState(null), [err, setErr] = useState('')
   const [rate, setRate] = useState(false), [set, setSet] = useState(!!openSettings), [all, setAll] = useState(false)
   const [notes, setNotes] = useState([])
@@ -147,6 +147,7 @@ export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead 
   useEffect(() => { const k = e => e.key === 'Escape' && close(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [])
   const w = d?.work, wh = d?.layers
   const role = [p.acting_role ? `${ROLE[p.role_code] || '—'} · и.о. ${ROLE[p.acting_role]}` : ROLE[p.role_code] || 'роль не назначена',
+    p.role_next && `с ${d2(p.role_next.on)} — ${ROLE[p.role_next.role]}`,
     (p.extra_roles || [])[0] && `+ ${ROLE[p.extra_roles[0]]}`, p.city].filter(Boolean).join(' · ')
   const ph = p7(p.phone)
   const ev = d?.events || []
@@ -169,6 +170,7 @@ export function PersonCard({ p, ROLE, close, settings, path, openSettings, lead 
       </div>
     </div>
     <div className="tmbody">
+      {contacts && <p className="tmphone">{ph ? <b>+{ph.replace(/^(\d)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5')}</b> : <span className="muted">Телефон не указан</span>}{p.tg_username && <span className="muted"> · @{p.tg_username}</span>}</p>}
       {ph && <div className="tmcall"><a className="btn" href={`tel:+${ph}`}>Позвонить</a>
         <a className="btn ghost" href={`https://wa.me/${ph}`} target="_blank" rel="noreferrer">WhatsApp</a>
         <a className="btn ghost" href={p.tg_username ? `https://t.me/${p.tg_username}` : `https://t.me/+${ph}`} target="_blank" rel="noreferrer">Telegram</a></div>}

@@ -169,3 +169,22 @@ def test_lead_team_access(client):
     assert d["base"] == [] and d["events"] == [] and "work" in d
     assert client.get(f"/api/hr/dossier?talent={tid}", headers=hdr(6101)).status_code == 403
     assert client.get("/api/hr/trials/all", headers=hdr(6101)).json()["items"] == []
+
+
+def test_lead_designer_sees_people_only(client):
+    """HEAD 22.12: у Главного дизайнера в «Команде» — люди с контактами и «Мои кандидаты»; «База» и «Подрядчики» закрыты и на сервере."""
+    client.post("/api/register", json={"full_name": "HEAD"}, headers=hdr(1000))
+    for tg, n in [(6201, "Глеб Дизайнер"), (6202, "Ержан Главный")]:
+        client.post("/api/register", json={"full_name": n}, headers=hdr(tg))
+    with db.pool.connection() as c:
+        c.execute("UPDATE people SET status='active', role_code='lead_designer', can_gip=true WHERE tg_id=6201")
+        c.execute("UPDATE people SET status='active', role_code='lead_artist', phone='87071112233' WHERE tg_id=6202")
+    me = client.get("/api/me", headers=hdr(6201)).json()
+    assert me["team_lead"] is True and me["team_people_only"] is True
+    assert client.get("/api/me", headers=hdr(6202)).json()["team_people_only"] is False
+    ppl = client.get("/api/team/people", headers=hdr(6201)).json()["items"]
+    assert next(x for x in ppl if x["full_name"] == "Ержан Главный")["phone"]
+    assert client.get("/api/hr/trials/all", headers=hdr(6201)).status_code == 200
+    assert client.get("/api/hr/base?kind=person", headers=hdr(6201)).status_code == 403
+    assert client.get("/api/hr/base?kind=contractor", headers=hdr(6201)).status_code == 403
+    assert client.get("/api/hr/base?kind=person", headers=hdr(6202)).status_code == 200

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from . import db
 from .deps import require_head
+from .rolechange import own_hour
 from .finance import GROUP_TITLE, TZ, _f, bounds, checks_by, one_shift_pay, rate_role, role_title, vals, with_receipt
 
 router = APIRouter(prefix="/api")
@@ -45,7 +46,7 @@ def _mop_deals(uid, ym: str) -> tuple[list[dict], str]:
 @router.get("/fin/payee/{pid}/card")
 def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
     with db.pool.connection() as conn:
-        f = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate, pe.bitrix_user_id FROM fin_payees f
+        f = conn.execute("""SELECT f.*, pe.role_code, pe.print_exam_on, pe.hour_rate, pe.past_hour_rate, pe.past_hour_until, pe.bitrix_user_id FROM fin_payees f
                             LEFT JOIN people pe ON pe.id=f.person_id WHERE f.id=%s""", (pid,)).fetchone()
         if not f:
             raise HTTPException(404, "нет такого получателя")
@@ -86,7 +87,7 @@ def card(pid: int, ym: str | None = None, p: dict = Depends(require_head)):
         piece_calc, titles = 0.0, {}
         for s in shifts:
             role = s["role_code"] or f["role_code"]
-            pay, _ = one_shift_pay(v, rate_role(role, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"], s["ended_at"], f["hour_rate"])
+            pay, _ = one_shift_pay(v, rate_role(role, f["print_exam_on"], s["started_at"]), s["kind"], s["started_at"], s["ended_at"], own_hour(f, s["started_at"]))
             hours = round((s["ended_at"] - s["started_at"]).total_seconds() / 3600, 1) if s["ended_at"] else None
             hold = s["id"] in held_ids
             pr = proj(s["object_id"], s["title"], s["city"])

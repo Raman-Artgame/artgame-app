@@ -84,6 +84,22 @@ async function tab(p, name) {
   await g.getByRole('button', { name: /Анкета и работы кандидата/ }).click()
   await g.locator('.trpeek a', { hasText: 'Портфолио' }).waitFor()
   await fits(g, 'Мои кандидаты'); await g.screenshot({ path: `${shots}/lead-4-moi-kandidaty.png`, fullPage: true })
+  // Главный дизайнер (HEAD 22.12): только «Команда» с контактами и «Мои кандидаты»
+  const gd = await call(3103, '/register', { full_name: 'Глеб Дизайнер' }); await call(1000, `/people/${gd.id}`, { role_code: 'lead_designer' })
+  const z = await open(b, 3103)
+  await z.evaluate(() => sessionStorage.setItem('artgame.lead.v', 'base')); await z.reload()   // раньше стоял на «Базе»
+  await tab(z, 'Команда')
+  assert.deepStrictEqual(await z.locator('.hrtabs button').allTextContents(), ['Команда', 'Мои кандидаты'])
+  await z.locator('.tmface', { hasText: 'Лев' }).waitFor()
+  await fits(z, 'Команда у Главного дизайнера'); await z.screenshot({ path: `${shots}/gleb-1-komanda.png` })
+  await z.locator('.tmface', { hasText: 'Лев' }).click()
+  await z.locator('.tmphone', { hasText: '+7 707 111 22 33' }).waitFor()
+  await z.locator('.tmtiles').waitFor()
+  await fits(z, 'Карточка у Главного дизайнера'); await z.screenshot({ path: `${shots}/gleb-2-kontakty.png` })
+  await z.locator('.tmback').click()
+  await z.locator('.hrtabs button', { hasText: 'Мои кандидаты' }).click()
+  await z.getByRole('heading', { name: 'Мои кандидаты' }).waitFor()
+  await z.screenshot({ path: `${shots}/gleb-3-moi-kandidaty.png` })
   // художник «Команду» не видит
   const a = await open(b, 3102)
   await a.locator('nav button').first().waitFor()
