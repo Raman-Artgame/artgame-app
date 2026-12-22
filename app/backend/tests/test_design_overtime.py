@@ -79,3 +79,28 @@ def test_designers_have_no_shift(client, team):  # noqa: F811
         assert client.get("/api/me", headers=h).json()["day_open"] is False
     d = client.get("/api/work/dict", headers={**hdr(7311), "X-Act-Role": "artist"}).json()
     assert d["no_shift"] is False and d["workshop_zone"] == "mural"
+
+
+def test_units_from_month(client, team):  # noqa: F811
+    """HEAD 22.12 «оставляем систему с единицами»: до units_from — сверхурочные (декабрь не трогаем), с него — единицы сверх нормы."""
+    pid = client.post("/api/register", json={"full_name": "Глеб"}, headers=hdr(7330)).json()["id"]
+    client.post(f"/api/people/{pid}", json={"role_code": "lead_designer", "zones": ["design"]}, headers=hdr(1000))
+    open_day(7330, "2026-12-03T10:00:00+05:00")
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET status='approved', ended_at='2026-12-03 21:00+05' WHERE person_id=%s", (pid,))
+        for i, at in enumerate(("2026-12-10", "2027-01-10")):
+            c.execute("""INSERT INTO design_units (deal_id, title, person_id, size, units, rounds, approved_at)
+                         VALUES (%s, 'Проект', %s, 'xl', 17, 0, %s)""", (9000 + i, pid, at + " 12:00+05"))
+    base = {"pay.design.lead.month": 300000, "pay.design.norm_units": 15, "pay.design.unit_over": 10000,
+            "pay.design.lead.day_hours": 9, "pay.design.lead.overtime_hour": 1500}
+
+    def pay(ym):
+        rows = client.post(f"/api/fin/payroll/{ym}/compute", headers=hdr(1000)).json()["rows"]
+        return {x["kind"]: float(x["amount"]) for x in next(r for r in rows if r["name"] == "Глеб")["lines"]}
+
+    _consts(**base)
+    assert pay("2026-12") == {"salary": 300000, "overtime": 3000}
+    assert pay("2027-01") == {"salary": 300000}                                     # даты нет — ничего не меняется
+    _consts(**{"pay.design.lead.units_from": "01.01.2027"})
+    assert pay("2026-12") == {"salary": 300000, "overtime": 3000}
+    assert pay("2027-01") == {"salary": 300000, "design_units": 20000}

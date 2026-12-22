@@ -49,6 +49,20 @@ MINIMUM = {"lead_artist": "pay.chief.min_month", "artist_pro": "pay.pro.min_mont
 OVERTIME = ("pay.design.lead.day_hours", "pay.design.lead.overtime_hour")   # Главный дизайнер: длина дня и сверхурочный час (HEAD 05.12)
 
 
+UNITS_FROM = "pay.design.lead.units_from"   # Главный дизайнер: с какого месяца единицы сверх нормы (дата дд.мм.гггг), HEAD 22.12
+
+
+def units_paid(v: dict, ym: str) -> bool:
+    """HEAD 22.12 «оставляем систему с единицами»: месяц ym Главному дизайнеру платим за единицы сверх нормы?
+    Без ключа сверхурочных — да (как до 05.12). С ним — только с месяца UNITS_FROM; раньше него — сверхурочные."""
+    if v.get(OVERTIME[1]) is None:
+        return True
+    try:
+        return ym >= ym_of(datetime.strptime(str(v.get(UNITS_FROM) or ""), "%d.%m.%Y"))
+    except ValueError:
+        return False
+
+
 def overtime_hours(rows: list[dict], day_h: float) -> tuple[float, int]:
     """Сверхурочные часы: по каждому дню (Алматы) — сумма часов смен минус рабочий день, если больше. (часы, дней со сверхурочными)."""
     by_day: dict = {}
@@ -91,7 +105,7 @@ NIGHT_KEYS = ("pay.night.from", "pay.night.to")   # время «22:00» / «06:
 
 
 def vals(conn) -> dict:
-    return {k: v for k, v in consts.latest(conn).items() if isinstance(v, (int, float)) or k in NIGHT_KEYS}
+    return {k: v for k, v in consts.latest(conn).items() if isinstance(v, (int, float)) or k in NIGHT_KEYS or k == UNITS_FROM}
 
 
 def _f(x) -> float:
@@ -579,8 +593,8 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
                     acc(f["id"], "mop_pct", r["bonus"], (f"ступень {r['step']}, {r['pct']:g}%" if r["step"] else "ступень не взята")
                         + f", свои сделки без НДС {r['net']:,.0f} ₸".replace(",", " "))
                     acc(f["id"], "mop_bonus", r["plan_bonus"], "бонус за план")
-        # HEAD 05.12 (Глеб): оклад + сверхурочные за часы сверх рабочего дня; единицы при этой схеме не начисляем.
-        # Схема включается ключом pay.design.lead.overtime_hour в «Значениях»; без него — как раньше (единицы сверх нормы).
+        # HEAD 05.12 (Глеб): оклад + сверхурочные за часы сверх рабочего дня (ключ pay.design.lead.overtime_hour).
+        # HEAD 22.12: смен у дизайнеров нет, снова единицы — с месяца units_from; отмеченные раньше дни оплачиваются как были.
         overtime = role == "lead_designer" and v.get(OVERTIME[1]) is not None
         if overtime and f["person_id"]:
             day_h, rate = v.get(OVERTIME[0]), v.get(OVERTIME[1]) or 0
@@ -593,7 +607,7 @@ def compute(conn, ym: str, by: dict, only_person: int | None = None) -> dict:
                 over, days = overtime_hours(rows, day_h)
                 acc(f["id"], "overtime", over * rate, f"сверхурочные {over:g} ч за {days} дн. (сверх {day_h:g} ч в день) × {rate:,.0f} ₸".replace(",", " "),
                     ",".join(str(r["id"]) for r in rows))
-        if role == "lead_designer" and not overtime and f["person_id"] and units_by.get(f["person_id"]):
+        if role == "lead_designer" and units_paid(v, ym) and f["person_id"] and units_by.get(f["person_id"]):
             u, norm, rate = units_by[f["person_id"]], v.get("pay.design.norm_units"), v.get("pay.design.unit_over") or 0
             if norm is None:
                 warn.append(f"{f['name']}: {u:g} ед. дизайна — норма pay.design.norm_units ждёт решения, сверх нормы не начислено")
@@ -840,7 +854,7 @@ def my_pay(ym: str | None = None, p: dict = Depends(active)):
         v = vals(conn)
         roles = p.get("roles") or [p["role_code"]]
         rroles = [rate_role(r, p.get("print_exam_on"), datetime.now(TZ)) for r in roles]   # оператор после экзамена — своя ставка
-        rate = my_rate(v, rroles[0], f)
+        rate = my_rate(v, rroles[0], f, ym)
         own = conn.execute("SELECT hour_rate FROM people WHERE id=%s", (p["id"],)).fetchone()
         if own and own["hour_rate"]:   # личная ставка в час (HEAD 15.11) вместо ставок роли за смену
             rate = [x for x in rate if not x["label"].startswith(("Смена ", "Час ("))]
@@ -898,7 +912,7 @@ def my_ack(ledger_id: int, p: dict = Depends(active)):
         return row
 
 
-def my_rate(v: dict, role: str | None, f: dict | None) -> list[dict]:
+def my_rate(v: dict, role: str | None, f: dict | None, ym: str | None = None) -> list[dict]:
     """Своя ставка из «Значений» строками для «Мои» (таблицу всех ставок не показываем)."""
     out = []
     if f and f["scheme"] == "salary" or not f and role in SALARY_ROLE:
@@ -921,7 +935,7 @@ def my_rate(v: dict, role: str | None, f: dict | None) -> list[dict]:
             out.append({"label": "Суточные в командировке, за день", "amount": v["pay.trip_food"]})
     if role in WORKSHOP_RATE and v.get(WORKSHOP_RATE[role]):
         out.append({"label": "Мастерская без проекта, в час", "amount": v[WORKSHOP_RATE[role]]})
-    if role == "lead_designer" and v.get(OVERTIME[1]) is not None:
+    if role == "lead_designer" and not units_paid(v, ym or ym_of(datetime.now(TZ))):
         if v.get(OVERTIME[1]):
             out.append({"label": f"Сверхурочный час (сверх {v.get(OVERTIME[0]) or '?'} ч в день)", "amount": v[OVERTIME[1]]})
     elif role == "lead_designer":

@@ -248,6 +248,7 @@ def units(ym: str | None = None, p: dict = Depends(active)):
     start = month_start(ym)
     end = date(start.year + start.month // 12, start.month % 12 + 1, 1)
     with db.pool.connection() as conn:
+        from .finance import units_paid
         v = consts.latest(conn)
         cond, args = ("", []) if p["role_code"] in ALL else (" AND coalesce(s.person_id, u.person_id)=%s", [p["id"]])
         rows = conn.execute(f"""SELECT {UNIT_COLS}, pe.full_name FROM design_units u {UNIT_JOIN}
@@ -261,7 +262,7 @@ def units(ym: str | None = None, p: dict = Depends(active)):
         + sum(float(x["units"]) for x in extras if x["person_id"] == p["id"])
     nosize = sum(1 for r in rows if r["status"] == "active" and not r["size"])
     return {"month": f"{start:%Y-%m}", "rows": rows, "extras": extras, "wait": wait, "mine": mine, "nosize": nosize, "sizes": {z: unit_of(v, z) for z in SIZES}, "norm": v.get("pay.design.norm_units"),
-            "unit_over": v.get("pay.design.unit_over"), "can_cancel": p["role_code"] == "head",
+            "unit_over": v.get("pay.design.unit_over") if units_paid(v, f"{start:%Y-%m}") else None, "can_cancel": p["role_code"] == "head",
             "no_bx": p["role_code"] in DESIGNERS and not p.get("bitrix_user_id")}
 
 

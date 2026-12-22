@@ -183,7 +183,7 @@ def _lead_overtime(r: Rules):
         r.scheme.append(f"Оклад — {money(r['pay.design.lead.month'])} в месяц.")
     ok = r.has("pay.design.lead.day_hours", "pay.design.lead.overtime_hour")
     if ok:
-        r.scheme.append(f"Рабочий день — {num(r['pay.design.lead.day_hours'])} ч. Начало и конец дня отмечаешь в «Смене» → «Рабочий день».")
+        r.scheme.append(f"Рабочий день — {num(r['pay.design.lead.day_hours'])} ч. Новые дни больше не отмечаем (HEAD 22.12) — в расчёт идут уже отмеченные.")
         r.scheme.append(f"Всё, что сверх {num(r['pay.design.lead.day_hours'])} ч за день, — сверхурочные: {money(r['pay.design.lead.overtime_hour'])} за час. "
                         "Считаются только утверждённые HEAD дни.")
     r.scheme.append("Единицы дизайна учитываются как выработка, отдельно не оплачиваются.")
@@ -202,7 +202,8 @@ def _lead_overtime(r: Rules):
 
 
 def _lead_designer(r: Rules):
-    if r.v.get("pay.design.lead.overtime_hour") is not None:
+    from .finance import TZ, units_paid, ym_of
+    if not units_paid(r.v, ym_of(datetime.now(TZ))):
         return _lead_overtime(r)
     has_norm = r.has("pay.design.lead.month", "pay.design.norm_units")
     if has_norm:
