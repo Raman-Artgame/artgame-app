@@ -370,11 +370,17 @@ function ShootsBox({ id }) {
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
         : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
       {x.status === 'proposed' && x.alt_date && d.can_propose && <div className="seg"><button onClick={() => accept(x.id)}>Принять {dmy2(x.alt_date)}</button></div>}
-      <button className="ghost mini" onClick={() => setRoom(room === x.id ? null : x.id)}>{room === x.id ? 'Свернуть' : '💬 Сценарии и переписка'}</button>
-      {room === x.id && <ShootRoom id={x.id} onChanged={load} />}
+      <RoomToggle x={x} room={room} setRoom={setRoom} />
+      {isOpen(x, room) && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
   </div>
 }
+
+// Зарина 22.12: ТЗ и переписка видны сразу — ссылка на ТЗ прямо в строке, карточка открыта, если есть ТЗ или сообщения
+const isOpen = (x, room) => room === x.id || (room !== -x.id && (x.doc_url || x.msgs > 0) && x.status !== 'done')
+const RoomToggle = ({ x, room, setRoom }) => <div className="seg">
+  {x.doc_url && <button className="ghost mini" onClick={() => openUrl(x.doc_url)}>📄 Открыть ТЗ</button>}
+  <button className="ghost mini" onClick={() => setRoom(isOpen(x, room) ? -x.id : x.id)}>{isOpen(x, room) ? 'Свернуть' : `💬 Сценарии и переписка${x.msgs ? ' · ' + x.msgs : ''}`}</button></div>
 
 // «Съёмки на моих объектах» (HEAD 26.11): календарь Куратора ГИП — агентство предлагает дату, ГИП отвечает здесь, без HEAD.
 // HEAD видит объекты без Куратора ГИП. Пусто — блока нет.
@@ -400,14 +406,14 @@ function MyShoots() {
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
         : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
-      <button className="ghost mini" onClick={() => setRoom(room === x.id ? null : x.id)}>{room === x.id ? 'Свернуть' : '💬 Сценарии и переписка'}</button>
-      {room === x.id && <ShootRoom id={x.id} onChanged={load} />}
+      <RoomToggle x={x} room={room} setRoom={setRoom} />
+      {isOpen(x, room) && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
   </div>
 }
 
 // Ссылку из мини-приложения Telegram открываем через openLink — обычная там может не открыться
-const openUrl = u => { const t = window.Telegram?.WebApp; if (t?.openLink && t.initData) t.openLink(u); else window.open(u, '_blank', 'noopener') }
+export const openUrl = u => { const t = window.Telegram?.WebApp; if (t?.openLink && t.initData) t.openLink(u); else window.open(u, '_blank', 'noopener') }
 const route = x => 'https://2gis.kz/search/' + encodeURIComponent([x.city, x.address].filter(Boolean).join(', '))
 
 // Кто встречает на объекте (HEAD 14.11): имя видят все, телефон и правку — ГИП, МОП и HEAD

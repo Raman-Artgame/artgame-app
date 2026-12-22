@@ -185,7 +185,7 @@ def obj_shoots(oid: int, p: dict = Depends(active)):
         confirm = p["role_code"] == "head" or p["id"] in (o["gip_person_id"], o["gip2_person_id"])
         if not (confirm or p["role_code"] in MKT):
             raise HTTPException(403, "Съёмки видят маркетинг, ГИП и HEAD")
-        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.confirmed_at,
+        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.confirmed_at, s.doc_url, (SELECT count(*) FROM mkt_shoot_msgs m WHERE m.shoot_id=s.id) AS msgs,
                                       a.full_name AS author, c.full_name AS confirmed_name
                                FROM mkt_shoots s JOIN people a ON a.id=s.author_id LEFT JOIN people c ON c.id=s.confirmed_by
                                WHERE s.object_id=%s AND s.status<>'cancelled' ORDER BY s.shoot_date DESC, s.id DESC""", (oid,)).fetchall()
@@ -212,20 +212,21 @@ def obj_shoot_propose(oid: int, b: ShootPropose, p: dict = Depends(active)):
         pack = add_pack(conn, r["id"], oid, p, b.doc_url or None, [ScenarioIn(**s.model_dump()) for s in b.scenarios], b.title.strip())
         db.audit(conn, p["id"], "shoot_propose", "mkt_shoots", r["id"], {"object": oid, "date": str(b.shoot_date)})
         if st == "proposed":
-            ask_gip(conn, o, p, b.title, b.shoot_date, b.at_time)
+            ask_gip(conn, o, p, b.title, b.shoot_date, b.at_time, b.doc_url or None)
     if pack and p["role_code"] != "head":   # сценарии и ТЗ — HEAD одним сообщением
         from . import mktnotify
         mktnotify.on_pack(r["id"], pack, p)
     return {"id": r["id"], "status": st, "scenarios": len(pack)}
 
 
-def ask_gip(conn, o: dict, p: dict, title: str, when: date, at_time: str | None) -> None:
+def ask_gip(conn, o: dict, p: dict, title: str, when: date, at_time: str | None, doc_url: str | None = None) -> None:
     """Съёмку на объекте подтверждает Куратор ГИП; нет ГИП — HEAD. Сообщение в бот (и из «Идей» → «В съёмку», HEAD 22.12)."""
     tos = [g for g in (o["gip_person_id"], o["gip2_person_id"]) if g] or [
         (conn.execute("SELECT id FROM people WHERE role_code='head' AND status='active' ORDER BY id LIMIT 1").fetchone() or {}).get("id")]
     for to in tos:
         _tell(conn, to, f"🎥 {p['full_name']} предлагает съёмку на объекте «{o['title']}»: {when:%d.%m}"
-              f"{' ' + at_time if at_time else ''} — {title}. Подтвердите в «Проектах» → «Съёмки на моих объектах».")
+              f"{' ' + at_time if at_time else ''} — {title}.{(' ТЗ: ' + doc_url) if doc_url else ''}"
+              f" Подтвердите или напишите в «Проектах» → «Съёмки на моих объектах» (там же переписка по съёмке).")
 
 
 @router.get("/shoots/mine")
@@ -234,7 +235,7 @@ def my_shoots(p: dict = Depends(active)):
     на его объектах, от вчера и дальше. HEAD — по объектам без Куратора ГИП (подтверждает за него)."""
     head = p["role_code"] == "head"
     with db.pool.connection() as conn:
-        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.object_id,
+        rows = conn.execute("""SELECT s.id, s.title, s.shoot_date, s.at_time, s.note, s.status, s.alt_date, s.alt_note, s.object_id, s.doc_url, (SELECT count(*) FROM mkt_shoot_msgs m WHERE m.shoot_id=s.id) AS msgs,
                                       o.title AS object_title, o.city AS object_city, a.full_name AS author
                                FROM mkt_shoots s JOIN objects o ON o.id=s.object_id JOIN people a ON a.id=s.author_id
                                WHERE s.status IN ('proposed','planned') AND s.object_id <> 0 AND s.shoot_date >= current_date - 1

@@ -28,6 +28,9 @@ export const scenBody = v => {
   return { doc_url: v.doc_url.trim() || null, scenarios: v.scenarios.map(s => ({ title: s.title.trim(), text: s.text.trim() || null })) }
 }
 
+// Ссылка из мини-приложения Telegram: openLink, обычная там может не открыться (Зарина 22.12)
+const openLink = u => { const t = window.Telegram?.WebApp; if (t?.openLink && t.initData) t.openLink(u); else window.open(u, '_blank', 'noopener') }
+
 export function ShootRoom({ id, onChanged }) {
   const [d, setD] = useState(null)
   const [txt, setTxt] = useState('')
@@ -50,11 +53,11 @@ export function ShootRoom({ id, onChanged }) {
   const gipSt = s.status === 'proposed' ? (s.alt_date ? `ГИП предлагает ${dm(s.alt_date)}${s.alt_note ? ': ' + s.alt_note : ''}` : 'ждёт ГИП') : s.status === 'done' ? 'снято' : s.status === 'cancelled' ? 'отменена' : 'дата подтверждена'
   return <div className="shroom">
     <div className="small"><b>Дата:</b> {dm(s.shoot_date)}{s.at_time ? ' · ' + s.at_time : ''} · <span className={s.status === 'proposed' ? 'why' : 'okc'}>{gipSt}</span>{d.gip ? ` · ГИП ${d.gip}` : s.object_id ? ' · ГИП нет — подтверждает HEAD' : ''}</div>
-    {s.doc_url && <a className="small" href={s.doc_url} target="_blank" rel="noreferrer">📄 ТЗ ↗</a>}
+    {s.doc_url && <a className="small" href={s.doc_url} onClick={e => { e.preventDefault(); openLink(s.doc_url) }}>📄 Открыть ТЗ ↗</a>}
     <div className="shscen">{d.scenarios.map(x => <div key={x.id} className="shsc">
       <div className="mktadh"><b>{x.title}</b><span className={'badge ' + (SST[x.status]?.[1] || '')}>{SST[x.status]?.[0] || x.status}</span></div>
       {x.text && <p className="small mktclip">{x.text}</p>}
-      {x.doc_url && x.doc_url !== s.doc_url && <a className="small" href={x.doc_url} target="_blank" rel="noreferrer">📄 ТЗ ↗</a>}
+      {x.doc_url && x.doc_url !== s.doc_url && <a className="small" href={x.doc_url} onClick={e => { e.preventDefault(); openLink(x.doc_url) }}>📄 Открыть ТЗ ↗</a>}
       {x.status === 'rejected' && x.review_note && <p className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</p>}
       {d.head && x.status === 'pending' && (note[x.id] === undefined
         ? <div className="seg"><button onClick={() => review(x, true)}>Утверждаю</button><button className="ghost" onClick={() => setNote({ ...note, [x.id]: '' })}>Вернуть с правкой</button></div>
