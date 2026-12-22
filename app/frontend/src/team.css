@@ -38,6 +38,7 @@
 .tmnick { margin: 2px 0 0; color: var(--muted); } .tmrole { margin: 4px 0 0; color: var(--dark-muted); font-size: 14px; }
 .tmtags { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; margin-top: 6px; }
 .tmbody { max-width: 640px; margin: 0 auto; }
+.tmphone { margin: 0 0 8px; text-align: center; user-select: text; }
 .tmcall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .tmcall .btn { padding: 11px 4px; }
 .tmtiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

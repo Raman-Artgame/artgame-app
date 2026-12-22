@@ -370,8 +370,8 @@ def can_co(conn, p: dict) -> bool:
 
 
 def _lead(p: dict) -> bool:
-    from .team import is_lead
-    return is_lead(p)
+    from .team import is_lead, people_only
+    return is_lead(p) and not people_only(p)   # Главному дизайнеру «База» закрыта (HEAD 22.12)
 
 
 # HEAD 09.12: руководители среднего звена ходят по базе людей и зовут на проект — без статусов, оценок HEAD, комментариев и приёма

@@ -80,11 +80,14 @@ const LEAD_DEPTS = [['Роспись', ['lead_artist', 'artist_pro', 'artist']],
 export function LeadTeam({ me, ROLE }) {
   const [v, setV] = useState(() => { try { return sessionStorage.getItem('artgame.lead.v') || 'team' } catch { return 'team' } })
   const pick = x => { setV(x); try { sessionStorage.setItem('artgame.lead.v', x) } catch { /* */ } }
-  const TABS = [['team', 'Команда'], ['base', 'База'], ['co', 'Подрядчики'], ['mine', 'Мои кандидаты']]
+  // HEAD 22.12: Главному дизайнеру — только «Команда» с контактами и «Мои кандидаты»
+  const slim = !!me.team_people_only
+  const TABS = [['team', 'Команда'], ['base', 'База'], ['co', 'Подрядчики'], ['mine', 'Мои кандидаты']].filter(([k]) => !slim || k === 'team' || k === 'mine')
+  const cur = TABS.some(([k]) => k === v) ? v : 'team'
   return <>
-    <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
-    {v === 'base' ? <TalentBase key="lp" kind="person" head={false} lead /> : v === 'co' ? <TalentBase key="lc" kind="contractor" head={false} /> :
-      v === 'mine' ? <MyCands /> : <LeadPeople me={me} ROLE={ROLE} />}
+    <div className="segf hrtabs mktnav">{TABS.map(([k, t]) => <button key={k} className={cur === k ? 'on' : ''} onClick={() => pick(k)}>{t}</button>)}</div>
+    {cur === 'base' ? <TalentBase key="lp" kind="person" head={false} lead /> : cur === 'co' ? <TalentBase key="lc" kind="contractor" head={false} /> :
+      cur === 'mine' ? <MyCands /> : <LeadPeople me={me} ROLE={ROLE} />}
   </>
 }
 
@@ -93,7 +96,7 @@ function LeadPeople({ me, ROLE }) {
   useEffect(() => { api('/team/people').then(x => setL(x.items), e => setErr(e.message)) }, [])
   if (!l) return <div className="card muted">{err || 'Загрузка…'}</div>
   const cur = card && l.find(x => x.id === card)
-  if (cur) return <PersonCard p={cur} ROLE={ROLE} lead close={() => setCard(null)} />
+  if (cur) return <PersonCard p={cur} ROLE={ROLE} lead contacts={!!me.team_people_only} close={() => setCard(null)} />
   const qq = q.trim().toLowerCase()
   const f = qq ? l.filter(p => (p.full_name + ' ' + (p.nickname || '')).toLowerCase().includes(qq)) : l
   return <>
