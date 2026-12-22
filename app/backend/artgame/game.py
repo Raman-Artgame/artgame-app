@@ -48,7 +48,7 @@ EVENTS = [
      "SELECT count(*) AS n FROM study_read r WHERE r.person_id=%(p)s AND " + SINCE.format("r.at")),
     ("path", "game.xp.path", "Пункт «Моего пути» подтверждён", "Кабинет → Мой путь → наставник подтвердил",
      "SELECT count(*) AS n FROM grow_marks g WHERE g.person_id=%(p)s AND g.confirmed_at IS NOT NULL AND " + SINCE.format("g.confirmed_at")),
-    ("xtask", "game.xp.xtask", "Доп. задание принято", "Кабинет → Доп. задания → HEAD принял",
+    ("xtask", "game.xp.xtask", "Задача от HEAD принята", "Задачи от HEAD → HEAD принял",
      "SELECT count(*) AS n FROM extra_tasks x WHERE x.person_id=%(p)s AND x.status='accepted' AND " + SINCE.format("x.accepted_at")),
     ("design", "game.xp.design", "Дизайн утверждён", "Дизайн → «УТВЕРЖДЕНО»",
      "SELECT count(*) AS n FROM design_units u WHERE u.person_id=%(p)s AND u.status='active' AND " + SINCE.format("u.approved_at")),

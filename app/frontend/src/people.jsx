@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { xtName } from './xtasks.jsx'
 import { api } from './api.js'
 import { startViewAs } from './head.jsx'
 import { Avatar, PersonCard } from './team.jsx'
@@ -136,7 +137,7 @@ function PersonEdit({ p, ROLE, ZONE, bx, save, setRole, rulesOf, owner }) {
       {/* HEAD 07.12: кнопка видна и когда ознакомление уже запрошено, но не пройдено — тогда она шлёт человеку напоминание в бот */}
       {p.role_code && p.role_code !== 'head' && (!p.onboard_from || p.onboard_left > 0) && <OnboardAsk p={p} />}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.reels} onChange={e => save(p.id, { reels: e.target.checked })} /> Оплачиваемые рилс <span>· «Продакшн», рилс после вашего утверждения — в оплату по «Значениям»</span></label>}
-      {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.extra_tasks} onChange={e => save(p.id, { extra_tasks: e.target.checked })} /> Доп. задания от HEAD <span>· сам предлагает задачу, ты ставишь сумму, после «Принять» — в зарплату (HEAD 05.12)</span></label>}
+      {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.extra_tasks} onChange={e => save(p.id, { extra_tasks: e.target.checked })} /> {xtName()} <span>· сам предлагает задачу, ты ставишь сумму, после «Принять» — в зарплату (HEAD 05.12)</span></label>}
       {p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.pays} onChange={e => save(p.id, { pays: e.target.checked })} /> Вносит оплаты клиентов <span>· вкладка «Оплаты»: любая сделка по номеру или названию, с фото чека; вы сверяете в «Проверке»</span></label>}
       {owner && p.role_code && p.role_code !== 'head' && <label className="small muted check"><input type="checkbox" checked={!!p.game} onChange={e => save(p.id, { game: e.target.checked })} /> Игра (тест) <span>· у человека появится вкладка «Игра»; остальные её не видят (HEAD 10.12)</span></label>}
       {p.role_code && !['lead_artist', 'artist_pro', 'print_master'].includes(p.role_code) && <label className="small muted check"><input type="checkbox" checked={!!p.can_gip} onChange={e => save(p.id, { can_gip: e.target.checked })} /> Может быть куратором ГИП <span>· появится в списке «ГИП проекта» и «В производство»; на своём объекте — «Мои объекты», оценка смен, продакшн</span></label>}

@@ -6,20 +6,27 @@
 → HEAD «Принять» (accepted: сумма в ФОТ месяца принятия, строка extra_task) или «Вернуть на доработку» (work, с комментарием).
 HEAD может дать задание и сам — сразу «в работе» с суммой. Ничего не удаляется: отмена — статус cancelled.
 Койны игры за задания — позже, с запуском игры.
+
+HEAD 22.12: «он формирует задачу, потом она мне приходит, и я утверждаю и фиксирую оплату, после принятия оно должно
+добавляться в оплату работы» — всем HEAD в бот приходят новая задача («Открыть» → Пульт) и готовая («Принять» прямо в боте);
+после «Принять» строка сразу в ФОТ месяца (`_to_payroll`), не дожидаясь «Пересчитать». От «Смены» задания не зависят.
 """
 import uuid
 from datetime import date, datetime
+from html import escape
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import chatfiles, db
+from .config import settings
 from .deps import require_head
 from .feedback import _send
 from .work import active
 
 router = APIRouter(prefix="/api/xtasks")
+NAME = "Задачи от HEAD"   # имя раздела — только здесь: экран берёт его из /api/me (xt_name); утвердил HEAD 22.12
 MAX_FILES = 5
 ST = {"proposed": "ждёт HEAD", "work": "в работе", "done": "на приёмке", "accepted": "принято", "rejected": "не берём", "cancelled": "отменено"}
 
@@ -40,11 +47,54 @@ def _out(conn, r: dict) -> dict:
     return r
 
 
-def _row(conn, tid: int) -> dict:
-    r = conn.execute("SELECT x.*, p.full_name, p.tg_id FROM extra_tasks x JOIN people p ON p.id=x.person_id WHERE x.id=%s", (tid,)).fetchone()
+def _row(conn, tid: int, lock: bool = False) -> dict:
+    r = conn.execute("SELECT x.*, p.full_name, p.tg_id FROM extra_tasks x JOIN people p ON p.id=x.person_id WHERE x.id=%s" + (" FOR UPDATE OF x" if lock else ""), (tid,)).fetchone()
     if not r:
         raise HTTPException(404, "нет такого задания")
     return r
+
+
+def _line(r: dict) -> str:
+    """Строка начисления в ФОТ и «Моих выплатах»."""
+    return f"{NAME}: {r['title']}"
+
+
+def has(p: dict) -> bool:
+    """Свой раздел в меню: HEAD включил галочку или осталась незакрытая задача."""
+    if p["role_code"] == "head":
+        return False
+    if p.get("extra_tasks"):
+        return True
+    with db.pool.connection() as conn:
+        return bool(conn.execute("SELECT 1 FROM extra_tasks WHERE person_id=%s AND status IN ('proposed','work','done') LIMIT 1", (p["id"],)).fetchone())
+
+
+def _open_btn() -> dict:
+    return {"text": "Открыть", "web_app": {"url": settings.public_origin.rstrip("/") + "/?go=xt"}}
+
+
+def _rub(x) -> str:
+    return f"{float(x):,.0f} ₸".replace(",", " ")
+
+
+def _tell_heads(conn, bg: BackgroundTasks, text: str, buttons: list | None = None) -> None:
+    """Всем HEAD в бот; «Открыть» — Пульт на этом блоке."""
+    kb = [[*(buttons or []), _open_btn()]]
+    for h in conn.execute("SELECT tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
+        bg.add_task(_send, h["tg_id"], text, kb)
+
+
+def _to_payroll(conn, r: dict, by: dict) -> None:
+    """Принятое — сразу строкой в ФОТ месяца. Остальные начисления не трогаем; пересчёт месяца заменит строку такой же."""
+    from .finance import reround, sync_payees
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('fin_compute'))")
+    sync_payees(conn)
+    f = conn.execute("SELECT id FROM fin_payees WHERE person_id=%s AND status='active'", (r["person_id"],)).fetchone()
+    if not f:
+        raise HTTPException(409, "Сотрудника нет в ФОТ — сначала верни его в получатели, потом прими задание")
+    conn.execute("INSERT INTO fin_accruals (period, payee_id, kind, amount, detail, ref, created_by) VALUES (%s,%s,'extra_task',%s,%s,%s,%s)",
+                 (r["pay_ym"], f["id"], r["amount"], _line(r), str(r["id"]), by["id"]))
+    reround(conn, r["pay_ym"], f["id"], by["id"])
 
 
 def _ym(t: datetime) -> str:
@@ -71,10 +121,10 @@ def my_tasks(p: dict = Depends(active)):
 
 
 @router.post("")
-def add_task(b: TaskIn, p: dict = Depends(active)):
+def add_task(b: TaskIn, bg: BackgroundTasks, p: dict = Depends(active)):
     head = p["role_code"] == "head"
     if not head and not p.get("extra_tasks"):
-        raise HTTPException(403, "Доп. задания включает HEAD в «Команде»")
+        raise HTTPException(403, f"«{NAME}» включает HEAD в «Команде»")
     if head and not (b.person_id and b.amount):
         raise HTTPException(400, "HEAD: укажи человека и сумму")
     uid = b.client_uid or uuid.uuid4()
@@ -93,7 +143,11 @@ def add_task(b: TaskIn, p: dict = Depends(active)):
         db.audit(conn, p["id"], "xtask_add", "extra_tasks", r["id"], {"by_head": head, "amount": b.amount})
         if head:
             t = conn.execute("SELECT tg_id FROM people WHERE id=%s", (who,)).fetchone()
-            _send(t and t["tg_id"], f"🧩 Доп. задание от HEAD: «{r['title']}» — {b.amount:,.0f} ₸. Подробности — «Кабинет» → «Доп. задания».".replace(",", " "))
+            _send(t and t["tg_id"], f"🧩 Новая задача от HEAD: «{escape(r['title'])}» — {_rub(b.amount)}. Подробности — раздел «{NAME}».", [[_open_btn()]])
+        else:
+            _tell_heads(conn, bg, f"🧩 «{NAME}»: <b>{escape(p['full_name'] or '')}</b> оформил(а) задачу\n<b>{escape(r['title'])}</b>"
+                        + (f"\nСрок: {r['due']:%d.%m.%Y}" if r["due"] else "") + (f"\n{escape(r['descr'][:700])}" if r["descr"] else "")
+                        + (f"\n📎 файлов: {len(att)}" if att else "") + "\nПоставь сумму и нажми «Беру в работу».")
         return _out(conn, r)
 
 
@@ -103,9 +157,9 @@ class DoneIn(BaseModel):
 
 
 @router.post("/{tid}/done")
-def mark_done(tid: int, b: DoneIn, p: dict = Depends(active)):
+def mark_done(tid: int, b: DoneIn, bg: BackgroundTasks, p: dict = Depends(active)):
     with db.pool.connection() as conn, conn.transaction():
-        r = _row(conn, tid)
+        r = _row(conn, tid, lock=True)
         if r["person_id"] != p["id"]:
             raise HTTPException(403, "не твоё задание")
         if r["status"] != "work":
@@ -114,13 +168,16 @@ def mark_done(tid: int, b: DoneIn, p: dict = Depends(active)):
         row = conn.execute("""UPDATE extra_tasks SET status='done', done_note=%s, done_att=%s, done_at=now() WHERE id=%s RETURNING *""",
                            (b.note.strip(), att, tid)).fetchone()
         db.audit(conn, p["id"], "xtask_done", "extra_tasks", tid, {"files": len(att)})
+        _tell_heads(conn, bg, f"✅ <b>{escape(p['full_name'] or '')}</b>: задача готова\n<b>{escape(r['title'])}</b> — {_rub(r['amount'])}"
+                    f"\nСделано: {escape(b.note.strip()[:700])}" + (f"\n📎 файлов: {len(att)}" if att else ""),
+                    [{"text": f"✅ Принять · {_rub(r['amount'])}", "callback_data": f"xt_ok_{tid}"}])
         return _out(conn, row)
 
 
 @router.post("/{tid}/cancel")
 def cancel(tid: int, p: dict = Depends(active)):
     with db.pool.connection() as conn, conn.transaction():
-        r = _row(conn, tid)
+        r = _row(conn, tid, lock=True)
         if r["person_id"] != p["id"] or r["status"] != "proposed":
             raise HTTPException(409, "отменить можно своё, пока HEAD не взял")
         conn.execute("UPDATE extra_tasks SET status='cancelled' WHERE id=%s", (tid,))
@@ -147,18 +204,18 @@ class DecideIn(BaseModel):
 def decide(tid: int, b: DecideIn, p: dict = Depends(require_head)):
     note = (b.note or "").strip() or None
     with db.pool.connection() as conn, conn.transaction():
-        r = _row(conn, tid)
+        r = _row(conn, tid, lock=True)
         if b.action == "take":
             if r["status"] != "proposed" or not b.amount:
                 raise HTTPException(400, "«Беру» — у предложенного задания и с суммой")
             row = conn.execute("""UPDATE extra_tasks SET status='work', amount=%s, head_note=%s, taken_at=now(), decided_by=%s WHERE id=%s RETURNING *""",
                                (b.amount, note, p["id"], tid)).fetchone()
-            msg = f"🧩 HEAD взял доп. задание «{r['title']}» — {b.amount:,.0f} ₸. Сделаешь — нажми «Готово» и приложи фото.".replace(",", " ")
+            msg = f"🧩 HEAD утвердил задачу «{escape(r['title'])}» — {_rub(b.amount)}. Сделаешь — нажми «Готово» и приложи фото."
         elif b.action == "reject":
             if r["status"] != "proposed" or not note:
                 raise HTTPException(400, "«Не берём» — у предложенного задания и с причиной")
             row = conn.execute("UPDATE extra_tasks SET status='rejected', head_note=%s, decided_by=%s WHERE id=%s RETURNING *", (note, p["id"], tid)).fetchone()
-            msg = f"HEAD не взял доп. задание «{r['title']}»: {note}"
+            msg = f"HEAD не взял задачу «{escape(r['title'])}»: {escape(note)}"
         elif b.action == "accept":
             if r["status"] != "done":
                 raise HTTPException(400, "«Принять» — у задания на приёмке")
@@ -166,22 +223,38 @@ def decide(tid: int, b: DecideIn, p: dict = Depends(require_head)):
             now = datetime.now().astimezone()
             row = conn.execute("""UPDATE extra_tasks SET status='accepted', amount=%s, head_note=COALESCE(%s, head_note), accepted_at=%s, pay_ym=%s,
                                   decided_by=%s WHERE id=%s RETURNING *""", (amount, note, now, _ym(now), p["id"], tid)).fetchone()
-            msg = f"✅ HEAD принял доп. задание «{r['title']}». {float(amount):,.0f} ₸ — в зарплату за {_ym(now)}.".replace(",", " ")
+            _to_payroll(conn, row, p)
+            msg = f"✅ HEAD принял задачу «{escape(r['title'])}». {_rub(amount)} — в зарплату за {_ym(now)}."
         else:
             if r["status"] != "done" or not note:
                 raise HTTPException(400, "«Вернуть» — у задания на приёмке и с комментарием")
             row = conn.execute("UPDATE extra_tasks SET status='work', head_note=%s WHERE id=%s RETURNING *", (note, tid)).fetchone()
-            msg = f"↩️ HEAD вернул доп. задание «{r['title']}» на доработку: {note}"
+            msg = f"↩️ HEAD вернул задачу «{escape(r['title'])}» на доработку: {escape(note)}"
         db.audit(conn, p["id"], f"xtask_{b.action}", "extra_tasks", tid, {"amount": b.amount, "note": note})
-        _send(r["tg_id"], msg)
+        _send(r["tg_id"], msg, [[_open_btn()]])
         return _out(conn, row)
+
+
+def on_button(chat_id: int, data: str):
+    """Кнопка бота HEAD: xt_ok_<id> — «Принять» готовое задание с уже поставленной суммой."""
+    if not (data or "").startswith("xt_ok_") or not data[6:].isdigit():
+        return None
+    with db.pool.connection() as conn:
+        me = conn.execute("SELECT * FROM people WHERE tg_id=%s AND status='active'", (chat_id,)).fetchone()
+    if not me or me["role_code"] != "head":
+        return ("Принимает только HEAD", None)
+    try:
+        r = decide(int(data[6:]), DecideIn(action="accept"), me)
+    except HTTPException as e:
+        return (str(e.detail)[:150], None)
+    return (f"Принято: {_rub(r['amount'])} — в ФОТ", None)
 
 
 def accruals(conn, ym: str) -> dict[int, list[tuple]]:
     """Принятые в месяце задания: person_id → [(сумма, строка, ref)] — в ФОТ (finance.compute)."""
     out: dict[int, list[tuple]] = {}
     for r in conn.execute("SELECT id, person_id, title, amount FROM extra_tasks WHERE status='accepted' AND pay_ym=%s ORDER BY id", (ym,)).fetchall():
-        out.setdefault(r["person_id"], []).append((float(r["amount"]), f"Доп. задание: {r['title']}", str(r["id"])))
+        out.setdefault(r["person_id"], []).append((float(r["amount"]), _line(r), str(r["id"])))
     return out
 
 

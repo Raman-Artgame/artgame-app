@@ -5,6 +5,9 @@ import { FbFiles, toAtt } from './feedback.jsx'
 // «Доп. задания от HEAD» (HEAD 05.12, пока только Глебу): сам описал → HEAD поставил сумму → «Готово» с фото →
 // HEAD «Принять» → сумма в зарплату месяца принятия. Койны игры — позже.
 const MAX = 5
+let NAME = 'Задачи от HEAD'   // имя приходит с сервера (xtasks.py NAME → /me xt_name); здесь — запасное
+export const setXtName = n => { if (n) NAME = n }
+export const xtName = () => NAME
 const money = x => Math.round(+x).toLocaleString('ru-RU') + ' ₸'
 const dm = s => s ? new Date(s.length === 10 ? s + 'T12:00' : s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : ''
 const TONE = { proposed: 'st-submitted', work: '', done: 'st-submitted', accepted: 'st-approved', rejected: 'st-rejected' }
@@ -40,7 +43,7 @@ function Item({ x, children }) {
   </div>
 }
 
-// Сотрудник: «Кабинет» → «Доп. задания»
+// Сотрудник: свой раздел в меню (HEAD 22.12: «не в кабинете, а отдельным блоком — такая история возможно будет ещё и у других»)
 export function MyXTasks() {
   const [d, setD] = useState(null)
   const [open, setOpen] = useState(false)
@@ -54,7 +57,7 @@ export function MyXTasks() {
   const [datt, setDatt] = useState([])
   const load = () => api('/xtasks/my').then(setD, () => setD({ on: false, items: [] }))
   useEffect(() => { load() }, [])
-  if (!d || (!d.on && !d.items.length)) return null
+  if (!d) return <div className="card muted">Загрузка…</div>
   const files = a => a.map(x => ({ name: x.name, data: x.data }))
   const send = () => { setBusy(true); setMsg('')
     api('/xtasks', { method: 'POST', body: { title: v.title.trim(), descr: v.descr.trim() || null, due: v.due || null, client_uid: uid, files: files(att) } })
@@ -65,8 +68,8 @@ export function MyXTasks() {
       .then(() => { setDoneId(null); setNote(''); setDatt([]); setMsg('Отправлено HEAD на приёмку.'); load() }, e => setMsg(e.message))
       .finally(() => setBusy(false)) }
   return <div className="card xtasks">
-    <div className="head"><div><h3>Доп. задания</h3><p className="small muted">Задача от HEAD сверх основной работы: опиши её, HEAD поставит сумму. После «Принять» сумма идёт в зарплату этого месяца.</p></div>
-      {d.on && !open && <button className="mini" onClick={() => setOpen(true)}>+ Предложить</button>}</div>
+    <div className="head"><div><h3>{NAME}</h3><p className="small muted">HEAD попросил что-то сверх основной работы — опиши задачу и отправь. HEAD утвердит и поставит сумму. Сделаешь — нажми «Готово»; когда HEAD примет, сумма добавится в зарплату этого месяца.</p></div>
+      {d.on && !open && <button className="mini" onClick={() => setOpen(true)}>+ Новая задача</button>}</div>
     {open && <div className="xform">
       <input value={v.title} onChange={e => set({ ...v, title: e.target.value })} placeholder="Что сделать (коротко)" maxLength={200} />
       <textarea rows="3" value={v.descr} onChange={e => set({ ...v, descr: e.target.value })} placeholder="Описание: как объяснил HEAD, что получится в итоге" />
@@ -75,6 +78,7 @@ export function MyXTasks() {
       <div className="pair"><button disabled={busy || v.title.trim().length < 3} onClick={send}>{busy ? 'Отправляю…' : 'Отправить HEAD'}</button>
         <button className="ghost" onClick={() => setOpen(false)}>Отмена</button></div></div>}
     {msg && <p className="small">{msg}</p>}
+    {!d.items.length && !open && <p className="small muted">Задач пока нет.</p>}
     {d.items.map(x => <Item key={x.id} x={x}>
       {x.status === 'proposed' && <a className="small" onClick={() => api(`/xtasks/${x.id}/cancel`, { method: 'POST' }).then(load, e => setMsg(e.message))}>отменить</a>}
       {x.status === 'work' && (doneId === x.id ? <div className="xform">
@@ -99,11 +103,11 @@ export function HeadXTasks() {
   useEffect(() => { load(); api('/people').then(l => setPeople(l.filter(p => p.extra_tasks && p.status === 'active')), () => {}) }, [])
   if (!d || (!d.items.length && !people.length)) return null
   const act = (id, action) => { setMsg('')
-    api(`/xtasks/${id}/decide`, { method: 'POST', body: { action, amount: +amt[id] || null, note: (note[id] || '').trim() || null } }).then(load, e => setMsg(e.message)) }
+    api(`/xtasks/${id}/decide`, { method: 'POST', body: { action, amount: +amt[id] || null, note: (note[id] || '').trim() || null } }).then(() => { load(); window.dispatchEvent(new Event('artgame:pulse')) }, e => setMsg(e.message)) }
   const giveSend = () => api('/xtasks', { method: 'POST', body: { client_uid: uuid(), person_id: +give.person_id, title: give.title.trim(), descr: give.descr.trim() || null,
     due: give.due || null, amount: +give.amount } }).then(() => { setGive(null); load() }, e => setMsg(e.message))
   return <div className="card xtasks">
-    <div className="head"><div><h3>Доп. задания {d.items.length > 0 && <span className="tag st-rejected">{d.items.filter(x => x.status !== 'work').length}</span>}</h3>
+    <div className="head"><div><h3>{NAME} {d.items.length > 0 && <span className="tag st-rejected">{d.items.filter(x => x.status !== 'work').length}</span>}</h3>
       <p className="small muted">Поставь сумму — человек делает — прими. Сумма идёт в зарплату месяца, когда принял.</p></div>
       {people.length > 0 && !give && <button className="mini ghost" onClick={() => setGive({ person_id: people[0].id, title: '', descr: '', due: '', amount: '' })}>+ Дать задание</button>}</div>
     {give && <div className="xform">
