@@ -124,6 +124,40 @@ def test_agency_tz_to_object_shoot(client, team, monkeypatch):
     assert client.get("/api/mkt/ideas", headers=hdr(2100)).json()["items"][0]["doc_url"] == doc
 
 
+def test_shoot_in_one_place(client, team, monkeypatch):
+    """HEAD 22.12: дата, ТЗ и сценарии одной отправкой; ГИП — дата, HEAD — сценарии; переписка по съёмке."""
+    from artgame import notify, projcard
+    sent, told = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
+    monkeypatch.setattr(projcard, "_tell", lambda conn, pid, text: told.append((pid, text)))
+    doc = "https://docs.google.com/document/d/tz/edit"
+    body = {"title": "Yakuza: процесс", "shoot_date": "2026-12-23", "at_time": "12:00", "doc_url": doc,
+            "scenarios": [{"title": "Первый рилс", "text": "Детали интерьера"}, {"title": "Второй рилс"}]}
+    assert client.post("/api/objects/731/shoots", json=body, headers=hdr(3000)).status_code == 403          # художник не предлагает
+    r = client.post("/api/objects/731/shoots", json=body, headers=hdr(2100)).json()
+    assert r["status"] == "proposed" and r["scenarios"] == 2
+    assert len([t for tg, t in sent if tg == 1000]) == 1 and doc in sent[-1][1] and "Второй рилс" in sent[-1][1]   # HEAD — одно сообщение
+    assert told   # дата — ГИП (нет ГИП → HEAD)
+    room = client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()
+    assert [x["status"] for x in room["scenarios"]] == ["pending", "pending"] and room["shoot"]["doc_url"] == doc
+    assert client.get(f"/api/shoots/{r['id']}/room", headers=hdr(3000)).status_code == 403
+    q = [x for x in client.get("/api/mkt/ideas", headers=hdr(1000)).json()["items"] if x["status"] == "pending"]
+    assert {x["title"] for x in q} == {"Первый рилс", "Второй рилс"} and all(x["for_shoot"]["id"] == r["id"] for x in q)
+    s1, s2 = room["scenarios"]
+    client.post(f"/api/mkt/ideas/{s1['id']}/review", json={"approve": True}, headers=hdr(1000))
+    client.post(f"/api/mkt/ideas/{s2['id']}/review", json={"approve": False, "note": "короче"}, headers=hdr(1000))
+    # агентство правит возвращённый и отправляет снова — рубрика не нужна, сценарий остаётся при съёмке
+    client.post(f"/api/mkt/ideas/{s2['id']}", json={"title": "Второй рилс", "text": "Короче", "object_id": 731, "doc_url": doc}, headers=hdr(2100))
+    assert client.post(f"/api/mkt/ideas/{s2['id']}/submit", headers=hdr(2100)).json() == {"status": "pending"}
+    # переписка: агентство пишет — ГИП/HEAD получают сообщение
+    told.clear()
+    room = client.post(f"/api/shoots/{r['id']}/msgs", json={"text": "Можно с 12 до 14?"}, headers=hdr(2100)).json()
+    assert room["msgs"][0]["text"] == "Можно с 12 до 14?" and told
+    assert [x["status"] for x in room["scenarios"]] == ["approved", "pending"]
+    room = client.post(f"/api/shoots/{r['id']}/scenarios", json={"scenarios": [{"title": "Третий", "text": "x"}]}, headers=hdr(2100)).json()
+    assert len(room["scenarios"]) == 3
+
+
 def test_ad_creative_saved_on_approve(client, team):
     with db.pool.connection() as c:
         c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type)

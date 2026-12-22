@@ -250,10 +250,22 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   const tmr = new Date(Date.now() + 864e5)   // «Съёмки» — по месяцу: в последний день месяца «завтра» уже в следующем, берём сегодня
   await v.locator('.sheetbox input[type=date]').fill((tmr.getMonth() === new Date().getMonth() ? tmr : new Date()).toLocaleDateString('sv-SE'))
   await v.locator('.sheetbox').getByPlaceholder('Время, например 11:00').fill('10:00')
+  // HEAD 22.12: ТЗ и сценарии — в той же отправке, без WhatsApp
+  await v.locator('.sheetbox').getByPlaceholder('Ссылка на ТЗ (Google Doc)').fill('https://docs.google.com/document/d/tz/edit')
+  await v.locator('.sheetbox').getByRole('button', { name: '+ Сценарий' }).click()
+  await v.locator('.sheetbox').getByPlaceholder('Сценарий 1: название').fill('Первый рилс')
   await shot(v, 'mkt-22-video-hint-new')
-  await v.locator('.sheetbox').getByRole('button', { name: 'Предложить ГИП' }).click()
+  await v.locator('.sheetbox').getByRole('button', { name: 'Отправить: дату — ГИП, ТЗ и сценарии — HEAD' }).click()
   await v.locator('.objcard', { hasText: 'Школа №12' }).getByText('ждёт ГИП').waitFor()   // проект остаётся на доске, видна дата съёмки
   await v.getByText('10:00 · Скоро старт: Школа №12').first().waitFor()   // и «на этой неделе», и в списке месяца
+  await v.getByText('10:00 · Скоро старт: Школа №12').first().click()      // карточка съёмки: статусы, сценарии, переписка
+  await v.locator('.shroom').getByText('Первый рилс').waitFor()
+  await v.locator('.shroom').getByText('у HEAD').waitFor()
+  await v.locator('.shroom').getByPlaceholder('Написать по съёмке').fill('Можно с 12:00?')
+  await v.locator('.shroom').getByRole('button', { name: 'Отправить', exact: true }).click()
+  await v.locator('.shmsg', { hasText: 'Можно с 12:00?' }).waitFor()
+  await shot(v, 'mkt-22b-shoot-room')
+  await v.locator('.sheetbox .x').click()
   await v.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
   await v.getByText('Объём месяца по договору').waitFor()
   assert.strictEqual(await v.getByRole('button', { name: '+ Публикация' }).count(), 0)

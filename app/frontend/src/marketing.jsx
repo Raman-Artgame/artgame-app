@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { ShootRoom, ScenFields, scenBody } from './shootroom.jsx'
 import { api, uuid, webToken } from './api.js'
 import { Viewer, download, uploadBig, sendToGoogle } from './objects.jsx'
 import { Sheet } from './ui.jsx'
@@ -475,7 +476,7 @@ function IdeaQueue() {
     <h3 className="mktpart">Сценарии на утверждение · {items.length}</h3>
     {items.map(x => <div key={x.id} className="ideaqi">
       <b>{x.title}</b>
-      <div className="small muted">{x.author}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.rubric ? ` · ${x.rubric}` : ''}</div>
+      <div className="small muted">{x.author}{x.object_title ? ` · №${x.object_id} ${x.object_title}` : ''}{x.for_shoot ? ` · к съёмке ${day(x.for_shoot.date)}${x.for_shoot.status === 'proposed' ? ' (ждёт ГИП)' : ''}` : ''}{x.rubric ? ` · ${x.rubric}` : ''}</div>
       {x.doc_url && <a className="small" href={x.doc_url} target="_blank" rel="noreferrer">📄 Открыть ТЗ ↗</a>}
       {x.text && <p className={'mktcap' + (open[x.id] ? '' : ' clamp')} onClick={() => setOpen({ ...open, [x.id]: !open[x.id] })}>{x.text}</p>}
       {note[x.id] === undefined ? <div className="seg"><button onClick={() => go(x, true)}>Утверждаю</button><button className="ghost" onClick={() => setNote({ ...note, [x.id]: '' })}>Вернуть с правкой</button></div>
@@ -1514,19 +1515,22 @@ function Shoots({ can }) {
 // Съёмка по подсказке: дата и время → предложение ГИП объекта (он подтверждает или называет другую дату в карточке проекта).
 function HintSheet({ x, onClose, onSaved }) {
   const [b, setB] = useState({ shoot_date: '', at_time: '', note: '' })
+  const [sc, setSc] = useState({ doc_url: '', scenarios: [] })   // HEAD 22.12: ТЗ и сценарии — в той же отправке
   const [msg, setMsg] = useState('')
-  const save = () => !b.shoot_date ? setMsg('Поставь дату.') :
-    api(`/objects/${x.object_id}/shoots`, { method: 'POST', body: { title: `${x.label}: ${x.title}`.slice(0, 200), shoot_date: b.shoot_date, at_time: b.at_time || null, note: b.note || null } })
-      .then(onSaved, e => setMsg(e.message))
+  const save = () => { if (!b.shoot_date) return setMsg('Поставь дату.'); let pk; try { pk = scenBody(sc) } catch (e) { return setMsg(e.message) }
+    api(`/objects/${x.object_id}/shoots`, { method: 'POST', body: { title: `${x.label}: ${x.title}`.slice(0, 200), shoot_date: b.shoot_date, at_time: b.at_time || null, note: b.note || null, ...pk } })
+      .then(onSaved, e => setMsg(e.message)) }
+  const many = sc.doc_url.trim() || sc.scenarios.length
   return <Sheet title={`Съёмка · №${x.object_id} ${x.title}`} onClose={onClose}>
     <p className="small muted">{x.what}</p>
     <label className="muted small">Когда</label>
     <input type="date" value={b.shoot_date} onChange={e => setB({ ...b, shoot_date: e.target.value })} />
     <input placeholder="Время, например 11:00" value={b.at_time} onChange={e => setB({ ...b, at_time: e.target.value })} />
     <textarea rows={2} placeholder="Что нужно от бригады (необязательно)" value={b.note} onChange={e => setB({ ...b, note: e.target.value })} />
+    <ScenFields v={sc} set={setSc} />
     {msg && <p className="small why">{msg}</p>}
-    <button onClick={save}>Предложить ГИП</button>
-    <p className="small muted">ГИП объекта получит сообщение и подтвердит или предложит другую дату.</p>
+    <button onClick={save}>{many ? 'Отправить: дату — ГИП, ТЗ и сценарии — HEAD' : 'Предложить ГИП'}</button>
+    <p className="small muted">ГИП объекта подтвердит дату или предложит другую, HEAD утвердит сценарии или вернёт с правкой. Ответы, правки и переписка — в карточке этой съёмки.</p>
   </Sheet>
 }
 
@@ -1562,6 +1566,7 @@ function ShootEditor({ x, team, faces, places, onClose, onSaved }) {
     {sent.miss.length > 0 && <p className="small why">Не дошло: {sent.miss.join(', ')} — нет связи с ботом. Позвони или напиши сам.</p>}
     <button onClick={onSaved}>Готово</button></Sheet>
   return <Sheet title={x.id ? 'Съёмка' : 'Новая съёмка'} onClose={onClose}>
+    {x.id && <ShootRoom id={x.id} />}
     <input placeholder="Что снимаем" value={b.title} onChange={e => set('title', e.target.value)} />
     <label className="muted small">Дата и время</label>
     <input type="date" value={b.shoot_date} onChange={e => set('shoot_date', e.target.value)} />

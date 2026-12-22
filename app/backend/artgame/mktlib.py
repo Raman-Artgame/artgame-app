@@ -345,7 +345,7 @@ def idea_submit(idea_id: int, p: dict = Depends(active)):
             if rid and rid["rubric_id"]:
                 conn.execute("UPDATE mkt_ideas SET rubric_id=%s WHERE id=%s", (rid["rubric_id"], idea_id))
                 r = {**r, "rubric_id": rid["rubric_id"]}
-        if not r["rubric_id"]:
+        if not r["rubric_id"] and not r.get("shoot_id"):     # сценарий к съёмке на объекте — рубрика не нужна (HEAD 22.12)
             raise HTTPException(400, "выбери рубрику")
         head = p["role_code"] == "head"       # своё HEAD утверждает сразу
         conn.execute("UPDATE mkt_ideas SET status=%s, reviewed_by=%s, reviewed_at=%s, review_note=NULL, updated_at=now() WHERE id=%s",

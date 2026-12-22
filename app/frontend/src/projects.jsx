@@ -8,6 +8,7 @@ import { UpList, isImg, isVid, useUpQueue } from './upq.jsx'
 import { ExpenseForm, More, shrink } from './work.jsx'
 import { DoneBox, WallsLine, normText } from './closing.jsx'
 import { ProjChat } from './dm.jsx'
+import { ShootRoom } from './shootroom.jsx'
 import { MoveShift, MoveExpense, Moves } from './shiftmove.jsx'
 import { NeedPeople } from './staffing.jsx'
 import { MeasureView } from './measure.jsx'
@@ -333,6 +334,7 @@ function PromoLine({ id }) {
 const dmy2 = d => String(d).slice(0, 10).split('-').reverse().slice(0, 2).join('.')
 function ShootsBox({ id }) {
   const [d, setD] = useState(null)
+  const [room, setRoom] = useState(null)   // HEAD 22.12: сценарии и переписка по съёмке — здесь же
   const [f, setF] = useState(null)
   const [alt, setAlt] = useState(null)
   const [msg, setMsg] = useState('')
@@ -368,6 +370,8 @@ function ShootsBox({ id }) {
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
         : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
       {x.status === 'proposed' && x.alt_date && d.can_propose && <div className="seg"><button onClick={() => accept(x.id)}>Принять {dmy2(x.alt_date)}</button></div>}
+      <button className="ghost mini" onClick={() => setRoom(room === x.id ? null : x.id)}>{room === x.id ? 'Свернуть' : '💬 Сценарии и переписка'}</button>
+      {room === x.id && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
   </div>
 }
@@ -376,6 +380,7 @@ function ShootsBox({ id }) {
 // HEAD видит объекты без Куратора ГИП. Пусто — блока нет.
 function MyShoots() {
   const [d, setD] = useState(null)
+  const [room, setRoom] = useState(null)
   const [alt, setAlt] = useState(null)
   const [msg, setMsg] = useState('')
   const load = () => api('/shoots/mine').then(setD, () => setD(false))
@@ -395,6 +400,8 @@ function MyShoots() {
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
         : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
+      <button className="ghost mini" onClick={() => setRoom(room === x.id ? null : x.id)}>{room === x.id ? 'Свернуть' : '💬 Сценарии и переписка'}</button>
+      {room === x.id && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
   </div>
 }

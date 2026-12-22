@@ -139,11 +139,18 @@ def set_publish(oid: int, b: PublishIn, p: dict = Depends(active)):
 # Таблица mkt_shoots — общая с «Маркетинг → Съёмки». proposed — ждёт ГИП; «Подтверждаю» → planned;
 # «Другая дата» — alt_date, статус остаётся proposed, маркетолог принимает дату (→ planned) или предлагает свою.
 
+class ShootScen(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    text: str | None = Field(default=None, max_length=8000)
+
+
 class ShootPropose(BaseModel):
     shoot_date: date
     at_time: str | None = Field(default=None, max_length=40)
     title: str = Field(min_length=2, max_length=200)
     note: str | None = Field(default=None, max_length=1000)
+    doc_url: str | None = Field(default=None, max_length=500, pattern=r"^(https://\S+)?$")   # ТЗ агентства (HEAD 22.12)
+    scenarios: list[ShootScen] = Field(default_factory=list, max_length=5)                  # сценарии — на утверждение HEAD
 
 
 class ShootAnswer(BaseModel):
@@ -197,14 +204,19 @@ def obj_shoot_propose(oid: int, b: ShootPropose, p: dict = Depends(active)):
     with db.pool.connection() as conn, conn.transaction():
         o = _shoot_obj(conn, oid)
         st = "planned" if p["role_code"] == "head" else "proposed"   # HEAD ставит сразу
-        r = conn.execute("""INSERT INTO mkt_shoots (title, shoot_date, at_time, object_id, note, status, author_id, confirmed_by, confirmed_at)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        r = conn.execute("""INSERT INTO mkt_shoots (title, shoot_date, at_time, object_id, note, status, author_id, confirmed_by, confirmed_at, doc_url)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                          (b.title.strip(), b.shoot_date, b.at_time, oid, b.note, st, p["id"],
-                          p["id"] if st == "planned" else None, datetime.now(timezone.utc) if st == "planned" else None)).fetchone()
+                          p["id"] if st == "planned" else None, datetime.now(timezone.utc) if st == "planned" else None, b.doc_url or None)).fetchone()
+        from .shootroom import ScenarioIn, add_pack
+        pack = add_pack(conn, r["id"], oid, p, b.doc_url or None, [ScenarioIn(**s.model_dump()) for s in b.scenarios], b.title.strip())
         db.audit(conn, p["id"], "shoot_propose", "mkt_shoots", r["id"], {"object": oid, "date": str(b.shoot_date)})
         if st == "proposed":
             ask_gip(conn, o, p, b.title, b.shoot_date, b.at_time)
-    return {"id": r["id"], "status": st}
+    if pack and p["role_code"] != "head":   # сценарии и ТЗ — HEAD одним сообщением
+        from . import mktnotify
+        mktnotify.on_pack(r["id"], pack, p)
+    return {"id": r["id"], "status": st, "scenarios": len(pack)}
 
 
 def ask_gip(conn, o: dict, p: dict, title: str, when: date, at_time: str | None) -> None:

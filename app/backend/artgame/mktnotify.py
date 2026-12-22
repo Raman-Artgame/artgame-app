@@ -188,3 +188,24 @@ def on_idea(idea_id: int, to: str, by: dict, note: str | None = None) -> int:
     except Exception as ex:  # noqa: BLE001 — уведомление не ломает утверждение
         print("mktnotify idea:", str(ex)[:120])
     return sent
+
+
+def on_pack(shoot_id: int, idea_ids: list[int], by: dict) -> int:
+    """Съёмка с ТЗ и сценариями (HEAD 22.12): HEAD — одно сообщение на всю пачку."""
+    sent = 0
+    try:
+        with db.pool.connection() as conn:
+            s = conn.execute("""SELECT s.title, s.shoot_date, s.at_time, s.doc_url, o.title AS object_title FROM mkt_shoots s
+                                LEFT JOIN objects o ON o.id=s.object_id WHERE s.id=%s""", (shoot_id,)).fetchone()
+            titles = [r["title"] for r in conn.execute("SELECT title FROM mkt_ideas WHERE id = ANY(%s) ORDER BY id", (idea_ids,))]
+            if not s or not titles:
+                return 0
+            txt = (f"🎬 {by.get('full_name') or 'Маркетинг'}: съёмка «{s['object_title'] or s['title']}» {s['shoot_date']:%d.%m}"
+                   f"{' ' + s['at_time'] if s['at_time'] else ''}. На утверждение: " + "; ".join(f"«{t}»" for t in titles)
+                   + (f"\nТЗ: {s['doc_url']}" if s["doc_url"] else "")
+                   + "\nДату подтверждает Куратор ГИП. Тебе — «Маркетинг» → «На утверждение».")
+            for h in _people(conn, "role_code='head'"):
+                sent += _send(h["tg_id"], txt, [_app_row()])
+    except Exception as ex:  # noqa: BLE001
+        print("mktnotify pack:", str(ex)[:120])
+    return sent

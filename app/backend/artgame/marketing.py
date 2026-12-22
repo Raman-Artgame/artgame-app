@@ -637,6 +637,8 @@ def ideas(p: dict = Depends(active)):
     with db.pool.connection() as conn:
         rows = conn.execute("""SELECT i.*, pe.full_name AS author, o.title AS object_title, r.title AS rubric,
                                       se.title AS series, who.full_name AS person,
+                                      (SELECT json_build_object('id', x.id, 'date', x.shoot_date, 'time', x.at_time, 'status', x.status)
+                                       FROM mkt_shoots x WHERE x.id=i.shoot_id) AS for_shoot,
                                       sh.id AS shoot_id, sh.shoot_date, sh.status AS shoot_status, sh.drive_folder,
                                       (SELECT string_agg(c.full_name, ', ') FROM people c WHERE c.id = ANY(sh.on_cam)) AS on_cam,
                                       (SELECT count(*) FROM files f WHERE f.kind='src' AND f.status='ready' AND sh.folder_name IS NOT NULL
