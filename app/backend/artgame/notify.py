@@ -553,6 +553,11 @@ def main():
         print(f"payday={payday_remind()}")
     except Exception as ex:  # noqa: BLE001
         print(f"payday: {ex}")
+    try:   # HEAD 22.12: сроки «Задач от HEAD» — за день и после срока
+        from . import xtasks
+        print(f"xtasks={xtasks.remind()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"xtasks: {ex}")
     try:   # HEAD 05.12: «КПД дизайна» за прошлый месяц — HEAD 1-го числа
         print(f"design_kpd={design_kpd_remind()}")
     except Exception as ex:  # noqa: BLE001

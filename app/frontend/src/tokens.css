@@ -2463,10 +2463,34 @@ body.web .partywrap { max-width: 760px; }
 .card.duty.payrules .payex div { margin: 3px 0; }
 .card.duty.payrules .payex-total { display: flex; justify-content: space-between; margin-top: 8px !important; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.12); }
 /* «Доп. задания от HEAD» (05.12) */
-.xtasks .xtask { padding: 10px 0; border-top: 1px solid rgba(255,255,255,.08); }
-.xtasks .xtask:first-of-type { border-top: 0; }
-.xtasks .xtask .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-.xtasks .xform { display: grid; gap: 8px; margin: 8px 0; }
+.xtasks .xform { display: grid; gap: 8px; margin: 10px 0; }
+.xtasks .xform label input { margin-top: 4px; }
+.xtasks .xtask { margin: 10px 0; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--r2); background: var(--alt); scroll-margin-top: 12px; }
+.xtasks .xtask.on { border-left-color: var(--accent); }
+.xtasks .xtask.late { border-left-color: var(--hot); background: linear-gradient(90deg, var(--hotbg), var(--alt) 45%); }
+.xtasks button.xhead { display: grid; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; background: none; border: 0; box-shadow: none; color: var(--text); text-align: left; font-weight: 400; }
+.xtasks .xhead .row { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; border: 0; padding: 0; }
+.xtasks .xhead .row b { min-width: 0; overflow-wrap: anywhere; } .xtasks .xhead .tag { flex: none; margin: 0; }
+.xtasks .xmeta { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.xtasks .xbar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; } .xtasks .xbar i { display: block; height: 100%; background: var(--ok); }
+.xtasks .xbody { padding: 2px 14px 14px; overflow-wrap: anywhere; } .xtasks .xdescr { white-space: pre-wrap; }
+.xtasks .xpath { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 12px; }
+.xtasks .xpath span { padding-top: 6px; border-top: 3px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.2; }
+.xtasks .xpath .ok { border-color: var(--ok); } .xtasks .xpath .on { border-color: var(--accent); color: var(--text); font-weight: 700; }
+.xtasks .xsec { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); } .xtasks .xsec h4 { margin: 0 0 8px; font-size: 15px; }
+.xtasks .xstep { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; } .xtasks .xstepm { flex: 1; min-width: 0; padding-top: 5px; }
+.xtasks .xstep.ok .xstepm > span:first-child { color: var(--muted); text-decoration: line-through; }
+.xtasks button.xcheck { flex: none; width: 32px; height: 32px; margin: 0; padding: 0; border-radius: 9px; border: 2px solid var(--muted); background: none; color: #0B0B0D; font-size: 18px; box-shadow: none; opacity: 1; }
+.xtasks .xstep.ok .xcheck { background: var(--ok); border-color: var(--ok); }
+.xtasks .xadd { display: flex; gap: 8px; align-items: center; margin-top: 8px; } .xtasks .xadd input { flex: 1; min-width: 0; margin: 0; } .xtasks .xadd > div { flex: 1; min-width: 0; } .xtasks .xadd button { margin: 0; }
+.xtasks .xfeed { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 10px; } .xtasks .xmsg { padding: 8px 12px; border-radius: 12px; background: var(--dark); white-space: pre-wrap; } .xtasks .xmsg.hd { border-left: 3px solid var(--accent); }
+.xtasks .fbfiles { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.xtasks .fbfiles img { display: block; width: 84px; height: 84px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+.xtasks .fbatt { position: relative; } .xtasks .fbatt button { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; padding: 0; margin: 0; background: var(--dark); }
+.xtasks .xhead .why { color: var(--warn); } .xtasks .late .xhead .why { color: var(--hot); font-weight: 600; }
+.xtasks .xev { padding-left: 10px; border-left: 2px solid var(--line); }
+.xtasks button.xmain { width: 100%; margin-top: 14px; } .xtasks a.xold { display: inline-block; padding: 8px 0; }
+@media (min-width: 1000px) { .wrap[data-tab="xt"] .xtasks { max-width: 900px; margin-left: auto; margin-right: auto; } }
 /* КПД дизайна (HEAD 05.12): отчёт дня и сводка HEAD */
 .dzrep { display: grid; gap: 8px; margin: 10px 0; }
 .dzrep .dzrow { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); }

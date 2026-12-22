@@ -18,7 +18,7 @@ import { Marketing } from './marketing.jsx'
 import { Design, Units } from './design.jsx'
 import { DUTIES, GROW, POLICY } from './duties.js'
 import { PayRules } from './payrules.jsx'
-import { MyXTasks, setXtName, xtName } from './xtasks.jsx'
+import { MyXTasks, openXTask, setXtName, xtName } from './xtasks.jsx'
 import { TeamPath, countOf, markLabel, markOf, useMarks } from './grow.jsx'
 import { Feedback } from './feedback.jsx'
 import { Chat, useUnread } from './dm.jsx'
@@ -158,6 +158,7 @@ function Main({ me, onMe, web, logout }) {
   const go = t => { if (t === 'deals') setDealId(null); if (t === 'leads') setLeadId(null)
     if (t.startsWith('deal:')) { openDeal(+t.slice(5)); return }
     if (t.startsWith('fb:')) { try { sessionStorage.setItem('artgame.fb.open', t.slice(3)) } catch { /* */ } setTab('home'); setTimeout(() => window.dispatchEvent(new Event('artgame:fb')), 0); return }   // бот «Открыть» обращение (HEAD 20.12)
+    if (t.startsWith('xt:')) { setTab(isHead ? 'home' : 'xt'); openXTask(t.slice(3)); return }   // бот «Открыть»: сразу эта задача
     if (t === 'xt' && isHead) { setTab('home'); let n = 0; const f = () => { const el = document.querySelector('.card.xtasks'); el ? el.scrollIntoView({ block: 'start' }) : ++n < 20 && setTimeout(f, 300) }; setTimeout(f, 300); return }   // бот «Открыть» и строка Пульта: доп. задания (HEAD 22.12)
     if (t.startsWith('project:')) { openProject(+t.slice(8)); return }
     if (t.startsWith('lead:')) { openLead(+t.slice(5)); return }   // рубрика «Отдел продаж» (HEAD 28.11)
@@ -170,7 +171,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt(:\d+)?|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
