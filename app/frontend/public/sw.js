@@ -102,6 +102,7 @@ self.addEventListener('fetch', e => {
   if (u.pathname.startsWith('/api/')) {
     if (req.headers.get('range')) return                       // видео кусками — мимо кэша
     if (/\/(content|_dl\/|stream|upload)/.test(u.pathname)) return
+    if (u.pathname === '/api/shifts/open') return              // «идёт ли смена» — только живой ответ: копия открывала вчерашнюю смену (23.12)
     const pk = placeKey(u)
     if (pk) {
       const file = !/\/(index\.html|_db\/.*|_list)$/.test(pk)

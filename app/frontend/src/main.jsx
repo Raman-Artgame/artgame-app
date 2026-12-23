@@ -61,6 +61,8 @@ function App() {
   const load = () => { setErr(''); setMe(undefined); api('/me').then(setMe, e => e.status === 401 && web ? setLogin(true) : e.status === 403 && e.message === 'not registered' ? setMe(null) : setErr(e.message)) }
   useEffect(() => {
     window.Telegram?.WebApp?.ready()
+    // Маликов 23.12 «плашка скачет, иногда пропадает»: нераскрытое окно Telegram и свайп вниз уводят низ страницы за край экрана
+    try { const t = window.Telegram?.WebApp; t?.expand?.(); if (t?.isVersionAtLeast?.('7.7')) t.disableVerticalSwipes?.() } catch { /* старый клиент */ }
     try { window.Telegram?.WebApp?.setHeaderColor?.('#F1F0EC'); window.Telegram?.WebApp?.setBackgroundColor?.('#F1F0EC') } catch { /* старый клиент */ }
     if (web) document.body.classList.add('web')
     const out = () => setLogin(true)
@@ -525,6 +527,15 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll, groups }) {
     window.addEventListener('resize', upd)
     return () => { n.removeEventListener('scroll', upd); window.removeEventListener('resize', upd) }
   }, [on, tabs.length, tab, JSON.stringify(counts)])
+  // Открытая вкладка — в поле зрения, но только когда вкладку сменили, и двигаем саму ленту. Раньше scrollIntoView звался на каждой
+  // перерисовке: лента отпрыгивала назад из-под пальца, а на iPhone вместе с ней дёргалась страница (Маликов 23.12)
+  useEffect(() => {
+    const n = ref.current, b = on && n?.querySelector('button.on')
+    if (!b) return
+    const a = n.getBoundingClientRect(), r = b.getBoundingClientRect(), pad = 30   // 30 — под затемнением у края
+    if (r.left < a.left + pad) n.scrollLeft += r.left - a.left - pad
+    else if (r.right > a.right - pad) n.scrollLeft += r.right - a.right + pad
+  }, [on, tabs.length, tab])
   return <>
     {more && <div className="sheet" onClick={() => setMore(false)}><div className="sheetbox" onClick={e => e.stopPropagation()}>
       {(groups ? groups.map(([g, keys]) => [g, rest.filter(([k]) => keys.includes(k))]).filter(([, l]) => l.length) : [[null, rest]]).map(([g, list]) => <React.Fragment key={g || '-'}>
@@ -535,8 +546,7 @@ function Nav({ tabs, tab, setTab, counts = {}, scroll, groups }) {
     {on && edge.l && <div className="navhint l" aria-hidden="true">‹</div>}
     {on && edge.r && <div className={'navhint r' + (edge.dot ? ' dot' : '')} aria-hidden="true">›</div>}
     <nav ref={ref} className={on ? 'scroll' : ''}>
-      {main.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}
-        ref={el => { if (el && tab === k && scroll) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }) }}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
+      {main.map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><Icon k={k} />{t}{counts[k] ? <i className="cnt" aria-hidden="true">{counts[k]}</i> : null}</button>)}
       {rest.length > 0 && <button className={inRest ? 'on' : ''} onClick={() => setMore(true)}><Icon k={inRest ? inRest[0] : 'more'} />{inRest ? inRest[1] : 'Ещё'}{restN && !inRest ? <i className="cnt" aria-hidden="true">{restN}</i> : null}</button>}
     </nav>
   </>
