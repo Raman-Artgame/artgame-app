@@ -108,11 +108,22 @@ const LV = Object.fromEntries(CX)
 // эскизы с Диска (утверждённые первыми), карта, ход работ по сменам, этапы, фото «до / после». Тап по картинке — на весь экран.
 const SRC = { calc: 'из расчёта МОП', price: 'оценка по сумме сделки' }
 export function Promo({ id, zone, compact, onData, role }) {
-  const [c, setC] = useState(null)
+  const [got, setGot] = useState(null)   // { key, c } — карточка вместе с тем, чья она
   const [big, setBig] = useState(null)
   useEffect(() => { if (!big) return; const k = e => { if (e.key === 'Escape') setBig(null) }; document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k) }, [big])   // Esc закрывает (HEAD 03.12)
   const [ba, setBa] = useState(50)
-  useEffect(() => { if (id) api(`/work/object/${id}?zone=${zone || 'mural'}`).then(x => { setC(x); onData?.(x) }, () => setC(null)) }, [id, zone])
+  // Маликов 23.12 «выбираю Косшы, отображается Якудза»: на слабой сети оставалась карточка прежнего объекта, а его поздний ответ
+  // затирал новую. Показываем только карточку выбранного объекта, ответ по прежнему не берём, условия («Дорога») тоже сбрасываем.
+  const key = `${id}|${zone || 'mural'}`
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    onData?.({})
+    api(`/work/object/${id}?zone=${zone || 'mural'}`).then(x => { if (live) { setGot({ key, c: x }); onData?.(x) } }, () => { if (live) setGot({ key, c: null }) })
+    return () => { live = false }
+  }, [id, zone])
+  const c = got?.key === key ? got.c : null
+  if (id && !compact && got?.key !== key) return <div className="card dark promo live-card muted">Загружаю карточку объекта…</div>
   if (!id || !c) return null
   const conds = [['at_height', 'На высоте'], ['outdoor', 'Улица'], ['hard_surface', 'Сложная поверхность']]
   const cover = c.sketches.find(f => f.thumb)
@@ -209,20 +220,26 @@ export function ShiftForm({ done }) {
   const [open, setOpen] = useState(loadOpen)
   const [checked, setChecked] = useState(false)
   useEffect(() => {
+    let late = false   // ответа нет 8 с — даём начать смену; поздний ответ «смены нет» уже ничего не закрывает
+    const t = setTimeout(() => { late = true; setChecked(true) }, 8000)
     api('/shifts/open').then(r => {
+      if (late && !r.shift) return
       if (r.shift && queued('/shifts/finish', r.shift.client_uid)) { saveOpen(null); setOpen(null) }   // «Закончить» ещё в очереди телефона — смену заново не открываем
       else if (r.shift) { const o = { client_uid: r.shift.client_uid, object_id: r.shift.object_id, object_title: r.shift.object_title,
         zone_code: r.shift.zone_code, role: r.shift.role_code, started_at: r.shift.started_at, before: r.shift.photo_before_url,
         workshop: r.shift.kind === 'workshop' ? (r.shift.task || 'Мастерская') : null }; saveOpen(o); setOpen(o) }
       else if (!pending()) { saveOpen(null); setOpen(null) }   // закрыта на сервере, а в очереди ничего нет
-    }, () => {}).finally(() => setChecked(true))
+    }, () => {}).finally(() => { clearTimeout(t); setChecked(true) })
+    return () => clearTimeout(t)
   }, [])
   if (!d) return <div className="card muted">Загрузка…</div>
   // HEAD 11.11: «Прошлая смена» — и когда текущая идёт (Ажар не могла внести прошлый день); пересекаться по времени сервер не даст
   if (open) return <><QueueStatus /><Running o={open} d={d} done={t => { saveOpen(null); setOpen(null); done(t) }} />
     {d.backfill?.open && !d.no_shift && <PastShift d={d} done={done} />}</>
   if (d.no_shift) return <><QueueStatus /><div className="card"><h2>Смена</h2><p className="muted">Смену у дизайнеров убрали — отмечать день больше не нужно.</p></div></>   // HEAD 22.12
-  return <><QueueStatus /><StartShift d={d} checked={checked} onStarted={o => { saveOpen(o); setOpen(o) }} onRoad={done} />
+  // Маликов 23.12: форма открывалась до ответа сервера — человек выбирал объект, а экран перескакивал на незакрытую смену другого
+  if (!checked) return <><QueueStatus /><div className="card muted">Проверяю, нет ли незакрытой смены…</div></>
+  return <><QueueStatus /><StartShift d={d} onStarted={o => { saveOpen(o); setOpen(o) }} onRoad={done} />
     {d.backfill?.open && <PastShift d={d} done={done} />}</>
 }
 
