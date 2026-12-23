@@ -6,12 +6,15 @@
 - В Telegram: «🔥 Клиент ждёт N мин» + кнопки «✋ Беру», «💬 Открыть диалог», «⏰ Через 15 мин».
 - Никто не взял — каждые hot.repeat_min (10) старая карточка удаляется, приходит новая (всегда внизу чата);
   через mop.reply_min (30) — всем МОП.
+- Не больше hot.max_repeat (3) карточек человеку на одного ждущего клиента (HEAD 23.12: за 14 дней ушло 8099 карточек на
+  95 диалогов — на шум перестали смотреть). После «Беру» счёт заново. Последняя карточка остаётся в чате.
+- Все получили свои три, а клиент так и ждёт — одно сообщение HEAD с кнопкой «Открыть диалог» (HEAD 23.12).
 - «Беру» — МОП становится ответственным за лид/сделку в Битриксе (HEAD 03.12 «Да, делай»), у остальных карточка
   меняется на «Взял …», напоминания им прекращаются. Взял, но не ответил — через hot.snooze_min (15) снова ему.
 - «Через 15 мин» — карточка вернётся через hot.snooze_min.
 - Карточка закрывается, только когда человек ответил клиенту в Битриксе: «✅ Ответил … через N мин».
 - В приложении — красная полоса «Клиент ждёт» вверху «Сегодня» и Пульта (GET /api/hot).
-HEAD карточки не получает (HEAD 02.12 «только мопам»).
+Сами карточки HEAD не получает (HEAD 02.12 «только мопам») — только это одно сообщение.
 
 Ответственный за лид = кому линия по очереди отдала диалог (HEAD 04.12 «по очереди просто, без кнопок»). Пока человек
 не ответил клиенту, лид идёт за диалогом; ответили — не трогаем (hot_owner). Только свежие лиды (OWNER_DAYS).
@@ -35,7 +38,7 @@ from .work import active
 
 router = APIRouter()
 
-DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "hot.repeat_min": 10, "hot.snooze_min": 15}
+DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "hot.repeat_min": 10, "hot.snooze_min": 15, "hot.max_repeat": 3}
 MOP_ROLES = ("mop", "mop_vip")
 ASSIGN = True          # «Беру» ставит ответственного в Битриксе (HEAD 03.12, вариант «Да, делай»)
 OWNER = True           # ответственный за лид = получатель диалога по очереди (HEAD 04.12)
@@ -219,9 +222,10 @@ def _drop(conn, sid: int, person_id: int | None = None) -> None:
         conn.execute("UPDATE hot_cards SET active=false WHERE id=%s", (c["id"],))
 
 
-def _close(conn, sid: int, text: str, keep: dict | None = None) -> None:
-    """Живые карточки → текст без кнопок (кроме keep: {person_id: (text, kb)})."""
-    for c in conn.execute("SELECT id, person_id, tg_id, message_id FROM hot_cards WHERE session_id=%s AND active", (sid,)).fetchall():
+def _close(conn, sid: int, text: str, keep: dict | None = None, head: bool = True) -> None:
+    """Живые карточки → текст без кнопок (кроме keep: {person_id: (text, kb)}). head=False — сообщение HEAD не трогать."""
+    for c in conn.execute("SELECT h.id, h.person_id, h.tg_id, h.message_id FROM hot_cards h JOIN people p ON p.id = h.person_id "
+                          "WHERE h.session_id=%s AND h.active AND (%s OR p.role_code IS DISTINCT FROM 'head')", (sid, head)).fetchall():
         t, kb = (keep or {}).get(c["person_id"], (text, None))
         if c["message_id"]:
             try:
@@ -314,9 +318,12 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
             targets, every = mops, _v(v, "hot.repeat_min")
         else:
             targets, every = [by_bx.get(w["bx_user"]) or mops[0]], _v(v, "hot.repeat_min")
+        start = max(x for x in (w["opened_at"], w["taken_at"] if taker else None) if x)
+        silent = True                            # все получили свои карточки, и после последней прошёл ещё один срок
         for t in targets:
-            last = conn.execute("SELECT max(sent_at) AS t FROM hot_cards WHERE session_id=%s AND person_id=%s",
-                                (w["session_id"], t["id"])).fetchone()["t"]
+            c = conn.execute("SELECT max(sent_at) AS t, count(*) FILTER (WHERE sent_at >= %s) AS n FROM hot_cards "
+                             "WHERE session_id=%s AND person_id=%s", (start, w["session_id"], t["id"])).fetchone()
+            last, spent = c["t"], c["n"] >= _v(v, "hot.max_repeat")
             if w["snooze_until"] and (last is None or last < w["snooze_until"]):
                 due = True                       # «через 15 мин» истекло — сразу
             elif taker:
@@ -324,8 +331,36 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
                 due = (now - ref).total_seconds() / 60 >= every
             else:
                 due = last is None or (now - last).total_seconds() / 60 >= every
+            snoozed = w["snooze_until"] and (last is None or last < w["snooze_until"])   # сам попросил напомнить — не в счёт
+            if not (due and spent):
+                silent = False
+            if spent and not snoozed:
+                continue
             if due and _send(conn, w, t, now, taker=taker["full_name"] if taker else ""):
                 done.append(f"{w['session_id']}:{t['id']}")
+                silent = False
+        if silent and lit >= _v(v, "mop.reply_min") - _v(v, "bot.mop_nudge_min"):
+            done += _tell_head(conn, w, now, taker["full_name"] if taker else "")
+    return done
+
+
+def _tell_head(conn, w: dict, now: datetime, taker: str) -> list[str]:
+    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание (HEAD 23.12)."""
+    done = []
+    for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
+        if conn.execute("SELECT 1 FROM hot_cards WHERE session_id=%s AND person_id=%s AND sent_at >= %s",
+                        (w["session_id"], h["id"], w["opened_at"])).fetchone():
+            continue
+        text = card_text(w, now) + "\n" + (f"Взял(а) {html.escape(taker)}, но не ответил(а)." if taker else "Менеджерам напомнили, никто не взял.")
+        kw = {"reply_markup": {"inline_keyboard": [[{"text": "💬 Открыть диалог", "url": w["url"]}]]}} if w.get("url") else {}
+        try:
+            r = _call("sendMessage", chat_id=h["tg_id"], text=text, parse_mode="HTML", **kw)
+        except Exception as ex:  # noqa: BLE001
+            print("hot head:", str(ex)[:160])
+            continue
+        conn.execute("INSERT INTO hot_cards (session_id, person_id, tg_id, message_id, sent_at) VALUES (%s,%s,%s,%s,%s)",
+                     (w["session_id"], h["id"], h["tg_id"], (r or {}).get("message_id"), now))
+        done.append(f"{w['session_id']}:{h['id']}")
     return done
 
 
@@ -411,7 +446,7 @@ def snooze(conn, sid: int, person: dict, now: datetime, v: dict | None = None) -
         return "Клиенту уже ответили"
     until = now + timedelta(minutes=_v(v or {}, "hot.snooze_min"))
     conn.execute("UPDATE hot_waits SET snooze_until=%s, updated_at=now() WHERE session_id=%s", (until, sid))
-    _close(conn, sid, f"⏰ {html.escape(w['name'] or 'Клиент')}: напомню в {_hm(until)}")
+    _close(conn, sid, f"⏰ {html.escape(w['name'] or 'Клиент')}: напомню в {_hm(until)}", head=False)
     return f"Напомню в {_hm(until)}"
 
 

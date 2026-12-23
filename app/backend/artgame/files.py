@@ -4,14 +4,15 @@
 Кто грузит: фото — все; дизайн — зона «Дизайн» или HEAD; документы — HEAD, МОП, главные.
 Ссылки на просмотр подписаны и живут 12 часов (картинке в <img> заголовок не передать).
 """
+import fcntl
 import hashlib
 import hmac
 import os
 import tempfile
 import re
 import sys
-import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -361,9 +362,27 @@ THUMBS = Path(os.environ.get("ARTGAME_THUMB_DIR") or Path(tempfile.gettempdir())
 
 
 OWN_MAX_BYTES = 60 * 1024 * 1024    # своя миниатюра: файл не больше 60 МБ
-OWN_WAIT = 20                       # ждём очередь не дольше 20 с — иначе сейчас значок файла, превью подтянется позже
+OWN_WAIT = 5                        # ждём очередь не дольше 5 с (23.12, было 20: ожидание занимало все потоки API) — иначе значок файла, превью в следующий показ
 NONE_TTL = 6 * 3600                 # «превью сделать нельзя» помним 6 часов, чтобы не качать файл при каждом показе
-_own_lock = threading.Lock()        # по одной картинке за раз
+
+
+@contextmanager
+def _own_turn(wait: float):
+    """По одной тяжёлой картинке на весь сервис: файловый замок общий для обоих процессов uvicorn (23.12: замок внутри
+    процесса пускал две сразу, и вместе они выбирали всю память). → True — наша очередь, False — не дождались."""
+    THUMBS.mkdir(parents=True, exist_ok=True)
+    with (THUMBS / ".own.lock").open("a") as fh:
+        end = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    yield False
+                    return
+                time.sleep(0.1)
+        yield True   # замок снимется, когда файл закроется
 
 
 def _own_thumb(drive_id: str, size: int | None, p: Path) -> bytes | None:
@@ -378,15 +397,14 @@ def _own_thumb(drive_id: str, size: int | None, p: Path) -> bytes | None:
         pass
     if size and size > OWN_MAX_BYTES:
         return None
-    if not _own_lock.acquire(timeout=OWN_WAIT):
-        return None
-    try:
+    with _own_turn(OWN_WAIT) as mine:
+        if not mine:
+            return None
         try:
             if p.stat().st_size:   # пока ждали очередь, соседний запрос уже сделал
                 return p.read_bytes()
         except OSError:
             pass
-        THUMBS.mkdir(parents=True, exist_ok=True)
         src, dst = p.with_suffix(f".{os.getpid()}.src"), p.with_suffix(f".{os.getpid()}.out.jpg")
         try:
             n = 0
@@ -414,8 +432,6 @@ def _own_thumb(drive_id: str, size: int | None, p: Path) -> bytes | None:
                     t.unlink()
                 except OSError:
                     pass
-    finally:
-        _own_lock.release()
 
 
 def _thumb_cached(drive_id: str, mime: str | None = None, size: int | None = None) -> bytes | None:

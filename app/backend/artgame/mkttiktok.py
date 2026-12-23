@@ -336,4 +336,5 @@ def callback(code: str = "", state: str = "", error: str = ""):
 
 
 if __name__ == "__main__":
+    db.open_pool()   # 23.12: без пула таймер падал каждые 15 минут с 04.12, работали только кнопки
     print(run())

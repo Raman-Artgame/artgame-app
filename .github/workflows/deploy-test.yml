@@ -3,10 +3,11 @@
 # Ключ умеет только «deploy <коммит>» — ничего другого на сервере им не сделать.
 # Ветки: main и общая ветка интегратора claude/project-thread-54ahqn (HEAD 06.11); другие треды шлют ему ветки или патчи. Prod не трогается.
 name: Deploy test
+# Сначала тесты и сборка (app-ci.yml); красные — выкладки нет (HEAD 23.12). Пуши, пришедшие во время выкладки, идут одной пачкой: ставится последний.
 on:
   push:
     branches: [main, 'claude/project-thread-54ahqn']   # HEAD 06.11: на test выкладывает только интегратор (тред МОП)
-    paths: ['app/**', '.github/workflows/deploy-test.yml']
+    paths: ['app/**', '.github/workflows/deploy-test.yml', '.github/workflows/app-ci.yml']
   workflow_dispatch:
 concurrency:
   group: deploy-test
@@ -14,7 +15,10 @@ concurrency:
 env:
   HOST: 109.235.116.40
 jobs:
+  test:
+    uses: ./.github/workflows/app-ci.yml
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -44,7 +44,7 @@ async function open(b, id, vp) {
   await p.screenshot({ path: `${shots}/goryachee-1-segodnya.png` })
   const before = (await bxCalls()).length
   await strip.locator('.hotrow', { hasText: 'Ерлан' }).getByRole('button', { name: '✋ Беру' }).click()
-  await strip.locator('.ok').waitFor()
+  await strip.getByText('Вы взяли — ответьте клиенту').waitFor()   // список перечитывается после «Беру»
   assert.match(await strip.textContent(), /Вы взяли — ответьте клиенту/)
   const up = (await bxCalls()).slice(before).filter(c => c.method === 'crm.lead.update')
   assert.deepStrictEqual(up.map(c => c.params), [{ id: 3001, fields: { ASSIGNED_BY_ID: 4565 } }], '«Беру» — ответственный в Битриксе')

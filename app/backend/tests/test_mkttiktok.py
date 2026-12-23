@@ -80,3 +80,16 @@ def test_keys_from_head(client):
     assert s["keys"] and s["redirect"].endswith("/api/mkt/tiktok/callback") and "secret" not in str(s)
     u = client.post("/api/mkt/tiktok/connect", json={}, headers=head).json()["url"]
     assert "client_key=awabc123def" in u
+
+
+def test_timer_entry_opens_pool_2312(client):
+    """Таймер запускает модуль отдельно (python -m): с 04.12 он падал без пула базы, кнопки в приложении работали."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    r = subprocess.run([sys.executable, "-c", "import sys, runpy; from artgame import mktclips as m; m.sounds = lambda: []; m.mirror = lambda: 0; "
+                        "m.cuts = lambda *a, **k: 0; runpy.run_module('artgame.mkttiktok', run_name='__main__')"], capture_output=True, text=True, timeout=60,
+                       cwd=str(Path(__file__).resolve().parent.parent), env={**os.environ, "ARTGAME_DATABASE_URL": os.environ["ARTGAME_TEST_DATABASE_URL"],
+                                                                             "ARTGAME_TIKTOK_CLIENT_KEY": "k", "ARTGAME_TIKTOK_CLIENT_SECRET": "s"})
+    assert r.returncode == 0 and "'drafts': []" in r.stdout and "'published': 0" in r.stdout, r.stdout + r.stderr

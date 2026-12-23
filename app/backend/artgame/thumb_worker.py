@@ -2,13 +2,19 @@
 
 HEAD 22.11: PNG эскизов «@100x» — 470 млн точек; Диск превью не строит, обычная библиотека на таком требует 2 ГБ памяти.
 libvips читает картинку полосами (≈200 МБ и 3 с на 470 млн точек). Отдельный процесс — чтобы память вернулась сразу
-и сбой на битом файле не задел приложение. Нет libvips — запасной путь через Pillow для небольших картинок."""
+и сбой на битом файле не задел приложение. Нет libvips — запасной путь через Pillow для небольших картинок.
+
+23.12: чересстрочные PNG и JPEG библиотека держит в памяти целиком (144 млн точек — 644 МБ), и сервис падал по лимиту.
+Поэтому процессу — потолок MEM_MB: не влезло — ошибка и значок файла, приложение живо. И если память сервиса всё же
+кончится, система снимет первым его, а не API (oom_score_adj)."""
 import os
+import resource
 import sys
 
 MAX_PIXELS = 2_000_000_000
 PIL_MAX_PIXELS = 60_000_000
 SIDE = 480
+MEM_MB = 700
 
 
 def make(src: str, dst: str) -> None:
@@ -40,5 +46,15 @@ def make(src: str, dst: str) -> None:
     im.convert("RGB").save(dst, "JPEG", quality=82)
 
 
+def _limit() -> None:
+    resource.setrlimit(resource.RLIMIT_DATA, (MEM_MB << 20, MEM_MB << 20))
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+
+
 if __name__ == "__main__":
+    _limit()
     make(sys.argv[1], sys.argv[2])

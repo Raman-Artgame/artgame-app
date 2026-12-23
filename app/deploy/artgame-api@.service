@@ -10,7 +10,13 @@ WorkingDirectory=/srv/artgame-app/%i/backend
 EnvironmentFile=/etc/artgame-app/%i.env
 ExecStart=/srv/artgame-app/%i/venv/bin/uvicorn artgame.main:app --host 127.0.0.1 --port ${PORT} --workers 2
 Restart=on-failure
-MemoryMax=512M
+# 23.12: 14 аварийных перезапусков за сутки по лимиту 512M. Память кончилась — система снимает только миниатюру
+# (thumb_worker, oom_score_adj 1000); по умолчанию systemd из-за неё останавливал весь сервис.
+MemoryMax=1200M
+OOMPolicy=continue
+# Готовые миниатюры переживают перезапуск (раньше лежали в PrivateTmp и терялись при каждой выкладке)
+CacheDirectory=artgame-app/%i
+Environment=ARTGAME_THUMB_DIR=/var/cache/artgame-app/%i/thumbs
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

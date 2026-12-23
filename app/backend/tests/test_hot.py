@@ -98,6 +98,56 @@ def test_bot_led_night_nobody_took(tg):
     assert run(h, t(30, 6, 40), sid=8283, eid=6783, bx_user=15)["sent"] == 0         # ночью карточки не шлём
 
 
+def test_repeat_cap_then_head(tg):
+    """HEAD 23.12: не больше трёх карточек каждому МОП, потом одно сообщение HEAD с кнопкой; дальше тишина."""
+    from datetime import timedelta
+    from artgame import db
+    calls, bx = tg
+    base = [("system", WZ, t(30, 12)), ("client", "Здравствуйте", t(30, 12))]
+    h = hist(base)
+    for k in range(11, 200, 2):
+        run(h, t(30, 12) + timedelta(minutes=k))
+    got = sends(calls)
+    assert (got.count(6000), got.count(6001), got.count(1000)) == (3, 3, 1) and got[-1] == 1000
+    head = [kw for m, kw in calls if m == "sendMessage"][-1]
+    assert "никто не взял" in head["text"]
+    live = [kw["message_id"] for m, kw in calls if m == "deleteMessage"]
+    assert len(live) == 4                                                            # последние карточки у МОП остались в чате
+    # «Через 15 мин» нажал сам — напоминание приходит и сверх трёх, HEAD второй раз не пишем
+    n = len(calls)
+    with db.pool.connection() as c:
+        anuar = dict(c.execute("SELECT * FROM people WHERE tg_id=6000").fetchone())
+        hot.snooze(c, 8313, anuar, t(30, 15, 30), V)
+    for k in range(0, 100, 5):
+        run(h, t(30, 15, 46) + timedelta(minutes=k))
+    assert sends(calls, n).count(6000) == 1 and 1000 not in sends(calls, n)
+    # ответили — у HEAD сообщение тоже закрывается; новое ожидание считается заново
+    n = len(calls)
+    h2 = hist(base + [("mop", "=== Исходящее сообщение, автор: Битрикс24 (Тарапата  Анна) ===\nЗдравствуйте!", t(30, 17, 30))])
+    assert run(h2, t(30, 17, 31))["answered"] == 1
+    assert 1000 in [kw["chat_id"] for m, kw in calls[n:] if m == "editMessageText"]
+    n = len(calls)
+    h3 = hist(base + [("mop", "=== Исходящее сообщение, автор: Битрикс24 (Тарапата  Анна) ===\nЗдравствуйте!", t(30, 17, 30)),
+                      ("client", "А сколько стоит?", t(30, 17, 32))])
+    assert run(h3, t(30, 17, 45))["sent"] >= 1 and 1000 not in sends(calls, n)
+
+
+def test_taker_silent_then_head(tg):
+    """Взяла и молчит: три напоминания ей, потом HEAD."""
+    from datetime import timedelta
+    from artgame import db
+    calls, bx = tg
+    h = hist([("system", WZ, t(30, 12)), ("client", "Здравствуйте", t(30, 12))])
+    run(h, t(30, 12, 11))
+    with db.pool.connection() as c:
+        hot.take(c, 8313, dict(c.execute("SELECT * FROM people WHERE tg_id=6001").fetchone()), t(30, 12, 12))
+    n = len(calls)
+    for k in range(13, 200, 2):
+        run(h, t(30, 12) + timedelta(minutes=k))
+    assert sends(calls, n) == [6001, 6001, 6001, 1000]
+    assert "Взял(а) Анна, но не ответил(а)" in [kw for m, kw in calls if m == "sendMessage"][-1]["text"]
+
+
 def test_snooze_button(tg):
     from artgame import db
     calls, bx = tg

@@ -268,6 +268,30 @@ def test_own_thumb_when_drive_has_none(client, fake, monkeypatch, tmp_path):
     assert client.get(f2["thumb"]).status_code == 404 and not calls
 
 
+def test_thumb_worker_memory_cap_2312(tmp_path):
+    """23.12: чересстрочный PNG держится в памяти целиком и ронял сервис. Не влез в потолок — ошибка в отдельном процессе."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    import pyvips
+    src, dst = tmp_path / "i.png", tmp_path / "o.jpg"
+    pyvips.Image.black(16000, 16000, bands=4).cast("uchar").copy(interpretation="srgb").pngsave(str(src), interlace=True)   # ~1 ГБ в памяти
+    r = subprocess.run([sys.executable, "-m", "artgame.thumb_worker", str(src), str(dst)], capture_output=True, timeout=60,
+                       cwd=str(Path(__file__).resolve().parent.parent))
+    assert r.returncode != 0 and not (dst.exists() and dst.stat().st_size)
+
+
+def test_own_turn_across_processes_2312(tmp_path, monkeypatch):
+    """Очередь на тяжёлую картинку общая для обоих процессов сервиса: второй ждёт недолго и отдаёт значок."""
+    from artgame import files as files_mod
+    monkeypatch.setattr(files_mod, "THUMBS", tmp_path)
+    with files_mod._own_turn(0) as a:
+        with files_mod._own_turn(0.2) as b:
+            assert a and not b
+    with files_mod._own_turn(0) as c:
+        assert c
+
+
 def test_design_dup_and_archive_1012(client, fake):
     """Малика 10.12: один эскиз добавила несколько раз — второй раз тот же файл не добавляется; лишний дизайнер убирает сам."""
     setup_people(client)
