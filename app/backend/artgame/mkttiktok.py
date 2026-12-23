@@ -13,7 +13,9 @@ ARTGAME_TIKTOK_CLIENT_SECRET (на сервере); токены (доступ �
 """
 import json
 import math
+import os
 import secrets
+import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
@@ -35,6 +37,10 @@ SCOPES = "user.info.basic,user.info.profile,video.upload"   # profile — что
 CHUNK = 10 * 1024 * 1024          # 10 МБ: TikTok принимает куски 5–64 МБ (последний до 128 МБ), меньше 5 МБ — одним куском
 PENDING_MAX = 5                    # TikTok: не больше 5 неразобранных черновиков за сутки
 KINDS = ("reels", "video")
+PART = 32 * 1024 * 1024           # ролик с Диска берём частями; на часть — PART_SEC, до PART_TRIES попыток
+PART_SEC = 60
+PART_TRIES = 3
+FETCH_SEC = 600                   # на скачивание всех роликов за один проход — не больше 10 минут
 
 
 def _get(conn, key, dflt=None):
@@ -115,26 +121,58 @@ def _chunks(size: int) -> tuple[int, int]:
     return CHUNK, max(1, math.floor(size / CHUNK))
 
 
-def _upload(url: str, data: bytes, mime: str, chunk: int, count: int):
-    for i in range(count):
-        a = i * chunk
-        b = len(data) if i == count - 1 else a + chunk
-        r = httpx.put(url, content=data[a:b], timeout=300,
-                      headers={"Content-Type": mime, "Content-Length": str(b - a), "Content-Range": f"bytes {a}-{b - 1}/{len(data)}"})
-        if r.status_code not in (201, 206):
-            raise RuntimeError(f"TikTok загрузка куска {i + 1}/{count}: {r.status_code}")
+def _upload(url: str, path: str, mime: str, chunk: int, count: int):
+    """Кусками прямо с диска: в памяти один кусок (23.12: ролик на 547 МБ целиком занял бы больше гигабайта)."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as fh:
+        for i in range(count):
+            a = i * chunk
+            b = size if i == count - 1 else a + chunk
+            r = httpx.put(url, content=fh.read(b - a), timeout=300,
+                          headers={"Content-Type": mime, "Content-Length": str(b - a), "Content-Range": f"bytes {a}-{b - 1}/{size}"})
+            if r.status_code not in (201, 206):
+                raise RuntimeError(f"TikTok загрузка куска {i + 1}/{count}: {r.status_code}")
 
 
 PUT = _upload   # тесты подменяют
 
 
-def _video(file_id: int) -> tuple[bytes, str] | None:
+class Slow(Exception):
+    """Диск отдаёт ролик слишком медленно: это не ошибка публикации, попробуем на следующем проходе."""
+
+
+def _video(file_id: int, path: str, until: float) -> str | None:
+    """Ролик с Google Диска → файл path. → mime или None (не видео). Частями по PART: 23.12 одно соединение ползло 19 КБ/с
+    и держало таймер часами — медленную часть бросаем и берём заново. until — time.monotonic(), после него Slow."""
     from . import drive
     with db.pool.connection() as conn:
         f = conn.execute("SELECT drive_id, mime FROM files WHERE id=%s AND status='ready'", (file_id,)).fetchone()
     if not f or not (f["mime"] or "").startswith("video/"):
         return None
-    return b"".join(drive.Drive().stream(f["drive_id"])), f["mime"]
+    d = drive.Drive()
+    size, a = int(d.meta(f["drive_id"])["size"]), 0
+    with open(path, "wb") as fh:
+        while a < size:
+            b = min(a + PART, size) - 1
+            for _ in range(PART_TRIES):
+                fh.seek(a)
+                fh.truncate()
+                end = min(until, time.monotonic() + PART_SEC)
+                try:
+                    for chunk in d.stream(f["drive_id"], f"bytes={a}-{b}"):
+                        fh.write(chunk)
+                        if time.monotonic() > end:
+                            break
+                except httpx.TransportError as e:   # обрыв связи — та же часть заново
+                    print("tiktok part:", type(e).__name__)
+                if fh.tell() == b + 1:
+                    break
+                if time.monotonic() > until:
+                    raise Slow(f"за отведённое время скачано {fh.tell() >> 20} из {size >> 20} МБ")
+            else:
+                raise Slow(f"часть {a >> 20}–{b >> 20} МБ не скачалась за {PART_TRIES} попытки")
+            a = b + 1
+    return f["mime"]
 
 
 FETCH = _video   # тесты подменяют
@@ -159,17 +197,19 @@ def to_drafts(now: datetime | None = None) -> list[int]:
                               WHERE channel='tiktok' AND kind = ANY(%s) AND status='approved' AND ext_id IS NULL AND pub_error IS NULL
                                 AND plan_date <= %s ORDER BY plan_date, id LIMIT %s""",
                            (list(KINDS), now.date(), max(0, PENDING_MAX - pending))).fetchall()
-    done = []
+    done, until = [], time.monotonic() + FETCH_SEC
     for p in due:
+        fd, path = tempfile.mkstemp(suffix=".tiktok")
+        os.close(fd)
         try:
-            v = next((x for x in (FETCH(fid) for fid in (p["file_ids"] or [])) if x), None)
-            if not v:
+            mime = next((x for x in (FETCH(fid, path, until) for fid in (p["file_ids"] or [])) if x), None)
+            if not mime:
                 raise RuntimeError("нет готового видео в «Финал»")
-            data, mime = v
-            chunk, count = _chunks(len(data))
+            size = os.path.getsize(path)
+            chunk, count = _chunks(size)
             d = API(token, "post/publish/inbox/video/init/",
-                    {"source_info": {"source": "FILE_UPLOAD", "video_size": len(data), "chunk_size": chunk, "total_chunk_count": count}})
-            PUT(d["upload_url"], data, mime, chunk, count)
+                    {"source_info": {"source": "FILE_UPLOAD", "video_size": size, "chunk_size": chunk, "total_chunk_count": count}})
+            PUT(d["upload_url"], path, mime, chunk, count)
             with db.pool.connection() as conn:
                 conn.execute("UPDATE mkt_posts SET ext_id=%s, updated_at=now() WHERE id=%s", (d["publish_id"], p["id"]))
                 db.audit(conn, None, "tiktok_draft", "mkt_posts", p["id"], {"publish_id": d["publish_id"]})
@@ -181,9 +221,13 @@ def to_drafts(now: datetime | None = None) -> list[int]:
                                 f"Открой TikTok → уведомление «Входящие» → добавь трендовый звук → вставь подпись → «Опубликовать».\n"
                                 + (f"\n{snd}\n" if snd else "") + f"\nПодпись:\n{p['caption'] or p['title']}")
             done.append(p["id"])
+        except Slow as e:
+            print(f"tiktok {p['id']}: {e}")
         except Exception as e:  # noqa: BLE001
             with db.pool.connection() as conn:
                 conn.execute("UPDATE mkt_posts SET pub_error=%s WHERE id=%s", (str(e)[:300], p["id"]))
+        finally:
+            os.unlink(path)
     return done
 
 

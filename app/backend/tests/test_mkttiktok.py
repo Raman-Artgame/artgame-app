@@ -1,7 +1,9 @@
 """TikTok-агент (HEAD 04.12): утверждённый ролик — в черновики TikTok в день выхода, SMM — в бот; «Вышло» по статусу."""
+import os
 import time
 from datetime import datetime, timezone
 
+import pytest
 from conftest import hdr
 
 from artgame import db, mkttiktok, notify
@@ -15,8 +17,8 @@ def test_tiktok_drafts_and_publish(client, monkeypatch):
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     monkeypatch.setattr(mkttiktok, "TOKEN", lambda data: {"access": "A2", "access_until": time.time() + 3600, "refresh": "R2",
                                                          "refresh_until": time.time() + 9e6, "open_id": "o"})
-    monkeypatch.setattr(mkttiktok, "FETCH", lambda fid: (b"x" * 1000, "video/mp4") if fid == 501 else None)
-    monkeypatch.setattr(mkttiktok, "PUT", lambda url, data, mime, chunk, count: puts.append((url, len(data), chunk, count)))
+    monkeypatch.setattr(mkttiktok, "FETCH", lambda fid, path, until: open(path, "wb").write(b"x" * 1000) and "video/mp4" if fid == 501 else None)
+    monkeypatch.setattr(mkttiktok, "PUT", lambda url, path, mime, chunk, count: puts.append((url, os.path.getsize(path), chunk, count)))
 
     def api(token, path, body):
         calls.append((token, path, body))
@@ -84,7 +86,6 @@ def test_keys_from_head(client):
 
 def test_timer_entry_opens_pool_2312(client):
     """Таймер запускает модуль отдельно (python -m): с 04.12 он падал без пула базы, кнопки в приложении работали."""
-    import os
     import subprocess
     import sys
     from pathlib import Path
@@ -93,3 +94,44 @@ def test_timer_entry_opens_pool_2312(client):
                        cwd=str(Path(__file__).resolve().parent.parent), env={**os.environ, "ARTGAME_DATABASE_URL": os.environ["ARTGAME_TEST_DATABASE_URL"],
                                                                              "ARTGAME_TIKTOK_CLIENT_KEY": "k", "ARTGAME_TIKTOK_CLIENT_SECRET": "s"})
     assert r.returncode == 0 and "'drafts': []" in r.stdout and "'published': 0" in r.stdout, r.stdout + r.stderr
+
+
+def test_video_by_parts_and_slow_2312(client, monkeypatch, tmp_path):
+    """23.12: ролик на 547 МБ полз с Диска 19 КБ/с и часами держал таймер. Берём частями; зависшую часть — заново; не успели — Slow."""
+    from artgame import db, drive, mkttiktok as m
+    data = bytes(range(256)) * 40
+    seen = []
+
+    class D:
+        bad = 1
+
+        def meta(self, fid):
+            return {"size": str(len(data))}
+
+        def stream(self, fid, rng):
+            a, b = map(int, rng[6:].split("-"))
+            seen.append(a)
+            if a and D.bad:              # вторая часть в первый раз обрывается
+                D.bad -= 1
+                yield data[a:a + 10]
+                return
+            yield data[a:b + 1]
+    monkeypatch.setattr(drive, "Drive", D)
+    monkeypatch.setattr(m, "PART", 4096)
+    me = client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000)).json()["id"]
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title) VALUES (990, 'T') ON CONFLICT DO NOTHING")
+        fid = c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, status, uploaded_by)
+                           VALUES (gen_random_uuid(), 990, 'media', 'v.mp4', 'video/mp4', 1, 'dV', 'ready', %s) RETURNING id""", (me,)).fetchone()["id"]
+    p = tmp_path / "v"
+    assert m._video(fid, str(p), m.time.monotonic() + 30) == "video/mp4"
+    assert p.read_bytes() == data and seen == [0, 4096, 4096, 8192]
+    D.bad = 99
+    with pytest.raises(m.Slow):
+        m._video(fid, str(p), m.time.monotonic() + 30)
+    # отправка кусками: собирается ровно тот же файл
+    p.write_bytes(data)
+    got = []
+    monkeypatch.setattr(m.httpx, "put", lambda url, content, timeout, headers: got.append((content, headers["Content-Range"])) or type("R", (), {"status_code": 201}))
+    m._upload("u", str(p), "video/mp4", 4000, 2)
+    assert b"".join(x for x, _ in got) == data and got[-1][1] == f"bytes 4000-{len(data) - 1}/{len(data)}"
