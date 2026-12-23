@@ -15,7 +15,6 @@ import json
 import math
 import os
 import secrets
-import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
@@ -37,9 +36,9 @@ SCOPES = "user.info.basic,user.info.profile,video.upload"   # profile — что
 CHUNK = 10 * 1024 * 1024          # 10 МБ: TikTok принимает куски 5–64 МБ (последний до 128 МБ), меньше 5 МБ — одним куском
 PENDING_MAX = 5                    # TikTok: не больше 5 неразобранных черновиков за сутки
 KINDS = ("reels", "video")
-PART = 32 * 1024 * 1024           # ролик с Диска берём частями; на часть — PART_SEC, до PART_TRIES попыток
+PART = 32 * 1024 * 1024           # ролик с Диска берём частями; на соединение — PART_SEC
 PART_SEC = 60
-PART_TRIES = 3
+PART_TRIES = 3                    # столько раз подряд ни байта — хватит на этот проход
 FETCH_SEC = 600                   # на скачивание всех роликов за один проход — не больше 10 минут
 
 
@@ -141,38 +140,44 @@ class Slow(Exception):
     """Диск отдаёт ролик слишком медленно: это не ошибка публикации, попробуем на следующем проходе."""
 
 
-def _video(file_id: int, path: str, until: float) -> str | None:
-    """Ролик с Google Диска → файл path. → mime или None (не видео). Частями по PART: 23.12 одно соединение ползло 19 КБ/с
-    и держало таймер часами — медленную часть бросаем и берём заново. until — time.monotonic(), после него Slow."""
+def _parts_dir():
+    from .files import THUMBS
+    d = THUMBS.parent / "artgame-tiktok"
+    d.mkdir(parents=True, exist_ok=True)
+    for p in d.glob("*.part"):   # ролик сняли с публикации — недокачанное не копим
+        if time.time() - p.stat().st_mtime > 3 * 86400:
+            p.unlink(missing_ok=True)
+    return d
+
+
+def _video(file_id: int, until: float) -> tuple[str, str] | None:
+    """Ролик с Google Диска → (файл на сервере, mime) или None (не видео). 23.12: одно соединение ползло 19 КБ/с и держало
+    таймер часами. Берём частями по PART, медленное соединение через PART_SEC меняем на новое; скачанное не теряется и
+    между проходами: не успели (Slow) — следующий продолжит с того же места. until — time.monotonic()."""
     from . import drive
     with db.pool.connection() as conn:
         f = conn.execute("SELECT drive_id, mime FROM files WHERE id=%s AND status='ready'", (file_id,)).fetchone()
     if not f or not (f["mime"] or "").startswith("video/"):
         return None
     d = drive.Drive()
-    size, a = int(d.meta(f["drive_id"])["size"]), 0
-    with open(path, "wb") as fh:
-        while a < size:
-            b = min(a + PART, size) - 1
-            for _ in range(PART_TRIES):
-                fh.seek(a)
-                fh.truncate()
-                end = min(until, time.monotonic() + PART_SEC)
-                try:
-                    for chunk in d.stream(f["drive_id"], f"bytes={a}-{b}"):
-                        fh.write(chunk)
-                        if time.monotonic() > end:
-                            break
-                except httpx.TransportError as e:   # обрыв связи — та же часть заново
-                    print("tiktok part:", type(e).__name__)
-                if fh.tell() == b + 1:
-                    break
-                if time.monotonic() > until:
-                    raise Slow(f"за отведённое время скачано {fh.tell() >> 20} из {size >> 20} МБ")
-            else:
-                raise Slow(f"часть {a >> 20}–{b >> 20} МБ не скачалась за {PART_TRIES} попытки")
-            a = b + 1
-    return f["mime"]
+    size, path, idle = int(d.meta(f["drive_id"])["size"]), _parts_dir() / f"{file_id}.part", 0
+    with path.open("ab") as fh:
+        if fh.tell() > size:   # файл на Диске заменили
+            fh.truncate(0)
+            fh.seek(0)
+        while (a := fh.tell()) < size:
+            if time.monotonic() > until or idle >= PART_TRIES:
+                raise Slow(f"скачано {a >> 20} из {size >> 20} МБ, продолжим на следующем проходе")
+            end = min(until, time.monotonic() + PART_SEC)
+            try:
+                for chunk in d.stream(f["drive_id"], f"bytes={a}-{min(a + PART, size) - 1}"):
+                    fh.write(chunk)
+                    if time.monotonic() > end:
+                        break
+            except httpx.TransportError as e:   # обрыв связи — продолжаем с того же места
+                print("tiktok part:", type(e).__name__)
+            idle = 0 if fh.tell() > a else idle + 1
+    return str(path), f["mime"]
 
 
 FETCH = _video   # тесты подменяют
@@ -199,12 +204,12 @@ def to_drafts(now: datetime | None = None) -> list[int]:
                            (list(KINDS), now.date(), max(0, PENDING_MAX - pending))).fetchall()
     done, until = [], time.monotonic() + FETCH_SEC
     for p in due:
-        fd, path = tempfile.mkstemp(suffix=".tiktok")
-        os.close(fd)
+        path = None
         try:
-            mime = next((x for x in (FETCH(fid, path, until) for fid in (p["file_ids"] or [])) if x), None)
-            if not mime:
+            v = next((x for x in (FETCH(fid, until) for fid in (p["file_ids"] or [])) if x), None)
+            if not v:
                 raise RuntimeError("нет готового видео в «Финал»")
+            path, mime = v
             size = os.path.getsize(path)
             chunk, count = _chunks(size)
             d = API(token, "post/publish/inbox/video/init/",
@@ -227,7 +232,8 @@ def to_drafts(now: datetime | None = None) -> list[int]:
             with db.pool.connection() as conn:
                 conn.execute("UPDATE mkt_posts SET pub_error=%s WHERE id=%s", (str(e)[:300], p["id"]))
         finally:
-            os.unlink(path)
+            if path:
+                os.unlink(path)
     return done
 
 

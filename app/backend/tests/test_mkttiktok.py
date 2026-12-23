@@ -2,6 +2,7 @@
 import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from conftest import hdr
@@ -9,7 +10,9 @@ from conftest import hdr
 from artgame import db, mkttiktok, notify
 
 
-def test_tiktok_drafts_and_publish(client, monkeypatch):
+def test_tiktok_drafts_and_publish(client, monkeypatch, tmp_path):
+    vid = tmp_path / "501.part"
+    vid.write_bytes(b"x" * 1000)
     client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
     smm = client.post("/api/register", json={"full_name": "Айгерим SMM"}, headers=hdr(2000)).json()["id"]
     client.post(f"/api/people/{smm}", json={"role_code": "marketer", "zones": ["marketing"], "mkt_job": "smm"}, headers=hdr(1000))
@@ -17,7 +20,7 @@ def test_tiktok_drafts_and_publish(client, monkeypatch):
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     monkeypatch.setattr(mkttiktok, "TOKEN", lambda data: {"access": "A2", "access_until": time.time() + 3600, "refresh": "R2",
                                                          "refresh_until": time.time() + 9e6, "open_id": "o"})
-    monkeypatch.setattr(mkttiktok, "FETCH", lambda fid, path, until: open(path, "wb").write(b"x" * 1000) and "video/mp4" if fid == 501 else None)
+    monkeypatch.setattr(mkttiktok, "FETCH", lambda fid, until: (str(vid), "video/mp4") if fid == 501 else None)
     monkeypatch.setattr(mkttiktok, "PUT", lambda url, path, mime, chunk, count: puts.append((url, os.path.getsize(path), chunk, count)))
 
     def api(token, path, body):
@@ -38,7 +41,7 @@ def test_tiktok_drafts_and_publish(client, monkeypatch):
     done = mkttiktok.to_drafts(datetime.now(timezone.utc))
     assert done == [801]                                    # не утверждённый — ждёт; без видео — ошибка с причиной
     assert calls[0][0] == "A2" and calls[0][2]["source_info"] == {"source": "FILE_UPLOAD", "video_size": 1000, "chunk_size": 1000, "total_chunk_count": 1}
-    assert puts == [("https://up.example/1", 1000, 1000, 1)]
+    assert puts == [("https://up.example/1", 1000, 1000, 1)] and not vid.exists()   # отправили — файл на сервере не нужен
     assert any("черновиках TikTok" in t and "#artgame" in t for _, t in sent)
     with db.pool.connection() as c:
         assert c.execute("SELECT pub_error FROM mkt_posts WHERE id=803").fetchone()["pub_error"].startswith("нет готового видео")
@@ -88,7 +91,6 @@ def test_timer_entry_opens_pool_2312(client):
     """Таймер запускает модуль отдельно (python -m): с 04.12 он падал без пула базы, кнопки в приложении работали."""
     import subprocess
     import sys
-    from pathlib import Path
     r = subprocess.run([sys.executable, "-c", "import sys, runpy; from artgame import mktclips as m; m.sounds = lambda: []; m.mirror = lambda: 0; "
                         "m.cuts = lambda *a, **k: 0; runpy.run_module('artgame.mkttiktok', run_name='__main__')"], capture_output=True, text=True, timeout=60,
                        cwd=str(Path(__file__).resolve().parent.parent), env={**os.environ, "ARTGAME_DATABASE_URL": os.environ["ARTGAME_TEST_DATABASE_URL"],
@@ -97,8 +99,8 @@ def test_timer_entry_opens_pool_2312(client):
 
 
 def test_video_by_parts_and_slow_2312(client, monkeypatch, tmp_path):
-    """23.12: ролик на 547 МБ полз с Диска 19 КБ/с и часами держал таймер. Берём частями; зависшую часть — заново; не успели — Slow."""
-    from artgame import db, drive, mkttiktok as m
+    """23.12: ролик на 547 МБ полз с Диска 19 КБ/с и часами держал таймер. Берём частями; после обрыва и между проходами — с того же места."""
+    from artgame import db, drive, files, mkttiktok as m
     data = bytes(range(256)) * 40
     seen = []
 
@@ -118,17 +120,25 @@ def test_video_by_parts_and_slow_2312(client, monkeypatch, tmp_path):
             yield data[a:b + 1]
     monkeypatch.setattr(drive, "Drive", D)
     monkeypatch.setattr(m, "PART", 4096)
+    monkeypatch.setattr(files, "THUMBS", tmp_path / "thumbs")
     me = client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000)).json()["id"]
     with db.pool.connection() as c:
         c.execute("INSERT INTO objects (id, title) VALUES (990, 'T') ON CONFLICT DO NOTHING")
         fid = c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, status, uploaded_by)
                            VALUES (gen_random_uuid(), 990, 'media', 'v.mp4', 'video/mp4', 1, 'dV', 'ready', %s) RETURNING id""", (me,)).fetchone()["id"]
-    p = tmp_path / "v"
-    assert m._video(fid, str(p), m.time.monotonic() + 30) == "video/mp4"
-    assert p.read_bytes() == data and seen == [0, 4096, 4096, 8192]
-    D.bad = 99
+    path, mime = m._video(fid, m.time.monotonic() + 30)
+    p = Path(path)
+    assert mime == "video/mp4" and p.read_bytes() == data and seen == [0, 4096, 4106, 8202]
+    p.write_bytes(data[:5000])           # прошлый проход не успел
     with pytest.raises(m.Slow):
-        m._video(fid, str(p), m.time.monotonic() + 30)
+        m._video(fid, m.time.monotonic() - 1)
+    assert p.stat().st_size == 5000
+    seen.clear()
+    assert m._video(fid, m.time.monotonic() + 30) == (path, mime) and p.read_bytes() == data and seen[0] == 5000
+    monkeypatch.setattr(D, "stream", lambda self, fid, rng: iter(()))   # Диск молчит — не крутимся вечно
+    p.unlink()
+    with pytest.raises(m.Slow):
+        m._video(fid, m.time.monotonic() + 30)
     # отправка кусками: собирается ровно тот же файл
     p.write_bytes(data)
     got = []
