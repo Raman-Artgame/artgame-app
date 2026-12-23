@@ -14,6 +14,20 @@ if ! grep -q '^BACKUP_DRIVE_FOLDER=.' "/etc/artgame-app/$ENV.env"; then
   echo "BACKUP_DRIVE_FOLDER=$BACKUP_FOLDER_ID" >> "/etc/artgame-app/$ENV.env"
 fi
 
+# Готовые миниатюры — одна постоянная папка для API и таймеров (23.12). Раньше у API была своя временная (PrivateTmp),
+# она пропадала при каждой выкладке, а у таймеров — /tmp/artgame-thumbs. Один раз переносим готовое, чтобы не делать заново.
+THUMBS=/var/cache/artgame-app/$ENV/thumbs
+if ! grep -q '^ARTGAME_THUMB_DIR=.' "/etc/artgame-app/$ENV.env"; then
+  install -d -m 755 /var/cache/artgame-app
+  install -d -o artgame-app -g artgame-app "/var/cache/artgame-app/$ENV" "$THUMBS"
+  if [ "$ENV" = test ] && [ -d /tmp/artgame-thumbs ]; then
+    sudo -u artgame-app bash -c "find /tmp/artgame-thumbs -maxdepth 1 -type f -name '*.jpg' ! -name '*.out.jpg' -print0 | xargs -0 -r cp -n -p -t '$THUMBS'" || true
+  fi
+  sed -i '/^ARTGAME_THUMB_DIR=/d' "/etc/artgame-app/$ENV.env"
+  [ -z "$(tail -c1 "/etc/artgame-app/$ENV.env")" ] || echo >> "/etc/artgame-app/$ENV.env"
+  echo "ARTGAME_THUMB_DIR=$THUMBS" >> "/etc/artgame-app/$ENV.env"
+fi
+
 # Нарезки для TikTok (mktclips, 04.12): ffmpeg/ffprobe и шрифт для текста-крючка. Ставим один раз; не вышло — выкладка идёт дальше
 command -v ffmpeg >/dev/null && test -d /usr/share/fonts/truetype/dejavu || \
   DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y -q ffmpeg fonts-dejavu-core >/dev/null 2>&1 || \
