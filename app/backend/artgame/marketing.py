@@ -870,6 +870,8 @@ def shoot_send(shoot_id: int, p: dict = Depends(active)):
             raise HTTPException(404)
         if not s["on_cam"]:
             raise HTTPException(400, "Отметь, кого снимаем")
+        if s["object_id"] and p["role_code"] != "head":   # HEAD 24.12: на объекте человека назначает Куратор ГИП
+            raise HTTPException(400, "На объекте, кого снимаем, решает Куратор ГИП. Предложи съёмку в «Съёмки» → проект и напиши пожелание.")
         who = conn.execute("SELECT id, full_name, tg_id FROM people WHERE id = ANY(%s)", (s["on_cam"],)).fetchall()
     text, sent, miss = shoot_message(s), [], []
     for w in who:
@@ -890,6 +892,9 @@ def shoot_send(shoot_id: int, p: dict = Depends(active)):
 
 def on_button(chat_id: int, data: str):
     """Ответ из бота на съёмку. Автору съёмки — короткое сообщение с ответом."""
+    if (data or "").startswith("sb_"):   # назначенный куратором ГИП: «Буду / Не смогу» (HEAD 24.12)
+        from .shootroom import on_button as sb
+        return sb(chat_id, data)
     m = re.fullmatch(r"sh_([yln])_(\d+)", data or "")
     if not m:
         return None
