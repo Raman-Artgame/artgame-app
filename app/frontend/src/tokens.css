@@ -2646,3 +2646,11 @@ body.web .partywrap { max-width: 760px; }
 .crthumbs .mthumb { width: 44px; height: 44px }
 .crbody { flex: 1; min-width: 0 }
 .crbody b { overflow-wrap: anywhere }
+.brandmemo { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.04) }
+.brandmemo summary { cursor: pointer }
+.brandmemo .bmcol { margin-top: 8px }
+.brandmemo .bmcol p { margin: 4px 0; padding-left: 10px; border-left: 2px solid var(--line, rgba(255,255,255,.15)) }
+.brandmemo .bmcol.ok p { border-left-color: #3ecf8e }
+.brandmemo .bmcol.no p { border-left-color: var(--hot, #e6004c) }
+.brandmemo .bmsec h4 { margin: 12px 0 2px; font-size: 14px }
+.brandmemo .bmcol p { color: var(--text, inherit) }

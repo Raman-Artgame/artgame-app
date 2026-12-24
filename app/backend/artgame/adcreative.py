@@ -225,3 +225,49 @@ def creatives(p: dict = Depends(active)):
                            "first_day": str(st["first_day"]), "last_day": str(st["last_day"])} if st and st["spend"] is not None else None)
             items.append(x)
     return {"items": items, "can_new": p["role_code"] == "head" or p.get("mkt_job") in (None, "lead", "smm", "target")}
+
+
+# Памятка «используем / не используем» у креативов (HEAD 24.12: «напоминания с бренд книги… нам прислали нейрослоп»).
+# Только строки самой Книги бренда (brand_book.BOOK), своих правил нет: ищем их по началу текста — правка книги видна здесь сама.
+MEMO = [   # (раздел, [используем], [не используем]); HEAD 24.12: главное в макетах — картинка, шрифты и композиция
+    ("Картинка", [("who", "rule", "В кадре и в тексте сначала художники"), ("slop", "ok", "Ретушь, ресайз")],
+     [("slop", "no", "ИИ-картинка, выданная за реальный объект"), ("zones", "red", "Чужие работы и ИИ под видом наших"),
+      ("slop", "rule", "ИИ-фон для рекламы идёт только после"), ("slop", "no", "Золото, 3D-капли"), ("slop", "no", "Пластиковые лица")]),
+    ("Шрифты", [("face", "p", "Compacta для заголовков")], []),
+    ("Композиция", [("frame", "steps", "Один главный акцент"), ("frame", "steps", "Текст обложки в центре"),
+                    ("frame", "steps", "Стикеры не закрывают работу"), ("frame", "ok", "Заголовок, рубрика, одна звезда"),
+                    ("frame", "p", "Чистое: каталоги"), ("frame", "p", "Уличное: обложки рилс")],
+     [("frame", "p", "Самая частая ошибка"), ("frame", "no", "Шесть стикеров"), ("slop", "no", "Карусель «5 причин выбрать нас»")]),
+    ("Цвет и логотип", [("face", "p", "Чёрный, белый и малиновый есть в любом макете"), ("face", "rule", "Логотип только белый или чёрный"),
+                        ("face", "rule", "Тени только жёсткие")],
+     [("face", "no", "Радуга, фиолет"), ("face", "no", "Малиновый, повёрнутый")]),
+    ("Текст", [("voice", "rule", "В каждом тексте есть хотя бы один факт"), ("who", "p", "10+ лет в профессии"), ("voice", "ok", "Художники, ручная роспись")],
+     [("slop", "no", "В современном мире"), ("voice", "no", "Робо-печать, наклейка"), ("zones", "red", "Цены и сметы конкретных проектов"),
+      ("zones", "red", "Музыка без лицензии в рекламе")]),
+]
+
+
+def brand_memo() -> dict:
+    from .brand_book import BOOK
+    by = {c["key"]: c for c in BOOK}
+
+    def find(key, kind, start):
+        c = by.get(key) or {}
+        if kind == "rule":
+            pool = c.get("rules", [])
+        elif kind in ("red", "green", "yellow"):
+            pool = [x for b in c.get("blocks", []) if b["t"] == "zone" and b["c"] == kind for x in b["x"]]
+        elif kind == "steps":
+            pool = [x for b in c.get("blocks", []) if b["t"] == "steps" for x in b["x"]]
+        else:
+            pool = [b["x"] for b in c.get("blocks", []) if b["t"] == kind and isinstance(b["x"], str)]
+        return next((x for x in pool if x.startswith(start)), None)
+    pick = lambda ms: [x for x in (find(*m) for m in ms) if x]  # noqa: E731
+    return {"sections": [{"title": t, "use": pick(u), "avoid": pick(a)} for t, u, a in MEMO], "src": "Книга бренда ARTGAME"}
+
+
+@router.get("/mkt/brand_memo")
+def brand_memo_api(p: dict = Depends(active)):
+    from .marketing import _mkt
+    _mkt(p)
+    return brand_memo()

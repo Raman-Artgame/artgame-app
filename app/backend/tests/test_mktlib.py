@@ -226,6 +226,15 @@ def test_creatives_list(client, team):
     assert st["spend"] == 40 and st["msgs"] == 8 and st["cpl"] == 5 and st["currency"] == "USD"
 
 
+def test_brand_memo_from_book(client, team):
+    """Памятка у креативов — только строки Книги бренда; ни одна не потерялась при правке книги."""
+    from artgame.adcreative import MEMO
+    m = client.get("/api/mkt/brand_memo", headers=hdr(2950)).json()["sections"]
+    assert [(x["title"], len(x["use"]), len(x["avoid"])) for x in m] == [(t, len(u), len(a)) for t, u, a in MEMO]
+    assert m[0]["avoid"][0] == "ИИ-картинка, выданная за реальный объект." and m[1]["use"][0].startswith("Compacta для заголовков")
+    assert client.get("/api/mkt/brand_memo", headers=hdr(3000)).status_code == 403
+
+
 def test_library_project_category(client, team, monkeypatch):
     """HEAD 25.11: фильтр «Медиа» по утверждённой категории проекта из сделки (подкатегория уточняет)."""
     from artgame import bx

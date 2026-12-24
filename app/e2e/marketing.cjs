@@ -295,6 +295,8 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   for (const n of ['maket1.jpg', 'maket2.jpg'])
     await t.locator('.sheetbox label.mktup input[type=file]').first().setInputFiles({ name: n, mimeType: 'image/jpeg', buffer: fs.readFileSync(`${IMG}/wall_woman.jpg`) })
   await t.locator('.sheetbox').getByText('Макеты · 2').waitFor()
+  await t.locator('.sheetbox .brandmemo').getByText('ИИ-картинка, выданная за реальный объект.').waitFor()   // HEAD 24.12: памятка по Книге бренда
+  await t.locator('.sheetbox .brandmemo').scrollIntoViewIfNeeded(); await t.locator('.sheetbox .brandmemo summary').evaluate(e => e.scrollIntoView()); await shot(t, 'mkt-26-memo-new')
   await t.locator('.adbrief textarea').fill('Владельцы кафе и офисов, Астана, 25–55')
   await t.locator('.adbrief').getByPlaceholder('10').fill('12')
   await shot(t, 'mkt-26-target-new')

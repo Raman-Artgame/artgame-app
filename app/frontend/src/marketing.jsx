@@ -244,6 +244,18 @@ function Ads({ head, onOpen, onNew }) {
   </>
 }
 
+// HEAD 24.12: памятка по Книге бренда там, где грузят макеты («нам прислали нейрослоп»). Строки — только из книги (сервер).
+function BrandMemo({ open }) {
+  const [m, setM] = useState(null)
+  useEffect(() => { api('/mkt/brand_memo').then(setM, () => {}) }, [])
+  if (!m) return null
+  return <details className="brandmemo" open={open}><summary><b>Памятка по Книге бренда</b> · используем / не используем</summary>
+    {m.sections.map(sc => <div key={sc.title} className="bmsec"><h4>{sc.title}</h4>
+      {sc.use.length > 0 && <div className="bmcol ok">{sc.use.map(x => <p key={x} className="small">✅ {x}</p>)}</div>}
+      {sc.avoid.length > 0 && <div className="bmcol no">{sc.avoid.map(x => <p key={x} className="small">⛔ {x}</p>)}</div>}</div>)}
+    <p className="small muted">Целиком — во вкладке «Бренд».</p></details>
+}
+
 // HEAD 24.12: «для таргета отдельную историю» — креативы своим списком во вкладке «Реклама», а не среди рилс и сторис.
 // Это те же публикации вида «Реклама» (бриф, разбор ИИ, «Утверждаю», связь с объявлениями Meta) — второго учёта нет.
 function Creatives({ head, onOpen, onNew }) {
@@ -258,6 +270,7 @@ function Creatives({ head, onOpen, onNew }) {
     <div className="mktadh"><b>Рекламные креативы</b>{d?.can_new && <button className="mini" onClick={onNew}>+ Креатив</button>}</div>
     <p className="small muted">{head ? 'Макеты таргета до запуска. Нажми на креатив — «Утверждаю» или «Вернуть».'
       : 'Загрузи макеты (можно несколько сразу), заполни бриф и отправь HEAD. В Ads Manager запускай только после «Утверждаю». Цена заявки появится, когда креатив связан с объявлением Meta.'}</p>
+    <BrandMemo />
     <div className="chips">{GR.map(([k, t]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}{k && d ? ` · ${d.items.filter(x => grp(x) === k).length}` : ''}</button>)}</div>
     {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="small muted">{f ? 'Здесь пусто.' : 'Креативов пока нет. Нажми «+ Креатив».'}</p>
       : items.map(x => <div key={x.id} className="crrow" onClick={() => onOpen(x)}>
@@ -907,7 +920,7 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     {post.out && <p className="small muted">Внеси то, что уже выложено: сразу встанет «Вышло» с пометкой «внесено задним числом», утверждать не нужно. Скрин или файл можно приложить ниже, в «Финал».</p>}
     <label className="muted small">{ad ? 'Креатив' : post.out ? 'Что вышло' : 'Что выходит'}</label>
     <input placeholder={ad ? 'Например: «Роспись стен для бизнеса», 5 макетов' : 'Например: рилс «Кафе до/после»'} value={b.title} onChange={e => set('title', e.target.value)} />
-    {ad && <><h3 className="mktpart">Макеты · {b.files.length}</h3>{row('files')}{upBtn('files', '⬆ Загрузить макеты (можно несколько)')}
+    {ad && <><BrandMemo open={!post.id} /><h3 className="mktpart">Макеты · {b.files.length}</h3>{row('files')}{upBtn('files', '⬆ Загрузить макеты (можно несколько)')}
       <button className="ghost" onClick={() => setPick('files')}>🎬 Макет из «Медиа»</button></>}
     {d && <><label className="muted small">Где</label>
       <div className="chips">{Object.entries(d.channels).map(([k, t]) => <button key={k} className={b.channel === k ? 'on' : ''} onClick={() => set('channel', k)}>{t}</button>)}</div>
