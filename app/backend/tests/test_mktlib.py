@@ -175,7 +175,9 @@ def test_shoot_accepted_by_gip(client, team, monkeypatch):
     assert client.post(f"/api/shoots/{r['id']}/ack", headers=hdr(2100)).status_code == 403     # агентство само не принимает
     assert client.post(f"/api/shoots/{r['id']}/answer", json={"ok": True}, headers=hdr(3000)).status_code == 200
     room = client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()
-    assert room["acks"]["ready"]                                     # «Подтверждаю» = дата + ТЗ прочитано
+    assert not room["acks"]["ready"] and room["acks"]["who"][0]["ok"]   # дата и ТЗ — да, но кто снимается, ещё не решено (HEAD 24.12)
+    room = client.post(f"/api/shoots/{r['id']}/assign", json={}, headers=hdr(3000)).json()
+    assert room["acks"]["ready"] and room["shooter"] == "Художник"   # «Снимаюсь сам»
     items = client.get("/api/objects/731/shoots", headers=hdr(2100)).json()["items"]
     assert [x["ready"] for x in items if x["id"] == r["id"]] == [True]
     # добавили сценарий — «Принято» больше не действует, ГИП получает сообщение и жмёт снова
@@ -186,6 +188,52 @@ def test_shoot_accepted_by_gip(client, team, monkeypatch):
     assert [x["need_ack"] for x in mine["items"] if x["id"] == r["id"]] == [True] and mine["waiting"] >= 1
     room = client.post(f"/api/shoots/{r['id']}/ack", headers=hdr(3000)).json()
     assert room["acks"]["ready"]
+
+
+def test_shoot_curator_assigns(client, team, monkeypatch):
+    """HEAD 24.12: кто снимается, решает Куратор ГИП — сам или человек с объекта; «Не смогу» возвращается куратору;
+    молчит куратор — напоминание через сутки и HEAD за день; агентство напрямую на объект не зовёт."""
+    from datetime import datetime, timedelta, timezone
+    from artgame import notify, projcard, shootroom
+    from artgame.marketing import on_button
+    sent, told = [], []
+    monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text, rows)))
+    monkeypatch.setattr(projcard, "_tell", lambda conn, pid, text: told.append((pid, text)))
+    v = client.post("/api/register", json={"full_name": "Владимир"}, headers=hdr(3100)).json()["id"]
+    client.post(f"/api/people/{v}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
+    with db.pool.connection() as c:
+        gid = c.execute("UPDATE objects SET gip_person_id=(SELECT id FROM people WHERE full_name='Художник') WHERE id=731 RETURNING gip_person_id").fetchone()["gip_person_id"]
+        vid = c.execute("SELECT id FROM people WHERE tg_id=3100").fetchone()["id"]
+        c.execute("INSERT INTO object_crew (object_id, person_id) VALUES (731, %s) ON CONFLICT DO NOTHING", (vid,))
+    day = (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+    r = client.post("/api/objects/731/shoots", json={"title": "Yakuza", "shoot_date": day, "wish": "Владимир Грузков"}, headers=hdr(2100)).json()
+    assert any(pid == gid and "Хотят снять: Владимир Грузков" in t for pid, t in told)
+    assert client.post(f"/api/shoots/{r['id']}/assign", json={}, headers=hdr(2100)).status_code == 403          # агентство не назначает
+    assert client.post(f"/api/shoots/{r['id']}/assign", json={"person_id": 1}, headers=hdr(3000)).status_code == 400  # не с объекта
+    room = client.post(f"/api/shoots/{r['id']}/assign", json={"person_id": vid}, headers=hdr(3000)).json()
+    assert room["shoot"]["status"] == "planned" and room["shooter"] == "Владимир" and not room["acks"]["ready"]
+    tg, text, rows = sent[-1]
+    assert tg == 3100 and "Форма ARTGAME" in text and rows[0][1]["callback_data"] == f"sb_n_{r['id']}"
+    told.clear()
+    assert on_button(3100, f"sb_n_{r['id']}")[0].startswith("Передали куратору")
+    assert any(pid == gid and "Назначьте другого" in t for pid, t in told)
+    mine = client.get("/api/shoots/mine", headers=hdr(3000)).json()
+    assert [x["need_ack"] for x in mine["items"] if x["id"] == r["id"]] == [True]
+    client.post(f"/api/shoots/{r['id']}/assign", json={"person_id": vid}, headers=hdr(3000))
+    on_button(3100, f"sb_y_{r['id']}")
+    assert client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()["acks"]["ready"]
+    # куратор молчит: через сутки — ему, за день до даты — HEAD (по одному разу)
+    s2 = client.post("/api/objects/731/shoots", json={"title": "Садик", "shoot_date": day}, headers=hdr(2100)).json()
+    with db.pool.connection() as c:
+        c.execute("UPDATE mkt_shoots SET created_at=now() - interval '30 hours' WHERE id=%s", (s2["id"],))
+        told.clear()
+        assert shootroom.tick(c) == 2 and shootroom.tick(c) == 0
+    head = [pid for pid, t in told if "не решил, кто снимается" in t]
+    assert any(pid == gid and "ждёт вас" in t for pid, t in told) and len(head) == 1
+    # прямое приглашение «в кадр» на объект — только через куратора
+    with db.pool.connection() as c:
+        c.execute("UPDATE mkt_shoots SET on_cam=ARRAY[%s]::bigint[] WHERE id=%s", (vid, s2["id"]))
+    assert "Куратор ГИП" in client.post(f"/api/mkt/shoots/{s2['id']}/send", headers=hdr(2100)).json()["detail"]
 
 
 def test_ad_creative_saved_on_approve(client, team):

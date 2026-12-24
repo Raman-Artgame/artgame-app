@@ -362,19 +362,31 @@ function ShootsBox({ id }) {
     {d.items.map(x => <div key={x.id} className="shoot">
       <div className="row"><div><b>{dmy2(x.shoot_date)}{x.at_time ? ' · ' + x.at_time : ''} · {x.title}</b>
         <div className="small muted">{[x.author, x.note].filter(Boolean).join(' · ')}</div>
-        {x.alt_date && <div className="small why">ГИП предлагает {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''}</div>}</div>
+        {x.alt_date && <div className="small why">ГИП предлагает {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''}</div>}
+        <ShooterLine x={x} /></div>
         <span className={'small nowrap ' + (x.status === 'proposed' || (x.status === 'planned' && !x.ready) ? 'muted' : 'ok')}>{x.status === 'proposed' ? 'ждёт ГИП' : x.status === 'done' ? 'снято' : x.ready ? 'принято ✅' : 'ждём «Принято»'}</span></div>
       {x.status === 'proposed' && d.can_confirm && !x.alt_date && (alt === x.id
         ? <div className="altd"><input type="date" onChange={e => (x._d = e.target.value)} /><input placeholder="Почему другая дата" onChange={e => (x._n = e.target.value)} />
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
-        : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю</button></div>)}
+        : <CuratorPick x={x} setRoom={setRoom} onDone={load} onErr={setMsg} alt={() => setAlt(x.id)} />)}
+      {pickNeeded(x) && d.can_confirm && <CuratorPick x={x} setRoom={setRoom} onDone={load} onErr={setMsg} />}
       {x.status === 'proposed' && x.alt_date && d.can_propose && <div className="seg"><button onClick={() => accept(x.id)}>Принять {dmy2(x.alt_date)}</button></div>}
       <RoomToggle x={x} room={room} setRoom={setRoom} />
       {isOpen(x, room) && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
   </div>
 }
+
+// HEAD 24.12: кто снимается, решает Куратор ГИП — сам или назначает человека с объекта (выбор — в карточке съёмки)
+const ShooterLine = ({ x }) => x.shooter_id ? <div className={'small ' + (x.shooter_answer === 'no' ? 'why' : x.shooter_answer === 'yes' ? 'okc' : 'muted')}>
+  🎥 Снимается: {x.shooter}{x.shooter_answer === 'yes' ? ' ✅' : x.shooter_answer === 'no' ? ' — не сможет, нужен другой' : ' — ждём ответ'}</div>
+  : x.wish ? <div className="small muted">Агентство хочет снять: {x.wish}</div> : null
+const pickNeeded = x => x.status === 'planned' && (!x.shooter_id || x.shooter_answer === 'no')
+const CuratorPick = ({ x, setRoom, onDone, onErr, alt }) => <div className="seg">
+  <button onClick={() => api(`/shoots/${x.id}/assign`, { method: 'POST', body: {} }).then(onDone, e => onErr(e.message))}>Снимаюсь сам</button>
+  <button className="ghost" onClick={() => setRoom(x.id)}>Назначить…</button>
+  {alt && <button className="ghost" onClick={alt}>Другая дата</button>}</div>
 
 // Зарина 22.12: ТЗ и переписка видны сразу — ссылка на ТЗ прямо в строке, карточка открыта, если есть ТЗ или сообщения
 const isOpen = (x, room) => room === x.id || (room !== -x.id && (x.doc_url || x.msgs > 0) && x.status !== 'done')
@@ -399,14 +411,16 @@ function MyShoots() {
     {d.items.map(x => <div key={x.id} className="shoot">
       <div className="row"><div><b>{dmy2(x.shoot_date)}{x.at_time ? ' · ' + x.at_time : ''} · {x.title}</b>
         <div className="small muted">{[`№ ${x.object_id} ${cleanTitle(x.object_title, x.object_id)}`, x.author, x.note].filter(Boolean).join(' · ')}</div>
-        {x.alt_date && <div className="small why">Вы предложили {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''} — ждём ответа маркетинга</div>}</div>
+        {x.alt_date && <div className="small why">Вы предложили {dmy2(x.alt_date)}{x.alt_note ? ': ' + x.alt_note : ''} — ждём ответа маркетинга</div>}
+        <ShooterLine x={x} /></div>
         <span className={'small nowrap ' + (x.status === 'proposed' || x.need_ack ? 'muted' : 'ok')}>{x.status === 'proposed' || x.need_ack ? 'ждёт вас' : 'принято ✅'}</span></div>
-      {x.need_ack && <div className="seg"><button onClick={() => api(`/shoots/${x.id}/ack`, { method: 'POST' }).then(load, e => setMsg(e.message))}>👌 Принято: ТЗ прочитал, всё согласовано</button></div>}
+      {pickNeeded(x) && <CuratorPick x={x} setRoom={setRoom} onDone={load} onErr={setMsg} />}
+      {x.need_ack && !pickNeeded(x) && <div className="seg"><button onClick={() => api(`/shoots/${x.id}/ack`, { method: 'POST' }).then(load, e => setMsg(e.message))}>👌 Принято: ТЗ прочитал, всё согласовано</button></div>}
       {x.status === 'proposed' && !x.alt_date && (alt === x.id
         ? <div className="altd"><input type="date" onChange={e => (x._d = e.target.value)} /><input placeholder="Почему другая дата" onChange={e => (x._n = e.target.value)} />
             <div className="seg"><button className="ghost" onClick={() => setAlt(null)}>Отмена</button>
               <button onClick={() => answer(x.id, { ok: false, alt_date: x._d || null, note: x._n || null })}>Предложить дату</button></div></div>
-        : <div className="seg"><button className="ghost" onClick={() => setAlt(x.id)}>Другая дата</button><button onClick={() => answer(x.id, { ok: true })}>Подтверждаю{x.doc_url ? ', ТЗ прочитал' : ''}</button></div>)}
+        : <CuratorPick x={x} setRoom={setRoom} onDone={load} onErr={setMsg} alt={() => setAlt(x.id)} />)}
       <RoomToggle x={x} room={room} setRoom={setRoom} />
       {isOpen(x, room) && <ShootRoom id={x.id} onChanged={load} />}
     </div>)}
