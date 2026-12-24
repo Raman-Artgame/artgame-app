@@ -103,12 +103,14 @@ def test_repeat_cap_then_head(tg):
     from datetime import timedelta
     from artgame import db
     calls, bx = tg
+    with db.pool.connection() as c:   # роль head есть не только у HEAD — им не пишем
+        c.execute("INSERT INTO people (tg_id, full_name, role_code, status) VALUES (1001, 'Второй', 'head', 'active')")
     base = [("system", WZ, t(30, 12)), ("client", "Здравствуйте", t(30, 12))]
     h = hist(base)
     for k in range(11, 200, 2):
         run(h, t(30, 12) + timedelta(minutes=k))
     got = sends(calls)
-    assert (got.count(6000), got.count(6001), got.count(1000)) == (3, 3, 1) and got[-1] == 1000
+    assert (got.count(6000), got.count(6001), got.count(1000)) == (3, 3, 1) and got[-1] == 1000 and 1001 not in got
     head = [kw for m, kw in calls if m == "sendMessage"][-1]
     assert "никто не взял" in head["text"]
     live = [kw["message_id"] for m, kw in calls if m == "deleteMessage"]

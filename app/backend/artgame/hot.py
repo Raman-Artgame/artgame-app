@@ -345,9 +345,12 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
 
 
 def _tell_head(conn, w: dict, now: datetime, taker: str) -> list[str]:
-    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание (HEAD 23.12)."""
+    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание (HEAD 23.12).
+    Только самому HEAD (ARTGAME_HEAD_TG_ID): роль head есть и у других, 24.12 каждое сообщение ушло четверым."""
+    from .config import settings
     done = []
-    for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
+    for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL "
+                          "AND (%s = 0 OR tg_id = %s)", (settings.head_tg_id, settings.head_tg_id)).fetchall():
         if conn.execute("SELECT 1 FROM hot_cards WHERE session_id=%s AND person_id=%s AND sent_at >= %s",
                         (w["session_id"], h["id"], w["opened_at"])).fetchone():
             continue
