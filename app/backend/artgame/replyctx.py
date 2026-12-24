@@ -312,7 +312,7 @@ def from_dialog(res: dict) -> list:
         else:
             u = users.get(sid) or {}
             client = (u.get("connector") or u.get("type") == "extranet") and not chats.is_out(text)
-            who = "client" if client else "out"
+            who = "system" if chats.is_auto(text) else "client" if client else "out"
             if "SYSTEM WZ" in text[:20]:   # служебное Ваззапа: пропущенный звонок — от клиента, остальное — служебное
                 who = "client" if MISSED.search(text) else "system"
         params = m.get("params") if isinstance(m.get("params"), dict) else {}

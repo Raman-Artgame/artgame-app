@@ -26,6 +26,17 @@ def is_out(text) -> bool:
     return OUT_MARK in t or WZ_SYS in t
 
 
+# Автоприветствие WhatsApp Business: телефон сам шлёт его каждому, кто пришёл с рекламы, за секунды до или после первого
+# сообщения клиента. В Битрикс оно падает как «автор: Телефон» — будто ответил менеджер, и бот молчал (24.12, лиды 7259, 7263, 7187).
+# Приветствие с вопросом или любым продолжением — живой человек.
+AUTO = re.compile(r"автор:\s*Телефон\s*===\s*(?:(?:здравствуйте|добрый (?:день|вечер)|доброе утро)[\s!.,]*)?вас приветствует "
+                  r"[^\n?!.]{0,60}artgame[\s!.]*(?:(?:\[url[^\]]*\])?https?://[^\s\[]+(?:\[/url\])?)?\s*$", re.I)
+
+
+def is_auto(text) -> bool:
+    return bool(AUTO.search(str(text or "")))
+
+
 def _dt(s: str):
     try:
         t = datetime.fromisoformat(s)
@@ -52,6 +63,8 @@ def last_client_wait(hist: dict) -> datetime | None:
     for m in msgs:
         sid = str(m.get("senderid") or "0")
         if sid == "0":                       # системные: «начал работу с диалогом», «создан лид»
+            continue
+        if is_auto(m.get("text")):           # автоприветствие — не ответ менеджера
             continue
         u = users.get(sid) or {}
         client = (u.get("connector") or u.get("type") == "extranet") and not is_out(m.get("text"))

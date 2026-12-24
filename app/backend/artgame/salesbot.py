@@ -41,6 +41,7 @@ MAX_DIALOGS = 40
 FRESH_MIN = 45            # на старые неотвеченные сообщения (до запуска бота) не отвечаем — только подсказка МОП
 TYPING_SEC = 60           # клиент часто пишет двумя-тремя сообщениями подряд: ждём минуту тишины
 MAX_BOT_MSGS = 10         # сколько раз бот пишет в один диалог за ночь
+HISTORY_PAGES, HISTORY_REAL = 4, 20   # история чата: сколько страниц по 50 листаем и сколько живых сообщений хватает
 ENGAGED_DAYS = 7          # человек писал клиенту за эти дни — бот клиенту не пишет (HEAD 03.12, эскиз у дизайнера)
 WZ_LINK = re.compile(r"app\.wazzup24\.com/[\w-]+/chat/(\w+)/([^/\s\]\[\"<]+)/([0-9a-f-]{36})")
 DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "bot.head_min": 120, "mop.work_from": 10, "mop.work_to": 19,
@@ -55,7 +56,7 @@ REFUSE = re.compile(r"(?:решил\w*|передумал\w*)\s+не\b|\bне\s+
                     r"\bуже не\s+(?:нужно|надо)|неактуальн|передумал|отказыва\w*|откажемся|нашли (?:другого|других|исполнител)|"
                     r"уже (?:сделали|заказали)|в другой раз|отложил\w*|откладыва\w*", re.I)
 CLOSING = re.compile(r"^(?:(?:спасибо|спс|благодар\w*|большое|вам|хорошо|ок(?:ей)?|okay|ok|понял\w*|ясно|принято|договорились|"
-                     r"до свидания|всего доброго|рахмет|ага|угу|👍|🙏|👌)[\s!.,)👍🙏👌]*)+$", re.I)
+                     r"до свидания|всего доброго|рахмет|ага|угу|[👍🙏👌🤝❤😊🙂👏💪✅🔥🥰😍💯])[\s!.,)👍🙏👌🤝❤😊🙂👏💪✅🔥🥰😍💯\ufe0f\U0001F3FB-\U0001F3FF]*)+$", re.I)
 
 
 def refused(msgs: list) -> bool:
@@ -188,7 +189,7 @@ def parse(hist: dict) -> dict:
         else:
             u = users.get(sid) or {}
             client = (u.get("connector") or u.get("type") == "extranet") and not chats.is_out(text)
-            who = "client" if client else "out"
+            who = "system" if chats.is_auto(text) else "client" if client else "out"
         params = m.get("params") if isinstance(m.get("params"), dict) else {}
         fids = params.get("fileId") or []
         kinds = [files.get(str(i), "file") for i in fids]
@@ -208,11 +209,21 @@ def parse(hist: dict) -> dict:
 
 
 def _history(chat_id: int) -> list:
-    """Вся переписка чата (последние 50), а не один диалог: Битрикс режет переписку на диалоги, и без этого
-    клиент, писавший неделю назад, выглядит новым (HEAD 03.12 «агенты будут понимать контекст?»)."""
+    """Вся переписка чата, а не один диалог: Битрикс режет переписку на диалоги, и без этого
+    клиент, писавший неделю назад, выглядит новым (HEAD 03.12 «агенты будут понимать контекст?»).
+    Пока диалог никто не взял, Битрикс каждые 10 минут пишет «Обращение перенаправлено…» — за ночь это целая страница в 50
+    сообщений без единого живого. Поэтому листаем назад, пока не наберём HISTORY_REAL живых (не больше HISTORY_PAGES страниц)."""
     from . import replyctx
-    j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
-    return replyctx.from_dialog(j["result"]) if isinstance(j, dict) and isinstance(j.get("result"), dict) else []
+    out, last = [], None
+    for _ in range(HISTORY_PAGES):
+        j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50, **({"LAST_ID": last} if last else {})}, fresh=True)
+        page = replyctx.from_dialog(j["result"]) if isinstance(j, dict) and isinstance(j.get("result"), dict) else []
+        out = replyctx.merge(page, out)
+        ids = [m["id"] for m in page if m["id"]]
+        if len(page) < 50 or not ids or min(ids) == last or sum(m["who"] != "system" for m in out) >= HISTORY_REAL:
+            break
+        last = min(ids)
+    return out
 
 
 HISTORY = _history  # тесты подменяют

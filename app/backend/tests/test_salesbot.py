@@ -536,3 +536,54 @@ def test_junk_lead_silent(client, monkeypatch):
     monkeypatch.setattr(sb, "take_answered", lambda *a: [])
     sb.run()
     assert seen == [True]
+
+
+GREET = "=== Исходящее сообщение, автор: Телефон ===\nЗдравствуйте! Вас приветствует творческое объединение ARTGAME\n[URL]https://www.instagram.com/p/Dg3L4fmAfVR/[/URL]"
+AD = "Здравствуйте! Хочу получить консультацию\n[URL]https://www.instagram.com/p/Dg3L4fmAfVR/[/URL]"
+
+
+@pytest.mark.parametrize("greet_first", [True, False])
+@pytest.mark.parametrize("hour,minute,after", [(21, 3, 2), (18, 33, 6)])   # лид 7263 — вечером, 7259 — в рабочее время
+def test_ad_auto_greeting_is_not_a_human(env, monkeypatch, greet_first, hour, minute, after):
+    """24.12, лиды 7259/7263/7187: автоприветствие WhatsApp до или после сообщения клиента — бот всё равно отвечает."""
+    tgs, sent = env
+    at = t(30, hour, minute)
+    pair = [("client", GREET, at), ("client", AD, at)]
+    h = hist([("system", "Переданы данные: " + WZ, at)] + (pair if greet_first else pair[::-1]))
+    monkeypatch.setattr(sb, "HISTORY", lambda cid: sb.parse(h)["msgs"])
+    out = go(h, t(30, hour, minute + after))
+    assert len(sent) == 1 and "городе" in sent[0][1], out
+
+
+def test_auto_greeting_regex():
+    from artgame import chats
+    assert chats.is_auto(GREET)
+    assert chats.is_auto("=== Исходящее сообщение, автор: Телефон ===\nВас приветствует творческое объединение ARTGAME!")
+    for x in (GREET.split("\n[URL]")[0] + ". В каком городе объект?",
+              GREET.replace("автор: Телефон", "автор: Битрикс24 (Тарапата Анна Сергеевна)"),
+              "=== Исходящее сообщение, автор: Телефон ===\nДобрый день! Пришлю расчёт сегодня", AD):
+        assert not chats.is_auto(x), x
+    h = hist([("client", AD, t(30, 11)), ("client", GREET, t(30, 11))])
+    assert chats.last_client_wait(h) == t(30, 11)   # «Сегодня» тоже видит, что клиент ждёт
+
+
+def test_goodbye_emoji_is_not_waiting():
+    from artgame import hot
+    for x in ("🤝🤝🤝", "👍🏻", "Спасибо ❤️"):
+        p = sb.parse(hist([("client", "На лето", t(30, 11)), ("mop", "Хорошо, обращайтесь!", t(30, 11, 5)), ("client", x, t(30, 11, 10))]))
+        assert sb.closing(p["msgs"]) and hot.detect(p, V, t(30, 13)) is None, x
+    p = sb.parse(hist([("client", "Хочу роспись", t(30, 11)), ("client", "🤝", t(30, 11, 10))]))
+    assert hot.detect(p, V, t(30, 13))              # человек ещё не отвечал — горит
+
+
+def test_history_pages_through_queue_noise(monkeypatch):
+    """Битрикс забивает чат «Обращение перенаправлено…»: ответ менеджера глубже 50 сообщений бот обязан увидеть."""
+    allm = [{"id": 1, "author_id": 4565, "date": t(30, 10).isoformat(), "text": "Пришлю расчёт", "params": []}] + \
+           [{"id": i, "author_id": 0, "date": t(30, 11).isoformat(), "text": "Обращение перенаправлено", "params": []} for i in range(2, 80)]
+
+    def read(method, params, fresh=False):
+        ms = [m for m in allm if m["id"] < params.get("LAST_ID", 10**9)][-50:]
+        return {"result": {"messages": ms, "users": [{"id": 4565, "type": "user"}], "files": []}}
+    monkeypatch.setattr(sb.bx, "read", read)
+    got = sb._history(1)
+    assert len(got) == 79 and [m["text"] for m in got if m["who"] == "out"] == ["Пришлю расчёт"]

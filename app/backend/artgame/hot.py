@@ -73,7 +73,7 @@ def _day0(v: dict, now: datetime) -> datetime:
 
 def detect(p: dict, v: dict, now: datetime) -> dict | None:
     """p — salesbot.parse() с помеченными сообщениями бота. → {since, reason, text} или None."""
-    from .salesbot import waiting_since
+    from .salesbot import closing, waiting_since
     talk = [m for m in p["msgs"] if m["who"] in ("client", "out", "bot")]
     if not talk:
         return None
@@ -82,6 +82,8 @@ def detect(p: dict, v: dict, now: datetime) -> dict | None:
         return None   # только комментарии под постами: бот ответил под комментарием, в директ не пишем (HEAD 08.12)
     day0 = _day0(v, now)
     last_client = next((m["text"] for m in reversed(talk) if m["who"] == "client" and m["text"]), "")
+    if closing(p["msgs"]) and any(m["who"] == "out" for m in talk):
+        return None   # человек ответил, клиент попрощался («спасибо», 🤝) — не ждёт (24.12, лид 7187)
     wait = waiting_since(p["msgs"])
     if wait:
         start = max(wait, day0)
