@@ -7,7 +7,7 @@
 - Никто не взял — каждые hot.repeat_min (10) старая карточка удаляется, приходит новая (всегда внизу чата);
   через mop.reply_min (30) — всем МОП.
 - Не больше hot.max_repeat (3) карточек человеку на одного ждущего клиента (HEAD 23.12: за 14 дней ушло 8099 карточек на
-  95 диалогов — на шум перестали смотреть). После «Беру» счёт заново. Последняя карточка остаётся в чате.
+  95 диалогов — на шум перестали смотреть). После «Беру» и каждое утро счёт заново (24.12). Последняя карточка остаётся в чате.
 - Все получили свои три, а клиент так и ждёт — одно сообщение HEAD с кнопкой «Открыть диалог» (HEAD 23.12).
 - «Беру» — МОП становится ответственным за лид/сделку в Битриксе (HEAD 03.12 «Да, делай»), у остальных карточка
   меняется на «Взял …», напоминания им прекращаются. Взял, но не ответил — через hot.snooze_min (15) снова ему.
@@ -318,7 +318,7 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
             targets, every = mops, _v(v, "hot.repeat_min")
         else:
             targets, every = [by_bx.get(w["bx_user"]) or mops[0]], _v(v, "hot.repeat_min")
-        start = max(x for x in (w["opened_at"], w["taken_at"] if taker else None) if x)
+        start = max(x for x in (w["opened_at"], _day0(v, now), w["taken_at"] if taker else None) if x)
         silent = True                            # все получили свои карточки, и после последней прошёл ещё один срок
         for t in targets:
             c = conn.execute("SELECT max(sent_at) AS t, count(*) FILTER (WHERE sent_at >= %s) AS n FROM hot_cards "
@@ -340,19 +340,19 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
                 done.append(f"{w['session_id']}:{t['id']}")
                 silent = False
         if silent and lit >= _v(v, "mop.reply_min") - _v(v, "bot.mop_nudge_min"):
-            done += _tell_head(conn, w, now, taker["full_name"] if taker else "")
+            done += _tell_head(conn, w, now, max(w["opened_at"], _day0(v, now)), taker["full_name"] if taker else "")
     return done
 
 
-def _tell_head(conn, w: dict, now: datetime, taker: str) -> list[str]:
-    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание (HEAD 23.12).
+def _tell_head(conn, w: dict, now: datetime, start: datetime, taker: str) -> list[str]:
+    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание в день (HEAD 23.12).
     Только самому HEAD (ARTGAME_HEAD_TG_ID): роль head есть и у других, 24.12 каждое сообщение ушло четверым."""
     from .config import settings
     done = []
     for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL "
                           "AND (%s = 0 OR tg_id = %s)", (settings.head_tg_id, settings.head_tg_id)).fetchall():
         if conn.execute("SELECT 1 FROM hot_cards WHERE session_id=%s AND person_id=%s AND sent_at >= %s",
-                        (w["session_id"], h["id"], w["opened_at"])).fetchone():
+                        (w["session_id"], h["id"], start)).fetchone():
             continue
         text = card_text(w, now) + "\n" + (f"Взял(а) {html.escape(taker)}, но не ответил(а)." if taker else "Менеджерам напомнили, никто не взял.")
         kw = {"reply_markup": {"inline_keyboard": [[{"text": "💬 Открыть диалог", "url": w["url"]}]]}} if w.get("url") else {}

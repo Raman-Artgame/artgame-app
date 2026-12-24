@@ -134,6 +134,19 @@ def test_repeat_cap_then_head(tg):
     assert run(h3, t(30, 17, 45))["sent"] >= 1 and 1000 not in sends(calls, n)
 
 
+def test_repeat_cap_new_day(tg):
+    """24.12: клиент ждёт со вчера — утром счёт заново: до трёх каждому МОП и одно HEAD; ночью тишина."""
+    from datetime import timedelta
+    calls, bx = tg
+    from artgame import db
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM people WHERE tg_id=6001")
+    h = hist([("system", WZ, t(30, 15)), ("client", "Здравствуйте", t(30, 15))])
+    for k in range(0, 24 * 60, 5):
+        run(h, t(30, 15) + timedelta(minutes=k))
+    assert sends(calls) == [6000, 6000, 6000, 1000] * 2
+
+
 def test_taker_silent_then_head(tg):
     """Взяла и молчит: три напоминания ей, потом HEAD."""
     from datetime import timedelta
