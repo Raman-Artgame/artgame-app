@@ -11,7 +11,7 @@ import { Month } from './dealcard.jsx'
 import { PayDesk } from './pays.jsx'
 import { Projects } from './projects.jsx'
 import { LeadCard, Leads, Today, useToday } from './crm.jsx'
-import { Finance, MyPay, StockSpend } from './finance.jsx'
+import { AdvPay, Finance, MyPay, StockSpend } from './finance.jsx'
 import { Kit } from './kit.jsx'
 import { Production } from './production.jsx'
 import { Marketing } from './marketing.jsx'
@@ -170,11 +170,14 @@ function Main({ me, onMe, web, logout }) {
     if (t === 'mkt:adrep') { try { sessionStorage.setItem('artgame.mkt.v', 'adrep') } catch { /* */ } setTab('mkt'); return }
     if (t.startsWith('cand:')) { try { sessionStorage.setItem('artgame.team.v', 'hr'); sessionStorage.setItem('artgame.cand.open', t.slice(5)) } catch { /* */ } setTab('people'); return }   // Пульт → карточка кандидата (HEAD 01.12)
     if (t === 'people:hr' || t === 'people:co' || t === 'people:kpd') { try { sessionStorage.setItem('artgame.team.v', t.slice(7)) } catch { /* */ } setTab('people'); return }
+    if (t === 'advpay') {   // бот «Отметить оплату» аванса (HEAD 24.12): HEAD — в ФОТ, плательщик — в «Кабинет»
+      if (isHead) { setFinView('pay'); setTab('fin') } else setTab('mine')
+      let n = 0; const f = () => { const el = document.getElementById('advpay'); el ? el.scrollIntoView({ block: 'start' }) : ++n < 20 && setTimeout(f, 300) }; setTimeout(f, 400); return }
     if (t === 'fin:cash' || t === 'fin:pay') { setFinView(t.slice(4)); setTab('fin'); return } if (t === 'fin') setFinView(null); if (t === 'design') setDesignView(null); setTab(t) }
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt(:\d+)?|review|shift|chat|fin:pay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt(:\d+)?|review|shift|chat|fin:pay|advpay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -195,6 +198,7 @@ function Main({ me, onMe, web, logout }) {
   // HEAD 08.11 (вечер): у художников и печати всё внизу одной лентой, в таком порядке — Сбор · Смена · Расход · Продакшн ·
   // Проверка · Проекты · Учёба · Кабинет (у кого что есть). Склад — внутри «Расхода». «Мои» → «Кабинет».
   const worker = art || PRINT.has(role)
+  const advp = me.pays_advances && role !== 'head' ? <AdvPay /> : null   // «Оплачивает авансы» (HEAD 24.12): одобренные авансы — первыми в «Кабинете»
   const pays = me.pays && role !== 'head' ? [['pays', 'Оплаты']] : []   // «Вносит оплаты клиентов» (HEAD 10.11): любая сделка
   const tabs0 = worker ? [...(gipRole ? [['gip', 'Мои объекты']] : []), ...(KIT.has(role) ? [['kit', 'Сбор']] : []), ['shift', 'Смена'], ['expense', 'Расход'], ...pays,
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ...(CHECKERS.has(role) || gipRole ? [['review', 'Проверка']] : []), ['projects', 'Проекты'],
@@ -284,9 +288,9 @@ function Main({ me, onMe, web, logout }) {
         tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && isHead ? <Tabel /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
         tab === 'xt' ? <MyXTasks /> :
-        tab === 'mine' && mop ? <div className="mopcab"><Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
-        tab === 'mine' && (carp || mkt || !me.zones.length) ? <><Acting me={me} />{carp && !guest && <><MyPlan /><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
-        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <><Acting me={me} />{dz ? <Units /> : null}{(art || prn) && <MyPlan />}{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
+        tab === 'mine' && mop ? <div className="mopcab">{advp}<Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
+        tab === 'mine' && (carp || mkt || !me.zones.length) ? <>{advp}<Acting me={me} />{carp && !guest && <><MyPlan /><DaysOff /><MyMonth /></>}{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}</> : !me.zones.length && tab !== 'review' ? <div className="card muted">HEAD ещё не назначил зону.</div> :
+        tab === 'shift' ? <ShiftForm done={done} /> : tab === 'expense' ? <ExpenseForm done={done} /> : tab === 'mine' ? <>{advp}<Acting me={me} />{dz ? <Units /> : null}{(art || prn) && <MyPlan />}{(art || prn) && !guest && <DaysOff />}<MyMonth />{path}{team}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><MyPay /><MyIssued /><Feedback />{folds}<Mine /></> : <Review key={reviewView || 'all'} focus={reviewView} />}
     </div>
     <Nav tabs={menu} tab={tab} setTab={go} counts={counts} scroll={!isHead} groups={groups} />
   </>

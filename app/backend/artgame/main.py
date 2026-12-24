@@ -296,7 +296,7 @@ def profile(body: ProfileIn, p: dict = Depends(current_person)):
 def people(_: dict = Depends(require_head)):
     with db.pool.connection() as conn:
         rows = conn.execute(
-            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.can_gip, p.game, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, (SELECT jsonb_build_object('role', rc.to_role, 'on', rc.from_date) FROM role_changes rc WHERE rc.person_id=p.id AND rc.status='active' AND rc.applied_at IS NULL ORDER BY rc.from_date LIMIT 1) AS role_next, p.guest_until, p.onboard_from, p.photo_at, p.created_at AS since, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
+            """SELECT p.id, p.full_name, p.tg_username, p.role_code, p.status, p.bitrix_user_id, p.city, p.phone, p.birth_date, p.last_name, p.first_name, p.middle_name, p.emergency_name, p.emergency_phone, p.clothes_size, p.profile_at, p.nickname, p.extra_roles, p.reels, p.extra_tasks, p.pays, p.pays_advances, p.can_gip, p.game, p.mkt_job, p.acting_role, p.acting_since, p.acting_promo, p.acting_note, p.print_exam_on, p.hour_rate, (SELECT jsonb_build_object('role', rc.to_role, 'on', rc.from_date) FROM role_changes rc WHERE rc.person_id=p.id AND rc.status='active' AND rc.applied_at IS NULL ORDER BY rc.from_date LIMIT 1) AS role_next, p.guest_until, p.onboard_from, p.photo_at, p.created_at AS since, (SELECT max(c.hired_at) FROM candidates c WHERE c.person_id=p.id) AS hired_at,
                       coalesce(array_agg(z.zone_code ORDER BY z.zone_code) FILTER (WHERE z.zone_code IS NOT NULL), '{}') AS zones
                FROM people p LEFT JOIN person_zones z ON z.person_id = p.id
                GROUP BY p.id ORDER BY p.created_at""").fetchall()
@@ -322,6 +322,7 @@ class AssignIn(BaseModel):
     extra_tasks: bool | None = None  # «Доп. задания от HEAD» (HEAD 05.12, пока только Глебу)
     can_gip: bool | None = None      # «Может быть куратором ГИП» (HEAD 05.12): кроме Главного, Про и Мастера печати
     game: bool | None = None         # «Игра (тест)» (HEAD 10.12): открыть вкладку «Игра»; ставит только лично HEAD
+    pays_advances: bool | None = None   # «Оплачивает авансы» (HEAD 24.12: Дмитрий Яковлев): одобренный аванс — ему в бот; ставит лично HEAD
     pays: bool | None = None         # «Вносит оплаты клиентов» (HEAD 10.11): вкладка «Оплаты», любая сделка, с чеком
     acting_role: str | None = None   # и.о. (HEAD 09.11): "" — снять; права новой роли, ставка прежняя
     acting_promo: date | None = None  # день повышения (напр. 15.12 — день рождения команды)
@@ -397,6 +398,11 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
                 raise HTTPException(403, "игру открывает только HEAD лично")
             conn.execute("UPDATE people SET game=%s, updated_at=now() WHERE id=%s", (body.game, person_id))
             db.audit(conn, head["id"], "game_access", "people", person_id, {"on": body.game})
+        if body.pays_advances is not None:
+            if not is_owner(head):
+                raise HTTPException(403, "оплату авансов назначает только HEAD лично")
+            conn.execute("UPDATE people SET pays_advances=%s, updated_at=now() WHERE id=%s", (body.pays_advances, person_id))
+            db.audit(conn, head["id"], "pays_advances", "people", person_id, {"on": body.pays_advances})
         if body.can_gip is not None:
             conn.execute("UPDATE people SET can_gip=%s, updated_at=now() WHERE id=%s", (body.can_gip, person_id))
         if body.acting_role is not None:
@@ -423,7 +429,7 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
             for z in body.zones:
                 conn.execute("INSERT INTO person_zones (person_id, zone_code) VALUES (%s,%s)", (person_id, z))
         db.audit(conn, head["id"], "assign", "people", person_id, body.model_dump(mode="json", exclude_none=True))
-        return conn.execute("SELECT id, role_code, status, extra_roles, reels, extra_tasks, pays, can_gip, game, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
+        return conn.execute("SELECT id, role_code, status, extra_roles, reels, extra_tasks, pays, pays_advances, can_gip, game, mkt_job, acting_role, acting_since, acting_promo, acting_note, print_exam_on, hour_rate, full_name, first_name, last_name, nickname FROM people WHERE id=%s", (person_id,)).fetchone()
 
 
 @app.get("/api/constants")

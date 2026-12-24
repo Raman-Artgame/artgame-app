@@ -40,6 +40,10 @@ const wide = p => p.evaluate(() => document.documentElement.scrollWidth <= windo
   const now = new Date(), ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
   const me = ((x => x.rows || x)(await call(1000, '/fin/payees'))).find(x => x.name === 'Аванс Ерлан')
   await call(1000, `/fin/payroll/${ym}/accrual`, { payee_id: me.id, amount: 80000, detail: 'работа за месяц' })
+  // HEAD 24.12: платит авансы Дмитрий Яковлев — галочка «Оплачивает авансы» (ставит лично HEAD)
+  const dm = await call(7400, '/register', { full_name: 'Дмитрий Яковлев' })
+  await call(1000, `/people/${dm.id}`, { role_code: 'carpenter', zones: [] })
+  await call(1000, `/people/${dm.id}`, { pays_advances: true })
 
   // 1. Сотрудник: «можно до 80 000», больше — кнопка не нажимается, 30 000 — уходит HEAD
   const w = await open(b, 7300)
@@ -74,19 +78,30 @@ const wide = p => p.evaluate(() => document.documentElement.scrollWidth <= windo
   await box.getByText('✓ одобрен').waitFor()
   assert.ok(await wide(h), 'Пульт шире экрана')
 
-  // 3. HEAD: «Выплатить в ФОТ» → блок «Просят аванс» первым → наличными → «Выплачено»
+  // 3. HEAD: «Выплатить в ФОТ» → блок «Просят аванс» первым, видно «ушло на оплату» (Дмитрию — в бот)
+  await box.getByText(/ушло на оплату/).waitFor()
   await box.getByRole('button', { name: 'Выплатить в ФОТ ›' }).click()
   const adv = h.locator('.card.advasks')
   await adv.waitFor()
+  await adv.getByText(/ушло на оплату/).waitFor()
   assert.ok(await h.evaluate(() => { const c = [...document.querySelectorAll('.card')]; return c.findIndex(x => x.classList.contains('advasks')) < c.findIndex(x => x.textContent.includes('К выплате в понедельник')) }), 'запросы — выше понедельника')
-  await adv.getByRole('button', { name: /Выплатить 30\s000/ }).click()
-  await adv.getByRole('button', { name: 'Наличными' }).click()
-  await h.screenshot({ path: `${shots}/avans-5-fot.png` })
-  assert.ok(await wide(h), 'ФОТ шире экрана')
-  await adv.getByRole('button', { name: /Выплачено 30\s000/ }).click()
-  await adv.waitFor({ state: 'detached' })
-  // ручной блок «Аванс» — в любой день, у Ерлана «можно» 50 000
+
+  // 3б. Дмитрий: бот «Отметить оплату» (/?go=advpay) → «Кабинет», «Авансы к оплате» сверху → наличными → «Выплачено»
+  const dp = await open(b, 7400)
+  await dp.goto('http://127.0.0.1:4173/?go=advpay')
+  const ap = dp.locator('#advpay')
+  await ap.getByText('Авансы к оплате').waitFor()
+  await ap.getByRole('button', { name: /Выплатить 30\s000/ }).click()
+  await ap.getByRole('button', { name: 'Наличными' }).click()
+  await dp.screenshot({ path: `${shots}/avans-5-dmitriy.png` })
+  assert.ok(await wide(dp), '«Авансы к оплате» шире экрана')
+  await ap.getByRole('button', { name: /Выплачено 30\s000/ }).click()
+  await ap.getByText('✓ Всё одобренное оплачено.').waitFor()
+  // у HEAD запрос ушёл из ФОТ; ручной блок «Аванс» — в любой день, у Ерлана «можно» 50 000
+  await h.goto('http://127.0.0.1:4173/?go=fin:pay'); await h.locator('.card.advance').first().waitFor()
+  assert.strictEqual(await h.locator('.card.advasks').count(), 0, 'оплаченный не висит у HEAD')
   const manual = h.locator('.card.advance').last()
+  await manual.locator('select option', { hasText: 'Аванс Ерлан' }).first().waitFor({ state: 'attached' })
   const opt = await manual.locator('select option', { hasText: 'Аванс Ерлан' }).getAttribute('value')
   assert.match(await manual.locator(`select option[value="${opt}"]`).textContent(), /можно 50\s000/)
 

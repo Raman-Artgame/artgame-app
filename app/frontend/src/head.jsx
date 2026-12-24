@@ -186,7 +186,7 @@ export function Pulse({ me, pulse, go }) {
         <p className="small muted">{new Date(x.created_at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })} · можно было {money(x.can_at_ask)}</p>
         {x.note && <p className="small said">«{x.note}»</p>}
         {x.status === 'asked' ? <div className="seg"><button className="mini" onClick={() => advDo(x, true)}>Одобрить</button><button className="ghost mini" onClick={() => advDo(x, false)}>Отказать</button></div>
-          : <div className="seg"><span className="small okc">✓ одобрен</span><button className="mini" onClick={() => go('fin:pay')}>Выплатить в ФОТ ›</button></div>}
+          : <div className="seg"><span className="small okc">✓ одобрен{x.payer_notified_at ? ' · ушло на оплату' : ''}</span><button className="mini" onClick={() => go('fin:pay')}>Выплатить в ФОТ ›</button></div>}
       </div>)}</div>}
       {a.act === 'contracts' && askOpen === (a.act || a.t) && <div className="crewasks">{p.contracts.map(x => <div key={x.id} className="crewask contractask">
         <b className="link" onClick={() => go('deal:' + x.deal_id)}>№ {x.deal_id} · {x.name}</b>

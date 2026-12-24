@@ -553,6 +553,11 @@ def main():
         print(f"payday={payday_remind()}")
     except Exception as ex:  # noqa: BLE001
         print(f"payday: {ex}")
+    try:   # HEAD 24.12: одобренный аванс — плательщику (Дмитрий Яковлев) в бот, один раз
+        from . import advances
+        print(f"advance_payers={advances.notify_payers()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"advance_payers: {ex}")
     try:   # HEAD 22.12: сроки «Задач от HEAD» — за день и после срока
         from . import xtasks
         print(f"xtasks={xtasks.remind()}")

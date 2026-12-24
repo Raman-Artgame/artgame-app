@@ -23,12 +23,19 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db
-from .deps import require_head
+from .deps import current_person, is_owner, require_head
 from .finance import GROUP_TITLE, TZ, _f, _receipt, add_ledger, compute, sync_payees
 from .work import active
 
 router = APIRouter(prefix="/api")
 OPEN = ("asked", "approved")
+
+
+def require_payer(p: dict = Depends(current_person)) -> dict:
+    """Платит аванс: HEAD или человек с галочкой «Оплачивает авансы» (HEAD 24.12: Дмитрий Яковлев)."""
+    if p["status"] != "active" or not (p["role_code"] == "head" or p.get("pays_advances")):
+        raise HTTPException(403, "head only")
+    return p
 
 
 def today() -> date:
@@ -80,14 +87,14 @@ def rows(conn, by: dict, ym: str, payee_id: int | None = None, person_id: int | 
 
 def _requests(conn, where: str, args=()) -> list[dict]:
     return conn.execute(f"""SELECT r.id, r.person_id, r.payee_id, r.period, r.amount, r.can_at_ask, r.note, r.status, r.reason, r.created_at,
-                                   r.decided_at, r.paid_at, pe.full_name AS name, pe.tg_id, d.full_name AS decided_name
+                                   r.decided_at, r.paid_at, r.payer_notified_at, pe.full_name AS name, pe.tg_id, d.full_name AS decided_name
                             FROM advance_requests r JOIN people pe ON pe.id=r.person_id LEFT JOIN people d ON d.id=r.decided_by
                             WHERE {where} ORDER BY r.created_at""", args).fetchall()
 
 
 def pending(conn) -> list[dict]:
     """Для Пульта: запросы, которые ждут HEAD (решить или выплатить)."""
-    return [{k: (float(x[k]) if k in ("amount", "can_at_ask") else x[k]) for k in ("id", "name", "amount", "can_at_ask", "note", "status", "created_at", "period")}
+    return [{k: (float(x[k]) if k in ("amount", "can_at_ask") else x[k]) for k in ("id", "name", "amount", "can_at_ask", "note", "status", "created_at", "period", "payer_notified_at")}
             for x in _requests(conn, "r.status = ANY(%s)", (list(OPEN),))]
 
 
@@ -114,7 +121,11 @@ class PayIn(BaseModel):
 
 
 @router.post("/fin/advances/pay")
-def pay(b: PayIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
+def pay(b: PayIn, bg: BackgroundTasks, p: dict = Depends(require_payer)):
+    if p.get("_view_as"):
+        raise HTTPException(403, "режим просмотра")
+    if p["role_code"] != "head" and not b.request_id:
+        raise HTTPException(403, "Без запроса аванс выплачивает только HEAD")
     with db.pool.connection() as conn:
         if conn.execute("SELECT 1 FROM fin_ledger WHERE client_uid=%s", (b.client_uid,)).fetchone():
             return {"ok": True, "repeat": True}
@@ -159,6 +170,11 @@ def pay(b: PayIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     if tg and tg["tg_id"]:
         how = "наличными — нажми «Получил», когда возьмёшь" if b.account == "cash" else "переводом" + (", чек — в «Мои выплаты»" if b.receipt else "")
         bg.add_task(_tell, tg["tg_id"], f"💸 Аванс {_money(amount)} выплачен {how}.\nОн вычтется из расчёта за месяц.")
+    from .config import settings
+    if settings.head_tg_id and not is_owner(p):   # HEAD 24.12: «после того как оплатили — мне в бот, что оплата произведена»
+        acc = "наличными" if b.account == "cash" else "переводом" + (" (чек в ФОТ)" if b.receipt else ", без чека")
+        bg.add_task(_send, settings.head_tg_id, f"✅ Аванс оплачен: <b>{escape(r['name'])}</b> — {_money(amount)}, {acc}.\nОплатил: {escape(p['full_name'])}.",
+                    [[{"text": "ФОТ", "web_app": {"url": settings.public_origin.rstrip("/") + "/?go=fin:pay"}}]])
     return {"ok": True, "ledger": row["id"], "left": room - amount}
 
 
@@ -178,6 +194,8 @@ def decide(rid: int, approve: bool, me: dict, reason: str | None = None) -> dict
             raise HTTPException(404 if not cur else 409, "нет такого запроса" if not cur else "Уже решено")
         db.audit(conn, me["id"], "advance_" + ("approve" if approve else "reject"), "advance_requests", rid, {"amount": float(r["amount"])})
         who = conn.execute("SELECT full_name, tg_id FROM people WHERE id=%s", (r["person_id"],)).fetchone()
+    if approve:
+        notify_payers()
     if who and who["tg_id"]:
         _tell(who["tg_id"], f"✅ Аванс {_money(r['amount'])} одобрен. Придёт сообщение, когда выплатят." if approve else
               f"Аванс {_money(r['amount'])} не одобрен." + (f"\nПричина: {escape(r['reason'])}" if r["reason"] else "") + "\nВопросы — в «Диалог с HEAD».")
@@ -205,6 +223,51 @@ def on_button(chat_id: int, data: str):
     except HTTPException as e:
         return (str(e.detail)[:150], None)
     return ((f"Одобрено: {r['name']}, {_money(r['amount'])}. Выплатить — ФОТ → «Аванс»" if ok else f"Отказано: {r['name']}"), None)
+
+
+# ---------- плательщик (HEAD 24.12): одобрено → Дмитрию Яковлеву в бот «оплатить» → оплатил → HEAD в бот ----------
+
+def payers(conn) -> list[dict]:
+    return conn.execute("""SELECT id, full_name, tg_id FROM people WHERE pays_advances AND status='active' AND tg_id IS NOT NULL
+                           ORDER BY id""").fetchall()
+
+
+def notify_payers() -> int:
+    """Каждый одобренный и ещё не выплаченный аванс — плательщику в бот один раз (и одобренные до выкладки 24.12).
+    Отметка ставится в той же строке до отправки: два прохода подряд второй раз не шлют."""
+    from .config import settings
+    sent = 0
+    with db.pool.connection() as conn:
+        to = payers(conn)
+        if not to:   # плательщик не назначен или не в боте — пусть не теряется: HEAD лично
+            to = [{"tg_id": settings.head_tg_id}] if settings.head_tg_id else []
+        if not to:
+            return 0
+        with conn.transaction():
+            rs = conn.execute("""UPDATE advance_requests r SET payer_notified_at=now() FROM people pe
+                                 WHERE pe.id=r.person_id AND r.status='approved' AND r.payer_notified_at IS NULL
+                                 RETURNING r.id, r.amount, r.note, r.decided_at, pe.full_name""").fetchall()
+    url = settings.public_origin.rstrip("/") + "/?go=advpay"
+    for r in rs:
+        text = (f"💸 <b>Оплатить аванс</b>: {escape(r['full_name'])} — <b>{_money(r['amount'])}</b>\n"
+                f"Одобрил HEAD" + (f" {r['decided_at'].astimezone(TZ):%d.%m}" if r["decided_at"] else "")
+                + (f"\nКомментарий: {escape(r['note'])}" if r["note"] else "")
+                + "\nКогда переведёшь — нажми «Отметить оплату» и приложи чек.")
+        for x in to:
+            _send(x["tg_id"], text, [[{"text": "Отметить оплату", "web_app": {"url": url}}]])
+        sent += 1
+    return sent
+
+
+@router.get("/advance/to-pay")
+def to_pay(p: dict = Depends(require_payer)):
+    """Одобренные авансы к оплате — для плательщика (в «Кабинете») и HEAD."""
+    with db.pool.connection() as conn:
+        req = [{k: (float(x[k]) if k in ("amount", "can_at_ask") else x[k]) for k in
+                ("id", "name", "amount", "can_at_ask", "note", "status", "created_at", "decided_at", "decided_name", "period")}
+               for x in _requests(conn, "r.status='approved'")]
+        accounts = conn.execute("SELECT code, title FROM fin_accounts WHERE active ORDER BY sort").fetchall()
+    return {"requests": req, "accounts": accounts}
 
 
 # ---------- сотрудник: «Мои выплаты» → «Запросить аванс» ----------

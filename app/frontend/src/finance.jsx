@@ -581,8 +581,20 @@ function PayHow({ v, setV, bank, acc, setAcc, hasCash }) {
 
 const dt = x => new Date(x).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Almaty' })
 
+// Одобренные авансы к оплате — для того, кто платит (HEAD 24.12: Дмитрий Яковлев, галочка «Оплачивает авансы»):
+// в «Кабинете», кнопка бота «Отметить оплату» ведёт сюда. Оплатил → сотруднику и HEAD в бот.
+export function AdvPay() {
+  const [a, setA] = useState(null)
+  const [e, setE] = useState('')
+  const load = () => api('/advance/to-pay').then(setA, () => setA(false))
+  useEffect(() => { load() }, [])
+  if (!a) return null
+  if (!a.requests.length) return <div className="card advance advasks" id="advpay"><h3>Авансы к оплате</h3><p className="small muted">✓ Всё одобренное оплачено.</p></div>
+  return <><AdvanceAsks d={{ accounts: a.accounts }} a={a} reload={load} title="Авансы к оплате" />{e && <p className="small why">{e}</p>}</>
+}
+
 // Запросы аванса от сотрудников (HEAD 13.12): одобрить / отказать, одобренное — выплатить. Стоит первым в ФОТ, пока есть запросы.
-function AdvanceAsks({ d, a, reload, onPaid }) {
+function AdvanceAsks({ d, a, reload, onPaid, title }) {
   const [e, setE] = useState('')
   const [payNow, setPayNow] = useState(null)   // id запроса, который выплачиваем
   const [v, setV] = useState({ cash: false, receipt: '' })
@@ -601,12 +613,12 @@ function AdvanceAsks({ d, a, reload, onPaid }) {
     api('/fin/advances/pay', { method: 'POST', dedupe: true, body: { client_uid: uuid(), request_id: q.id, account: v.cash ? 'cash' : acc, receipt: v.cash ? null : v.receipt || null } })
       .then(() => { setPayNow(null); setV({ cash: false, receipt: '' }); reload(); onPaid && onPaid() }, err(setE)).finally(() => setBusy(false))
   }
-  return <div className="card advance advasks">
-    <div className="head"><h3>Просят аванс</h3><b className="nowrap">{money(a.requests.reduce((n, q) => n + q.amount, 0))}</b></div>
+  return <div className="card advance advasks" id="advpay">
+    <div className="head"><h3>{title || 'Просят аванс'}</h3><b className="nowrap">{money(a.requests.reduce((n, q) => n + q.amount, 0))}</b></div>
     {e && <p className="small why">{e}</p>}
     {a.requests.map(q => <div key={q.id} className="crewask">
       <div className="row"><div><b>{q.name}</b> · {money(q.amount)}
-        <div className="small muted">{dt(q.created_at)} · можно было {money(q.can_at_ask)}{q.status === 'approved' ? ` · ✓ одобрил ${q.decided_name || 'HEAD'}` : ''}</div></div>
+        <div className="small muted">{dt(q.created_at)} · можно было {money(q.can_at_ask)}{q.status === 'approved' ? ` · ✓ одобрил ${q.decided_name || 'HEAD'}` + (q.payer_notified_at ? ' · ушло на оплату' : '') : ''}</div></div>
         <span className={'small nowrap ' + (q.status === 'approved' ? 'okc' : 'why')}>{q.status === 'approved' ? 'выплатить' : 'ждёт решения'}</span></div>
       {q.note && <p className="small said">«{q.note}»</p>}
       {q.status === 'asked' && <div className="seg"><button className="mini" onClick={() => decide(q, true)}>Одобрить</button><button className="ghost mini" onClick={() => decide(q, false)}>Отказать</button></div>}
