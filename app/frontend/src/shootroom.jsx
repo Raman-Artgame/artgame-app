@@ -48,11 +48,20 @@ export function ShootRoom({ id, onChanged }) {
     .then(() => { setNote({}); load(); window.dispatchEvent(new Event('artgame:pulse')); onChanged && onChanged() }, fail)
   const resend = x => api(`/mkt/ideas/${x.id}`, { method: 'POST', body: { title: x.title, text: ed[x.id], kind: 'reels', object_id: s.object_id, doc_url: x.doc_url || null } })
     .then(() => api(`/mkt/ideas/${x.id}/submit`, { method: 'POST' })).then(() => { setEd({}); load() }, fail)
+  const assign = pid => api(`/shoots/${id}/assign`, { method: 'POST', body: pid ? { person_id: pid } : {} }).then(done, fail)
   const addGo = () => { let b; try { b = scenBody(add) } catch (e) { return setMsg(e.message) }
     api(`/shoots/${id}/scenarios`, { method: 'POST', body: b }).then(r => { setAdd(null); done(r) }, fail) }
   const gipSt = s.status === 'proposed' ? (s.alt_date ? `ГИП предлагает ${dm(s.alt_date)}${s.alt_note ? ': ' + s.alt_note : ''}` : 'ждёт ГИП') : s.status === 'done' ? 'снято' : s.status === 'cancelled' ? 'отменена' : 'дата подтверждена'
   return <div className="shroom">
     <div className="small"><b>Дата:</b> {dm(s.shoot_date)}{s.at_time ? ' · ' + s.at_time : ''} · <span className={s.status === 'proposed' ? 'why' : 'okc'}>{gipSt}</span>{d.gip ? ` · ГИП ${d.gip}` : s.object_id ? ' · ГИП нет — подтверждает HEAD' : ''}</div>
+    {s.wish && <div className="small"><b>Агентство хочет снять:</b> {s.wish}</div>}
+    {(s.shooter_id || d.can_assign) && <div className="small"><b>Снимается:</b> {s.shooter_id
+      ? <span className={s.shooter_answer === 'yes' ? 'okc' : 'why'}>{d.shooter}{s.shooter_answer === 'yes' ? ' ✅' : s.shooter_answer === 'no' ? ' — не сможет' + (s.shooter_note ? ': ' + s.shooter_note : '') : ' — ждём ответ в боте'}</span>
+      : <span className="why">куратор ГИП ещё не решил</span>}</div>}
+    {d.can_assign && <div className="pair"><select aria-label="Назначить на съёмку" value="" onChange={e => e.target.value && assign(+e.target.value)}>
+      <option value="">{s.shooter_id ? 'Другого…' : 'Кого?'}</option>
+      {d.crew.filter(c => c.id !== s.shooter_id).map(c => <option key={c.id} value={c.id}>{c.full_name}{c.id === d.me ? ' (я)' : ''}</option>)}</select>
+      {s.shooter_id !== d.me && <button className="mini" onClick={() => assign(null)}>Снимаюсь сам</button>}</div>}
     {d.acks?.who.length > 0 && <div className="small"><b>Исполнители:</b> {d.acks.ready
       ? <span className="okc">✅ Принято — можно выезжать</span>
       : <span className="why">⏳ Ожидаем подтверждения: {d.acks.who.filter(w => !w.ok).map(w => w.name + (w.stale ? ' (ТЗ или дата изменились после его «Принято»)' : '')).join(', ')}</span>}</div>}

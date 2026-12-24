@@ -92,4 +92,7 @@ def test_shoots_mine(client, monkeypatch):
     assert b["id"] in [x["id"] for x in head["items"]] and a["id"] not in [x["id"] for x in head["items"]]
     assert client.post(f"/api/shoots/{a['id']}/answer", json={"ok": True}, headers=hdr(2111)).json()["ok"]
     gip = client.get("/api/shoots/mine", headers=hdr(2111)).json()
-    assert gip["waiting"] == 0 and gip["items"][0]["status"] == "planned"
+    assert gip["waiting"] == 1 and gip["items"][0]["status"] == "planned"     # HEAD 24.12: ещё решить, кто снимается
+    client.post(f"/api/shoots/{a['id']}/assign", json={}, headers=hdr(2111))
+    gip = client.get("/api/shoots/mine", headers=hdr(2111)).json()
+    assert gip["waiting"] == 0 and gip["items"][0]["shooter_answer"] == "yes"

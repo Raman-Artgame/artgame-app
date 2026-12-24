@@ -2468,9 +2468,9 @@ body.web .partywrap { max-width: 760px; }
 .xtasks .xtask { margin: 10px 0; border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--r2); background: var(--alt); scroll-margin-top: 12px; }
 .xtasks .xtask.on { border-left-color: var(--accent); }
 .xtasks .xtask.late { border-left-color: var(--hot); background: linear-gradient(90deg, var(--hotbg), var(--alt) 45%); }
-.xtasks button.xhead { display: grid; gap: 6px; width: 100%; margin: 0; padding: 12px 14px; background: none; border: 0; box-shadow: none; color: var(--text); text-align: left; font-weight: 400; }
+.xtasks button.xhead { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; width: 100%; margin: 0; padding: 12px 14px; background: none; border: 0; box-shadow: none; color: var(--text); text-align: left; font-weight: 400; }
 .xtasks .xhead .row { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; border: 0; padding: 0; }
-.xtasks .xhead .row b { min-width: 0; overflow-wrap: anywhere; } .xtasks .xhead .tag { flex: none; margin: 0; }
+.xtasks .xhead .row > b { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; } .xtasks .xhead .tag { flex: none; margin: 0; }
 .xtasks .xmeta { display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .xtasks .xbar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; } .xtasks .xbar i { display: block; height: 100%; background: var(--ok); }
 .xtasks .xbody { padding: 2px 14px 14px; overflow-wrap: anywhere; } .xtasks .xdescr { white-space: pre-wrap; }

@@ -116,7 +116,7 @@ def test_advance_payer_gets_approved_and_head_gets_paid(client, team, monkeypatc
     old = ask(2000).json()["id"]
     with db.pool.connection() as c:
         c.execute("UPDATE advance_requests SET status='approved', decided_at=now() WHERE id=%s", (old,))
-    # Дмитрий Яковлев — художник-саппорт? Нет: заводим его, галочку ставит миграция 213 по имени / HEAD лично
+    # Дмитрий Яковлев: галочку «Оплачивает авансы» ставит миграция 214 по имени или лично HEAD
     pid = client.post("/api/register", json={"full_name": "Дмитрий Яковлев"}, headers=hdr(7700)).json()["id"]
     client.post(f"/api/people/{pid}", json={"role_code": "artist", "zones": ["mural"]}, headers=hdr(1000))
     with db.pool.connection() as c:   # второй HEAD (не лично Раман) галочку поставить не может

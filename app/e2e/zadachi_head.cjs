@@ -142,6 +142,19 @@ async function open(b, id, width = 390, path = '') {
   const t2 = await call(1000, '/xtasks', { person_id: g.id, title: 'Макет наклеек для кейсов', amount: 15000, due: day(1), steps: ['Вёрстка', 'Печать'] })
   const t3 = await call(1000, '/xtasks', { person_id: g.id, title: 'Обложка каталога', amount: 20000, due: day(2) })
   assert.ok(t2.id && t3.id)
+
+  // длинные названия (HEAD 24.12: «уходят в сторону»): переносятся, статус и полоса шагов — внутри карточки, у HEAD и у сотрудника
+  await call(7302, '/xtasks', { title: 'Вызов мастера мебельщика на студию и в шоп + изготовление стеллажей', due: day(0) })
+  await call(7302, '/xtasks', { title: 'Каталог изображений для обучения ИИ уровням сложности росписи', due: day(0), steps: ['Собрать', 'Разметить', 'Проверить'] })
+  await call(7302, '/xtasks', { title: 'Установка SSD-накопителей и обслуживание компьютеров https://example.com/ochen-dlinnaya-ssylka-bez-probelov-na-tovar', due: day(4) })
+  for (const w of [440, 390, 360]) for (const [who, pid, path] of [['HEAD', 1000, ''], ['Глеб', 7302, '?go=xt']]) {
+    const q = await open(b, pid, w, path)
+    const c = q.locator('.card.xtasks')
+    await c.getByText(/Каталог изображений/).waitFor()
+    await fits(q, `длинные названия, ${who}, ${w}`)
+    if (w === 390) await shot(q, c, `8-dlinnye-${pid === 1000 ? 'head' : 'gleb'}`)
+    await q.context().close()
+  }
   execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -q`, { input: `UPDATE extra_tasks SET due = current_date - 2 WHERE id=${t2.id};` })
   const pc = await open(b, 7302, 1440, `?go=xt:${t3.id}`)
   await pc.locator('.xtask.late').getByText(/просрочено/).waitFor()

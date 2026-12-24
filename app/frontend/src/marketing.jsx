@@ -1572,11 +1572,11 @@ function Shoots({ can }) {
 
 // Съёмка по подсказке: дата и время → предложение ГИП объекта (он подтверждает или называет другую дату в карточке проекта).
 function HintSheet({ x, onClose, onSaved }) {
-  const [b, setB] = useState({ shoot_date: '', at_time: '', note: '' })
+  const [b, setB] = useState({ shoot_date: '', at_time: '', note: '', wish: '' })
   const [sc, setSc] = useState({ doc_url: '', scenarios: [] })   // HEAD 22.12: ТЗ и сценарии — в той же отправке
   const [msg, setMsg] = useState('')
   const save = () => { if (!b.shoot_date) return setMsg('Поставь дату.'); let pk; try { pk = scenBody(sc) } catch (e) { return setMsg(e.message) }
-    api(`/objects/${x.object_id}/shoots`, { method: 'POST', body: { title: `${x.label}: ${x.title}`.slice(0, 200), shoot_date: b.shoot_date, at_time: b.at_time || null, note: b.note || null, ...pk } })
+    api(`/objects/${x.object_id}/shoots`, { method: 'POST', body: { title: `${x.label}: ${x.title}`.slice(0, 200), shoot_date: b.shoot_date, at_time: b.at_time || null, note: b.note || null, wish: b.wish.trim() || null, ...pk } })
       .then(onSaved, e => setMsg(e.message)) }
   const many = sc.doc_url.trim() || sc.scenarios.length
   return <Sheet title={`Съёмка · №${x.object_id} ${x.title}`} onClose={onClose}>
@@ -1585,10 +1585,11 @@ function HintSheet({ x, onClose, onSaved }) {
     <input type="date" value={b.shoot_date} onChange={e => setB({ ...b, shoot_date: e.target.value })} />
     <input placeholder="Время, например 11:00" value={b.at_time} onChange={e => setB({ ...b, at_time: e.target.value })} />
     <textarea rows={2} placeholder="Что нужно от бригады (необязательно)" value={b.note} onChange={e => setB({ ...b, note: e.target.value })} />
+    <input placeholder="Кого хотим снять (по желанию) — решит куратор ГИП" maxLength={300} value={b.wish} onChange={e => setB({ ...b, wish: e.target.value })} />
     <ScenFields v={sc} set={setSc} />
     {msg && <p className="small why">{msg}</p>}
     <button onClick={save}>{many ? 'Отправить: дату — ГИП, ТЗ и сценарии — HEAD' : 'Предложить ГИП'}</button>
-    <p className="small muted">ГИП объекта подтвердит дату или предложит другую, HEAD утвердит сценарии или вернёт с правкой. Ответы, правки и переписка — в карточке этой съёмки.</p>
+    <p className="small muted">Куратор ГИП объекта снимется сам, назначит человека с объекта или предложит другую дату. HEAD утвердит сценарии или вернёт с правкой. Ответы, правки и переписка — в карточке этой съёмки.</p>
   </Sheet>
 }
 
