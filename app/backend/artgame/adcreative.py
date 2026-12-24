@@ -204,3 +204,24 @@ def unapproved_count() -> int:
     """Для пульта HEAD: сколько объявлений тратит деньги без утверждённого креатива."""
     with db.pool.connection() as conn:
         return sum(1 for x in live_ads(conn) if not x["approved"])
+
+
+@router.get("/mkt/creatives")
+def creatives(p: dict = Depends(active)):
+    """Креативы таргета одним списком во вкладке «Реклама» (HEAD 24.12: «для таргета отдельную историю»).
+    Это те же публикации вида «Реклама» (kind='ad') — второго учёта нет: статус утверждения, бриф, разбор ИИ и связь с
+    объявлениями Meta остаются как были. По связанным объявлениям — расход, переписки и цена переписки за всё время."""
+    ads._see(p)
+    from .marketing import SQL, _out
+    with db.pool.connection() as conn:
+        rows = conn.execute(SQL + " WHERE m.kind='ad' AND m.status<>'cancelled' ORDER BY (m.status='pending') DESC, m.id DESC LIMIT 60").fetchall()
+        items = []
+        for r in rows:
+            x = _out(conn, r)
+            st = conn.execute("""SELECT sum(coalesce(spend_src, spend))::float AS spend, max(coalesce(currency_src, currency)) AS currency,
+                                        sum(messages + leads)::int AS msgs, min(day) AS first_day, max(day) AS last_day
+                                 FROM mkt_meta_ad_day WHERE ad_id = ANY(%s)""", (x["ad_ids"],)).fetchone() if x["ad_ids"] else None
+            x["stats"] = ({**st, "cpl": round(st["spend"] / st["msgs"], 2) if st["msgs"] else None,
+                           "first_day": str(st["first_day"]), "last_day": str(st["last_day"])} if st and st["spend"] is not None else None)
+            items.append(x)
+    return {"items": items, "can_new": p["role_code"] == "head" or p.get("mkt_job") in (None, "lead", "smm", "target")}

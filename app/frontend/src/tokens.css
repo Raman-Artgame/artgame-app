@@ -2638,3 +2638,11 @@ body.web .partywrap { max-width: 760px; }
 .shroom .shmsg.me { justify-self: end; }
 .scenf { display: grid; gap: 6px; }
 .scenf .scenone { display: grid; gap: 4px; }
+
+/* Креативы таргета (HEAD 24.12) */
+.creatives .mktadh button { margin: 0 }
+.crrow { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line, rgba(255,255,255,.08)); cursor: pointer; align-items: flex-start }
+.crthumbs { display: flex; gap: 4px; flex: 0 0 auto; max-width: 42%; flex-wrap: wrap; align-items: center }
+.crthumbs .mthumb { width: 44px; height: 44px }
+.crbody { flex: 1; min-width: 0 }
+.crbody b { overflow-wrap: anywhere }

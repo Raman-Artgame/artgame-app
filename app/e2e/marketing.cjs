@@ -287,7 +287,29 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   await call(1000, `/people/${ids[2950]}`, { role_code: 'marketer', zones: ['marketing'], mkt_job: 'target' })
   const t = await open(b, 2950)
   assert.deepStrictEqual(await t.locator('.mktnav button').allTextContents(), ['Реклама', 'Отчёты таргета', 'Контент-план', 'Медиа', 'Бренд'])
+  // HEAD 24.12: «Реклама» открывается на «Креативах» — макеты таргета своим списком, не среди рилс и сторис
+  await t.locator('.creatives').getByText('Креативов пока нет').waitFor()
+  await t.route('https://upload.example/**', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'drvBIGS' + r.request().url().split('/').pop().padStart(7, '0') }) }))
+  await t.locator('.creatives').getByRole('button', { name: '+ Креатив' }).click()
+  await t.locator('.sheetbox').getByPlaceholder('Например').fill('Роспись стен для бизнеса')
+  for (const n of ['maket1.jpg', 'maket2.jpg'])
+    await t.locator('.sheetbox label.mktup input[type=file]').first().setInputFiles({ name: n, mimeType: 'image/jpeg', buffer: fs.readFileSync(`${IMG}/wall_woman.jpg`) })
+  await t.locator('.sheetbox').getByText('Макеты · 2').waitFor()
+  await t.locator('.adbrief textarea').fill('Владельцы кафе и офисов, Астана, 25–55')
+  await t.locator('.adbrief').getByPlaceholder('10').fill('12')
+  await shot(t, 'mkt-26-target-new')
+  await t.locator('.sheetbox').getByRole('button', { name: 'Отправить HEAD на утверждение' }).click()
+  await t.locator('.sheetbox').getByText('Новый креатив').waitFor({ state: 'detached' })
+  while (await t.locator('.sheet').count()) { await t.locator('.sheetbox .x').first().click(); await t.waitForTimeout(400) }
+  await t.locator('.crrow', { hasText: 'Роспись стен для бизнеса' }).getByText(/у HEAD|на проверке/).waitFor()
+  await noScroll(t); await shot(t, 'mkt-26-creatives')
+  // в «Контент-плане» реклама не мешает публикациям
+  await t.locator('.mktnav').getByRole('button', { name: 'Контент-план' }).click()
+  await t.locator('.mktnorms').first().waitFor()
+  assert.strictEqual(await t.getByText('Роспись стен для бизнеса').count(), 0)
+  await t.locator('.mktnav').getByRole('button', { name: 'Реклама' }).click()
   // «Реклама»: таргетолог вносит расход по площадке и номер WhatsApp — появляется ссылка для объявления
+  await t.locator('.adtabs').getByRole('button', { name: 'Площадки' }).click()
   await t.locator('.mktad', { hasText: 'OLX' }).waitFor()
   await t.getByText('Указать').click()
   await t.locator('.sheetbox input').fill('7 705 123 45 67')
@@ -312,6 +334,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   psql(`INSERT INTO mkt_ig_media (id, kind, permalink, caption, posted_at, views) VALUES ('m1', 'REELS', 'https://instagram.com/reel/1', 'Роспись кафе за три дня', now() - interval '3 days', 12400), ('m2', 'FEED', 'https://instagram.com/p/2', 'Печать на стене в офисе', now() - interval '6 days', 3100)`)
   psql(`INSERT INTO mkt_settings (key, value) VALUES ('meta_last', json_build_object('at', now(), 'ok', true, 'errors', json_build_array())::text)`)
   await fresh(t)
+  await t.locator('.adtabs').getByRole('button', { name: 'Площадки' }).click()
   const mb = t.locator('.metabox')
   await mb.getByText('48 200 ₸').waitFor()
   await mb.getByText('подписчики (+30 за 7 дн.)').waitFor()
@@ -323,6 +346,7 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   psql(`INSERT INTO mkt_meta_ad7 (ad_id, frequency) VALUES ('a1', 3.6)`)
   psql(`INSERT INTO mkt_ad_hints (rule, obj_id, title, text, advice) VALUES ('nolead', 'a1', 'Рилс кафе', 'Кампания «Роспись Астана», объявление «Рилс кафе»: за 7 дней потрачено 27 000 ₸ и ни одного обращения. Плановая цена заявки 5 000 ₸.', 'Остановить объявление или поменять креатив.')`)
   await fresh(t)
+  await t.locator('.adtabs').getByRole('button', { name: 'Площадки' }).click()
   await t.locator('.adhints').getByText('Тратит без обращений').waitFor()
   // подсказка про «Значения» — только HEAD (07.12, c2e6645): таргетолог её не видит
   assert.equal(await t.locator('.adhints').getByText(/подсказ\S* (пока )?молч/i).count(), 0)
@@ -343,14 +367,6 @@ const noScroll = async p => assert.ok(await p.evaluate(() => document.documentEl
   // «Объём месяца» на телефоне свёрнут в строку (HEAD 01.12) — раскрываем
   await t.locator('.mktnorms:not(.pillars) .mktnormsum').click()
   await t.locator('.mktnorm', { hasText: 'Рекламные кампании' }).waitFor()
-  await t.getByRole('button', { name: '+ Публикация' }).click()
-  assert.deepStrictEqual((await t.locator('.sheetbox .chips').nth(1).locator('button').first().waitFor(), await t.locator('.sheetbox .chips').nth(1).locator('button').allTextContents()), ['Реклама'])
-  await t.locator('.sheetbox').getByPlaceholder('Например').fill('Кампания: роспись фасадов, Астана')
-  await t.locator('.adbrief', { hasText: 'Бриф рекламы' }).waitFor()   // HEAD 07.12: бриф таргета до утверждения
-  await t.locator('.adbrief textarea').fill('Владельцы кафе, Астана, 25–55')
-  await t.locator('.adbrief').getByPlaceholder('10').fill('12')
-  await shot(t, 'mkt-26-target-new')
-  await t.locator('.sheetbox .x').click()
   // 9. «Бренд»: книга по главам, из главы к полке, агентству только готовые файлы
   await v.locator('.mktnav').getByRole('button', { name: 'Бренд' }).click()
   await v.locator('.bbch', { hasText: 'Ого, это делали ARTGAME' }).waitFor()

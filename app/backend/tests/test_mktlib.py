@@ -206,6 +206,26 @@ def test_ad_creative_saved_on_approve(client, team):
     assert FakeDrive.copied == [("drvban", f"{drive.MKT_READY_ID}/Реклама/2026-12", "Баннер.jpg")]
 
 
+def test_creatives_list(client, team):
+    """HEAD 24.12: креативы таргета своим списком в «Рекламе» — те же публикации вида «Реклама», с ценой заявки из Meta."""
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type)
+                     SELECT 951, gen_random_uuid(), 0, 'pub', 'Макет.jpg', 'image/jpeg', 1, 'drvm', id, 'ready', 'photo' FROM people LIMIT 1""")
+    ad = {"title": "Роспись для бизнеса", "kind": "ad", "plan_date": "2026-12-24", "file_ids": [951], "ad_brief": {"audience": "кафе", "budget_day": 10}}
+    x = client.post("/api/mkt/posts", json=ad, headers=hdr(2950)).json()
+    client.post(f"/api/mkt/posts/{x['id']}/submit", headers=hdr(2950))
+    d = client.get("/api/mkt/creatives", headers=hdr(2950)).json()
+    assert d["can_new"] and [i["title"] for i in d["items"]] == ["Роспись для бизнеса"] and d["items"][0]["stats"] is None
+    assert len(d["items"][0]["files"]) == 1
+    assert client.get("/api/mkt/creatives", headers=hdr(3000)).status_code == 403
+    with db.pool.connection() as c:
+        c.execute("UPDATE mkt_posts SET ad_ids=ARRAY['a1'], status='approved' WHERE id=%s", (x["id"],))
+        c.execute("""INSERT INTO mkt_meta_ad_day (ad_id, day, account, spend, currency, messages) VALUES
+                     ('a1', '2026-12-20', 'act_1', 30, 'USD', 4), ('a1', '2026-12-21', 'act_1', 10, 'USD', 4)""")
+    st = client.get("/api/mkt/creatives", headers=hdr(1000)).json()["items"][0]["stats"]
+    assert st["spend"] == 40 and st["msgs"] == 8 and st["cpl"] == 5 and st["currency"] == "USD"
+
+
 def test_library_project_category(client, team, monkeypatch):
     """HEAD 25.11: фильтр «Медиа» по утверждённой категории проекта из сделки (подкатегория уточняет)."""
     from artgame import bx

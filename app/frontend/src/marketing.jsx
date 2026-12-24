@@ -57,7 +57,7 @@ const ABOUT = {
   lead: 'Ты видишь всё. Публикации коллег сначала приходят тебе в «Проверку», после твоего «Проверено» уходят HEAD.' + PATH,
   smm: 'Веди «Контент-план»: каждая публикация — карточка с датой, текстом и материалом.\n• Сданный объект — плитка «ещё N в план»: открой и нажми «В план» у нужного.\n• Материал — в «Медиа», для сторис и закулисья — «Живое со смен».\n• После выхода — «Вышло» со ссылкой, через пару дней — просмотры и заявки в «Итог».' + PATH,
   stories: '1. «Сторис» → рамка → «Собрать сторис в этой рамке».\n2. «Фото» из «Медиа», «Элемент» и «Текст» из пака бренда.\n3. «В публикацию, на утверждение» → дата → «Сохранить» → «Отправить на утверждение».\n4. Выкладывай только утверждённое, после — «Вышло».',
-  target: '• «Реклама» — расход и заявки по площадкам.\n• Новая реклама — «Контент-план» → «+ Публикация», формат «Реклама». Запуск — только после «Утверждаю».\n• «Кодовое слово для заявок» — одно короткое слово: по нему считаются заявки.\n• Отчёт: «Отчёты таргета» → «+ Загрузить отчёт» → «Отправить HEAD».',
+  target: '• «Реклама» → «Креативы» → «+ Креатив»: загрузи макеты, заполни бриф, «Отправить HEAD на утверждение». Запуск в Ads Manager — только после «Утверждаю».\n• «Реклама» → «Кампании» — расход, заявки и цена заявки, «Сейчас в Meta» — связь объявлений с креативом.\n• «Кодовое слово для заявок» — одно короткое слово: по нему считаются заявки.\n• Отчёт: «Отчёты таргета» → «+ Загрузить отчёт» → «Отправить HEAD».',
   video: '1. «Съёмки»: сверху — съёмки на этой неделе, ниже все проекты месяца с подсказкой, что снять. Назначенные съёмки видны и в «Контент-плане» меткой 🎬.\n2. «Идеи» → «В работе»: утверждённый сценарий → «В съёмку» → дата → «Поставить съёмку».\n3. Сняли — там же «⬆ Загрузить снятое». Первый файл переводит сценарий в «Отснято» сам.' }
 
 export function Marketing({ me, pending }) {
@@ -89,7 +89,7 @@ export function Marketing({ me, pending }) {
       {job === 'lead' && <button className={view === 'check' ? 'on' : ''} onClick={() => setView('check')}>Проверка{toCheck ? <span>{toCheck}</span> : null}</button>}
       {tabs.map(([k, t]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{t}</button>)}
     </div>
-    {view === 'review' || view === 'check' ? <>{view === 'review' && <IdeaQueue key={'i' + tick} />}<Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /></> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads head={head} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
+    {view === 'review' || view === 'check' ? <>{view === 'review' && <IdeaQueue key={'i' + tick} />}<Review key={view + tick} lead={view === 'check'} onOpen={setOpen} /></> : view === 'media' ? <Media canUp={job !== 'target'} head={head} /> : view === 'brand' ? <Brand canPost={can.post && !can.onlyAd} onPublish={publishStory} /> : view === 'ads' ? <Ads key={'ads' + tick} head={head} onOpen={setOpen} onNew={() => setEdit({ kind: 'ad', plan_date: isoD(new Date()) })} /> : view === 'stats' ? <Stats /> : view === 'adrep' ? <AdReports /> : view === 'places' ? <Places /> : view === 'story' ? <StoryHome canPost onPublish={publishStory} /> :
       view === 'shoots' ? <Shoots can={can.shoot} /> : view === 'ideas' ? <Ideas can={can.idea} /> : <Plan key={view + tick} can={can.post} onOpen={setOpen} onNew={(dt, out) => setEdit({ ...(dt ? { plan_date: dt } : {}), ...(out ? { out: true } : {}) })} />}
     {edit && <Editor post={edit} onlyAd={can.onlyAd} onClose={() => setEdit(null)} onSaved={x => { setEdit(null); setOpen(x); reload() }} />}
     {open && !edit && <PostSheet post={open} head={head} mine={can.post && (can.all || open.author_id === me.id)} canResult={can.result} onClose={() => setOpen(null)} onEdit={() => setEdit(open)}
@@ -232,15 +232,45 @@ function AdChannels() {
 
 // «Реклама» целиком (HEAD 24.11: «чтобы у меня всегда была статистика по всем процессам и рекомендации у таргетолога»):
 // сверху подсказки «антислив», ниже — площадки, кампании Meta или отчёт за неделю/месяц.
-function Ads({ head }) {
-  const [tab, setTab] = useState('ch')
+function Ads({ head, onOpen, onNew }) {
+  const [tab, setTab] = useState('cr')
   return <>
-    <AdHints head={head} />
-    <AdLive head={head} />
-    <div className="chips adtabs">{[['ch', 'Площадки'], ['camp', 'Кампании'], ['rep', 'Отчёт']].map(([k, t]) =>
+    <div className="chips adtabs">{[['cr', 'Креативы'], ['ch', 'Площадки'], ['camp', 'Кампании'], ['rep', 'Отчёт']].map(([k, t]) =>
       <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}</div>
-    {tab === 'ch' ? <AdChannels /> : tab === 'camp' ? <AdCampaigns /> : <AdReport />}
+    {tab === 'cr' ? <Creatives head={head} onOpen={onOpen} onNew={onNew} /> : <>
+      <AdHints head={head} />
+      <AdLive head={head} />
+      {tab === 'ch' ? <AdChannels /> : tab === 'camp' ? <AdCampaigns /> : <AdReport />}</>}
   </>
+}
+
+// HEAD 24.12: «для таргета отдельную историю» — креативы своим списком во вкладке «Реклама», а не среди рилс и сторис.
+// Это те же публикации вида «Реклама» (бриф, разбор ИИ, «Утверждаю», связь с объявлениями Meta) — второго учёта нет.
+function Creatives({ head, onOpen, onNew }) {
+  const [d, setD] = useState(null)
+  const [f, setF] = useState('')
+  useEffect(() => { api('/mkt/creatives').then(setD, e => setD({ items: [], err: e.message })) }, [])
+  const cur = (s, n) => s.currency === 'USD' ? '$' + (+n).toLocaleString('ru-RU', { maximumFractionDigits: 2 }) : tg(n)
+  const GR = [['', 'Все'], ['wait', 'Ждут HEAD'], ['ok', 'Утверждены'], ['back', 'Вернул'], ['draft', 'Черновики']]
+  const grp = x => ['check', 'pending'].includes(x.status) ? 'wait' : ['approved', 'published'].includes(x.status) ? 'ok' : x.status === 'rejected' ? 'back' : 'draft'
+  const items = (d?.items || []).filter(x => !f || grp(x) === f)
+  return <div className="card creatives">
+    <div className="mktadh"><b>Рекламные креативы</b>{d?.can_new && <button className="mini" onClick={onNew}>+ Креатив</button>}</div>
+    <p className="small muted">{head ? 'Макеты таргета до запуска. Нажми на креатив — «Утверждаю» или «Вернуть».'
+      : 'Загрузи макеты (можно несколько сразу), заполни бриф и отправь HEAD. В Ads Manager запускай только после «Утверждаю». Цена заявки появится, когда креатив связан с объявлением Meta.'}</p>
+    <div className="chips">{GR.map(([k, t]) => <button key={k} className={f === k ? 'on' : ''} onClick={() => setF(k)}>{t}{k && d ? ` · ${d.items.filter(x => grp(x) === k).length}` : ''}</button>)}</div>
+    {!d ? <p className="muted">Загрузка…</p> : d.err ? <p className="small why">{d.err}</p> : !items.length ? <p className="small muted">{f ? 'Здесь пусто.' : 'Креативов пока нет. Нажми «+ Креатив».'}</p>
+      : items.map(x => <div key={x.id} className="crrow" onClick={() => onOpen(x)}>
+        <div className="crthumbs">{x.files.slice(0, 3).map(fl => <span key={fl.id} className="mthumb">{fl.thumb ? <img loading="lazy" src={fl.thumb} alt="" /> : <span>▶</span>}</span>)}
+          {x.files.length > 3 && <span className="small muted">+{x.files.length - 3}</span>}{!x.files.length && <span className="small muted">нет макета</span>}</div>
+        <div className="crbody">
+          <div className="mktadh"><b>{x.title}</b><span className={'badge ' + (ST[x.status]?.[1] || '')}>{ST[x.status]?.[0] || x.status}</span></div>
+          <div className="small muted">{[x.plan_date && 'запуск ' + dm(x.plan_date), x.ad_brief?.budget_day && `$${x.ad_brief.budget_day}/день`, x.author].filter(Boolean).join(' · ')}</div>
+          {x.status === 'rejected' && x.review_note && <div className="small why">{x.reviewer || 'HEAD'}: {x.review_note}</div>}
+          {x.stats ? <div className="small">В Meta: {cur(x.stats, x.stats.spend)} · заявок {x.stats.msgs} · <b>{x.stats.cpl != null ? cur(x.stats, x.stats.cpl) + ' за заявку' : 'заявок нет'}</b></div>
+            : ['approved', 'published'].includes(x.status) && <div className="small muted">Ещё не связан с объявлением Meta: «Кампании» → «Сейчас в Meta» → «Связать».</div>}
+        </div></div>)}
+  </div>
 }
 
 // HEAD 07.12: реклама запускается в Ads Manager, а креатив до запуска утверждают HEAD или Алина. Здесь — что крутится в Meta сейчас:
@@ -551,6 +581,8 @@ const CHS = { instagram: ['IG', '#d62976'], threads: ['@', '#e8e8ee'], tiktok: [
 const ChTag = ({ ch }) => { const [t, c] = CHS[ch] || CHS.other; return <i className="chtag" style={{ '--chc': c }} aria-label={ch}>{t}</i> }
 
 function Plan({ can, onOpen, onNew }) {
+  // HEAD 24.12: реклама — во вкладке «Реклама» → «Креативы», в контент-плане не мешает публикациям
+  const noAd = r => setD({ ...r, items: (r.items || []).filter(x => x.kind !== 'ad') })
   // HEAD 01.12: на телефоне шесть полосок закрывали план — свёрнуто в строку «отстаём по N из M», на компьютере раскрыто
   const [normsOpen, setNormsOpen] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 1100)
   const [ym, setYm] = useState(ymNow())
@@ -558,9 +590,9 @@ function Plan({ can, onOpen, onNew }) {
   const [view, setView] = useState(() => { try { return localStorage.getItem('mkt.planView') || 'month' } catch { return 'month' } })
   const [sel, setSel] = useState(null)
   const pick = v => { setView(v); try { localStorage.setItem('mkt.planView', v) } catch { /* без памяти */ } }
-  useEffect(() => { setD(null); setSel(null); api(`/mkt/posts?ym=${ym}`).then(setD, e => setD({ items: [], err: e.message })) }, [ym])
+  useEffect(() => { setD(null); setSel(null); api(`/mkt/posts?ym=${ym}`).then(noAd, e => setD({ items: [], err: e.message })) }, [ym])
   const [tick, setTick] = useState(0)
-  useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(setD, () => {}) }, [tick])
+  useEffect(() => { if (tick) api(`/mkt/posts?ym=${ym}`).then(noAd, () => {}) }, [tick])
   const pils = (d?.pillars?.items || []).map(x => x.title)
   const pcol = x => { const i = pils.indexOf(x.pillar || x.pillar_auto); return i >= 0 ? PCOL[i % PCOL.length] : '#6b6b78' }
   const [ch, setCh] = useState(() => { try { return localStorage.getItem('mkt.planCh') || '' } catch { return '' } })
@@ -848,13 +880,13 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
   }
   useEffect(() => { api('/mkt/dict').then(setD, e => setMsg(e.message)); api('/objects').then(setObjs, () => {}); api('/mkt/rubrics').then(setRubs, () => {}); api('/mkt/series').then(r => setCam(r.people || []), () => {}) }, [])
   const set = (k, v) => setB(s => ({ ...s, [k]: v }))
-  const save = () => {
+  const save = then => {
     if (up !== null) return setMsg('Дождись конца загрузки.')
     if (!b.title.trim()) return setMsg('Напиши, что это за публикация.')
     if (post.out && !b.plan_date) return setMsg('Укажи, когда вышло.')
     const body = { title: b.title, channel: b.channel, kind: b.kind, plan_date: b.plan_date || null, caption: b.caption || null, ...(post.out ? { out: true, url: b.url.trim() || null } : {}), ...(b.kind === 'ad' ? { ad_brief: b.brief } : {}),
       object_id: b.object_id ? +b.object_id : null, rubric_id: b.rubric_id && b.kind !== 'ad' ? +b.rubric_id : null, pillar: b.kind !== 'ad' && b.pillar || null, code: b.code.trim() || null, person_id: b.person_id ? +b.person_id : null, file_ids: b.files.map(f => f.id), src_ids: b.srcs.map(f => f.id), draft_ids: b.drafts.map(f => f.id) }
-    api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(onSaved, e => setMsg(e.message))
+    api(post.id ? `/mkt/posts/${post.id}` : '/mkt/posts', { method: 'POST', body }).then(then || onSaved, e => setMsg(e.message))
   }
   if (pick) return <Sheet title={pick === 'srcs' ? 'Исходники из «Медиа»' : 'Финал из «Медиа»'} onClose={() => setPick(null)}>
     <Media picked={b[pick]} onPick={files => { set(pick, files); setPick(null) }} /></Sheet>
@@ -862,10 +894,21 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     <button className="mktdel" aria-label="Убрать" onClick={() => set(k, b[k].filter(x => x.id !== f.id))}>×</button></span>)}</div>
   const upBtn = (slot, text) => <label className={'photo mktup' + (up !== null ? ' busy' : '')}>{up !== null ? `Загрузка… ${Math.round(up * 100)}%` : text}
     <input type="file" accept="video/*,image/*" multiple hidden disabled={up !== null} onChange={e => { const fs = [...e.target.files]; e.target.value = ''; addReady(fs, slot) }} /></label>
-  return <Sheet title={post.id ? 'Правка публикации' : post.out ? 'Уже вышло' : 'Новая публикация'} onClose={onClose}>
+  const ad = b.kind === 'ad'
+  const send = () => {   // креатив: сохранить и сразу HEAD (HEAD 24.12)
+    if (up !== null) return setMsg('Дождись конца загрузки.')
+    if (!b.title.trim()) return setMsg('Напиши название креатива.')
+    if (!b.files.length) return setMsg('Загрузи хотя бы один макет.')
+    if (!String(b.brief.audience || '').trim() || !b.brief.budget_day) return setMsg('Заполни бриф: аудитория и бюджет в день.')
+    if (!b.plan_date) return setMsg('Поставь дату запуска.')
+    save(x => api(`/mkt/posts/${x.id}/submit`, { method: 'POST' }).then(onSaved, e => { setMsg(e.message); onSaved(x) }))
+  }
+  return <Sheet title={ad ? (post.id ? 'Правка креатива' : 'Новый креатив') : post.id ? 'Правка публикации' : post.out ? 'Уже вышло' : 'Новая публикация'} onClose={onClose}>
     {post.out && <p className="small muted">Внеси то, что уже выложено: сразу встанет «Вышло» с пометкой «внесено задним числом», утверждать не нужно. Скрин или файл можно приложить ниже, в «Финал».</p>}
-    <label className="muted small">{post.out ? 'Что вышло' : 'Что выходит'}</label>
-    <input placeholder="Например: рилс «Кафе до/после»" value={b.title} onChange={e => set('title', e.target.value)} />
+    <label className="muted small">{ad ? 'Креатив' : post.out ? 'Что вышло' : 'Что выходит'}</label>
+    <input placeholder={ad ? 'Например: «Роспись стен для бизнеса», 5 макетов' : 'Например: рилс «Кафе до/после»'} value={b.title} onChange={e => set('title', e.target.value)} />
+    {ad && <><h3 className="mktpart">Макеты · {b.files.length}</h3>{row('files')}{upBtn('files', '⬆ Загрузить макеты (можно несколько)')}
+      <button className="ghost" onClick={() => setPick('files')}>🎬 Макет из «Медиа»</button></>}
     {d && <><label className="muted small">Где</label>
       <div className="chips">{Object.entries(d.channels).map(([k, t]) => <button key={k} className={b.channel === k ? 'on' : ''} onClick={() => set('channel', k)}>{t}</button>)}</div>
       <label className="muted small">Формат</label>
@@ -892,16 +935,16 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
         <input inputMode="numeric" placeholder="7" value={b.brief.days ?? ''} onChange={e => set('brief', { ...b.brief, days: e.target.value.replace(/[^\d]/g, '') })} /></div></div>
       <label className="muted small">Цель</label>
       <div className="chips">{['переписки', 'заявки с формы', 'охват'].map(g => <button key={g} className={b.brief.goal === g ? 'on' : ''} onClick={() => set('brief', { ...b.brief, goal: g })}>{g}</button>)}</div></div>}
-    <label className="muted small">{post.out ? 'Когда вышло' : 'Дата выхода'}</label>
+    <label className="muted small">{ad ? 'Когда запуск' : post.out ? 'Когда вышло' : 'Дата выхода'}</label>
     <input type="date" value={b.plan_date} max={post.out ? isoD(new Date()) : undefined} onChange={e => set('plan_date', e.target.value)} />
     {post.out && <><label className="muted small">Ссылка на пост или сторис (если есть)</label>
       <input placeholder="https://www.instagram.com/…" value={b.url} onChange={e => set('url', e.target.value)} /></>}
-    <label className="muted small">Текст публикации</label>
+    <label className="muted small">{ad ? 'Текст объявления (если есть)' : 'Текст публикации'}</label>
     <textarea rows={4} placeholder="Подпись, хэштеги, призыв" value={b.caption} onChange={e => set('caption', e.target.value)} />
     <label className="muted small">Проект (если про объект)</label>
     <select value={b.object_id} onChange={e => set('object_id', e.target.value)}><option value="">Не про проект</option>
       {objs.map(o => <option key={o.id} value={o.id}>№{o.id} {o.title}</option>)}</select>
-    <h3 className="mktpart">1 · Исходники · {b.srcs.length}</h3>
+    {!ad && <><h3 className="mktpart">1 · Исходники · {b.srcs.length}</h3>
     <p className="small muted">Из чего монтируешь. В «Медиа» они станут «в работе», после выхода — «вышло».</p>
     {row('srcs')}
     <button className="ghost" onClick={() => setPick('srcs')}>🎬 Выбрать исходники из «Медиа»</button>
@@ -913,10 +956,11 @@ function Editor({ post, onlyAd, onClose, onSaved }) {
     <p className="small muted">Что выходит. После «Утверждаю» HEAD файл сам ляжет в «03 ВЫШЛО / год / месяц» с именем «сделка_дата_формат_название».</p>
     {row('files')}
     {upBtn('files', '⬆ Загрузить финал (рилс, сторис, баннер)')}
-    <button className="ghost" onClick={() => setPick('files')}>🎬 Финал из «Медиа»</button>
+    <button className="ghost" onClick={() => setPick('files')}>🎬 Финал из «Медиа»</button></>}
     {msg && <p className="small why">{msg}</p>}
-    <button onClick={save}>Сохранить</button>
-    <p className="small muted">Сохранится черновиком. На утверждение уйдёт, когда нажмёшь «Отправить на утверждение».</p>
+    {ad && ['draft', 'rejected', undefined].includes(post.status) && <button onClick={send}>Отправить HEAD на утверждение</button>}
+    <button className={ad ? 'ghost' : ''} onClick={() => save()}>{ad ? 'Сохранить черновиком' : 'Сохранить'}</button>
+    {!ad && <p className="small muted">Сохранится черновиком. На утверждение уйдёт, когда нажмёшь «Отправить на утверждение».</p>}
   </Sheet>
 }
 
