@@ -60,6 +60,13 @@ def test_chat_hq_and_pm(client, team, monkeypatch):  # noqa: F811
     assert client.post("/api/dm/room/news", json={"text": "я тоже"}, headers=hdr(2000)).status_code == 400
     assert client.get("/api/dm/unread", headers=hdr(2000)).json() == {"n": 2}                   # HEAD и объявления прочитаны, личные — нет
     assert client.post("/api/dm/broadcast", json={"text": "x", "roles": ["mop"]}, headers=hdr(1000)).status_code == 409
+    # HEAD 24.12: инструкция только Кураторам ГИП активных объектов
+    assert client.post("/api/dm/broadcast", json={"text": "x", "gips": True}, headers=hdr(1000)).status_code == 409
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, status, gip_person_id) VALUES (9901, 'Кафе', 'active', %s)", (team[3000],))
+    sent.clear()
+    assert client.post("/api/dm/broadcast", json={"text": "Съёмки — через вас", "gips": True}, headers=hdr(1000)).json()["sent"] == 1
+    assert 3000 in [x[0] for x in sent] and 2000 not in [x[0] for x in sent]
     assert client.get("/api/dm/threads", headers=hdr(2000)).status_code == 403
     assert client.get("/api/head/pulse", headers=hdr(1000)).json()["dm"]["unread"] == 0
 
