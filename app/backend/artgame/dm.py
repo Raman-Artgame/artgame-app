@@ -414,6 +414,7 @@ def write_one(pid: int, b: MsgIn, room: str = "hq", p: dict = Depends(require_he
 
 class CastIn(TextIn):
     roles: list[str] | None = Field(default=None, max_length=20)   # пусто — всем
+    gips: bool = False      # HEAD 24.12: только Кураторам ГИП активных объектов (инструкция по съёмкам)
 
 
 @router.post("/broadcast")
@@ -425,8 +426,9 @@ def broadcast(b: CastIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
     with db.pool.connection() as conn, conn.transaction():
         people = conn.execute(
             """SELECT id, full_name, tg_id FROM people WHERE status='active' AND role_code<>'head' AND tg_id > 0
-               AND (%s::text[] IS NULL OR role_code = ANY(%s) OR extra_roles && %s OR acting_role = ANY(%s)) ORDER BY id""",
-            (roles, roles, roles, roles)).fetchall()
+               AND (%s::text[] IS NULL OR role_code = ANY(%s) OR extra_roles && %s OR acting_role = ANY(%s))
+               AND (NOT %s OR id IN (SELECT unnest(ARRAY[gip_person_id, gip2_person_id]) FROM objects WHERE status='active')) ORDER BY id""",
+            (roles, roles, roles, roles, b.gips)).fetchall()
         if not people:
             raise HTTPException(409, "некому отправить: нет активных сотрудников с такими ролями")
         bid = conn.execute("INSERT INTO dm_broadcasts (author_id, text, roles, sent) VALUES (%s,%s,%s,%s) RETURNING id",
