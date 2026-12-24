@@ -342,12 +342,13 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
                 done.append(f"{w['session_id']}:{t['id']}")
                 silent = False
         if silent and lit >= _v(v, "mop.reply_min") - _v(v, "bot.mop_nudge_min"):
-            done += _tell_head(conn, w, now, max(w["opened_at"], _day0(v, now)), taker["full_name"] if taker else "")
+            done += _tell_head(conn, w, now, start, taker["full_name"] if taker else "")
     return done
 
 
 def _tell_head(conn, w: dict, now: datetime, start: datetime, taker: str) -> list[str]:
     """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание в день (HEAD 23.12).
+    start — с какого момента считаем: после «Беру» заново, поэтому «взял и молчит» приходит отдельно (24.12).
     Только самому HEAD (ARTGAME_HEAD_TG_ID): роль head есть и у других, 24.12 каждое сообщение ушло четверым."""
     from .config import settings
     done = []

@@ -223,3 +223,21 @@ def test_comment_only_not_hot():
     now = datetime(2026, 12, 8, 9, 0, tzinfo=timezone.utc)
     p = {"msgs": [{"who": "client", "comment": True, "text": "😍", "at": datetime(2026, 12, 8, 4, 0, tzinfo=timezone.utc)}]}
     assert hot.detect(p, {}, now) is None
+
+
+def test_taken_after_head_told_and_silent(tg):
+    """24.12: никто не взял — HEAD узнал; потом взяли и молчат — HEAD узнаёт второй раз, третьего за день нет."""
+    from datetime import timedelta
+    from artgame import db
+    calls, bx = tg
+    h = hist([("system", WZ, t(30, 10)), ("client", "Здравствуйте", t(30, 10))])
+    for k in range(0, 120, 5):
+        run(h, t(30, 10) + timedelta(minutes=k))
+    assert sends(calls).count(1000) == 1
+    n = len(calls)
+    with db.pool.connection() as c:
+        hot.take(c, 8313, dict(c.execute("SELECT * FROM people WHERE tg_id=6001").fetchone()), t(30, 12, 5))
+    for k in range(125, 450, 5):
+        run(h, t(30, 10) + timedelta(minutes=k))
+    assert sends(calls, n) == [6001, 6001, 6001, 1000]
+    assert "но не ответил(а)" in [kw for m, kw in calls if m == "sendMessage"][-1]["text"]
