@@ -1,5 +1,7 @@
 """Рубрики и поиск «Медиа», исходники в рубрику, сценарий → HEAD → съёмка с папкой, креативы рекламы."""
 import pytest
+import datetime as _dt
+FUT = (_dt.date.today() + _dt.timedelta(days=7)).isoformat()   # дата съёмки всегда впереди: прошедшие съёмки не показываются
 from conftest import hdr
 from test_files import FakeDrive
 
@@ -119,7 +121,7 @@ def test_agency_tz_to_object_shoot(client, team, monkeypatch):
     assert any(tg == 2100 and "второй сценарий короче" in t for tg, t in sent)
     client.post(f"/api/mkt/ideas/{i}/submit", headers=hdr(2100))
     client.post(f"/api/mkt/ideas/{i}/review", json={"approve": True}, headers=hdr(1000))
-    r = client.post(f"/api/mkt/ideas/{i}/shoot", json={"shoot_date": "2026-12-23", "at_time": "12:00"}, headers=hdr(2100)).json()
+    r = client.post(f"/api/mkt/ideas/{i}/shoot", json={"shoot_date": FUT, "at_time": "12:00"}, headers=hdr(2100)).json()
     assert r["status"] == "proposed" and told and "Кафе Алма" in told[0][1]
     assert client.get("/api/mkt/ideas", headers=hdr(2100)).json()["items"][0]["doc_url"] == doc
 
@@ -131,7 +133,7 @@ def test_shoot_in_one_place(client, team, monkeypatch):
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append((tg, text)))
     monkeypatch.setattr(projcard, "_tell", lambda conn, pid, text: told.append((pid, text)))
     doc = "https://docs.google.com/document/d/tz/edit"
-    body = {"title": "Yakuza: процесс", "shoot_date": "2026-12-23", "at_time": "12:00", "doc_url": doc,
+    body = {"title": "Yakuza: процесс", "shoot_date": FUT, "at_time": "12:00", "doc_url": doc,
             "scenarios": [{"title": "Первый рилс", "text": "Детали интерьера"}, {"title": "Второй рилс"}]}
     assert client.post("/api/objects/731/shoots", json=body, headers=hdr(3000)).status_code == 403          # художник не предлагает
     r = client.post("/api/objects/731/shoots", json=body, headers=hdr(2100)).json()
@@ -167,7 +169,7 @@ def test_shoot_accepted_by_gip(client, team, monkeypatch):
     with db.pool.connection() as c:
         gid = c.execute("UPDATE objects SET gip_person_id=(SELECT id FROM people WHERE full_name='Художник') WHERE id=731 RETURNING gip_person_id").fetchone()["gip_person_id"]
     doc = "https://docs.google.com/document/d/tz/edit"
-    r = client.post("/api/objects/731/shoots", json={"title": "Yakuza", "shoot_date": "2026-12-23", "doc_url": doc,
+    r = client.post("/api/objects/731/shoots", json={"title": "Yakuza", "shoot_date": FUT, "doc_url": doc,
                                                      "scenarios": [{"title": "Рилс", "text": "x"}]}, headers=hdr(2100)).json()
     assert any(pid == gid and doc in t for pid, t in told)          # ссылка на ТЗ — в сообщении ГИП
     room = client.get(f"/api/shoots/{r['id']}/room", headers=hdr(2100)).json()
