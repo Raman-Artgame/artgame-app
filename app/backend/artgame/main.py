@@ -403,6 +403,8 @@ def assign(person_id: int, body: AssignIn, head: dict = Depends(require_head)):
                 raise HTTPException(403, "оплату авансов назначает только HEAD лично")
             conn.execute("UPDATE people SET pays_advances=%s, updated_at=now() WHERE id=%s", (body.pays_advances, person_id))
             db.audit(conn, head["id"], "pays_advances", "people", person_id, {"on": body.pays_advances})
+            if body.pays_advances:   # одобренные, которые до галочки ушли «оплатить» лично HEAD, — плательщику в ближайшие 15 минут (notify)
+                conn.execute("UPDATE advance_requests SET payer_notified_at=NULL WHERE status='approved'")
         if body.can_gip is not None:
             conn.execute("UPDATE people SET can_gip=%s, updated_at=now() WHERE id=%s", (body.can_gip, person_id))
         if body.acting_role is not None:

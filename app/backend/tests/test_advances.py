@@ -124,6 +124,9 @@ def test_advance_payer_gets_approved_and_head_gets_paid(client, team, monkeypatc
     assert client.post(f"/api/people/{pid}", json={"pays_advances": True}, headers=hdr(1001)).status_code == 403
     assert client.post(f"/api/people/{pid}", json={"pays_advances": True}, headers=hdr(1000)).status_code == 200
     assert client.get("/api/advance/to-pay", headers=hdr(2000)).status_code == 403
+    with db.pool.connection() as c:   # до галочки «оплатить» ушло лично HEAD; галочка снимает отметку — плательщику при следующем проходе
+        c.execute("UPDATE advance_requests SET payer_notified_at=now() WHERE id=%s", (old,))
+    client.post(f"/api/people/{pid}", json={"pays_advances": True}, headers=hdr(1000))
     sent.clear()
     assert advances.notify_payers() == 1                                         # старый одобренный — один раз
     assert advances.notify_payers() == 0                                         # второй проход — не дублирует
