@@ -1,7 +1,10 @@
 name: app-ci
 # Проверка приложения на своём сервере: тесты API на PostgreSQL 16 и сборка экрана.
+# Ветки, которые выкладываются на test, проверяет сам deploy-test.yml (workflow_call) — чтобы не гонять тесты дважды.
 on:
+  workflow_call:
   push:
+    branches-ignore: [main, 'claude/project-thread-54ahqn']
     paths: ['app/**', '.github/workflows/app-ci.yml']
   pull_request:
     paths: ['app/**', '.github/workflows/app-ci.yml']

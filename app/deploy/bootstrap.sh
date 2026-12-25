@@ -4,9 +4,15 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-apt-get update
-apt-get install -y postgresql-16 python3-venv python3-pip rsync nodejs npm curl
-command -v caddy >/dev/null || pgrep -x caddy >/dev/null || apt-get install -y caddy
+# Пакеты ставим, только если чего-то нет: при каждой выкладке apt не нужен, а недоступное зеркало
+# Ubuntu (06.12: archive.ubuntu.com по IPv6 «Network is unreachable») не должно ронять выкладку.
+PKGS="postgresql-16 python3-venv python3-pip rsync nodejs npm curl"
+command -v caddy >/dev/null || pgrep -x caddy >/dev/null || PKGS="$PKGS caddy"
+MISS=$(for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+if [ -n "$MISS" ]; then
+  apt-get update || echo "apt-get update с ошибкой — ставлю из того, что есть" >&2
+  apt-get install -y $MISS
+fi
 
 id artgame-app >/dev/null 2>&1 || useradd --system --create-home --home-dir /srv/artgame-app --shell /usr/sbin/nologin artgame-app
 install -d -o artgame-app -g artgame-app -m 755 /srv/artgame-app

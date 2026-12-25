@@ -50,3 +50,13 @@ def test_constants_visibility(client):
     client.post(f"/api/people/{a['id']}", json={"role_code": "artist"}, headers=hdr(1000))
     assert set(client.get("/api/constants", headers=hdr(2000)).json()["values"]) == {"mural.rate.a", "norm.mural.easy"}
     assert set(client.get("/api/constants", headers=hdr(1000)).json()["values"]) == {"mural.rate.a", "pay.artist", "mop.pct", "norm.mural.easy"}
+
+
+def test_register_clean_name(client):
+    """HEAD 21.12: значки и надстрочные знаки из имени в Telegram наезжали на соседние строки Пульта — в базу идёт чистое имя."""
+    a = client.post("/api/register", json={"full_name": "\u0488\u0489\u23f1Али Нури\u0306ден 🎨"}, headers=hdr(2100)).json()
+    assert a["full_name"] == "Али Нурйден"
+    c = client.post("/api/register", json={"full_name": "\u00a4\u0e47\u0e48\u0e4b\u25cc\u031fАли Нуриден"}, headers=hdr(2102)).json()
+    assert c["full_name"] == "Али Нуриден"     # второй скрин HEAD 21.12: ¤ и надстрочные знаки тайского письма
+    b = client.post("/api/register", json={"full_name": "Әлия Қуанышқызы"}, headers=hdr(2101)).json()
+    assert b["full_name"] == "Әлия Қуанышқызы"

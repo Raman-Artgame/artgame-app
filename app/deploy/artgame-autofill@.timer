@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: карточка из звонков и переписки каждые 10 минут (%i)
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

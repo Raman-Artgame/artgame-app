@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: сумма из файла КП в сделку с суммой 0 (HEAD 04.12) (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.kpsum
+TimeoutStartSec=540

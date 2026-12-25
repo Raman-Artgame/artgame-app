@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: скрипты продаж — раз в неделю, воскресенье 03:40 (%i)
+
+[Timer]
+OnCalendar=Sun *-*-* 03:40:00 Asia/Almaty
+Persistent=true
+
+[Install]
+WantedBy=timers.target
