@@ -569,7 +569,7 @@ def test_auto_greeting_regex():
 
 def test_goodbye_emoji_is_not_waiting():
     from artgame import hot
-    for x in ("🤝🤝🤝", "👍🏻", "Спасибо ❤️"):
+    for x in ("🤝🤝🤝", "👍🏻", "Спасибо ❤️", ">>Хорошо, обращайтесь!\n \n \n❤️"):
         p = sb.parse(hist([("client", "На лето", t(30, 11)), ("mop", "Хорошо, обращайтесь!", t(30, 11, 5)), ("client", x, t(30, 11, 10))]))
         assert sb.closing(p["msgs"]) and hot.detect(p, V, t(30, 13)) is None, x
     p = sb.parse(hist([("client", "Хочу роспись", t(30, 11)), ("client", "🤝", t(30, 11, 10))]))

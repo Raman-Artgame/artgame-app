@@ -73,7 +73,11 @@ def refused(msgs: list) -> bool:
 def closing(msgs: list) -> bool:
     """Клиент ответил только «спасибо / хорошо / ок» — отвечать нечего."""
     last = next((m for m in reversed(msgs) if m["who"] != "system"), None)
-    return bool(last and last["who"] == "client" and last["text"] and CLOSING.match(last["text"].strip()))
+    if not last or last["who"] != "client":
+        return False
+    # реакция ❤️/👍 на наше сообщение приходит с его цитатой «>>…» — смотрим только слова клиента (25.12, лид 7299)
+    own = "\n".join(x for x in last["text"].splitlines() if not x.lstrip().startswith(">")).strip()
+    return bool(own and CLOSING.match(own))
 
 
 # Instagram-сторис (HEAD 18.12: «бот ересь пишет»): Ваззап присылает упоминание нас в чужой сторис как «You mentioned in
