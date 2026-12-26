@@ -150,17 +150,11 @@ def _parts_dir():
     return d
 
 
-def _video(file_id: int, until: float) -> tuple[str, str] | None:
-    """Ролик с Google Диска → (файл на сервере, mime) или None (не видео). 23.12: одно соединение ползло 19 КБ/с и держало
-    таймер часами. Берём частями по PART, медленное соединение через PART_SEC меняем на новое; скачанное не теряется и
-    между проходами: не успели (Slow) — следующий продолжит с того же места. until — time.monotonic()."""
+def pull(drive_id: str, path, until: float):
+    """Файл с Диска → path частями, с докачкой (общее с vidview). Не успели к until — Slow, скачанное остаётся."""
     from . import drive
-    with db.pool.connection() as conn:
-        f = conn.execute("SELECT drive_id, mime FROM files WHERE id=%s AND status='ready'", (file_id,)).fetchone()
-    if not f or not (f["mime"] or "").startswith("video/"):
-        return None
     d = drive.Drive()
-    size, path, idle = int(d.meta(f["drive_id"])["size"]), _parts_dir() / f"{file_id}.part", 0
+    size, idle = int(d.meta(drive_id)["size"]), 0
     with path.open("ab") as fh:
         if fh.tell() > size:   # файл на Диске заменили
             fh.truncate(0)
@@ -170,13 +164,25 @@ def _video(file_id: int, until: float) -> tuple[str, str] | None:
                 raise Slow(f"скачано {a >> 20} из {size >> 20} МБ, продолжим на следующем проходе")
             end = min(until, time.monotonic() + PART_SEC)
             try:
-                for chunk in d.stream(f["drive_id"], f"bytes={a}-{min(a + PART, size) - 1}"):
+                for chunk in d.stream(drive_id, f"bytes={a}-{min(a + PART, size) - 1}"):
                     fh.write(chunk)
                     if time.monotonic() > end:
                         break
             except httpx.TransportError as e:   # обрыв связи — продолжаем с того же места
-                print("tiktok part:", type(e).__name__)
+                print("drive part:", type(e).__name__)
             idle = 0 if fh.tell() > a else idle + 1
+
+
+def _video(file_id: int, until: float) -> tuple[str, str] | None:
+    """Ролик с Google Диска → (файл на сервере, mime) или None (не видео). 23.12: одно соединение ползло 19 КБ/с и держало
+    таймер часами. Берём частями по PART, медленное соединение через PART_SEC меняем на новое; скачанное не теряется и
+    между проходами: не успели (Slow) — следующий продолжит с того же места. until — time.monotonic()."""
+    with db.pool.connection() as conn:
+        f = conn.execute("SELECT drive_id, mime FROM files WHERE id=%s AND status='ready'", (file_id,)).fetchone()
+    if not f or not (f["mime"] or "").startswith("video/"):
+        return None
+    path = _parts_dir() / f"{file_id}.part"
+    pull(f["drive_id"], path, until)
     return str(path), f["mime"]
 
 

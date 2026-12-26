@@ -3,6 +3,7 @@ import { ShootRoom, ScenFields, scenBody } from './shootroom.jsx'
 import { api, uuid, webToken } from './api.js'
 import { Viewer, download, uploadBig, sendToGoogle } from './objects.jsx'
 import { Sheet } from './ui.jsx'
+import { Vid } from './vid.jsx'
 import { Kit, StoryHome } from './mktkit.jsx'
 import { Stats } from './mktstats.jsx'
 import { AdReports } from './adreports.jsx'
@@ -558,7 +559,7 @@ function Review({ onOpen, lead }) {
   return <div className="card mktfeed">
     <div className="mktbars">{d.items.map((y, k) => <span key={y.id} className={k === Math.min(i, n - 1) ? 'on' : ''} onClick={() => go(k)} />)}</div>
     <div className="mktstage">
-      {!f ? <div className="mkttext">{x.caption}</div> : isVid(f) ? <video key={f.id} src={f.url} controls playsInline preload="metadata" /> : <img key={f.id} src={f.url} alt="" />}
+      {!f ? <div className="mkttext">{x.caption}</div> : isVid(f) ? <Vid key={f.id} src={f.url} poster={f.poster || undefined} controls playsInline preload="metadata" /> : <img key={f.id} src={f.url} alt="" />}
       <div className="mkttop"><b>{d.kinds[x.kind]} · {x.author}</b><span>{d.channels[x.channel]} · выход {day(x.plan_date)}</span></div>
       {n > 1 && <><button className="mktarr l" aria-label="Назад" disabled={i === 0} onClick={() => go(i - 1)}>‹</button>
         <button className="mktarr r" aria-label="Дальше" disabled={i >= n - 1} onClick={() => go(i + 1)}>›</button></>}

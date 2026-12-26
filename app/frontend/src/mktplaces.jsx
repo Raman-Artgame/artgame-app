@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { Vid } from './vid.jsx'
 import { api } from './api.js'
 import { Sheet } from './ui.jsx'
 
@@ -326,7 +327,7 @@ function TikTokAgent() {
     {!d.posts.length ? <p className="small muted">Роликов TikTok в плане пока нет.</p> : d.posts.map(x => <div key={x.id} className="thrpost ttpost">
       <div className="small muted">{dm(x.plan_date)} · <span className={'badge ' + (TST[x.status] || ['', ''])[1]}>{x.in_drafts && x.status === 'approved' ? 'в черновиках TikTok' : (TST[x.status] || [x.status])[0]}</span>{TTSRC[x.agent] && <> · {TTSRC[x.agent]}</>}</div>
       <p className="thrtext">{x.title}</p>
-      {x.files?.[0]?.url && <video className="ttvid" src={x.files[0].url} poster={x.files[0].poster || undefined} controls muted playsInline preload="none" />}
+      {x.files?.[0]?.url && <Vid className="ttvid" src={x.files[0].url} poster={x.files[0].poster || undefined} controls muted playsInline preload="none" />}
       {x.caption && <p className="small ttcap">{x.caption}</p>}
       {x.sound && <p className="small muted">🎶 Звук: {x.sound}</p>}
       {x.pub_error && <p className="small why">TikTok не принял: {x.pub_error}</p>}

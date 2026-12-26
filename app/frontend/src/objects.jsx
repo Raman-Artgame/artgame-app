@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { Vid } from './vid.jsx'
 import { api, uuid } from './api.js'
 import { enqueue } from './queue.js'
 import { shrink } from './work.jsx'
@@ -73,7 +74,7 @@ export function Viewer({ f, onClose, extra = null, list = null, onNav = null }) 
     {many && <button className="vnav prev" aria-label="Назад" onClick={e => { e.stopPropagation(); go(-1) }}>‹</button>}
     {many && <button className="vnav next" aria-label="Дальше" onClick={e => { e.stopPropagation(); go(1) }}>›</button>}
     <div className="vbox" onClick={e => e.stopPropagation()}>
-      {m === 'video' ? <video src={f.url} controls playsInline autoPlay preload="metadata" onError={() => setMode('file')} /> :
+      {m === 'video' ? <Vid key={f.url} src={f.url} poster={f.poster || undefined} controls playsInline autoPlay preload="metadata" onError={() => setMode('file')} /> :
         m === 'img' ? <img src={f.url} alt={f.name || ''} onError={() => setMode(f.mime ? 'file' : 'video')} /> : <div className="vfile">📄<b>{f.name || 'Файл'}</b></div>}
     </div>
     {f.name && <p>{f.name}{f.size ? ` · ${size(f.size)}` : ''}</p>}

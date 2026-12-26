@@ -71,7 +71,7 @@ chmod 755 /srv/artgame-app "$DST"; chmod -R a+rX "$DST/web"   # Caddy читае
 
 install -m 644 "$SRC"/deploy/artgame-*.service "$SRC"/deploy/artgame-*.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-mediasync@$ENV.timer" "artgame-trends@$ENV.timer" "artgame-mediatag@$ENV.timer" "artgame-threads@$ENV.timer" "artgame-tiktok@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer" "artgame-kpsum@$ENV.timer"
+systemctl enable --now "artgame-api@$ENV" "artgame-constants@$ENV.timer" "artgame-objects@$ENV.timer" "artgame-notify@$ENV.timer" "artgame-finexport@$ENV.timer" "artgame-meta@$ENV.timer" "artgame-mediasync@$ENV.timer" "artgame-trends@$ENV.timer" "artgame-mediatag@$ENV.timer" "artgame-threads@$ENV.timer" "artgame-tiktok@$ENV.timer" "artgame-salesbot@$ENV.timer" "artgame-scriptlearn@$ENV.timer" "artgame-autofill@$ENV.timer" "artgame-kpsum@$ENV.timer" "artgame-vidview@$ENV.timer"
 systemctl restart "artgame-api@$ENV"
 # зависший запуск TikTok на старом коде не пускает следующие (таймер запустит новый сам)
 systemctl stop "artgame-tiktok@$ENV.service" 2>/dev/null || true

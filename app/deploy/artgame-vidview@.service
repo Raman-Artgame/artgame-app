@@ -1,0 +1,15 @@
+[Unit]
+Description=ARTGAME: лёгкие копии тяжёлых видео для просмотра (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.vidview
+# сжатие уступает приложению: процессор и диск — по остаточному принципу, память — свой предел
+Nice=15
+CPUWeight=20
+IOSchedulingClass=idle
+MemoryMax=900M
+TimeoutStartSec=3600

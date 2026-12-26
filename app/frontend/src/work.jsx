@@ -1,4 +1,5 @@
 import { ProgressFix, ShiftSliders, STAGES, partsBody, partsM2 } from './tabel.jsx'
+import { Vid } from './vid.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { StatusMark, Receipt } from './ui.jsx'
 import { api, testAs, uuid, viewAs } from './api.js'
@@ -1014,7 +1015,7 @@ function ShiftVideos({ x, head, reload }) {
     if (n > 1 && !v?.url) return null   // HEAD 12.12: одно видео на смену — у первой стены
     if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» грузится с телефона — сотрудник снял, дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
     if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
-    return <div key={tag} className="svid"><video src={v.url} controls playsInline preload="metadata" />
+    return <div key={tag} className="svid"><Vid src={v.url} controls playsInline preload="metadata" />
       <div className="small"><span className="muted">видео «{t}»</span>{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
         : <> · <a className="fixlink" onClick={() => prod(v)}>{busy === v.file_id ? 'Копирую…' : 'В Продакшн'}</a></>)}</div></div>
   }
