@@ -41,7 +41,7 @@ const shots = process.env.SHOTS || '/var/tmp'
   await w.scrollIntoViewIfNeeded(); await p.waitForTimeout(400); await p.screenshot({ path: `${shots}/kopiya-1-gotovim.png` })
   assert.ok(sql(`SELECT preview_want_at FROM files WHERE id=${f}`), 'поставлено в очередь')
   // «сервер сделал копию» — экран открывает её сам, без обновления
-  const dir = require('path').join(process.env.ARTGAME_THUMB_DIR, '..', 'previews'); fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(webm, `${dir}/${f}.mp4`)
+  const dir = require('path').join(process.env.ARTGAME_THUMB_DIR || require('os').tmpdir() + '/artgame-thumbs', '..', 'previews'); fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(webm, `${dir}/${f}.mp4`)
   sql(`UPDATE files SET preview='ready' WHERE id=${f}`)
   const v = p.locator('.mktstage video')
   await v.waitFor({ timeout: 20000 })
