@@ -22,7 +22,7 @@ const asVideo = b => new Blob([b], { type: vtype(b) })
 // Подсказка: как снять, чтобы и куратор понял, и маркетингу пригодилось
 export function VideoTips({ tag }) {
   return <ul className="vtips">
-    <li><i>📱</i><span><b>Телефон вертикально</b> — горизонтальное видео приложение не примет (HEAD 14.12: нужно для рилс и сторис)</span></li>
+    <li><i>📱</i><span><b>Телефон вертикально</b> — горизонтальное уйдёт с пометкой ⚠: для рилс и сторис нужно вертикальное</span></li>
     <li><i>👣</i><span><b>Отойди на 3 шага</b>, чтобы вся стена была в кадре</span></li>
     <li><i>↔️</i><span><b>Медленно веди слева направо</b>, не меньше {VIDEO_SEC} секунд, без зума</span></li>
     {tag === 'after' && <li><i>🎯</i><span><b>С той же точки, что утром</b> — фото «до» будет просвечивать на экране</span></li>}
@@ -35,9 +35,9 @@ const probe = url => new Promise(ok => {
   v.onloadedmetadata = () => ok({ sec: v.duration, w: v.videoWidth, h: v.videoHeight }); v.onerror = () => ok({}); v.src = url
   setTimeout(() => ok({}), 5000)
 })
-// HEAD 14.12: «чтобы были в вертикальном формате, а не в горизонтальном» — горизонтальное не принимаем (размер не узнали — не держим)
+// HEAD 14.12: «чтобы были в вертикальном формате, а не в горизонтальном» ; 27.12: отклонённое видео терялось, и смена
+// закрывалась совсем без видео — теперь горизонтальное принимаем с ⚠ (проверяющий видит) и просим переснять (размер не узнали — без ⚠)
 export const isWide = m => !!(m?.w && m?.h && m.w > m.h * 1.05)
-const WIDE = 'Видео горизонтальное, а нужно вертикальное. Поверни телефон вертикально и сними ещё раз.'
 
 // HEAD 08.12 (Арслан Уразалинов: видео 22 МБ не брало, обрезал — «меньше 8 с», 40 минут сжимал на сторонних сайтах):
 // большое видео из галереи телефон сам пережимает — проигрывает его в фоне и записывает заново 720p, ~1,2 Мбит/с, первые
@@ -77,7 +77,7 @@ export const shrink = (file, onSec) => new Promise((ok, no) => {
 // Отправить видео стены в очередь телефона: обычное (сжатое) — одним запросом, большой оригинал — частями прямо в Google
 export const hasVid = v => !!(v?.data || v?.big)
 export function sendVideo(shiftUid, { wall, tag, close_kept = false, reason }, vid, opts) {
-  const base = `/shifts/by-uid/${shiftUid}/video`, meta = { client_uid: uuid(), wall, tag, close_kept }
+  const base = `/shifts/by-uid/${shiftUid}/video`, meta = { client_uid: uuid(), wall, tag, close_kept, ...(vid?.wide ? { wide: true } : {}) }
   if (vid?.big) return enqueueBig(base + '-big', meta, asVideo(vid.big))   // любое видео — прямо в Google (HEAD 18.12)
   // vid.data — старый черновик формы (до 18.12), видео уже текстом: уходит как раньше, через сервер
   return enqueue(base, { ...meta, ...(vid?.data ? { video: vid.data } : { reason: reason || vid?.reason }) }, opts)
@@ -99,7 +99,8 @@ function CamHelp({ pick }) {
 }
 
 // «Не могу снять» (HEAD 12.12: «чтобы херней не занимались, а нормально загружали»)
-const REASONS = ['Камера не работает', 'Стену закрыли — снимать нечего', 'Нет доступа к объекту']
+// HEAD 27.12: «Нет доступа к объекту» убрали — во всех 12 сменах с этой причиной было фото «после»
+const REASONS = ['Камера не работает', 'Стену закрыли — снимать нечего']
 export const LATER = 'дошлю сегодня'   // сервер вечером напомнит (notify → prodnudge.video_late)
 const FORGOT = /забы|не усп|потом|позже|лень|некогда|нет времени/i
 const FORGOT_MSG = '«Забыл» — не причина. Сними сейчас или нажми «Дошлю сегодня»: дошлёшь из «Кабинета», вечером бот напомнит.'
@@ -124,24 +125,25 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
     setErr(''); setBusy('open')
     const url = URL.createObjectURL(f), m = await probe(url), sec = m.sec ?? null
     setBusy(null)
-    if (isWide(m)) { URL.revokeObjectURL(url); return fault(WIDE) }
+    const wide = isWide(m)
     if (sec != null && isFinite(sec) && sec < VIDEO_SEC - 0.5) { URL.revokeObjectURL(url); return fault(`Видео ${Math.round(sec)} с — нужно не меньше ${VIDEO_SEC} секунд. Сними ещё раз.`) }
     if (f.size > MAX_FILE) {   // большое — сжимаем сами, обрезать ничего не надо
       URL.revokeObjectURL(url); setErr(''); setBusy([0, Math.min(Math.round(sec || VIDEO_MAX), VIDEO_MAX)])
       try {
         const b = await shrink(f, (n, all) => setBusy([n, all]))
-        setBusy(null); return set({ big: b, url: URL.createObjectURL(b) })
+        setBusy(null); return set({ big: b, url: URL.createObjectURL(b), wide })
       } catch {
         // HEAD 10.12 (стена 2: «Видео большое (21 МБ), а этот телефон не смог его сжать» — видео не ушло совсем):
         // не сжалось — берём оригинал как есть; уйдёт после «Закончить» частями и в фоне, пока есть сеть
-        setBusy(null); return set({ big: f, url: URL.createObjectURL(f), mb: Math.round(f.size / 1048576) })
+        setBusy(null); return set({ big: f, url: URL.createObjectURL(f), wide, mb: Math.round(f.size / 1048576) })
       }
     }
-    setErr(''); set({ big: f, url })
+    setErr(''); set({ big: f, url, wide })
   }
   if (value?.data || value?.big) return <div className="vsnap done">
     <video src={value.url} playsInline muted controls preload="metadata" />
     {value.mb && <p className="small muted">Видео большое ({value.mb} МБ), телефон не сжал — уйдёт как есть, частями и в фоне. Догрузку видно в «Кабинете».</p>}
+    {value.wide && <p className="small why vwide">⚠ Видео горизонтальное — примем с пометкой. Лучше переснять: телефон вертикально.</p>}
     <div className="row small"><span>✓ Видео «{tag === 'after' ? 'после' : 'до'}» снято</span><a onClick={() => { URL.revokeObjectURL(value.url); set(null) }}>Переснять</a></div>
   </div>
   if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>
@@ -163,8 +165,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
           <button className="mini" disabled={why.trim().length < 3} onClick={() => FORGOT.test(why) ? setErr(FORGOT_MSG)
             : set({ reason: (why.trim().slice(0, 150) + proof()).slice(0, 300) })}>Ок</button></>}</div>}
     {open && <Recorder ghost={ghost} tag={tag} close={() => setOpen(false)} done={async b => { setOpen(false); const url = URL.createObjectURL(b)
-      if (isWide(await probe(url))) { URL.revokeObjectURL(url); return fault(WIDE) }   // HEAD 14.12: только вертикальное
-      set({ big: b, url }) }}
+      set({ big: b, url, wide: isWide(await probe(url)) }) }}
       fail={m => { setOpen(false); fault(m) }} />}
   </div>
 }
@@ -212,7 +213,7 @@ function Recorder({ ghost, tag, close, done, fail }) {
   return <div className="shooter vrec" role="dialog" aria-label="Запись видео">
     <video ref={video} playsInline muted autoPlay onPlaying={() => setReady(true)} onResize={e => setWide(isWide({ w: e.target.videoWidth, h: e.target.videoHeight }))}
       onLoadedMetadata={e => setWide(isWide({ w: e.target.videoWidth, h: e.target.videoHeight }))} />
-    {wide && !rec_on && <div className="vrec-turn">📱 Поверни телефон вертикально — горизонтальное видео не примется</div>}
+    {wide && !rec_on && <div className="vrec-turn">📱 Поверни телефон вертикально — иначе видео уйдёт с пометкой ⚠</div>}
     {ghost && <img className="vghost" src={ghost} alt="" />}
     <div className="vrec-top">{rec_on ? <span className="vrec-dot">● 0:{String(sec).padStart(2, '0')}</span>
       : <span>{tag === 'after' ? 'Встань туда же, где снимал «до»' : 'Вся стена в кадре, телефон вертикально'}</span>}</div>
@@ -220,7 +221,7 @@ function Recorder({ ghost, tag, close, done, fail }) {
     <div className="shooter-bar">
       <button className="ghost" onClick={close} disabled={rec_on}>✕</button>
       {rec_on ? <button className="shutter on" aria-label="Стоп" disabled={short} onClick={stop} />
-        : <button className="shutter" aria-label="Записать" disabled={!ready || wide} onClick={go} />}
+        : <button className="shutter" aria-label="Записать" disabled={!ready} onClick={go} />}
       <span className="shooter-gap small">{!rec_on ? `от ${VIDEO_SEC} с` : short ? `ещё ${VIDEO_SEC - sec} с · веди слева направо` : 'можно остановить'}</span>
     </div>
   </div>

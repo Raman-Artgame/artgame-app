@@ -93,7 +93,7 @@ async function sendBig(item) {
   let fresh = false
   if (!item.up) {
     let r
-    try { r = await api(item.path, { method: 'POST', body: { client_uid: uid, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept, ...b.big }, timeout: 45000 }) }
+    try { r = await api(item.path, { method: 'POST', body: { client_uid: uid, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept, wide: !!b.wide, ...b.big }, timeout: 45000 }) }
     catch (e) { return net(e) }
     if (r.done) return 'ok'
     item.up = { file_id: r.file_id, url: r.upload_url }; fresh = true
@@ -108,7 +108,7 @@ async function sendBig(item) {
     if (e.stale) { item.up = null; await save(load()) }   // ссылка устарела — завтра начнём заново
     return 'wait'
   } finally { bigPct = null }
-  try { await api(`${item.path}/${item.up.file_id}/done`, { method: 'POST', body: { drive_id: g.id, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept }, timeout: 45000 }) }
+  try { await api(`${item.path}/${item.up.file_id}/done`, { method: 'POST', body: { drive_id: g.id, tag: b.tag, wall: b.wall, close_kept: !!b.close_kept, wide: !!b.wide }, timeout: 45000 }) }
   catch (e) { return net(e) }
   return 'ok'
 }

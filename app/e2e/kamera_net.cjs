@@ -68,15 +68,16 @@ const BIG = '/tmp/e2e-cam-video-v.webm'
   await w0.locator('.camhelp').waitFor()
   await w0.locator('.camhelp').getByText(/Настройки/).waitFor()
   await w0.screenshot({ path: `${shots}/kamera-net-1-podskazka.png` })
-  // HEAD 14.12: горизонтальное видео не принимаем — понятно, что сделать
+  // HEAD 27.12: горизонтальное видео принимаем с ⚠ и просим переснять
   const WIDE = '/tmp/e2e-cam-video-wide.webm'
   if (!fs.existsSync(WIDE)) execSync(`ffmpeg -y -loglevel error -f lavfi -i testsrc2=size=640x360:rate=25 -t 9 -c:v libvpx-vp9 -deadline realtime ${WIDE}`)
   await w0.locator('.camhelp input[type=file]').setInputFiles(WIDE)
-  await w0.getByText('Видео горизонтальное, а нужно вертикальное').waitFor()
-  assert.strictEqual(await w0.locator('.vsnap.done').count(), 0)
+  await w0.locator('.vsnap.done .vwide', { hasText: 'Видео горизонтальное' }).waitFor()
   await w0.screenshot({ path: `${shots}/vertikal-1-gorizontalnoe.png` })
+  await w0.getByText('Переснять', { exact: true }).last().click()
   await w0.locator('.vgal input[type=file]').setInputFiles(BIG)
   await w0.locator('.vsnap.done video').waitFor({ timeout: 30000 })
+  assert.strictEqual(await w0.locator('.vwide').count(), 0)   // вертикальное — без ⚠
   await w0.screenshot({ path: `${shots}/kamera-net-2-iz-galerei.png` })
   console.log('ok kamera_net')
   await b.close()

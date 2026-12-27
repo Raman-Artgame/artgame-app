@@ -259,3 +259,24 @@ def test_video_late_skips_real_reason(client, team, monkeypatch):  # noqa: F811
         c.execute("UPDATE shifts SET ended_at=now() WHERE id=%s", (sid,))
     now = datetime.now(ZoneInfo("Asia/Almaty")).replace(hour=19, minute=30)
     assert prodnudge.video_late(lambda *a: None, now) == 0
+
+
+def test_wide_video_accepted_with_warning(client, team, monkeypatch):  # noqa: F811
+    """HEAD 27.12: горизонтальное видео не теряем — принимаем с ⚠; в «Проверке» видно и видео, и пометку."""
+    from artgame import shiftvideo
+    _setup(monkeypatch, OK)
+    for day, wide in ((4, True), (5, False)):
+        uid, sid = _start(client, 5000, day)
+        _finish(client, 5000, uid, day)
+        req = {"client_uid": str(uuid.uuid4()), "tag": "after", "wide": wide, "size": 3_000_000}
+        r = client.post(f"/api/shifts/by-uid/{uid}/video-big", json=req, headers=hdr(5000)).json()
+        parent, size, mime = FakeDrive.pending
+        drv = f"drvWIDEVIDEO{day}"
+        FakeDrive.store[drv] = {"parents": [parent], "size": str(size), "mimeType": mime, "data": b""}
+        assert client.post(f"/api/shifts/by-uid/{uid}/video-big/{r['file_id']}/done", json={"tag": "after", "wide": wide, "drive_id": drv},
+                           headers=hdr(5000)).json()["ok"]
+        with db.pool.connection() as c:
+            fl = shiftvideo.flags(c, c.execute("SELECT * FROM shifts WHERE id=%s", (sid,)).fetchone())
+        assert [x["code"] for x in fl] == (["video_wide"] if wide else []), fl
+        rv = {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}
+        assert rv[sid]["videos"][0]["url"] and rv[sid]["videos"][0]["wide"] is wide

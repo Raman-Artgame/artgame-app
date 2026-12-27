@@ -104,6 +104,7 @@ class BigVideoIn(BaseModel):
     tag: str = Field(pattern="^(before|after)$")
     wall: int = Field(default=1, ge=1, le=WALLS)
     close_kept: bool = False
+    wide: bool = False                   # кадр горизонтальный: принимаем с ⚠ (HEAD 27.12)
     name: str = Field(default="video.mp4", max_length=200)
     mime: str = Field(default="video/mp4", max_length=100)
     size: int = Field(gt=0, le=MAX_ORIG)
@@ -136,7 +137,7 @@ def big_start(shift_uid: UUID, b: BigVideoIn, request: Request, p: dict = Depend
                          (uid, obj["id"], name, mime, b.size, f"видео {TAG_RU[b.tag]} смены", p["id"])).fetchone() \
             or conn.execute("SELECT * FROM files WHERE client_uid=%s", (uid,)).fetchone()
         if f["status"] == "ready":   # загрузка дошла, а «готово» потерялось — ставим к стене
-            _bind(conn, p, s, b.wall, b.tag, f["id"], b.close_kept)
+            _bind(conn, p, s, b.wall, b.tag, f["id"], b.close_kept, b.wide)
             return {"done": True, "file_id": f["id"]}
         origin = request.headers.get("origin") or settings.public_origin
         try:
@@ -152,6 +153,7 @@ class BigDoneIn(BaseModel):
     tag: str = Field(pattern="^(before|after)$")
     wall: int = Field(default=1, ge=1, le=WALLS)
     close_kept: bool = False
+    wide: bool = False
 
 
 @router.post("/shifts/by-uid/{shift_uid}/video-big/{file_id}/done")
@@ -177,15 +179,16 @@ def big_done(shift_uid: UUID, file_id: int, b: BigDoneIn, p: dict = Depends(acti
         if f["status"] != "ready":
             conn.execute("UPDATE files SET drive_id=%s, status='ready' WHERE id=%s", (b.drive_id, file_id))
             db.audit(conn, p["id"], "file_add", "files", file_id, {"kind": "video", "object": obj["id"], "shift": s["id"], "orig": True})
-        _bind(conn, p, s, b.wall, b.tag, file_id, b.close_kept)
+        _bind(conn, p, s, b.wall, b.tag, file_id, b.close_kept, b.wide)
     return {"ok": True, "file_id": file_id}
 
 
-def _bind(conn, p: dict, s: dict, wall: int, tag: str, fid: int, close_kept: bool) -> None:
+def _bind(conn, p: dict, s: dict, wall: int, tag: str, fid: int, close_kept: bool, wide: bool = False) -> None:
     """Видео — к стене смены (как в add_video) и проверка смены заново."""
-    conn.execute("""INSERT INTO shift_videos (shift_id, wall, tag, file_id, reason, close_kept) VALUES (%s,%s,%s,%s,NULL,%s)
+    conn.execute("""INSERT INTO shift_videos (shift_id, wall, tag, file_id, reason, close_kept, wide) VALUES (%s,%s,%s,%s,NULL,%s,%s)
                     ON CONFLICT (shift_id, wall, tag) DO UPDATE SET file_id=coalesce(shift_videos.file_id, EXCLUDED.file_id), reason=NULL,
-                      close_kept=shift_videos.close_kept OR EXCLUDED.close_kept""", (s["id"], wall, tag, fid, close_kept))
+                      wide=CASE WHEN shift_videos.file_id IS NULL THEN EXCLUDED.wide ELSE shift_videos.wide END,
+                      close_kept=shift_videos.close_kept OR EXCLUDED.close_kept""", (s["id"], wall, tag, fid, close_kept, wide))
     db.audit(conn, p["id"], "shift_video", "shifts", s["id"], {"wall": wall, "tag": tag, "file": fid, "orig": True})
     from . import photocheck
     photocheck.redo(conn, s["id"])
@@ -197,9 +200,9 @@ def attach(conn, rows: list[dict]) -> None:
     ids = [r["id"] for r in rows]
     by = {}
     if ids:
-        for v in conn.execute("""SELECT v.shift_id, v.wall, v.tag, v.file_id, v.reason, f.review FROM shift_videos v LEFT JOIN files f ON f.id=v.file_id
+        for v in conn.execute("""SELECT v.shift_id, v.wall, v.tag, v.file_id, v.reason, v.wide, f.review FROM shift_videos v LEFT JOIN files f ON f.id=v.file_id
                                  WHERE v.shift_id = ANY(%s) ORDER BY v.wall, v.tag DESC""", (ids,)).fetchall():
-            by.setdefault(v["shift_id"], []).append({"wall": v["wall"], "tag": v["tag"], "file_id": v["file_id"], "reason": v["reason"],
+            by.setdefault(v["shift_id"], []).append({"wall": v["wall"], "tag": v["tag"], "file_id": v["file_id"], "reason": v["reason"], "wide": v["wide"],
                                                       "url": sign(v["file_id"], "content") if v["file_id"] else None,
                                                       "prod": v["review"] == "approved"})
         walls = {}   # фото ещё стен: {shift: [{wall, tag, url, full}]}
@@ -221,7 +224,7 @@ def flags(conn, s: dict) -> list[dict]:
     """Для photocheck: нет видео «до»/«после» у смены, где оно обязательно; «Не могу снять» — с причиной."""
     if not s.get("video_req"):
         return []
-    have = {(v["wall"], v["tag"]): v for v in conn.execute("SELECT wall, tag, file_id, reason, close_kept FROM shift_videos WHERE shift_id=%s",
+    have = {(v["wall"], v["tag"]): v for v in conn.execute("SELECT wall, tag, file_id, reason, close_kept, wide FROM shift_videos WHERE shift_id=%s",
                                                              (s["id"],)).fetchall()}
     walls = {1} | {w for w, _ in have} | {r["wall"] for r in conn.execute(   # стены, где что-то сняли «до» или «после»
         "SELECT DISTINCT wall FROM shift_photos WHERE shift_id=%s AND wall IS NOT NULL", (s["id"],)).fetchall()}
@@ -234,8 +237,9 @@ def flags(conn, s: dict) -> list[dict]:
             if v and v["close_kept"]:
                 out.append({"code": "close", "text": f"Фото {_wall(n, tag, many)} снято вблизи — просили переснять общим планом"})
     # HEAD 12.12: одно видео «после» на смену, но обязательное (раньше — на каждую стену); видео «до» — по желанию
-    if any(v["file_id"] for (_, t), v in have.items() if t == "after"):
-        return out
+    after = [v for (_, t), v in have.items() if t == "after" and v["file_id"]]
+    if after:   # HEAD 27.12: горизонтальное принимаем, но с ⚠ — для рилс и сторис нужно вертикальное
+        return out + ([{"code": "video_wide", "text": "Видео «после» горизонтальное — нужно вертикальное"}] if all(v["wide"] for v in after) else [])
     if wait:
         return out + [{"code": "video_wait", "text": "Видео «после» ещё грузится с телефона — дойдёт, когда будет сеть"}]
     why = next((v["reason"] for (w, t), v in sorted(have.items()) if t == "after" and v["reason"] and v["reason"] != ONE_VIDEO), None)

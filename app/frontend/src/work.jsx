@@ -1016,7 +1016,7 @@ function ShiftVideos({ x, head, reload }) {
     if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» грузится с телефона — сотрудник снял, дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
     if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
     return <div key={tag} className="svid"><Vid src={v.url} controls playsInline preload="metadata" />
-      <div className="small"><span className="muted">видео «{t}»</span>{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
+      <div className="small"><span className="muted">видео «{t}»</span>{v.wide && <span className="why"> · ⚠ горизонтальное</span>}{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
         : <> · <a className="fixlink" onClick={() => prod(v)}>{busy === v.file_id ? 'Копирую…' : 'В Продакшн'}</a></>)}</div></div>
   }
   return <>{walls.map(n => {
