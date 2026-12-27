@@ -302,6 +302,8 @@ def review_appeals(conn, p: dict) -> list[dict]:
         a["closed"] = is_closed(a["day"])
         a["need_stars"] = a["kind"] == "shift_late" and not a.get("cur_at") and a.get("eff_role") in STAR_ROLES
         res.append(a)
+    from . import appealcheck   # HEAD 27.12: бот — что сходится, что нет; решает HEAD
+    appealcheck.attach(conn, res)
     return res
 
 

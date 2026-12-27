@@ -527,6 +527,11 @@ def main():
         print(f"receipt_check={receiptcheck.run()}")
     except Exception as ex:  # noqa: BLE001
         print(f"receipt_check: {ex}")
+    try:   # HEAD 27.12: бот проверяет «Правки» — чек и фото обращения; остальное считается при открытии «Проверки»
+        from . import appealcheck
+        print(f"appeal_check={appealcheck.run()}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"appeal_check: {ex}")
     try:   # маркетинг (HEAD 03.12): что сегодня выходит, сданные объекты для конвейера, бюджет ИИ 80 %
         from . import mktnotify
         print(f"mkt_daily={mktnotify.daily()} mkt_returns={mktnotify.flush_returns()}")

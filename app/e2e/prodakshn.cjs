@@ -237,8 +237,8 @@ async function tab(p, name) {
   for (const [n, st, nice, shot] of [['p1.jpg', 'после', 5, 'общий план'], ['p2.jpg', 'после', 4, 'деталь крупно'], ['p3.jpg', 'готово', 4, 'люди в кадре'],
     ['p4.jpg', 'после', 4, 'общий план'], ['d1.jpg', 'до', 3, 'общий план'], ['bad.jpg', 'после', 5, 'другое']])
     psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags) SELECT gen_random_uuid(), 1731, 'media', '${n}', 'image/jpeg', 10, drive_id, uploaded_by, 'ready', 'photo', '{\\"stage\\": \\"${st}\\", \\"nice\\": ${nice}, \\"shot\\": \\"${shot}\\", \\"ok\\": ${n !== 'bad.jpg'}, \\"project\\": true, \\"desc\\": \\"роспись паркинга ${n}\\"}' FROM files WHERE name='Вход.jpg'`)
-  await h.getByRole('button', { name: '✨ Подобрать лучшее в «Продакшн»' }).click()
-  await h.getByText('Подобрал: файлов 4, проектов 1').waitFor()
+  await h.getByRole('button', { name: 'Подобрать ещё из отчётов в список' }).click()
+  await h.getByText('Добавил в список: файлов 4, проектов 1.').waitFor()
   const ag = h.locator('.rvgroup', { hasText: '№1731' }); await ag.waitFor()
   assert.strictEqual(await ag.locator('.rvtile').count(), 4)
   await ag.locator('.rvtile', { hasText: '✨ после · роспись паркинга p1.jpg' }).waitFor()

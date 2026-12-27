@@ -1093,6 +1093,9 @@ def review_list(p: dict = Depends(active)):
         photocheck.attach(conn, out["shifts"])
         from . import shiftvideo
         shiftvideo.attach(conn, out["shifts"])
+        if p["role_code"] == "head":   # HEAD 27.12: что утвердить пачкой, что смотреть по одной
+            from . import quickreview
+            quickreview.attach(conn, out["shifts"])
         from . import receiptcheck   # HEAD 05.12: ⚠ у траты — чек не тот, сумма/дата не совпали, сверх лимита такси
         receiptcheck.attach(conn, out["expenses"])
         from .appeals import review_appeals

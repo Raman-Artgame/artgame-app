@@ -373,6 +373,7 @@ def attach(conn, rows: list[dict]) -> None:
     if ids:
         for c in conn.execute("SELECT shift_id, status, flags FROM shift_photo_checks WHERE shift_id = ANY(%s) AND status IN ('ok','warn')",
                               (ids,)).fetchall():
-            by[c["shift_id"]] = {"status": c["status"], "flags": [f["text"] for f in c["flags"] or []]}
+            by[c["shift_id"]] = {"status": c["status"], "flags": [f["text"] for f in c["flags"] or []],
+                                 "codes": [f.get("code") for f in c["flags"] or []]}
     for r in rows:
         r["photo_check"] = by.get(r["id"])

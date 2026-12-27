@@ -145,6 +145,112 @@ def media_autopick(p: dict = Depends(active)):
     return {"files": n, "objects": objs}
 
 
+# HEAD 27.12: «одной кнопкой самое крутое — в Продакшн». Нажатие HEAD и есть утверждение: по каждому проекту
+# отправляем лучшие кадры из того, что ждёт в ленте. Из отчётов сами не добираем (урок 14.11: чужие фото) — для этого «Подобрать».
+# Рилс не трогаем (это деньги автору), неотобранное остаётся в ленте, отправленное видно плитками и возвращается одним нажатием.
+BEST_NICE = 4       # автометка «насколько кадр годится на обложку», 1–5
+BEST_VIDEO = PICK_TOTAL - PICK_AFTER
+BEST_JOB = "prod_best"
+
+
+def best_of(conn, oid: int) -> list[int]:
+    """Лучшее из ждущего HEAD по проекту: до PICK_AFTER готовых фото, сначала разные ракурсы, и видео. При равной оценке — выбор людей."""
+    rows = conn.execute(f"""SELECT id, media_type, mime, ai_tags FROM files f
+                            WHERE object_id=%s AND kind IN ('media','photo') AND status='ready' AND review='pending' AND drive_id IS NOT NULL
+                              AND coalesce(media_type,'photo') <> 'reels' AND NOT {NOT_READY}
+                              AND (ai_tags->>'project')='true' AND (ai_tags->>'ok')='true' AND ai_tags->>'stage' IN ('после','готово')
+                              AND coalesce((ai_tags->>'nice')::int,0) >= %s
+                            ORDER BY (ai_tags->>'nice')::int DESC, (review_note IS DISTINCT FROM %s) DESC, created_at DESC, id""",
+                        (oid, BEST_NICE, AUTO_NOTE)).fetchall()
+    photos, pick, shots = [r for r in rows if mtype(r) == "photo"], [], set()
+    for r in photos:
+        if len(pick) < PICK_AFTER and r["ai_tags"].get("shot") not in shots:
+            pick.append(r); shots.add(r["ai_tags"].get("shot"))
+    pick += [r for r in photos if r not in pick][:PICK_AFTER - len(pick)]
+    return [r["id"] for r in pick + [r for r in rows if mtype(r) == "video"][:BEST_VIDEO]]
+
+
+def send_best(p: dict, step=lambda **kw: None) -> dict:
+    """Фоновая работа кнопки. Каждый файл — своей транзакцией: обрыв или сбой Диска не теряет уже отправленное."""
+    with db.pool.connection() as conn:
+        oids = [r["id"] for r in conn.execute("""SELECT DISTINCT object_id AS id FROM files WHERE kind IN ('media','photo') AND status='ready'
+                                                   AND review='pending' AND object_id > 0 ORDER BY 1 DESC""").fetchall()]
+    plan = []
+    for oid in oids:
+        with db.pool.connection() as conn:
+            plan += [(oid, i) for i in best_of(conn, oid)]
+    sent, objs, bad = [], set(), 0
+    for n, (oid, i) in enumerate(plan, 1):
+        step(n=n, total=len(plan))
+        try:
+            with db.pool.connection() as conn, conn.transaction():
+                f = conn.execute("SELECT * FROM files WHERE id=%s AND status='ready' AND review='pending' FOR UPDATE", (i,)).fetchone()
+                if not f:   # решили руками, пока шла отправка
+                    continue
+                approve(conn, f, p, via="best")
+            sent.append(i); objs.add(oid)
+        except Exception as ex:  # noqa: BLE001 — один файл не копируется: остальные идут дальше, он остаётся в ленте
+            bad += 1
+            print(f"prod_best {i}: {getattr(ex, 'detail', ex)}")
+    return {"files": len(sent), "ids": sent, "objects": len(objs), "failed": bad}
+
+
+@router.post("/media/best")
+def media_best(p: dict = Depends(active)):
+    """HEAD: «Отправить лучшее в «Продакшн»» — сразу по всем проектам, в фоне (копии на Диске — до полуминуты на файл)."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "только HEAD")
+    from datetime import datetime, timezone
+
+    from . import bgjob
+
+    def step(**kw):   # отметка времени каждый файл — долгая отправка не считается зависшей
+        bgjob._put(BEST_JOB, {"status": "running", "at": datetime.now(timezone.utc).isoformat(), **kw})
+    return _best_out(bgjob.start(BEST_JOB, lambda: send_best(p, step)))
+
+
+def _best_out(j: dict) -> dict:
+    """Итог — с плитками: что ушло и ещё в «Продакшн» (возвращённое пропадает)."""
+    ids = (j.get("result") or {}).get("ids")
+    if ids:
+        with db.pool.connection() as conn:
+            rows = conn.execute("""SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city FROM files f JOIN people pe ON pe.id=f.uploaded_by
+                                   JOIN objects o ON o.id=f.object_id WHERE f.id = ANY(%s) AND f.review='approved' ORDER BY f.object_id DESC, f.id""", (ids,)).fetchall()
+        j = {**j, "items": [_out(f) for f in rows]}
+    return j
+
+
+@router.post("/media/best/{file_id}/back")
+def media_best_back(file_id: int, p: dict = Depends(active)):
+    """Вернуть из «Продакшн» в отчёты: копия уходит в корзину Диска, оригинал на месте; Claude его больше не предложит."""
+    if p["role_code"] != "head" or p.get("_view_as"):
+        raise HTTPException(403, "только HEAD")
+    from . import bgjob
+    from .closing import unprod
+    with db.pool.connection() as conn, conn.transaction():
+        f = conn.execute("SELECT * FROM files WHERE id=%s AND status='ready' FOR UPDATE", (file_id,)).fetchone()
+        if not f or file_id not in ((bgjob.get(BEST_JOB) or {}).get("result") or {}).get("ids", []):
+            raise HTTPException(404, "нет такого файла")
+        if f["review"] != "approved":   # второе нажатие
+            return {"ok": True}
+        if conn.execute("SELECT 1 FROM deal_close WHERE deal_id=%s AND status='closed'", (f["object_id"],)).fetchone():
+            raise HTTPException(409, "Сделка закрыта — паспорт уже сохранён")
+        unprod(conn, f, p, via="best_back")
+        conn.execute("UPDATE files SET review='rejected', reviewed_by=%s, reviewed_at=now(), review_note=%s WHERE id=%s", (p["id"], KEEP_NOTE, file_id))
+    return {"ok": True}
+
+
+@router.get("/media/best")
+def media_best_state(p: dict = Depends(active)):
+    if p["role_code"] != "head":
+        raise HTTPException(403, "только HEAD")
+    from . import bgjob
+    j = bgjob.get(BEST_JOB)
+    if j and j["status"] == "running" and not bgjob.running(j):
+        j = {"status": "error", "at": j["at"], "error": "Отправка прервалась. Нажми ещё раз: отправленное не повторится."}
+    return _best_out(j) if j else {"status": "none"}
+
+
 @router.get("/media/review/objects")
 def review_objects(p: dict = Depends(active)):
     """HEAD 14.12: «чтобы открывалось проектом — фото и видео на проекте может быть очень много». Список проектов, где что-то

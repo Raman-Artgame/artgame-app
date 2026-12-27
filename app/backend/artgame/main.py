@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import constants as consts
 from . import ads, adcreative, adrules, shootroom, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
-from . import measure, shiftvideo, vidview, payrules, xtasks, designday, teamkpd, team, game
+from . import measure, shiftvideo, quickreview, vidview, payrules, xtasks, designday, teamkpd, team, game
 from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, plan, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
@@ -46,6 +46,7 @@ async def slow_log(request, call_next):
     return resp
 app.include_router(weekly.router)
 app.include_router(vidview.router)   # лёгкая копия тяжёлого видео для просмотра (HEAD 27.12)
+app.include_router(quickreview.router)   # быстрая проверка смен пачкой (HEAD 27.12)
 app.include_router(advances.router)   # авансы: HEAD сам (16.11) и запрос сотрудника в любой день (13.12)
 app.include_router(payday.router)   # зарплата за прошлый месяц до pay.final_day (HEAD 04.12)
 app.include_router(payslip.router)   # сводка зарплаты сотрудника по проектам (HEAD 04.12)

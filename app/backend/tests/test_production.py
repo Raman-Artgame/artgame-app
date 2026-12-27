@@ -21,6 +21,9 @@ class Copying(FakeDrive):
         FakeDrive.store[i] = {**FakeDrive.store[fid], "parents": [parent]}
         return i
 
+    def trash(self, fid):
+        FakeDrive.store[fid]["trashed"] = True
+
 
 @pytest.fixture
 def team(client, monkeypatch):
@@ -183,6 +186,54 @@ def test_autopick_to_review(client, team):
     with db.pool.connection() as c:
         f = c.execute("SELECT review, prod_drive_id FROM files WHERE id=%s", (a1,)).fetchone()
     assert f["review"] == "approved" and f["prod_drive_id"]
+
+
+def test_send_best(client, team, monkeypatch):
+    """HEAD 27.12: одна кнопка — лучшее по всем проектам сразу в «Продакшн»; рилс, слабое и «до» остаются."""
+    from artgame import bgjob, media
+    monkeypatch.setattr(bgjob, "SYNC", True)
+
+    def put(n, mt, st, nice, shot="общий план", review="pending", note=None, mime="image/jpeg"):
+        FakeDrive.store["d" + n] = {"parents": ["rep"], "size": "10", "mimeType": mime, "data": b"x"}
+        tags = {"stage": st, "nice": nice, "shot": shot, "ok": True, "project": True, "desc": n}
+        with db.pool.connection() as c:
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags, review, review_note)
+                                VALUES (gen_random_uuid(), 731, 'media', %s, %s, 10, %s, %s, 'ready', %s, %s, %s, %s) RETURNING id""",
+                             (n, mime, "d" + n, team[3000], mt, Jsonb(tags), review, note)).fetchone()["id"]
+    top = [put(f"p{i}", "photo", "после", 5, shot) for i, shot in enumerate(("общий план", "деталь", "сбоку"))]
+    same = [put(f"s{i}", "photo", "готово", 4) for i in range(2)]          # тот же ракурс: влезет один
+    weak, before = put("w", "photo", "после", 3, "угол"), put("b", "photo", "до", 5)
+    vid = [put(f"v{i}", "video", "после", n, mime="video/mp4") for i, n in enumerate((4, 5))]
+    reel = put("r", "reels", "после", 5, mime="video/mp4")
+    assert client.post("/api/media/best", headers=hdr(3000)).status_code == 403
+    assert client.get("/api/media/best", headers=hdr(1000)).json() == {"status": "none"}
+    j = client.post("/api/media/best", headers=hdr(1000)).json()
+    r = j["result"]
+    assert j["status"] == "done" and (r["files"], r["objects"], r["failed"]) == (5, 1, 0) and {x["id"] for x in j["items"]} == set(r["ids"])
+    with db.pool.connection() as c:
+        st = {r["id"]: r["review"] for r in c.execute("SELECT id, review FROM files WHERE object_id=731").fetchall()}
+        prod = c.execute("SELECT count(*) AS n FROM files WHERE object_id=731 AND prod_drive_id IS NOT NULL").fetchone()["n"]
+    assert {st[i] for i in top + [vid[1]]} == {"approved"} and sorted(st[i] for i in same) == ["approved", "pending"] and prod == 5
+    assert {st[i] for i in (weak, before, reel, vid[0])} == {"pending"}       # ничего не пропало
+    # «Вернуть»: из «Продакшн» ушёл, оригинал на месте, снова сам не отправится
+    one = top[0]
+    assert client.post(f"/api/media/best/{one}/back", headers=hdr(3000)).status_code == 403
+    assert client.post(f"/api/media/best/{weak}/back", headers=hdr(1000)).status_code == 404
+    for _ in range(2):
+        assert client.post(f"/api/media/best/{one}/back", headers=hdr(1000)).status_code == 200
+    with db.pool.connection() as c:
+        f = c.execute("SELECT review, prod_drive_id, drive_id FROM files WHERE id=%s", (one,)).fetchone()
+    assert (f["review"], f["prod_drive_id"], f["drive_id"]) == ("rejected", None, "dp0")
+    assert sum(1 for d in FakeDrive.store.values() if d.get("trashed")) == 1 and not FakeDrive.store["dp0"].get("trashed")   # в корзине только копия
+    assert one not in {x["id"] for x in client.get("/api/media/best", headers=hdr(1000)).json()["items"]}
+    # Диск не отдал один файл — остальные отправлены, он остался в ленте
+    real = media.approve
+    more = [put("m1", "photo", "после", 5, "a"), put("m2", "photo", "после", 5, "b")]
+    monkeypatch.setattr(media, "approve", lambda conn, f, p, **kw: (_ for _ in ()).throw(OSError("диск")) if f["id"] == more[0] else real(conn, f, p, **kw))
+    r = client.post("/api/media/best", headers=hdr(1000)).json()["result"]
+    assert r["failed"] == 1 and r["files"] >= 1
+    with db.pool.connection() as c:
+        assert c.execute("SELECT review FROM files WHERE id=%s", (more[0],)).fetchone()["review"] == "pending"
 
 
 def test_brand_videos_not_synced(client):

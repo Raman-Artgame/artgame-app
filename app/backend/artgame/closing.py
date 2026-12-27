@@ -698,6 +698,23 @@ def closing_prod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
     return {"ok": True, "prod": True}
 
 
+def unprod(conn, f: dict, p: dict, via: str) -> None:
+    """Снять файл с «Продакшн»: копия — в корзину Диска, оригинал остаётся в «Отчётах»."""
+    try:
+        if f["prod_drive_id"] and f["prod_drive_id"] != f["drive_id"]:
+            drive.Drive().trash(f["prod_drive_id"])
+        elif f["prod_drive_id"] and f.get("media_type") != "reels":   # своё HEAD лежит прямо в «Продакшн» (18.12) — перенести в «Отчёты»
+            d = drive.Drive()
+            obj = conn.execute("SELECT * FROM objects WHERE id=%s", (f["object_id"],)).fetchone()
+            d.move(f["drive_id"], drive.folder_of(conn, obj, "media", d))
+    except Exception as ex:  # noqa: BLE001
+        raise drive.fail(ex)
+    conn.execute("UPDATE files SET review=NULL, reviewed_by=NULL, reviewed_at=NULL, prod_drive_id=NULL WHERE id=%s", (f["id"],))
+    db.audit(conn, p["id"], "media_review", "files", f["id"], {"approve": False, "via": via, "deal": f["object_id"], "trashed": f["prod_drive_id"]})
+    from . import prodladder   # 06.12: продакшна не осталось — проект снова его ждёт
+    prodladder.recheck(conn, f["object_id"])
+
+
 @router.post("/head/closing/{deal_id}/unprod/{file_id}")
 def closing_unprod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
     """HEAD 26.11: «по ошибке в Продакшн закинул» — вернуть фото в «Отчёты». Оригинал там и лежал; копия из «Продакшн»
@@ -711,20 +728,7 @@ def closing_unprod(deal_id: int, file_id: int, p: dict = Depends(require_head)):
             raise HTTPException(404, "нет такого фото")
         if f["review"] != "approved":
             return {"ok": True, "prod": False}
-        try:
-            if f["prod_drive_id"] and f["prod_drive_id"] != f["drive_id"]:
-                drive.Drive().trash(f["prod_drive_id"])
-            elif f["prod_drive_id"] and f.get("media_type") != "reels":   # своё HEAD лежит прямо в «Продакшн» (18.12) — перенести в «Отчёты»
-                d = drive.Drive()
-                obj = conn.execute("SELECT * FROM objects WHERE id=%s", (deal_id,)).fetchone()
-                d.move(f["drive_id"], drive.folder_of(conn, obj, "media", d))
-        except Exception as ex:  # noqa: BLE001
-            raise drive.fail(ex)
-        conn.execute("UPDATE files SET review=NULL, reviewed_by=NULL, reviewed_at=NULL, prod_drive_id=NULL WHERE id=%s", (file_id,))
-        db.audit(conn, p["id"], "media_review", "files", file_id, {"approve": False, "via": "closing_unprod", "deal": deal_id,
-                                                                   "trashed": f["prod_drive_id"]})
-        from . import prodladder   # 06.12: продакшна не осталось — проект снова его ждёт
-        prodladder.recheck(conn, deal_id)
+        unprod(conn, f, p, via="closing_unprod")
     return {"ok": True, "prod": False}
 
 

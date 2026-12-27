@@ -12,6 +12,7 @@ import { MAX_WALLS, VideoSnap, VideoTips, WallShot, hasVid, sendVideo, tiny, wal
 import { DesignReport, reportBody, reportOk } from './designday.jsx'
 import { FbFiles } from './feedback.jsx'
 import { ProdReview } from './production.jsx'
+import { Quick, QuickHome } from './quick.jsx'
 
 const ZONE = { mural: 'Роспись', print: 'Печать', design: 'Дизайн', sales: 'Продажи' }
 const PRINT_ROLES = ['print_master', 'print_operator']
@@ -994,6 +995,13 @@ export function ReceiptCheck({ c }) {
   return <div className="small why photowarn">⚠ Чек: {c.flags.join(' · ')}</div>
 }
 
+// Чек крупно; PDF и то, что не открылось картинкой, — кнопкой
+function QReceipt({ url }) {
+  const [bad, setBad] = useState(false)
+  if (!url) return <p className="why">Без чека</p>
+  return <a className={bad ? 'receiptbtn' : 'qph'} href={url} target="_blank" rel="noreferrer">{bad ? '🧾 Открыть чек' : <img src={url} alt="чек" onError={() => setBad(true)} />}</a>
+}
+
 function PhotoCheck({ c }) {
   if (!c) return null
   if (c.status === 'ok') return <div className="small muted">✓ Фото проверены</div>
@@ -1001,6 +1009,17 @@ function PhotoCheck({ c }) {
 }
 
 // HEAD 03.12: видео «до/после» смены рядом с фото; HEAD лучшее — «В Продакшн» (копия для маркетинга)
+// HEAD 27.12: бот проверил обращение — что сходится и что нет; решает HEAD
+function BotCheck({ b }) {
+  if (!b) return null
+  return <div className={'botcheck ' + b.status}>
+    <b>{b.status === 'warn' ? 'Бот: есть вопросы' : b.status === 'wait' ? 'Бот: проверяю' : 'Бот: всё сходится'}</b>
+    {b.flags.map(t => <div key={t} className="why">⚠ {t}</div>)}
+    {b.wait && <div className="muted">⏳ {b.wait}</div>}
+    {b.facts.map(t => <div key={t} className="muted">✓ {t}</div>)}
+  </div>
+}
+
 function ShiftVideos({ x, head, reload }) {
   const [busy, setBusy] = useState(0)
   const vs = x.videos || [], wp = x.wall_photos || []
@@ -1040,6 +1059,7 @@ export function Review({ focus }) {
   const notes = useRef({})            // комментарий — без перерисовки, чтобы поле не теряло фокус
   const [rp, setRp] = useState({})   // HEAD 03.12: тип работы в обращении «ошибка в смене» — { appealId: role }
   const [prodN, setProdN] = useState(0)   // HEAD 07.12: «В Продакшн» — ждут решения (загрузки, кадры из отчётов, подбор Claude)
+  const [quick, setQuick] = useState('')  // HEAD 27.12: быстрая проверка — какой раздел открыт
   useEffect(() => { load(); loadPays(); api('/media/review/objects').then(x => setProdN(x.total), () => setProdN(null)) }, [])
   if (!r) return <div className="card muted">Загрузка…</div>
   const cur = r.curator
@@ -1117,16 +1137,19 @@ export function Review({ focus }) {
   const botSum = botOk.reduce((a, x) => a + +x.amount, 0)
   const bulkExp = () => confirm(`Утвердить ${botOk.length} расходов на ${money(botSum)}? Это траты, где бот проверил чек и всё сошлось. Траты с ⚠ — отдельно, по одной.`) &&
     api('/review/expenses/bulk', { method: 'POST' }).then(load, e => alert(e.message))
+  const RolePick = ({ a }) => !cur && a.roles?.length > 1 ? <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
+    <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></> : null
+  const AppealMove = ({ a }) => cur ? null : a.kind === 'expense_fix' || a.kind === 'expense_late' ? <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />
+    : (a.kind === 'shift_fix' || (a.kind === 'shift_late' && !a.data?.workshop)) && a.object_id ? <MoveExpense what={a.kind === 'shift_fix' ? 'смену и фото' : 'обращение и фото'} path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} /> : null
+  const Closed = ({ a }) => !cur && a.closed ? <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div> : null
   const Appeal = ({ a }) => <div className="row">
-    <div><b>{a.person_name}</b><AppealView a={a} />
+    <div><b>{a.person_name}</b><AppealView a={a} /><BotCheck b={a.bot} />
       {cur ? <RateBox path={`/appeals/${a.id}/rate`} stars={a.kind === 'shift_late'} done={load} /> : <CurMark x={a} />}
       {!cur && a.kind === 'shift_late' && !a.cur_at && <HeadStars path={`/appeals/${a.id}/decide`} need={a.need_stars} />}
-      {!cur && a.roles?.length > 1 && <><div className="small muted">Тип работы — какой будет у смены после ✓</div>
-        <div className="chips rolepick">{a.roles.map(([r, t]) => <button key={r} className={(rp[a.id] || a.role_now) === r ? 'on' : ''} onClick={() => setRp(o => ({ ...o, [a.id]: r }))}>{t}</button>)}</div></>}
+      {RolePick({ a })}
       <Moves moves={a.moves} />
-      {!cur && (a.kind === 'expense_fix' || a.kind === 'expense_late') && <MoveExpense path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} />}
-      {!cur && (a.kind === 'shift_fix' || (a.kind === 'shift_late' && !a.data?.workshop)) && a.object_id ? <MoveExpense what={a.kind === 'shift_fix' ? 'смену и фото' : 'обращение и фото'} path={`/appeals/${a.id}/move`} from={a.object_id} onMoved={load} /> : null}
-      {!cur && a.closed && <div className="small muted">Месяц закрыт — сумма пойдёт в ФОТ текущего месяца, прошлый не меняется.</div>}</div>
+      {AppealMove({ a })}
+      {Closed({ a })}</div>
     {!cur && <div className="seg"><button onClick={() => decide(`/appeals/${a.id}/decide`, true, a.need_stars, rp[a.id] ? { role: rp[a.id] } : {})}>✓</button><button className="ghost" onClick={() => decide(`/appeals/${a.id}/decide`, false)}>✕</button></div>}
   </div>
   const shiftLine = x => <>{when(x.started_at, x.ended_at)}{x.area_m2 ? ` · ${+x.area_m2} м²` : ''} · {ZONE[x.zone_code]}{x.plan_m2 ? ` · ${x.zone_code === 'print' ? 'план' : 'норма'} ${m2(x.plan_m2)} м²` : ''}{x.kpd != null ? ` · КПД ${pct(x.kpd)}` : ''}{x.printer ? ` · ${x.printer}` : ''}</>
@@ -1153,21 +1176,64 @@ export function Review({ focus }) {
     <div className="card"><h2>Проверить расходы</h2>
       {r.expenses.length ? r.expenses.map(x => <ExpCard key={x.id} x={x} />) : <p className="muted">Всё проверено</p>}</div>
   </>
+  // HEAD 27.12: быстрая проверка — пачка и по одной; что ещё ждёт куратора, сюда не попадает
+  const qq = {
+    shifts: { pack: r.shifts.filter(x => x.quick?.pack), look: r.shifts.filter(x => x.quick && !x.quick.pack), all: r.shifts },
+    appeals: { pack: [], look: apps.filter(a => a.stage !== 'wait'), all: apps },
+    pays: { pack: [], look: pays || [], all: pays || [] },
+    expenses: { pack: botOk, look: r.expenses.filter(x => x.stage !== 'wait' && !botOk.includes(x)), all: r.expenses },
+  }
+  const qn = k => qq[k].pack.length + qq[k].look.length
+  const qNext = k => { const o = ['shifts', 'appeals', 'pays', 'expenses'], n = o.slice(o.indexOf(k) + 1).find(qn); return n && { k: n, n: qn(n) } }
+  const qBtn = k => sec !== 'all' && qn(k) > 0 && <button className="qstart" onClick={() => setQuick(k)}>Быстрая проверка · {qn(k)}</button>
+  const qPhotos = x => <>{[['photo_before', 'до'], ['photo_after', 'после']].map(([k, t]) => x[k + '_full'] && <a key={k} className="qph" href={x[k + '_full']} target="_blank" rel="noreferrer"><img src={x[k + '_full']} alt={t} /><span>{t}</span></a>)}</>
+  const qBody = k => x => {
+    if (k === 'shifts') return <>
+      {x.quick?.why?.map(t => <p key={t} className="qwhy">{t}</p>)}
+      {(x.photo_before_full || x.photo_after_full) && <div className="qphs">{qPhotos(x)}</div>}
+      <More x={x} />
+      <p>{shiftLine(x)}</p>
+      {x.time_note && <p className="small why">{x.time_note}</p>}
+      {x.plan && <p className="small muted">План: {x.plan}</p>}
+      {x.work_done && <p>{x.work_done}</p>}
+      {x.report?.length > 0 && <><div className="dzdayrep">{x.report.map((d, j) => <div key={j} className="small"><b>{d.hours} ч</b> · {RKIND[d.kind]}{d.title ? ` · ${d.title}` : d.ref ? ` №${d.ref}` : ''} — {d.note}</div>)}</div><FbFiles files={x.report_files} /></>}
+      <CurMark x={x} />
+      <ShiftVideos x={x} head reload={load} />
+      <details className="how"><summary className="small muted">Поправить смену</summary>
+        <ProgressFix x={x} done={load} /><FixShift x={x} done={load} />
+        {x.kind !== 'road' && x.object_id != null ? <MoveShift s={x} from={x.object_id} onMoved={load} /> : null}</details></>
+    if (k === 'expenses') return <>
+      <ReceiptCheck c={x.receipt_check} />
+      <div className="expamt">{money(x.amount)}</div>
+      <p>{expDay(x)}{x.backfill ? ' · задним числом' : ''} · {x.object_title}</p>
+      <p className="muted">{[x.category_title, x.paid_by === 'own' ? 'свои деньги' : 'деньги компании', x.note].filter(Boolean).join(' · ')}</p>
+      <CurMark x={x} /><QReceipt url={x.receipt_url} /><Moves moves={x.moves} />
+      {x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}</>
+    if (k === 'appeals') return <>
+      <BotCheck b={x.bot} /><AppealView a={x} /><CurMark x={x} />
+      {x.receipt_url && <QReceipt url={x.receipt_url} />}
+      {RolePick({ a: x })}<Moves moves={x.moves} />{AppealMove({ a: x })}{Closed({ a: x })}</>
+    return <><div className="expamt">{money(x.amount)}</div><p>{payLine(x)}</p><QReceipt url={x.receipt_url} />
+      <p className="small muted">Деньги пришли, сумма и чек совпадают с выпиской?</p></>
+  }
+  const payLine = x => [new Date(x.op_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }), x.account_title, (x.note || '').replace(`${x.deal_id} · `, '')].filter(Boolean).join(' · ')
+  const qName = k => x => k === 'pays' ? `Сделка № ${x.deal_id}` : k === 'shifts' ? `${x.person_name} · ${x.object_title}` : x.person_name
   const secs = [['all', 'Всё', r.shifts.length + apps.length + (pays?.length || 0) + r.expenses.length], ['shifts', 'Смены', r.shifts.length],
     ...(apps.length ? [['appeals', 'Правки', apps.length]] : []), ...(pays ? [['pays', 'Оплаты', pays.length]] : []), ['expenses', 'Расходы', r.expenses.length], ...(prodN !== null ? [['prod', 'В Продакшн', prodN]] : [])]
   const on = k => sec === 'all' || sec === k
   return <>
     <div className="card revsec"><div className="segf">{secs.map(([k, t, n]) =>
       <button key={k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>{t}{n ? <span className="cnt"> {n}</span> : null}</button>)}</div></div>
+    {sec === 'all' && <QuickHome q={qq} start={setQuick} prod={prodN} onProd={() => setSec('prod')} />}
+    {quick && <Quick key={quick} kind={quick} q={qq[quick]} all={qq[quick].all} name={qName(quick)} body={qBody(quick)} role={quick === 'appeals' ? x => rp[x.id] : null}
+      reload={() => Promise.all([load(), loadPays()])} onClose={() => setQuick('')} next={qNext(quick)} start={setQuick} />}
     {sec === 'prod' && <ProdReview onCount={setProdN} />}
-    {sec === 'all' && prodN > 0 && <div className="card row"><div><b>В Продакшн — ждут решения: {prodN}</b><br /><span className="small muted">загрузки, кадры из отчётов, подбор Claude</span></div>
-      <button className="mini" onClick={() => setSec('prod')}>Открыть</button></div>}
-    {on('shifts') && <div className="card"><h2>Смены на утверждение</h2>
+    {on('shifts') && <div className="card"><h2>Смены на утверждение</h2>{qBtn('shifts')}
       {good > 0 && <button className="mini" onClick={bulk}>Утвердить все с оценкой 4–5★ · {good}</button>}
       {r.shifts.length ? groups(r.shifts, 'shift', shiftLine) : <p className="muted">Всё проверено</p>}
     </div>}
-    {on('appeals') && apps.length > 0 && <div className="card"><h2>Обращения на правку</h2>{apps.map(a => <Appeal key={a.id} a={a} />)}</div>}
-    {on('pays') && pays && <div className="card"><h2>Оплаты клиентов на сверку</h2>
+    {on('appeals') && apps.length > 0 && <div className="card"><h2>Обращения на правку</h2>{qBtn('appeals')}{apps.map(a => <Appeal key={a.id} a={a} />)}</div>}
+    {on('pays') && pays && <div className="card"><h2>Оплаты клиентов на сверку</h2>{qBtn('pays')}
       {pays.length ? pays.map(x => <div key={x.id} className="row">
         <div><b>{money(x.amount)}</b> · сделка № {x.deal_id}<br /><span className="muted small">{[new Date(x.op_date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }),
           x.account_title, (x.note || '').replace(`${x.deal_id} · `, '')].filter(Boolean).join(' · ')}{x.receipt_url ? <> · <a href={x.receipt_url} target="_blank" rel="noreferrer">чек</a></> : ' · без чека'}</span></div>
@@ -1175,7 +1241,7 @@ export function Review({ focus }) {
       </div>) : <p className="muted">Всё сверено</p>}
       <p className="small muted">✓ — деньги пришли, сумма и чек совпадают с выпиской. ✕ — ошибка: оплата отменяется, итог сделки в Битриксе пересчитается.</p>
     </div>}
-    {on('expenses') && <div className="card"><h2>Расходы на утверждение</h2>
+    {on('expenses') && <div className="card"><h2>Расходы на утверждение</h2>{qBtn('expenses')}
       {botOk.length > 0 && <button className="mini bulkexp" onClick={bulkExp}>✓ Утвердить проверенные ботом · {botOk.length} на {money(botSum)}</button>}
       {r.expenses.length ? groups(r.expenses, 'expense', expLine) : <p className="muted">Всё проверено</p>}
     </div>}

@@ -190,10 +190,39 @@ export function ProdReview({ onCount }) {
     }
     gone(done); setBusy('')
   }
-  const pick = async () => {
-    setMsg(''); setBusy('Подбираю лучшее по всем проектам…')
-    try { const r = await api('/media/autopick', { method: 'POST' }); setMsg(r.files ? `Подобрал: файлов ${r.files}, проектов ${r.objects}. Открой проект ниже.` : 'Нечего добавить: в проектах уже есть отобранное.'); await loadList() }
-    catch (e) { setMsg(e.message) }
+  // HEAD 27.12: «одной кнопкой самое крутое — в Продакшн». Идёт на сервере: можно закрыть экран, итог дождётся
+  const [job, setJob] = useState(null)
+  const [mine, setMine] = useState(false)   // нажал в этот раз — показываем итог
+  const jobGo = method => api('/media/best', method ? { method } : {}).then(j => {
+    setJob(o => { if (o?.status === 'running' && j.status !== 'running') loadList(); return j })
+  }, e => method ? setMsg(e.message) : setJob(o => o && { ...o }))
+  useEffect(() => { jobGo() }, [])
+  const going = job?.status === 'running'
+  useEffect(() => {
+    if (!going) return
+    const t = setTimeout(jobGo, 2500)
+    return () => clearTimeout(t)
+  }, [job])
+  const best = async () => { setMsg(''); setMine(true); setBusy('Выбираю лучшее…'); await jobGo('POST'); await loadList(); setBusy('') }
+  // «Вернуть»: не то ушло (14.11 автоотбор «раскидал всё подряд») — из «Продакшн» обратно в отчёты
+  const undo = async l => {
+    setSure(''); setMsg('')
+    try { for (const [i, x] of l.entries()) { setBusy(`Возвращаю ${i + 1} из ${l.length}…`); await api(`/media/best/${x.id}/back`, { method: 'POST' }) } } catch (e) { setMsg(e.message) }
+    await jobGo(); setBusy('')
+  }
+  const more = async () => {   // добрать из отчётов в этот же список — ничего не отправляет
+    setMsg(''); setBusy('Подбираю из отчётов…')
+    try { const r = await api('/media/autopick', { method: 'POST' }); await loadList(); setMsg(r.files ? `Добавил в список: файлов ${r.files}, проектов ${r.objects}.` : 'В отчётах нового сильного нет.') } catch (e) { setMsg(e.message) }
+    setBusy('')
+  }
+  const rest = async () => {   // остальное — в отчёты, одним решением; рилс не трогаем: за них платят
+    if (sure !== 'rest') return setSure('rest')
+    setSure(''); setBusy('Оставляю остальное в отчётах…')
+    try {
+      const ids = (await api('/media?scope=review')).items.filter(x => x.media_type !== 'reels').map(x => x.id)
+      if (ids.length) await keep(ids)
+      await loadList()
+    } catch (e) { setMsg(e.message) }
     setBusy('')
   }
   // загрузку автора (не из отчёта и не подбор) можно ещё и вернуть с причиной — в просмотре
@@ -211,8 +240,17 @@ export function ProdReview({ onCount }) {
     const total = list.reduce((s, o) => s + o.n, 0)
     return <>
       {status}
-      <div className="card"><button className="ghost" disabled={!!busy} onClick={pick}>✨ Подобрать лучшее в «Продакшн»</button>
-        <p className="small muted" style={{ margin: '6px 0 0' }}>Claude возьмёт до 5 лучших на проект: готовые «после» с разных ракурсов и видео. Фото «до» и процесс сюда не попадают. В «Продакшн» — только то, что ты утвердишь.</p></div>
+      <div className="card prodbest"><button disabled={!!busy || going} onClick={best}>{going ? (job.total ? `Отправляю ${job.n} из ${job.total}…` : 'Выбираю лучшее…') : '🔥 Отправить лучшее в «Продакшн»'}</button>
+        {going ? <p className="small muted">Идёт на сервере, экран можно закрыть.</p>
+          : mine && job?.status === 'done' ? <p className="small okc">{job.result.files ? `✓ В «Продакшн» ушло: файлов ${job.result.files}, проектов ${job.result.objects}.` : 'Сильных готовых кадров больше нет.'}{job.result.failed ? ` Не скопировалось: ${job.result.failed}, они остались в списке.` : ''}</p>
+            : mine && job?.status === 'error' ? <p className="small why">{job.error}</p>
+              : <p className="small muted">Сразу по всем проектам: до 4 лучших готовых фото с разных ракурсов и видео. Фото «до» и процесс сюда не попадают, рилс не трогаю, остальное останется в списке.</p>}
+        {!going && job?.status === 'done' && job.items?.length > 0 && <details open={mine}><summary>Что ушло в прошлый раз: {job.items.length}</summary>
+          <div className="pbgrid">{job.items.map(x => <div key={x.id}><button className="mthumb" onClick={() => setOpen(x)}><Pv x={x} /></button><span className="small muted">№{x.object_id} {x.object_title}</span><button className="ghost" disabled={!!busy} onClick={() => undo([x])}>↩ Вернуть</button></div>)}</div>
+          <button className="ghost" disabled={!!busy} onClick={() => sure === 'undo' ? undo(job.items) : setSure('undo')}>{sure === 'undo' ? 'Точно вернуть все в отчёты?' : 'Вернуть все'}</button></details>}
+        <Viewer f={open} onClose={() => setOpen(null)} />
+        {!going && <button className="ghost" disabled={!!busy} onClick={more}>Подобрать ещё из отчётов в список</button>}
+        {!going && mine && job?.status === 'done' && total > 0 && <button className="ghost" disabled={!!busy} onClick={rest}>{sure === 'rest' ? 'Точно? Из «Проверки» уйдут, на Диске останутся' : 'Остальное оставить в отчётах'}</button>}</div>
       {!list.length ? <div className="card"><p className="muted" style={{ margin: 0 }}>Всё разобрано.</p>
         <p className="small muted">Новый материал появится здесь и цифрой в «Пульте».</p></div>
         : <div className="card rvlist">
