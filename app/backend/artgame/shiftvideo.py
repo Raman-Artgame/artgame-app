@@ -8,7 +8,7 @@ HEAD 03.12 уточнил: в начале смены — план работ и
 HEAD лучшее — «В Продакшн» (копия в «МЕДИА / Продакшн / Фото|Видео», для маркетинга).
 """
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +21,7 @@ from .work import active
 router = APIRouter(prefix="/api")
 
 MAX_DATA = 30_000_000   # data URL: ~22 МБ видео — с запасом на «Открыть камеру телефона», своя запись — 1–3 МБ
+WAIT = timedelta(hours=1)   # сколько после «Закончить» верим, что видео ещё едет с телефона
 TAG_RU = {"before": "до", "after": "после"}
 
 
@@ -217,6 +218,10 @@ def attach(conn, rows: list[dict]) -> None:
 
 def waiting(s: dict, videos: list[dict]) -> int:
     """Сколько видео «после» телефон ещё не догрузил (HEAD 05.12: без сети — в очереди телефона, дойдут сами)."""
+    # HEAD 27.12: отметка ставится при каждом «Закончить» — прошёл час, а видео нет: больше не «грузится», пусть покажется «Дослать видео»
+    sent = s.get("submitted_at")
+    if sent and datetime.now(timezone.utc) - sent > WAIT:
+        return 0
     return max(0, (s.get("video_wait") or 0) - sum(1 for v in videos if v["tag"] == "after"))
 
 
@@ -241,7 +246,7 @@ def flags(conn, s: dict) -> list[dict]:
     if after:   # HEAD 27.12: горизонтальное принимаем, но с ⚠ — для рилс и сторис нужно вертикальное
         return out + ([{"code": "video_wide", "text": "Видео «после» горизонтальное — нужно вертикальное"}] if all(v["wide"] for v in after) else [])
     if wait:
-        return out + [{"code": "video_wait", "text": "Видео «после» ещё грузится с телефона — дойдёт, когда будет сеть"}]
+        return out + [{"code": "video_wait", "text": "Видео «после» ещё не пришло с телефона"}]
     why = next((v["reason"] for (w, t), v in sorted(have.items()) if t == "after" and v["reason"] and v["reason"] != ONE_VIDEO), None)
     return out + [{"code": "video", "text": "Нет видео «после»" + (f": {why}" if why else "")}]
 

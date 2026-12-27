@@ -280,3 +280,19 @@ def test_wide_video_accepted_with_warning(client, team, monkeypatch):  # noqa: F
         assert [x["code"] for x in fl] == (["video_wide"] if wide else []), fl
         rv = {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}
         assert rv[sid]["videos"][0]["url"] and rv[sid]["videos"][0]["wide"] is wide
+
+
+def test_late_button_after_an_hour(client, team, monkeypatch):  # noqa: F811
+    """HEAD 27.12 (Елизавета): видео так и не пришло — через час смена не «грузится», в «Кабинете» есть «Дослать видео»."""
+    _setup(monkeypatch, OK)
+    uid, sid = _start(client, 5000, 6)
+    client.post("/api/shifts/finish", json={"client_uid": uid, "ended_at": "2026-11-06T19:00:00+05:00", "area_m2": 5, "work_done": "Фон",
+                                            "photo_after": _jpeg(56), "video_wait": 1}, headers=hdr(5000))
+    def seen():
+        mine = {x["id"]: x for x in client.get("/api/my", headers=hdr(5000)).json()["shifts"]}
+        rv = {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}
+        return mine[sid]["video_wait"], rv[sid]["video_wait"]
+    assert seen() == (1, 1)
+    with db.pool.connection() as c:
+        c.execute("UPDATE shifts SET submitted_at=now() - interval '61 minutes' WHERE id=%s", (sid,))
+    assert seen() == (0, 0)

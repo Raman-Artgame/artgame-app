@@ -13,6 +13,9 @@ const idb = () => new Promise((ok, no) => {
 })
 const idbDo = (mode, fn) => idb().then(d => new Promise((ok, no) => {
   const t = d.transaction('kv', mode); const r = fn(t.objectStore('kv')); t.oncomplete = () => ok(r && r.result); t.onerror = () => no(t.error)
+  // HEAD 27.12 (Елизавета: 7 смен без видео и без причины): память телефона кончилась — браузер отменяет запись (abort), а не error.
+  // Раньше ответа не было вовсе: видео не вставало в очередь, «Закончить» висело, смена уже ушла. Теперь — запасной путь (в памяти приложения).
+  t.onabort = () => no(t.error || new Error('abort'))
 }))
 const load = () => mem
 

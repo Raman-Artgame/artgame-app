@@ -540,7 +540,7 @@ function Running({ o, d, done }) {
       // дать очереди 8 с: при хорошей сети всё уходит сразу, при плохой — не держим человека
       draftDel(o.client_uid)
       const left = await Promise.race([flush(), new Promise(ok => setTimeout(() => ok(pending()), 8000))])
-      done(left ? 'Смена закрыта. Фото и видео сохранены на телефоне и догрузятся сами, когда будет интернет. Статус — в «Кабинете».' : 'Смена закончена и ушла на проверку.')
+      done(left && unsaved() ? 'Смена закрыта, но память телефона заполнена. Не закрывай приложение, пока фото и видео не уйдут. Статус — в «Кабинете».' : left ? 'Смена закрыта. Фото и видео сохранены на телефоне и догрузятся сами, когда будет интернет. Статус — в «Кабинете».' : 'Смена закончена и ушла на проверку.')
     } catch { setBusy(false) }
   }
   const cancel = () => { if (confirm('Отменить смену? Она не уйдёт на проверку.')) api('/shifts/open').then(r => r.shift && api(`/shift/${r.shift.id}/cancel`, { method: 'POST' })).finally(() => done('Смена отменена.')) }
@@ -1032,7 +1032,7 @@ function ShiftVideos({ x, head, reload }) {
     const v = vs.find(y => (y.wall || 1) === n && y.tag === tag)
     const t = tag === 'after' ? 'после' : 'до'
     if (n > 1 && !v?.url) return null   // HEAD 12.12: одно видео на смену — у первой стены
-    if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» грузится с телефона — сотрудник снял, дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
+    if (!v) return tag === 'after' && x.video_req ? <div key={tag} className="svid none small muted">{x.video_wait ? `⏳ видео «${t}» ещё не пришло с телефона — дойдёт, когда будет сеть` : `🎬 видео «${t}» ещё не пришло`}</div> : null
     if (!v.url) return <div key={tag} className="svid none small why">🎬 без видео «{t}»: {v.reason}</div>
     return <div key={tag} className="svid"><Vid src={v.url} controls playsInline preload="metadata" />
       <div className="small"><span className="muted">видео «{t}»</span>{v.wide && <span className="why"> · ⚠ горизонтальное</span>}{head && (v.prod ? <span className="okc"> · ✓ в Продакшне</span>
