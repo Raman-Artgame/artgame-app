@@ -155,3 +155,21 @@ def test_bot_tomorrow_and_friday(client, monkeypatch):
     with db.pool.connection() as c:
         c.execute("DELETE FROM plan_nags")
         assert plan.tick(c, ev(25, 12)) == 0
+
+
+def test_mop_full_plan(client, monkeypatch):
+    """HEAD 28.12: «открыть МОП этот кабинет полноценно» — весь план и табель, люди на любой объект; художнику закрыто."""
+    ids = ready(client, monkeypatch)
+    t = get(client, tg=6000)
+    assert t["head"] is True and {731, 732} <= {o["id"] for o in t["objects"] if o["mine"]}
+    assert put(client, ids[2000], 23, oid=732, tg=6000).status_code == 200      # не куратор, план не включён
+    assert client.post("/api/plan/object/732", json={"on": True, "start": D % 22, "due": D % 29, "need": 2}, headers=hdr(6000)).status_code == 200
+    assert client.post("/api/plan/copy", json={"object_id": 732, "week": D % 28}, headers=hdr(6000)).json()["added"] == 1
+    assert put(client, ids[2000], 23, oid=732, tg=6000, on=False).status_code == 200
+    r = client.get("/api/tabel", params={"ym": "2026-12"}, headers=hdr(6000))
+    assert r.status_code == 200 and "leaders" not in r.json()
+    assert "leaders" in client.get("/api/tabel", params={"ym": "2026-12"}, headers=hdr(1000)).json()
+    assert client.get("/api/tabel/day", params={"person_id": ids[2000], "day": D % 23}, headers=hdr(6000)).status_code == 200
+    # художнику закрыто, как было; ставить людей мимо «Плана» МОП по-прежнему нельзя
+    assert client.get("/api/plan", headers=hdr(2000)).status_code == 403
+    assert client.get("/api/tabel", params={"ym": "2026-12"}, headers=hdr(2000)).status_code == 403

@@ -94,8 +94,8 @@ function csv(t) {
 }
 
 // «Факт» — что было (из смен), «План» — кто где вперёд (HEAD 22.12). Что открыто — помнит вкладка браузера
-export function Tabel() {
-  const [v, setV] = useState(() => sessionStorage.getItem('artgame.tabel') || 'fact')
+export function Tabel({ start = 'fact' }) {   // МОП (HEAD 28.12) — сразу «План»: кто где и кто свободен
+  const [v, setV] = useState(() => sessionStorage.getItem('artgame.tabel') || start)
   const pick = k => { setV(k); sessionStorage.setItem('artgame.tabel', k) }
   const sw = <div className="chips plsw">{[['fact', 'Факт'], ['plan', 'План']].map(([k, n]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => pick(k)}>{n}</button>)}</div>
   return v === 'plan' ? <Plan title="Табель" sw={sw} /> : <Fact sw={sw} />

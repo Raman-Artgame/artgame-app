@@ -141,7 +141,7 @@ const step = (p, name) => p.locator('.hero .steps > div', { hasText: name }).cli
   const tiles = (await p.locator('.tiles').textContent()).match(/^1Горит(\d+)Сегодня(\d+)Можно позже/)
   assert.ok(tiles, 'плитки: 1 горит, затем сегодня и позже')
   assert.match(await p.locator('nav button', { hasText: 'Сегодня' }).textContent(), new RegExp(`${1 + +tiles[1]}$`), 'счётчик в меню')
-  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Чат', 'Расчёт и документы', 'Каталоги', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11); «Каталоги» после «Расчёта» (HEAD 30.11)')
+  assert.deepStrictEqual(await p.locator('nav button').allTextContents().then(a => a.map(x => x.replace(/\d+$/, ''))), ['Сегодня', 'Лиды', 'Сделки', 'Табель', 'Чат', 'Расчёт и документы', 'Каталоги', 'Проекты', 'Кабинет', 'Учёба'], 'у МОП все кнопки одной лентой, Чат четвёртым (HEAD 14.11); «Месяц» — внутри «Кабинета» (HEAD 28.11); «Каталоги» после «Расчёта» (HEAD 30.11)')
   assert.match(await p.locator('.bucket.today').textContent(), /№ 1601.*КП без ответа/)
   assert.strictEqual(await p.locator('.bucket.hot button', { hasText: 'Ответить' }).count(), 1, '«Ответить» — карточка лида с готовым ответом (HEAD 30.11, e2e otvet.cjs)')
   await p.locator('.strip').waitFor()

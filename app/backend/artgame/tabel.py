@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import db
-from .deps import require_head
+from .deps import SCHEDULERS, require_scheduler
 from .finance import TZ, _hm, bounds, night_hours, now_ym, vals
 from .work import active
 
@@ -272,10 +272,11 @@ def _public(rows):
 
 
 @router.get("/tabel")
-def tabel(ym: str | None = None, object_id: int | None = None, zone: str | None = None, _: dict = Depends(require_head)):
+def tabel(ym: str | None = None, object_id: int | None = None, zone: str | None = None, p: dict = Depends(require_scheduler)):
     with db.pool.connection() as conn:
         t = build(conn, ym or now_ym(), object_id=object_id, zone=zone)
-    t["leaders"] = leaders(t["rows"])
+    if p["role_code"] == "head":   # лидерборд игры — только HEAD
+        t["leaders"] = leaders(t["rows"])
     t["rows"] = _public(t["rows"])
     return t
 
@@ -291,8 +292,8 @@ def tabel_my(ym: str | None = None, p: dict = Depends(active)):
 @router.get("/tabel/day")
 def tabel_day(person_id: int, day: date, p: dict = Depends(active)):
     """Клетка табеля: все смены человека за день — объект, время, этап, сложность, м² против нормы, звёзды, кто проверил, фото."""
-    if p["role_code"] != "head" and p["id"] != person_id:
-        raise HTTPException(403, "чужой табель видит только HEAD")
+    if p["role_code"] not in SCHEDULERS and p["id"] != person_id:
+        raise HTTPException(403, "чужой табель видят только HEAD и МОП")
     a = datetime(day.year, day.month, day.day, tzinfo=TZ)
     with db.pool.connection() as conn:
         v = vals(conn)

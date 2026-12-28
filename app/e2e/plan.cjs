@@ -1,4 +1,4 @@
-// «План» в «Табеле» (HEAD 22.12): HEAD — «Люди», «Проекты», день по нажатию, месяц, карточка объекта; куратор ГИП — план в «Моих объектах»
+// «План» в «Табеле» (HEAD 22.12): HEAD — «Люди», «Проекты», день по нажатию, месяц, карточка объекта; МОП — то же, что HEAD; куратор ГИП — план в «Моих объектах»
 // с телефона, «Как на прошлой неделе»; художник — «Где я на неделе». Данные заводит сам (API + psql). Запуск: как tabel.cjs, SHOTS=папка.
 const { chromium } = require('playwright')
 const { execSync } = require('child_process')
@@ -19,14 +19,14 @@ const day = k => iso(new Date(now.getTime() + k * 864e5))      // k — дней
 const OBJ = [[1767, 'ДЕТСКИЙ САД ГАЛАМАТ', 'Астана'], [1711, 'ШКОЛА КОСШЫ', 'Астана'], [1759, 'ШКОЛА BI', 'Астана'], [1791, 'КОЛЛЕДЖ САРАНЬ', 'Сарань'], [1099, 'АЙНАГУЛЬ, МУРАЛЫ', 'Павлодар']]
 const PEOPLE = [[8401, 'Ангелина Вдовина', 'lead_artist'], [8402, 'Елизавета Звягина', 'lead_artist'], [8403, 'Владимир Грузков', 'artist_pro'], [8404, 'Аля Буторина', 'artist'],
   [8405, 'Амина Авсагитова', 'artist'], [8406, 'Индира Урынгалиева', 'artist'], [8407, 'Нур Алпысбаев', 'support'], [8408, 'Анель Вахитова', 'support'], [8409, 'Кай Шокур', 'support'],
-  [8410, 'Владимир Маликов', 'print_master'], [8411, 'Арслан Бектемир', 'print_operator']]
+  [8410, 'Владимир Маликов', 'print_master'], [8411, 'Арслан Бектемир', 'print_operator'], [8412, 'Анна Тарапата', 'mop']]
 const ids = {}
 async function seed() {
   await call(1000, '/register', { full_name: 'HEAD' })
   for (const [id, t, c] of OBJ) sql(`INSERT INTO objects (id, title, city, bitrix_stage) VALUES (${id}, '${t}', '${c}', 'UC_AV00QK') ON CONFLICT (id) DO NOTHING`)
   for (const [tg, name, role] of PEOPLE) {
     const p = await call(tg, '/register', { full_name: name }); ids[tg] = p.id
-    await call(1000, `/people/${p.id}`, { role_code: role, zones: [role.startsWith('print') ? 'print' : 'mural'] })
+    await call(1000, `/people/${p.id}`, { role_code: role, zones: [role === 'mop' ? 'sales' : role.startsWith('print') ? 'print' : 'mural'] })
   }
   sql(`DELETE FROM plan_days; DELETE FROM plan_objects; DELETE FROM days_off; DELETE FROM shifts WHERE object_id IN (${OBJ.map(o => o[0])});
        UPDATE objects SET gip_person_id=${ids[8401]} WHERE id=1767; UPDATE objects SET gip_person_id=${ids[8402]} WHERE id=1711;
@@ -130,6 +130,31 @@ const noScroll = async p => assert(await p.evaluate(() => document.documentEleme
   await p.mouse.move(0, 0); await p.waitForTimeout(400)
   await p.screenshot({ path: shots + '/plan-telefon-kurator.png' })
   await ctx.close()
+  // МОП (HEAD 28.12 «открыть МОП этот кабинет полноценно»): «Табель» сразу на «Плане», все объекты, ставит людей; в «Факте» нет лидерборда
+  for (const [vp, k] of [[{ width: 390, height: 844 }, 'telefon'], [{ width: 1480, height: 900 }, 'pk']]) {
+    ({ p, ctx } = await page(b, 8412, vp))
+    await tab(p, 'Табель')
+    await p.locator('.plg tr', { hasText: 'Кай Шокур' }).waitFor(); await noScroll(p)
+    await p.mouse.move(0, 0); await p.waitForTimeout(400)
+    await p.screenshot({ path: `${shots}/plan-mop-${k}.png` })
+    await p.locator('.plg th.now button').click()
+    const co = p.locator('.pld .plo', { hasText: 'ШКОЛА КОСШЫ' })
+    await co.getByRole('button', { name: '+ поставить' }).click()
+    await p.locator('.sheetbox .plm').waitFor()
+    const add = p.locator('.sheetbox select[aria-label="Добавить человека"]')
+    if (k === 'telefon') {
+      await add.selectOption({ label: (await add.locator('option').allTextContents()).find(x => x.startsWith('Кай Шокур')) })
+      await p.locator('.plm button[aria-label^="Кай Шокур"]:not([disabled])').first().click()
+      await p.locator('.plm button.y[aria-label^="Кай Шокур"]').waitFor()
+    }
+    await noScroll(p); await p.waitForTimeout(400)
+    await p.screenshot({ path: `${shots}/plan-mop-obekt-${k}.png` })
+    await p.keyboard.press('Escape')
+    await p.locator('.plsw').getByRole('button', { name: 'Факт' }).click()
+    await p.locator('.tzgrid').waitFor(); await noScroll(p)
+    assert.equal(await p.getByText('В лидерборд игры').count(), 0)
+    await ctx.close()
+  }
   // художник: только «Где я на неделе»; план закрыт
   ;({ p, ctx } = await page(b, 8404, { width: 390, height: 844 }))
   await tab(p, 'Кабинет')

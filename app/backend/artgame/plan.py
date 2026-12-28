@@ -1,7 +1,7 @@
 """«План» в «Табеле»: кто на каком объекте вперёд (HEAD 22.12: «видеть всех и кто где задействован, что бы прогнозировать перегрузку»).
 
 Табель — прошлое (из смен), план — будущее. Прошедшие дни здесь тоже из смен, выходные — из отметок людей (tabel.off_map).
-Людей по дням ставит куратор ГИП объекта (первый или второй) или HEAD; у куратора план виден, когда HEAD включил его на объекте (is_on).
+Людей по дням ставит куратор ГИП объекта (первый или второй), МОП (HEAD 28.12) или HEAD; у куратора план виден, когда HEAD включил его на объекте (is_on).
 Поставил на день — человек сразу в команде объекта (лимит людей действует, как в «Поставить»): саппорт без этого не начнёт смену.
 Проблемы считаем сами: два объекта в один день, много дней подряд без выходного, стоит в свой выходной, людей меньше нужного, нет дат.
 Бот — только по включённым объектам: вечером человеку «Завтра ты на…», в пятницу куратору «следующая неделя пустая», вечером HEAD — кто не заполнил.
@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import crewlimit, db, sync_objects, tabel
+from .deps import SCHEDULERS
 from .finance import TZ, vals
 from .tabel import GROUP, GROUP_ORDER, GROUP_TITLE, SHIFT_ROLES, WD, off_map, week_of
 from .work import active
@@ -27,8 +28,9 @@ def _today() -> date:
     return tabel._now().date()
 
 
-def _is_head(p: dict) -> bool:
-    return p["role_code"] == "head" and not p.get("_view_as")
+def _boss(p: dict) -> bool:
+    """Весь план по всем объектам: HEAD и МОП (HEAD 28.12: «открыть МОП этот кабинет полноценно»). «Смотреть как» — без записи."""
+    return p["role_code"] in SCHEDULERS and not p.get("_view_as")
 
 
 def _dm(d: date) -> str:
@@ -62,7 +64,7 @@ def objects(conn, extra: set[int]) -> dict[int, dict]:
 
 
 def build(conn, start: date, days: int, viewer: dict | None = None) -> dict:
-    """viewer — куратор ГИП: проекты только его, людей видно всех (иначе не понять, кто свободен). None — HEAD."""
+    """viewer — куратор ГИП: проекты только его, людей видно всех (иначе не понять, кто свободен). None — HEAD и МОП: всё."""
     today = _today()
     end = start + timedelta(days=days)
     lo = min(start, today) - timedelta(days=BACK)
@@ -159,11 +161,11 @@ def build(conn, start: date, days: int, viewer: dict | None = None) -> dict:
 
 
 def _viewer(conn, p: dict) -> dict | None:
-    if p["role_code"] == "head":
+    if p["role_code"] in SCHEDULERS:
         return None
     if not conn.execute("""SELECT 1 FROM objects o JOIN plan_objects x ON x.object_id=o.id AND x.is_on
                            WHERE o.status='active' AND %s IN (o.gip_person_id, o.gip2_person_id) LIMIT 1""", (p["id"],)).fetchone():
-        raise HTTPException(403, "План видят HEAD и кураторы ГИП объектов, где план включён")
+        raise HTTPException(403, "План видят HEAD, МОП и кураторы ГИП объектов, где план включён")
     return p
 
 
@@ -190,14 +192,14 @@ def my_plan(p: dict = Depends(active)):
 
 def _edit(conn, p: dict, oid: int) -> dict:
     from .gip import can_crew
-    if not can_crew(conn, p, oid):
-        raise HTTPException(403, "Людей по дням ставит куратор ГИП этого объекта или HEAD")
+    if not _boss(p) and not can_crew(conn, p, oid):
+        raise HTTPException(403, "Людей по дням ставит куратор ГИП этого объекта, МОП или HEAD")
     o = conn.execute("""SELECT o.id, o.title, o.status, coalesce(x.is_on, false) AS is_on FROM objects o
                         LEFT JOIN plan_objects x ON x.object_id=o.id WHERE o.id=%s AND o.id > 0""", (oid,)).fetchone()
     if not o or o["status"] != "active":
         raise HTTPException(404, "Нет такого объекта в работе")
-    if not o["is_on"] and not _is_head(p):
-        raise HTTPException(403, "План на этом объекте ещё не включён — включает HEAD")
+    if not o["is_on"] and not _boss(p):
+        raise HTTPException(403, "План на этом объекте ещё не включён — включает HEAD или МОП")
     return o
 
 
@@ -308,11 +310,11 @@ class ObjIn(BaseModel):
 
 @router.post("/plan/object/{oid}")
 def set_object(oid: int, b: ObjIn, p: dict = Depends(active)):
-    """Старт, сдача, сколько людей нужно; включить план на объекте — только HEAD."""
+    """Старт, сдача, сколько людей нужно; включить план на объекте — HEAD или МОП."""
     if b.start and b.due and b.due < b.start:
         raise HTTPException(400, "Сдача раньше старта")
-    if b.on is not None and not _is_head(p):
-        raise HTTPException(403, "План на объекте включает HEAD")
+    if b.on is not None and not _boss(p):
+        raise HTTPException(403, "План на объекте включает HEAD или МОП")
     sent = b.model_fields_set
     with db.pool.connection() as conn, conn.transaction():
         _edit(conn, p, oid)

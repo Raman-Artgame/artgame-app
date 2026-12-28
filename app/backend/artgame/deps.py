@@ -86,6 +86,16 @@ def require_head(p: dict = Depends(current_person)) -> dict:
     return p
 
 
+SCHEDULERS = ("head", "mop", "mop_vip")   # HEAD 28.12: «открыть МОП этот кабинет полноценно» — «Табель» и «План» целиком
+
+
+def require_scheduler(p: dict = Depends(current_person)) -> dict:
+    """Кто видит «Табель» и «План» по всем людям: HEAD и МОП. Денег там нет; смены утверждают по-прежнему HEAD и кураторы."""
+    if p["role_code"] not in SCHEDULERS or p["status"] != "active":
+        raise HTTPException(403, "«Табель» видят HEAD и МОП")
+    return p
+
+
 def is_owner(p: dict) -> bool:
     """Лично HEAD (Раман): Telegram ID из ARTGAME_HEAD_TG_ID. Другие с ролью HEAD — нет (HEAD 04.12)."""
     from .config import settings

@@ -206,7 +206,7 @@ function Main({ me, onMe, web, logout }) {
     mkt ? [['mkt', 'Маркетинг'], ['projects', 'Проекты'], ['mine', 'Кабинет'], ['chat', 'Чат']] :
     dz ? [['design', 'Дизайн'], ...(me.day_open ? [['shift', 'Смена']] : []), ['cats', 'Каталоги'],   // HEAD 22.12: смены у дизайнеров нет; вкладка — только закончить день, начатый раньше
       ['projects', 'Проекты'], ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []), ['study', 'Учёба'], ['mine', 'Кабинет'], ['expense', 'Расход'], ...pays, ['chat', 'Чат']] :   // «Проверки» у дизайнеров нет (HEAD 09.11)
-   [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
+   [...(sales ? [['today', 'Сегодня'], ['leads', 'Лиды'], ['deals', 'Сделки'], ...(mop ? [['tabel', 'Табель']] : []), ['projects', 'Проекты'], ...(mop ? [] : [['month', 'Месяц']])] : []),   // у МОП «Месяц» — внутри «Кабинета» (HEAD 28.11)
     ...(mopPlace && sales ? [['tools', role === 'head' ? 'Расчёт и КП' : 'Расчёт и документы']] : []),   // HEAD 04.12: и у HEAD — своё КП, планшет без сети   // блок «Расчёт · КП · Документы · Скрипты» (HEAD 26.11; 30.11 «полноценным блоком»)
     ...(sales ? [['cats', 'Каталоги']] : []),   // каталоги референсов клиенту (HEAD 30.11)
     ...(gipRole && !isHead ? [['gip', 'Мои объекты']] : []),   // МОП-куратор ГИП (Анна, HEAD 05.12): свои объекты и оценка смен по ним
@@ -237,7 +237,7 @@ function Main({ me, onMe, web, logout }) {
   const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
   const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
   // МОП (HEAD 14.11 «чтобы чат и кабинет не терялись»): Чат — в первых пяти, Кабинет — перед Учёбой; лента листается, край подсвечен.
-  const SALES_ORDER = ['today', 'leads', 'deals', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'xt', 'mine', 'study', 'place']
+  const SALES_ORDER = ['today', 'leads', 'deals', 'tabel', 'chat', 'gip', 'review', 'tools', 'cats', 'projects', 'pays', 'month', 'xt', 'mine', 'study', 'place']
   const ordered = sales && !isHead ? [...tabs].sort((a, b) => (SALES_ORDER.indexOf(a[0]) + 1 || 99) - (SALES_ORDER.indexOf(b[0]) + 1 || 99)) : tabs
   // Гость (HEAD 28.11 «недельный тестовый доступ»): только смена и кабинет (правила, ТБ, мои данные, мои выплаты); героя, рангов,
   // учёбы, расходов и чата нет — всё откроется, когда HEAD примет в команду
@@ -285,7 +285,7 @@ function Main({ me, onMe, web, logout }) {
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
         tab === 'projects' ? <Projects focus={projId} onFocus={() => setProjId(null)} openDeal={sales ? openDeal : null} me={me} /> : tab === 'journal' ? <Journal me={me} /> : tab === 'scripts' && isHead ? <ScriptBook head /> : tab === 'prod' ? <Production me={me} /> : tab === 'gip' ? <GipToday openProject={openProject} go={go} /> : tab === 'mkt' ? <Marketing me={me} pending={pulse?.posts || 0} /> :
-        tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && isHead ? <Tabel /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
+        tab === 'fin' ? <Finance key={finView || 'f'} initial={finView} /> : tab === 'tabel' && (isHead || mop) ? <Tabel start={isHead ? 'fact' : 'plan'} /> : tab === 'closing' && isHead ? <Closing /> : tab === 'pays' ? <PayDesk /> : tab === 'cats' ? <Catalogs /> : tab === 'stock' ? <StockSpend /> : tab === 'kit' ? <Kit /> : tab === 'design' ? <Design key={designView || 'd'} me={me} initial={designView} /> :
         tab === 'expense' && STOCK.has(role) && me.zones.length ? <ExpenseTab done={done} /> :
         tab === 'xt' ? <MyXTasks /> :
         tab === 'mine' && mop ? <div className="mopcab">{advp}<Acting me={me} /><Month openDeal={openDeal} cabinet /><MyPay />{path}<MyData me={me} onMe={onMe} /><SelfieCard me={me} onMe={onMe} /><MyWheel me={me} /><Feedback /><MyIssued />{folds}</div> :   // один «Кабинет» МОП (HEAD 28.11): деньги и ступень → рекомендации → закрытые → траты → выплаты → путь
