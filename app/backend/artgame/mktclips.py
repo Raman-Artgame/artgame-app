@@ -7,11 +7,11 @@
    TikTok-агента: в день выхода — в черновики TikTok, SMM добавляет звук и жмёт «Опубликовать».
 2. Нарезки из архива. Раз в сутки агент держит в плане PER_WEEK нарезок на ближайшую неделю. HEAD 29.12.2026: «рваные одинаковые
    кадры и нет логики» — раньше весь ролик резался по секунде из ОДНОГО видео. Теперь ролик — история одного ПРОЕКТА:
-   — берём 3–6 разных видео проекта (повторы файла отсекаем по размеру), в каждом ищем спокойные куски 2–3 с: без смаза, рывков
+   — берём 3–8 разных видео проекта (повторы файла отсекаем по размеру), в каждом ищем спокойные куски 2–3 с: без смаза, рывков
      камеры и темноты (sharp/shake по кадрам, numpy), похожие картинки — один раз;
-   — Claude выбирает 5–8 планов и порядок: зацепка → было/процесс → детали → финал; код проверяет (story): не больше 2 планов из
+   — Claude выбирает 4–8 планов и порядок: зацепка → было/процесс → детали → финал; код проверяет (story): не больше 2 планов из
      одного видео и не подряд, без похожих, в конце — готовая стена;
-   — готовый ролик Claude смотрит ещё раз глазами зрителя (tiktok_check); плохо — одна пересборка с замечанием, снова плохо — не показываем.
+   — готовый ролик Claude смотрит ещё раз глазами зрителя (tiktok_check); плохо — пересборка с замечанием (до TRIES раз), всё равно плохо — не показываем.
    Нет материала на историю — нарезки нет. Готовые смонтированные ролики (03 ВЫШЛО, рилс) — целиком, не режем.
    Монтаж — ffmpeg: вертикаль 1080×1920, без звука (трендовый звук ставят в TikTok), крючок текстом на первом плане. Готовый
    ролик — в «02 КОНТЕНТ / 00 В работе», публикация TikTok «на утверждение». После «Утверждаю» HEAD — в черновики TikTok.
@@ -42,13 +42,14 @@ FRAMES = 10                  # кадров готового ролика — п
 BPM = 120                    # сетка склеек: доля 0,5 с; первый план и середина — 2 с, финал — 3 с
 BEAT = 60 / BPM
 SHOT, LAST = 4 * BEAT, 6 * BEAT
-SHOTS = (5, 8)
-SRC = (3, 6)                 # из скольких разных видео проекта собираем
+SHOTS = (4, 8)
+SRC = (3, 8)                 # из скольких разных видео проекта собираем
 MAX_SRC = 250 * 1024 * 1024  # больше — не качаем
 MAX_SUM = 700 * 1024 * 1024  # все видео одного ролика вместе (место на диске)
 SCAN = 60                    # смотрим первые N секунд видео
 FPS = 5                      # кадров в секунду на разбор смаза и тряски
 SAME = 0.62                  # картинки похожи сильнее — это повтор
+TRIES = 3                    # сборок одного ролика с замечаниями, потом — не показываем
 VER = 2                      # способ сборки; сменился — старые нарезки «на утверждении» снимаем
 PER_RUN = 2                  # монтаж тяжёлый: не больше 2 нарезок за проход
 FONT = next((f for f in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf")
@@ -77,14 +78,14 @@ _FIELDS = """title — 3–6 слов, что в ролике (для плана
 sound — какой звук ставить: настроение и темп одной строкой (например «энергичный бит ~120 BPM, без слов»)."""
 CUT_RULES = """Ты монтируешь короткий ролик для TikTok об одном нашем проекте. Ниже — готовые куски из разных видео этого проекта: у каждого
 имя (буква — видео, цифра — кусок) и картинка: слева начало куска, справа конец. Смаз и тряска уже отсеяны.
-Собери ИСТОРИЮ, понятную без слов, из 5–8 кусков (shots, в порядке показа) и напиши её одной фразой в story.
+Собери ИСТОРИЮ, понятную без слов, из 4–8 кусков (shots, в порядке показа) и напиши её одной фразой в story.
 - Первый кусок («зацепка») — самый необычный или красивый кадр, на нём хочется остановиться.
 - Дальше ход работы: «было» → «процесс» → «деталь»; что раньше в жизни, то раньше в ролике. Нет «было» — начинай с процесса.
 - Последний («финал») — готовая стена целиком или самый сильный вид. Не человек спиной, не пустой угол, не оборудование.
 - Каждый следующий кадр показывает НОВОЕ: другой рисунок, другой план (общий ↔ крупный) или другое действие. Одно и то же дважды не бери.
 - Из одного видео — не больше двух кусков, и не подряд.
 Не хватает разного материала, непонятно, что происходит, в кадре экран, документы, лица клиентов или мусор вместо росписи —
-usable=false и почему. Лучше не сделать ролик, чем сделать слабый.
+usable=false. why пиши всегда: почему годится или чего именно не хватило.
 hook — текст на экран на первом плане, до 40 знаков, по-русски, без кавычек и эмодзи; только то, что видно в ролике (или пусто).
 """ + _FIELDS
 WHOLE_RULES = """Это кадры уже смонтированного ролика ARTGAME по порядку. usable=true — если его не стыдно выложить в TikTok: про роспись,
@@ -113,13 +114,16 @@ def cfg(conn) -> dict:
     return {**DEFAULT, **(_get(conn, "tiktok_clips") or {})}
 
 
-def _ai(kind: str, system: str, content, schema: dict, max_tokens: int = 1500) -> dict:
+def _ai(kind: str, system: str, content, schema: dict, max_tokens: int = 16000) -> dict:
     from . import ai
-    r = ai.client(timeout=150).messages.create(
-        model=ai.model(kind), max_tokens=max_tokens, output_config={"format": {"type": "json_schema", "schema": schema}},
+    # думает модель внутри того же max_tokens: 1500 обрывали ответ на полуслове (29.12) — потолок с запасом, глубина — effort
+    r = ai.client(timeout=300).messages.create(
+        model=ai.model(kind), max_tokens=max_tokens, output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": content}])
     if r.stop_reason == "refusal":
         raise RuntimeError("refusal")
+    if r.stop_reason == "max_tokens":
+        raise RuntimeError("ответ оборван: max_tokens")
     out = json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
     out["_usd"], out["_model"] = mktbudget.cost(r.model, r.usage), r.model
     return out
@@ -170,7 +174,7 @@ def mirror(today: date | None = None) -> list[int]:
             if mktbudget.can(conn, "tiktok_caption"):
                 try:
                     out = AI("tiktok_caption", VOICE, f"Рилс «{p['title']}».\nПодпись в Instagram:\n{p['caption'] or '—'}\n\n"
-                                                      "Перепиши подпись под TikTok.", CAP_SCHEMA, 600)
+                                                      "Перепиши подпись под TikTok.", CAP_SCHEMA)
                     _rec(conn, "tiktok_caption", out)
                     cap = caption_of(out["caption"], out["hashtags"])
                 except Exception as ex:  # noqa: BLE001
@@ -378,10 +382,10 @@ def _enc(args: list, dst: str):
 
 
 def story(shots: list[dict], wins: dict[str, dict]) -> tuple[list[dict], str]:
-    """Проверка порядка от Claude кодом: (планы, почему не годится). Повторы и лишнее из одного видео выкидываем; финал не трогаем."""
+    """Проверка порядка от Claude кодом: (планы, почему не годится). Повторы и лишнее из одного видео выкидываем; последний план не трогаем."""
     pick = [{**wins[x["id"]], "id": x["id"], "role": x.get("role")} for x in shots or [] if x.get("id") in wins]
-    if not pick or pick[-1]["role"] != "финал":
-        return [], "нет финала — готовой стены в конце"
+    if not pick:
+        return [], "нет ни одного куска из списка"
     out, last = [], pick[-1]
     for x in pick[:-1]:
         used = [y for y in [*out, last] if y["src"] == x["src"]]
@@ -393,7 +397,8 @@ def story(shots: list[dict], wins: dict[str, dict]) -> tuple[list[dict], str]:
         out.pop()
     out.append(last)
     if len(out) < SHOTS[0] or len({x["src"] for x in out}) < SRC[0]:
-        return [], f"разных планов только {len(out)}"
+        return [], (f"после отсева одинаковых картинок и лишнего из одного видео осталось {len(out)} планов из {len({x['src'] for x in out})} видео, "
+                    f"нужно хотя бы {SHOTS[0]} из {SRC[0]}: остались {', '.join(x['id'] for x in out)}")
     return out, ""
 
 
@@ -441,11 +446,11 @@ def _tag(f: dict, k: str, dflt=None):
 def _no_skip(entity: str, col: str) -> str:
     """Недавно посмотрели и не вышло — месяц не тратим на это деньги снова."""
     return (f"NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action='tiktok_cut_skip' AND a.entity='{entity}' AND a.entity_id={col}::text "
-            f"AND a.at > now() - interval '{OBJ_DAYS} days')")
+            f"AND a.data->>'v'='{VER}' AND a.at > now() - interval '{OBJ_DAYS} days')")
 
 
 def projects(conn, n: int) -> list[list[dict]]:
-    """Проекты, где есть из чего собрать историю: 3–6 разных видео, есть готовая стена; с процессом — первыми."""
+    """Проекты, где есть из чего собрать историю: 3–8 разных видео, есть готовая стена; с процессом — первыми."""
     rows = _videos(conn, f"""f.kind='media' AND f.object_id <> 0 AND f.media_type IS DISTINCT FROM 'reels'
                              AND NOT EXISTS (SELECT 1 FROM mkt_posts q WHERE q.agent='tiktok_cut' AND q.object_id=f.object_id
                                              AND q.created_at > now() - interval '{OBJ_DAYS} days' AND q.status <> 'cancelled')
@@ -513,7 +518,7 @@ def _slots(conn, today: date, n: int) -> list[date]:
 
 def _skip(eid: int, entity: str, why: str):
     with db.pool.connection() as conn:
-        db.audit(conn, None, "tiktok_cut_skip", entity, eid, {"why": (why or "")[:200]})
+        db.audit(conn, None, "tiktok_cut_skip", entity, eid, {"why": (why or "")[:900], "v": VER})
 
 
 def _ask(kind: str, system: str, content: list, schema: dict) -> dict:
@@ -565,11 +570,11 @@ def cut_project(fs: list[dict], day: date, head: dict, notes: str = "") -> int |
         if len({w["src"] for w in wins.values()}) < SRC[0] or len(wins) < SHOTS[0]:
             _skip(oid, "objects", f"спокойных кусков {len(wins)} — на историю мало")
             return None
-        dst, remark = os.path.join(tmp, "cut.mp4"), ""
-        for _ in range(2):
+        dst, remark, log = os.path.join(tmp, "cut.mp4"), "", []
+        for _ in range(TRIES):
             out = _ask("tiktok_cut", VOICE + "\n\n" + CUT_RULES, content + ([{"type": "text", "text": remark}] if remark else []), CUT_SCHEMA)
             if not out.get("usable"):
-                _skip(oid, "objects", out.get("why"))
+                _skip(oid, "objects", " · ".join([*log, "не годится: " + (out.get("why") or "без причины")]))
                 return None
             shots, why = story(out.get("shots"), wins)
             if shots:
@@ -580,9 +585,12 @@ def cut_project(fs: list[dict], day: date, head: dict, notes: str = "") -> int |
                 if chk.get("ok"):
                     break
                 why = chk.get("why") or "слабо"
-            remark = f"Прошлый вариант ({', '.join(x.get('id', '') for x in out.get('shots') or [])}) не прошёл проверку: {why}. Собери иначе или usable=false."
+            ids = ", ".join(x.get("id", "") for x in out.get("shots") or [])
+            log.append(f"{ids}: {why}")
+            remark = ("Твои прошлые варианты и что в них не так:\n" + "\n".join(log) + f"\nИсправь именно это: замени или убери слабый план, "
+                      f"поменяй порядок, возьми другие куски из списка. Хватит и {SHOTS[0]} планов. usable=false — только если хороших кусков правда нет.")
         else:
-            _skip(oid, "objects", "после пересборки: " + why)
+            _skip(oid, "objects", " · ".join(log))
             return None
         cuts_ = plan(shots)
         RENDER(dst, cuts_, out.get("hook") or "")
@@ -658,7 +666,7 @@ def cuts(today: date | None = None, force: bool = False) -> dict:
         days = _slots(conn, today, need)
         notes = _notes(conn)
         # истории проектов — первыми; не хватило — готовый ролик целиком
-        pool = [(cut_project, (x,), {"notes": notes}) for x in projects(conn, need * 2)] + [(take_whole, (x,), {}) for x in candidates(conn, need)]
+        pool = [(cut_project, (x,), {"notes": notes}) for x in projects(conn, need * 3)] + [(take_whole, (x,), {}) for x in candidates(conn, need)]
     made, tried = [], 0
     for fn, a, kw in pool:
         if len(made) >= len(days) or tried >= need * 3:

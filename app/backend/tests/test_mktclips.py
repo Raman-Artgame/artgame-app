@@ -71,7 +71,7 @@ def test_wrap_and_story():
     ok, why = mktclips.story(s("A1", "A2", "B1", "E1", "A3", "C1", "A2", "Z9", "D1"), wins)
     assert [x["id"] for x in ok] == ["A1", "B1", "A3", "C1", "D1"] and not why    # подряд из одного, повтор картинки, третий из A — выкинуты
     assert mktclips.story(s("A1", "B1", "A1", "B1", "C1"), wins)[0] == []           # разных мало — ролика нет
-    assert "финал" in mktclips.story([{"id": "A1", "role": "деталь"}], wins)[1]
+    assert "осталось 3 планов из 3 видео" in mktclips.story(s("A1", "B1", "A1", "B1", "C1"), wins)[1]
     assert mktclips.plan(ok) == [("v0", 1.4, 2.0), ("v1", 1.4, 2.0), ("v0", 1.4, 2.0), ("v2", 1.4, 2.0), ("v3", 1.0, 3.0)]
 
 
@@ -153,7 +153,7 @@ def test_cuts(client, monkeypatch, tmp_path):
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="нет ffmpeg")
 def test_weak_not_shown(client, monkeypatch, tmp_path):
-    """Проверка дважды сказала «слабо» — HEAD ролик не видит, проект месяц не пробуем."""
+    """Проверка каждый раз говорит «слабо» — HEAD ролик не видит, проект месяц не пробуем."""
     hid = _head(client)
     monkeypatch.setattr(mktclips, "DOWNLOAD", lambda f, path: _clip(path, f["id"]))
     monkeypatch.setattr(mktclips, "RENDER", lambda *a: pytest.fail("слабое не монтируем"))
@@ -171,7 +171,7 @@ def test_weak_not_shown(client, monkeypatch, tmp_path):
         assert len(mktclips.projects(c, 5)) == 1
     assert mktclips.cuts(force=True) == {"cuts": 0}
     with db.pool.connection() as c:
-        assert "нет логики" in c.execute("SELECT data FROM audit_log WHERE action='tiktok_cut_skip'").fetchone()["data"]["why"]
+        assert c.execute("SELECT data FROM audit_log WHERE action='tiktok_cut_skip'").fetchone()["data"]["why"].count("нет логики") == mktclips.TRIES
         assert mktclips.projects(c, 5) == []
 
 
