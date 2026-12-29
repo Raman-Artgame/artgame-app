@@ -16,7 +16,7 @@ POTS = {"marketing": ("ai.budget.marketing", 15.0), "threads": ("ai.budget.threa
 PRICES = {"claude-fable-5-2": (8.0, 40.0), "claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
 EST = {"scenario": 0.10, "trend": 1.00, "mediatag": 0.002, "story": 0.005, "ad_review": 0.02,
        "threads_plan": 0.80, "threads_post": 1.00, "threads_reply": 0.005, "threads_hunt": 0.05, "threads_beauty": 0.004, "threads_check": 0.02,
-       "tiktok_caption": 0.003, "tiktok_cut": 0.05, "tiktok_sounds": 0.25}
+       "tiktok_caption": 0.003, "tiktok_cut": 0.12, "tiktok_check": 0.02, "tiktok_sounds": 0.25}
 
 
 def pot(kind: str) -> str:
