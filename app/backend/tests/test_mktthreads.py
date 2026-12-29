@@ -266,3 +266,78 @@ def test_restart_marks_running_jobs(client):
     bgjob._put("y", {"status": "done", "at": "2026-12-07T10:00:00+00:00"})
     bgjob.interrupted()
     assert bgjob.get("x")["status"] == "error" and "обновлялся" in bgjob.get("x")["error"] and bgjob.get("y")["status"] == "done"
+
+
+def test_no_same_photos(client, monkeypatch, week0712):
+    """HEAD 29.12: «Одинаковые фото. Такого не должно быть» — в посте, в неделе и против прошлых постов; тексты и правки пишет
+    самая сильная модель, и она видит сами кадры."""
+    import io
+    import json as _j
+    from PIL import Image, ImageDraw
+    monkeypatch.setattr(notify, "SEND", lambda *a, **k: None)
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+
+    def pic(seed, q=90):
+        im = Image.new("RGB", (180, 160), "white")
+        d = ImageDraw.Draw(im)
+        for k in range(72):                                     # у каждого seed — свой узор
+            if (seed * 2654435761 >> (k % 31)) & 1 ^ (k * seed % 3 == 0):
+                d.rectangle([k % 9 * 20, k // 9 * 20, k % 9 * 20 + 19, k // 9 * 20 + 19], fill=(k * 3, 40, 90))
+        b = io.BytesIO(); im.save(b, "JPEG", quality=q)
+        return b.getvalue()
+    data = {}
+    monkeypatch.setattr(mktbeauty, "THUMB", lambda f: data[f["drive_id"]])
+    with db.pool.connection() as c:
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO objects (id, title, city, status) VALUES (391, 'ДШ', 'Астана', 'active'), (392, 'Кафе', 'Астана', 'active'), "
+                  "(393, 'Офис', 'Астана', 'active') ON CONFLICT (id) DO NOTHING")
+
+        def put(o, name, img, beauty=9):
+            data["d" + name] = img
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags)
+                                VALUES (gen_random_uuid(), %s, 'media', %s, 'image/jpeg', 1, %s, %s, 'ready', %s) RETURNING id""",
+                             (o, name, "d" + name, hid, _j.dumps({"project": True, "nice": 5, "stage": "после", "beauty": beauty,
+                                                                  "art_kind": "готовая работа", "desc": name}))).fetchone()["id"]
+        a = put(391, "a", pic(1), 10)
+        a2 = put(391, "a2", pic(1, 40), 9)                        # та же картинка, пересжатая — ловит отпечаток
+        b = put(391, "b", pic(5), 8)                              # та же стена с другого места — ловят глаза
+        c1, c2 = put(392, "c1", pic(9), 10), put(392, "c2", pic(14), 9)
+        old = put(393, "old", pic(21))
+        put(393, "old_copy", pic(21, 40))                         # это фото уже было в Threads под другим файлом
+        c.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, author_id, file_ids)
+                     VALUES ('Было', 'threads', 'post', current_date - 100, 'x', 'published', %s, %s)""", (hid, [old]))
+        eyes = []
+        monkeypatch.setattr(mktbeauty, "DIFFER", lambda conn, imgs: eyes.append(len(imgs)) or ([0] if len(eyes) == 1 else [0, 1]))
+        order = [x["id"] for x in mktbeauty.bank(c)]
+        assert set(eyes) == {2} and a2 not in order and old not in order
+        assert len(order) == 3 and set(order) <= {a, b, c1, c2}       # один объект — 1 кадр (серия), другой — 2 разных, копия старого — нет
+        monkeypatch.setattr(mktbeauty, "DIFFER", lambda *x: 1 / 0)      # сравнить не вышло — одно фото, а не серия
+        assert mktbeauty.distinct(c, [c1, c2]) == [c1]
+        monkeypatch.setattr(mktbeauty, "DIFFER", lambda conn, imgs: [0, 0, 7, 1])
+        assert mktbeauty.distinct(c, [c1, c2]) == [c1, c2]
+        # HEAD удалил пост — его кадры не возвращаются; «Собрать заново» — возвращаются
+        p = c.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, caption, status, author_id, file_ids)
+                         VALUES ('Удалён', 'threads', 'post', current_date, 'x', 'cancelled', %s, %s) RETURNING id""", (hid, [a])).fetchone()["id"]
+        assert a not in [x["id"] for x in mktbeauty.bank(c)]
+        c.execute("UPDATE mkt_posts SET review_note='пересобрано' WHERE id=%s", (p,))
+        assert a in [x["id"] for x in mktbeauty.bank(c)]
+    # неделя: второй пост с тем же объектом остаётся без фото; автор видит кадры; не совпало — переписывает он же
+    calls = []
+
+    def ai(kind, system, user, schema, max_tokens=4000):
+        calls.append((kind, user))
+        if kind == "threads_plan":
+            return {"posts": [{"day": 2, "slot": 0, "pillar": "Работы", "topic": "Кафе", "angle": "", "objects": [], "media": "carousel", "photos": [c1, c2]},
+                              {"day": 3, "slot": 0, "pillar": "Работы", "topic": "Опять кафе", "angle": "", "objects": [], "media": "photo", "photos": [c2]}], "why": ""}
+        if "texts" in schema["properties"]:
+            return {"texts": [{"n": 0, "drafts": [], "text": "Про фасад"}, {"n": 1, "drafts": [], "text": "Мысль"}]}
+        return {"text": "Про кафе"}
+    monkeypatch.setattr(mktthreads, "AI", ai)
+    monkeypatch.setattr(mktbeauty, "CHECK", lambda conn, text, fids: {"match": False, "why": "на фото не фасад"})
+    assert mktthreads.plan_week(date(2026, 12, 7))["n"] == 2
+    posts = client.get("/api/mkt/threads", headers=hdr(1000)).json()["posts"]
+    posts = {x["title"]: x for x in posts}
+    assert [f["id"] for f in posts["Кафе"]["files"]] == [c1, c2] and posts["Кафе"]["caption"] == "Про кафе"
+    assert posts["Опять кафе"]["files"] == [] and posts["Опять кафе"]["caption"] == "Мысль"
+    assert [k for k, _ in calls] == ["threads_plan", "threads_post", "threads_post"]
+    assert sum(b["type"] == "image" for b in calls[1][1]) == 2 and "не фасад" in calls[2][1][-1]["text"]

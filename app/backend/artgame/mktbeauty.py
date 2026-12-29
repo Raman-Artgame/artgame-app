@@ -10,6 +10,9 @@
      beauty_why) — второй раз за кадр не платим. В пост — только «готовая работа» с красотой ≥ BEAUTY_MIN.
   3. Первыми — кадры, которые HEAD сам отправил в «Продакшн» (review='approved'): это его вкус.
 HEAD может снять кадр кнопкой «Не то» в «Отборе фото» — beauty=0, больше в Threads не попадёт.
+ПОВТОРЫ (HEAD 29.12: «Одинаковые фото. Такого не должно быть»): один объект часто снят серией — ракурс тот же, файлы разные.
+bank() убирает их в два шага: отпечаток картинки (пересжатие, тот же файл) и глаза Sonnet (та же стена с чуть другого места).
+Похожее на то, что уже было в Threads за REUSE_DAYS, тоже не берём; объект возвращается в ленту не раньше OBJ_DAYS.
 Оценка идёт из котла Threads (10 $/мес): около 0,003 $ за кадр. Ежечасно после автометок — до RATE_PER_RUN кадров.
 """
 import json
@@ -24,6 +27,9 @@ BEAUTY_MIN = 8          # из 10: в Threads только то, что не с�
 RATE_PER_RUN = 60       # сколько кадров арт-директор смотрит за час (после автометок)
 RATE_IN_PICK = 16       # сколько неоценённых досмотреть прямо при сборке поста, если оценённых не хватает
 REUSE_DAYS = 120        # кадр не повторяем в Threads 4 месяца
+OBJ_DAYS = 45           # объект, который уже был в Threads, — не раньше чем через полтора месяца
+NEAR = 10               # из 64 бит: отпечатки ближе — тот же кадр (как в photocheck, но строже к повторам: ложное совпадение тут не страшно)
+SERIES = 6              # сколько кадров объекта показываем глазам, чтобы выбрать до 3 разных
 
 # Жёсткий фильтр: готовая стена на объекте по автометкам, HEAD её не отклонял, объект показывать можно.
 HARD = f"""f.kind='media' AND f.status='ready' AND f.mkt_hidden_at IS NULL AND f.mime LIKE 'image/%%' AND {PROJECT_ONLY}
@@ -110,6 +116,10 @@ def rate(conn, ids: list[int]) -> int:
     return done
 
 
+# Пост был в Threads или HEAD его удалил/вернул — кадр израсходован. «Собрать заново» — нет: те кадры никто не видел в ленте.
+SPENT = "m.channel='threads' AND (m.status<>'cancelled' OR m.review_note IS DISTINCT FROM 'пересобрано')"
+
+
 def _pool(conn, oids: list[int] | None, skip: set[int], rated: bool, limit: int) -> list[dict]:
     obj = "AND f.object_id = ANY(%(oids)s)" if oids else ""
     cond = ("(f.ai_tags->>'beauty')::int >= %(min)s AND f.ai_tags->>'art_kind' = 'готовая работа'" if rated
@@ -117,7 +127,7 @@ def _pool(conn, oids: list[int] | None, skip: set[int], rated: bool, limit: int)
     return conn.execute(f"""SELECT f.id, f.object_id FROM files f JOIN objects o ON o.id=f.object_id
                             WHERE {HARD} {obj} AND {cond} AND o.publish_ok IS DISTINCT FROM false
                               AND NOT (f.id = ANY(%(skip)s))
-                              AND NOT EXISTS (SELECT 1 FROM mkt_posts m WHERE m.channel='threads' AND m.status<>'cancelled'
+                              AND NOT EXISTS (SELECT 1 FROM mkt_posts m WHERE {SPENT}
                                               AND f.id = ANY(m.file_ids) AND m.plan_date >= current_date - %(days)s)
                             ORDER BY (f.review = 'approved') DESC, coalesce((f.ai_tags->>'beauty')::int, 0) DESC,
                                      coalesce((f.ai_tags->>'nice')::int, 0) DESC, random()
@@ -135,6 +145,8 @@ def pick(conn, n: int, skip: set[int] | None = None, oids: list[int] | None = No
             if oids and len(oids) == 1 or r["object_id"] not in seen:   # один объект — можно несколько кадров с него
                 out.append(r)
                 seen.add(r["object_id"])
+        if n > 1 and oids and len(oids) == 1:                   # серия с одного объекта — без одинаковых кадров (HEAD 29.12)
+            return distinct(conn, [r["id"] for r in out[:SERIES]])[:n]
         top = [r["id"] for r in out[: max(n * 3, n)]]
         random.shuffle(top)                                     # не одни и те же лучшие каждую неделю
         return top[:n]
@@ -154,61 +166,154 @@ def run(limit: int = RATE_PER_RUN) -> dict:
             f"SELECT count(*) AS c FROM files f JOIN objects o ON o.id=f.object_id WHERE {HARD} AND NOT f.ai_tags ? %(b)s", {"b": "beauty"}).fetchone()["c"]}
 
 
+def images(conn, fids: list[int]) -> dict[int, str]:
+    """{id: jpeg base64} превью кадров; не открылось — кадра в ответе нет."""
+    from .mediatag import _jpeg
+    out = {}
+    for f in conn.execute("SELECT id, drive_id, mime, size FROM files WHERE id = ANY(%s) AND drive_id IS NOT NULL", (fids,)).fetchall():
+        try:
+            data = THUMB(f)
+            img = _jpeg(data) if data else None
+        except Exception:  # noqa: BLE001 — Диск не отдал один кадр
+            img = None
+        if img:
+            out[f["id"]] = img
+    return out
+
+
+def image_block(b64: str) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}}
+
+
+def _prints(conn, fids: list[int]) -> dict[int, int]:
+    """Отпечатки кадров (files.ai_tags.dh): считаем один раз по превью."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    from .photocheck import dhash
+    out = {r["id"]: int(r["dh"]) for r in conn.execute(
+        "SELECT id, ai_tags->>'dh' AS dh FROM files WHERE id = ANY(%s) AND ai_tags ? 'dh'", (fids,))}
+    for i, b in images(conn, [i for i in fids if i not in out]).items():
+        out[i] = dhash(Image.open(io.BytesIO(base64.b64decode(b))))
+        conn.execute("UPDATE files SET ai_tags = coalesce(ai_tags, '{}'::jsonb) || %s WHERE id=%s", (Jsonb({"dh": str(out[i])}), i))
+    return out
+
+
+def near(a: int, b: int) -> bool:
+    return ((a ^ b) & ((1 << 64) - 1)).bit_count() <= NEAR
+
+
+DIFF_SCHEMA = {"type": "object", "properties": {"keep": {"type": "array", "items": {"type": "integer"}}}, "required": ["keep"], "additionalProperties": False}
+DIFF_SYSTEM = """Ты фоторедактор. Тебе показывают кадры одного объекта студии росписи, они пронумерованы и идут от лучшего к худшему.
+Выбери кадры для карусели так, чтобы каждый следующий показывал НОВОЕ: другую стену, другой рисунок, крупную деталь или общий вид всего
+помещения. Одна и та же стена с тем же рисунком, снятая чуть левее, правее, ближе, светлее или иначе обрезанная, — это ПОВТОР:
+оставь только один, лучший. Сомневаешься — считай повтором. keep — номера оставленных кадров, лучший первым, не больше трёх.
+Все кадры одинаковые — в keep ровно один номер."""
+
+
+def differ(conn, imgs: list[str]) -> list[int]:
+    """Глаза (Sonnet): какие из кадров объекта действительно разные. Возвращает индексы. Нет бюджета или ошибка — только первый."""
+    from . import ai
+    if not mktbudget.can(conn, "threads_check"):
+        return [0]
+    content = [x for n, b in enumerate(imgs) for x in ({"type": "text", "text": f"Кадр {n}"}, image_block(b))]
+    r = ai.client(timeout=90).messages.create(
+        model=ai.model("mktbeauty"), max_tokens=2000,
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": DIFF_SCHEMA}},
+        system=[{"type": "text", "text": DIFF_SYSTEM, "cache_control": {"type": "ephemeral"}}],
+        messages=[{"role": "user", "content": content}])
+    mktbudget.record(conn, "threads_check", mktbudget.cost(r.model, r.usage), None, r.model)
+    if r.stop_reason != "end_turn":
+        return [0]
+    return json.loads(next((b.text for b in r.content if b.type == "text"), "{}")).get("keep") or [0]
+
+
+DIFFER = differ      # тесты подменяют
+
+
+def distinct(conn, ids: list[int], used: list[int] = ()) -> list[int]:
+    """Кадры одного объекта без повторов, до 3, порядок — от лучшего. used — отпечатки того, что уже было в Threads.
+    Не смогли сравнить — оставляем один кадр: лучше одно фото, чем три одинаковых."""
+    prints = _prints(conn, ids)
+    out = []
+    for i in ids:
+        h = prints.get(i)
+        if h is not None and (any(near(h, u) for u in used) or any(near(h, prints[o]) for o in out if o in prints)):
+            continue
+        out.append(i)
+    if len(out) < 2:
+        return out
+    imgs = images(conn, out)
+    seen = [i for i in out if i in imgs]
+    if len(seen) < 2:
+        return out[:1]
+    try:
+        keep = DIFFER(conn, [imgs[i] for i in seen])
+    except Exception:  # noqa: BLE001
+        keep = [0]
+    return [seen[k] for k in dict.fromkeys(keep) if 0 <= k < len(seen)][:3] or seen[:1]
+
+
 def bank(conn, n: int = 18, skip: set[int] | None = None) -> list[dict]:
     """Фото-банк недели (HEAD 07.12: «текст не совпадает с фото»): сначала выбираем красивые кадры, потом агент пишет посты
-    ОТ них. До 3 кадров с объекта, разные объекты, кадры HEAD из «Продакшна» первыми. Мало оценённых — досматриваем."""
+    ОТ них. До 3 РАЗНЫХ кадров с объекта (HEAD 29.12), разные объекты, кадры HEAD из «Продакшна» первыми. Мало оценённых — досматриваем.
+    Объекты, которые недавно были в Threads, — в конец очереди: только если новых не хватает."""
     skip = skip or set()
     pool = _pool(conn, None, skip, True, 300)
     if len(pool) < n * 2:
         fresh = [r["id"] for r in _pool(conn, None, skip, False, 40)]
         if fresh and rate(conn, fresh):
             pool = _pool(conn, None, skip, True, 300)
+    recent = {r["object_id"] for r in conn.execute(
+        f"""SELECT DISTINCT f.object_id FROM mkt_posts m JOIN files f ON f.id = ANY(m.file_ids)
+            WHERE {SPENT} AND m.plan_date >= current_date - %s""", (OBJ_DAYS,))}
+    was = [r["id"] for r in conn.execute(
+        f"""SELECT DISTINCT f.id FROM mkt_posts m JOIN files f ON f.id = ANY(m.file_ids)
+            WHERE {SPENT} AND m.plan_date >= current_date - %s AND f.mime LIKE 'image/%%'""", (REUSE_DAYS,))]
+    used = list(_prints(conn, was).values())
+    groups: dict[int, list[int]] = {}
+    for r in pool:                                   # порядок: кадры HEAD, красота, случай
+        g = groups.setdefault(r["object_id"], [])
+        if len(g) < SERIES:
+            g.append(r["id"])
+    order = sorted(groups, key=lambda o: o in recent)     # sorted устойчив: внутри — прежний порядок
+    ids: list[int] = []
+    for o in order:
+        if len(ids) >= n:
+            break
+        ids += distinct(conn, groups[o], used)
     info = {r["id"]: r for r in conn.execute("""SELECT f.id, f.object_id, o.title, o.city, f.ai_tags->>'desc' AS descr,
                                                        f.ai_tags->>'beauty_why' AS why
-                                                FROM files f JOIN objects o ON o.id=f.object_id WHERE f.id = ANY(%s)""",
-                                             ([r["id"] for r in pool],))}
-    out, per = [], {}
-    for r in pool:                                   # порядок: кадры HEAD, красота, случай; не больше 3 с объекта
-        if per.get(r["object_id"], 0) < 3:
-            per[r["object_id"]] = per.get(r["object_id"], 0) + 1
-            out.append(info[r["id"]])
-    return out[:n]
+                                                FROM files f JOIN objects o ON o.id=f.object_id WHERE f.id = ANY(%s)""", (ids,))}
+    return [info[i] for i in ids[:n]]
 
 
-CHECK_SCHEMA = {"type": "object", "properties": {"match": {"type": "boolean"}, "text": {"type": "string"}},
-                "required": ["match", "text"], "additionalProperties": False}
+CHECK_SCHEMA = {"type": "object", "properties": {"match": {"type": "boolean"}, "why": {"type": "string"}},
+                "required": ["match", "why"], "additionalProperties": False}
 CHECK_SYSTEM = """Ты редактор Threads студии росписи стен ARTGAME. Тебе показывают фото поста и его текст.
 Проверь: текст говорит о том, что видно на фото? Если текст про эскиз, а на фото готовая стена; про коридор, а на фото фасад;
-про конкретный объект или город, а на фото другое; про «слева/справа», а такого кадра нет — это НЕ совпадает.
-match=true — совпадает, text — тот же текст без изменений. match=false — перепиши text под то, что реально на фото: тем же живым
-голосом, коротко, без «не X, а Y», без перечислений по три, без пафоса и рекламных призывов, до 500 знаков."""
+про конкретный объект или город, а на фото другое; про «слева/справа» или «второй кадр», а такого кадра нет — это НЕ совпадает.
+match=true — совпадает, why пусто. match=false — why: одной фразой, что именно в тексте не так. Сам текст не переписывай."""
 
 
 def check(conn, text: str, fids: list[int]) -> dict:
-    """Финальная проверка «текст ↔ фото» глазами (Sonnet): {match, text}. Ошибка/нет бюджета — {match: None}."""
+    """Проверка «текст ↔ фото» вторыми глазами (Sonnet): {match, why}. Переписывает не она, а автор текста — самая сильная модель
+    (HEAD 29.12). Ошибка или нет бюджета — {match: None}."""
     from . import ai
-    from .mediatag import _jpeg
-    if not mktbudget.can(conn, "threads_check"):
-        return {"match": None, "text": text}
-    imgs = []
-    for f in conn.execute("SELECT id, drive_id, mime, size FROM files WHERE id = ANY(%s)", (fids,)).fetchall():
-        try:
-            data = THUMB(f)
-            img = _jpeg(data) if data else None
-        except Exception:  # noqa: BLE001
-            img = None
-        if img:
-            imgs.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": img}})
+    imgs = images(conn, fids) if mktbudget.can(conn, "threads_check") else {}
     if not imgs:
-        return {"match": None, "text": text}
+        return {"match": None, "why": ""}
     r = ai.client(timeout=90).messages.create(
-        model=ai.model("mktbeauty"), max_tokens=1200,
+        model=ai.model("mktbeauty"), max_tokens=2000,
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": CHECK_SCHEMA}},
         system=[{"type": "text", "text": CHECK_SYSTEM, "cache_control": {"type": "ephemeral"}}],
-        messages=[{"role": "user", "content": imgs + [{"type": "text", "text": "Текст поста:\n" + text}]}])
-    out = json.loads(next((b.text for b in r.content if b.type == "text"), "{}")) if r.stop_reason != "refusal" else {"match": None, "text": text}
+        messages=[{"role": "user", "content": [image_block(imgs[i]) for i in fids if i in imgs] + [{"type": "text", "text": "Текст поста:\n" + text}]}])
     mktbudget.record(conn, "threads_check", mktbudget.cost(r.model, r.usage), None, r.model)
-    return out
+    if r.stop_reason != "end_turn":
+        return {"match": None, "why": ""}
+    return json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
 
 
 CHECK = check        # тесты подменяют
