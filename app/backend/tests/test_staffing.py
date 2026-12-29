@@ -43,7 +43,7 @@ def test_staff_request(client, monkeypatch):
     assert names == ["Арман Саппорт", "Бек Саппорт", "Гена Шымкент"] and r["asked"] == 3 and r["city"] == "Астана"
     asked = [b for b in bot if b[2]]
     assert len(asked) == 3 and "Кафе Люди" in asked[0][1] and "Грунт, 2 дня" in asked[0][1] and "Пойдёшь?" in asked[0][1]
-    assert any(tg == 1000 and "нужны люди на № 891" in t for tg, t in sent)
+    assert not any(tg == 1000 and "нужны люди" in t for tg, t in sent)   # HEAD — в «Сводке недели» (29.12)
     # HEAD видит ещё людей из базы: Астана, без «Не приглашать» и «ненадёжных»
     h = client.get("/api/staff/objects/891", headers=hdr(1000)).json()
     base = [f for f in h["items"][0]["offers"] if f["base"]]
@@ -70,15 +70,10 @@ def test_staff_request(client, monkeypatch):
     with db.pool.connection() as c:
         assert c.execute("SELECT count(*) AS n FROM object_crew WHERE object_id=891").fetchone()["n"] == 1
 
-    # вторая заявка: двое, отметка вручную; не набрали за сутки — HEAD один раз
+    # вторая заявка: двое, отметка вручную
     r2 = client.post("/api/staff/objects/891", json={**body, "need": 2}, headers=hdr(1000)).json()
     own = [f for f in r2["offers"] if not f["base"]]
     assert "Арман Саппорт" not in [f["name"] for f in own]   # уже в команде
     assert client.post(f"/api/staff/offers/{own[0]['id']}/yes", headers=hdr(2001)).json()["yes"] == 1
-    with db.pool.connection() as c, c.transaction():
-        assert staffing.tick(c) == 0
-        assert staffing.tick(c, datetime.now(timezone.utc) + timedelta(hours=25)) == 1
-        assert staffing.tick(c, datetime.now(timezone.utc) + timedelta(hours=26)) == 0
-    assert any(tg == 1000 and "за сутки набрали 1 из 2" in t for tg, t in sent)
     c2 = client.post(f"/api/staff/requests/{r2['id']}/close", headers=hdr(2001)).json()
     assert c2["status"] == "closed" and all(f["status"] != "sent" for f in c2["offers"])

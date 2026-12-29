@@ -98,7 +98,7 @@ def add(e: SalesExpenseIn, p: dict = Depends(active)):
         row = self_approve(conn, p, row)
         db.audit(conn, p["id"], "sales_expense_add", "expenses", row["id"], {"over_limit": not ok, "deal": e.deal_id})
     # HEAD 20.11: «Почему приходят уведомления в бот? Это не сильно важная история» — по одной трате в бот не шлём;
-    # ждут во вкладке «Проверка», утром одна сводка (notify.head_approvals)
+    # ждут во вкладке «Проверка», в понедельник — строка в «Сводке недели» (digest, HEAD 29.12)
     return {**with_receipt(row), "auto": row["status"] == "approved"}
 
 

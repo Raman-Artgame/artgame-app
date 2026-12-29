@@ -105,11 +105,7 @@ def more(oid: int, b: MoreIn, p: dict = Depends(active)):
                          (oid, b.n, b.reason.strip(), p["id"])).fetchone()
         db.audit(conn, p["id"], "crew_more_ask", "objects", oid, {"n": b.n, "reason": b.reason.strip()})
         s = state(conn, oid)
-        heads = conn.execute("SELECT tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall()
-    from .gip import _send
-    for h in heads:
-        _send(h["tg_id"], f"👥 № {oid} «{o['title']}»: {p['full_name']} просит ещё {b.n} чел. сверх лимита ({s['limit'] or '—'}). "
-                          f"Причина: {b.reason.strip()}. Решение — на Пульте.")
+    # HEAD 29.12: в бот по каждому запросу не пишем — цифра на «Ещё → Сводка», там же одобрить; в понедельник — строка в сводке
     return {"id": r["id"], "limit": s}
 
 

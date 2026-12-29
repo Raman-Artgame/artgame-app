@@ -273,6 +273,7 @@ const noFin03 = async () => assert.ok(!(await bxCalls()).some(c => Object.keys(c
   // HEAD 28.11: «Сделки без «Объекта»» на Пульте раскрываются списком, каждая открывает свою карточку
   execSync(`psql "${process.env.ARTGAME_DATABASE_URL}" -qAtc "INSERT INTO deal_folders (deal_id, title, state, no_object) VALUES (1601, '1601 · КАФЕ — АСТАНА', 'ok', true), (1700, '1700 · ШКОЛА', 'ok', true) ON CONFLICT (deal_id) DO UPDATE SET no_object=true"`)
   const hp = await open(b, 1000)
+  await hp.locator('nav button').last().click(); await hp.locator('.sheetbox button', { hasText: 'Сводка' }).click()   // HEAD 29.12: с Пульта — в «Сводку»
   const nob = hp.locator('.qrow', { hasText: 'Сделки без «Объекта»: 2' })
   await nob.click()
   await hp.locator('.asklist button', { hasText: '№ 1601 · КАФЕ — АСТАНА' }).waitFor()

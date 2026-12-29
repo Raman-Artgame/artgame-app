@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from . import constants as consts
 from . import ads, adcreative, adrules, shootroom, adreports, meta, mktlib, mktgen, mkttrend, mktconv, mktstory, mktsrc, mktplaces, mktthreads, mktthunt, mkttiktok, mktstats, mediasync, appeals, chatfiles, brand, closing, marketing, dm, projchat, feedback, gip, grow, head, items, tgbot, viewas, weekly, trips, recurring, advances, payday, payslip
 from . import measure, shiftvideo, quickreview, vidview, payrules, xtasks, designday, teamkpd, team, game
-from . import bxsync, crewlimit, prodladder, replydraft, scriptprop, plan, tabel, requisites, doccheck, kpsum, contracts, kpassist
+from . import bxsync, crewlimit, digest, prodladder, replydraft, scriptprop, plan, tabel, requisites, doccheck, kpsum, contracts, kpassist
 from . import autofill, bx, bxw, mophints, salesdesk, db, relay, mopcrm, deal_money, design, designobj, designtasks, designbrief, sketchai, dossier, files, hr, hrpipe, hrtrial, onboard, kpagree, projcard, salescat, shiftmove, fill, fin_export, finance, kit, leads, media, places, price, projects, sales_exp, stock, staffing, study, talent, weblogin, work
 from .config import settings
 from .deps import current_person, is_owner, load_person, require_head, tg_user
@@ -145,6 +145,7 @@ app.include_router(scriptprop.router)   # предложения по скрип
 app.include_router(replydraft.router)   # «Ответ клиенту»: готовый ответ по скрипту из «Сегодня», отправка МОП (HEAD 30.11)
 app.include_router(game.router)   # игра, этап 1: герой, опыт, магазин вещей — только HEAD и people.game (HEAD 10.12)
 app.include_router(measure.router)   # замер на объекте: стены, размеры, фото, поверхность (HEAD 18.12)
+app.include_router(digest.router)   # «Сводка недели» HEAD: МОП с рекомендациями и объекты (HEAD 29.12)
 app.include_router(closing.router)   # закрытие сделки через HEAD: паспорт, «Закрыть» и «Вернуть» (HEAD 12.11)
 viewas.install(app)
 

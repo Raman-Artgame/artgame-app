@@ -6,10 +6,10 @@
    (object_crew, как кнопка «Поставить»), остальным «уже набрали»;
 2) только HEAD — до 10 человек из «Базы» (talent): город, без «Не приглашать» и «ненадёжных», по рейтингу — с причиной и контактами,
    их HEAD зовёт сам («Пригласить сразу»). Люди базы кураторам не видны (HEAD 28.11).
-Не набрали за сутки — сигнал HEAD (hrbot.tick → staffing.tick). Доступность по дням (календарь) — пока нет, HEAD 28.11 «пока не надо».
+Не набрали за сутки — строка в «Сводке недели» HEAD (digest.objects, 29.12). Доступность по дням (календарь) — пока нет, HEAD 28.11 «пока не надо».
 """
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -132,9 +132,6 @@ def create(oid: int, b: ReqIn, p: dict = Depends(active)):
             conn.execute("INSERT INTO staff_offers (request_id, talent_id, reason, status) VALUES (%s,%s,%s,'base') ON CONFLICT DO NOTHING",
                          (r["id"], t["id"], why))
         db.audit(conn, p["id"], "staff_request", "objects", oid, {"need": b.need, "roles": roles, "sent": sent})
-        if not _head(p):
-            _send(settings.head_tg_id, f"{p['full_name']}: нужны люди на № {oid} «{o['title']}» — {b.need} чел., "
-                                       f"{_day(b.date_from)}–{_day(b.date_to)}. Бот спросил {sent} своих. Из базы — в проекте.")
         return one(conn, r["id"], p)
 
 
@@ -257,17 +254,3 @@ def on_button(chat_id: int, data: str) -> tuple[str, None] | None:
                    "В «Смене» он у тебя первым, в «Проектах» — адрес и эскизы.")
     _send(by and by["tg_id"], f"{f['full_name']} идёт на № {o['id']} «{o['title']}» — добавлен в команду объекта.")
     return ("Записал!", None)
-
-
-def tick(conn, now: datetime | None = None) -> int:
-    """Заявка открыта сутки и не набрана — HEAD один раз."""
-    now = now or datetime.now(timezone.utc)
-    n = 0
-    for r in conn.execute("""SELECT r.*, o.title, (SELECT count(*) FROM staff_offers f WHERE f.request_id=r.id AND f.status='yes') AS yes
-                             FROM staff_requests r JOIN objects o ON o.id=r.object_id
-                             WHERE r.status='open' AND r.late_sent_at IS NULL AND r.created_at < %s""", (now - timedelta(hours=24),)).fetchall():
-        _send(settings.head_tg_id, f"Нужны люди на № {r['object_id']} «{r['title']}»: за сутки набрали {r['yes']} из {r['need']}. "
-                                   "В проекте — люди из базы с контактами, позови через «Пригласить сразу».")
-        conn.execute("UPDATE staff_requests SET late_sent_at=now() WHERE id=%s", (r["id"],))
-        n += 1
-    return n

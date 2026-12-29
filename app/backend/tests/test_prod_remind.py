@@ -55,7 +55,7 @@ def test_ladder_freeze_and_crew_upload(client, team, monkeypatch):  # noqa: F811
     prodladder.run(send, title, due + timedelta(hours=25))
     assert "МОП видит" in sent[-1][1]
     prodladder.run(send, title, due + timedelta(hours=49))
-    assert any(tg == 1000 and "48 ч после сдачи" in t for tg, t in sent)    # HEAD
+    assert all(tg != 1000 for tg, _ in sent)    # HEAD видит объект в «Сводке недели» (29.12)
     prodladder.run(send, title, due + timedelta(hours=73))
     assert "заморожены" in sent[-1][1]
     ym = (datetime.now(notify.TZ) - timedelta(days=1, hours=10)).strftime("%Y-%m")   # месяц смены куратора (1-го числа — прошлый)
@@ -114,7 +114,7 @@ def test_no_keys_only_first_reminder(client, team):  # noqa: F811
 
 
 def test_no_curator_reminds_mop_and_head(client, team):  # noqa: F811
-    """HEAD 01.12 (сделка 1671): куратора ГИП нет — про продакшн напоминаем МОП сделки и HEAD, а не в пустоту."""
+    """HEAD 01.12 (сделка 1671): куратора ГИП нет — про продакшн напоминаем МОП сделки, а не в пустоту."""
     _consts(KEYS)
     mop = client.post("/api/register", json={"full_name": "МОП"}, headers=hdr(7100)).json()["id"]
     client.post(f"/api/people/{mop}", json={"role_code": "mop"}, headers=hdr(1000))
@@ -125,4 +125,4 @@ def test_no_curator_reminds_mop_and_head(client, team):  # noqa: F811
     due = datetime.now(timezone.utc)
     for h in (1, 30):
         prodladder.run(lambda tg, t, *a: sent.append((tg, t)), lambda o: "№ 731", due + timedelta(hours=h))
-    assert sorted(tg for tg, _ in sent) == [1000, 1000, 7100, 7100] and all("куратора ГИП на объекте нет" in t for _, t in sent)
+    assert sorted(tg for tg, _ in sent) == [7100, 7100] and all("куратора ГИП на объекте нет" in t for _, t in sent)
