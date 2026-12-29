@@ -99,12 +99,12 @@ def test_cuts(client, monkeypatch, tmp_path):
     monkeypatch.setattr(notify, "SEND", lambda tg, text, rows=None: sent.append(text))
     monkeypatch.setattr(mktclips, "DOWNLOAD", lambda f, path: (down.append(f["id"]), shutil.copy(tmp_path / f["drive_id"], path)))
     monkeypatch.setattr(mktclips, "UPLOAD", lambda name, path: (shutil.copy(path, tmp_path / name), "drvCUT")[1])
-    verdict = iter([False, True])
+    verdict = iter([{"score": 4, "drop": [], "logic": True}, {"score": 7, "drop": [2], "logic": True}])
 
     def ai(kind, system, content, schema, mt=0):
         asked.append((kind, sum(1 for x in content if x["type"] == "image"), content[-1].get("text", "")))
         if kind == "tiktok_check":
-            return {"ok": next(verdict), "why": "первый кадр скучный", "_usd": 0.01, "_model": "claude-sonnet-5-5"}
+            return {**next(verdict), "why": "первый кадр скучный", "_usd": 0.01, "_model": "claude-sonnet-5-5"}
         ids = [x["text"] for x in content if x["type"] == "text" and len(x["text"]) == 2]
         return {"usable": True, "why": "", "story": "печать → готовая стена", "hook": "Было: серая стена", "title": "Проход по готовой стене",
                 "shots": [{"id": i, "role": "финал" if i == ids[-1] else "процесс"} for i in ids], "caption": "Смотри до конца",
@@ -136,11 +136,11 @@ def test_cuts(client, monkeypatch, tmp_path):
     assert len(down) == 5 and hidden not in down and len({good[0], copy} & set(down)) == 1
     assert [k for k, *_ in asked] == ["tiktok_cut", "tiktok_check"] * 2 and asked[0][1] == asked[1][1] == 5
     assert "первый кадр скучный" in asked[2][2]                     # пересборка — с замечанием
-    assert p["channel"] == "tiktok" and set(p["src_ids"]) == set(down) and p["object_id"] == 931
+    assert p["channel"] == "tiktok" and len(p["src_ids"]) == 4 and set(p["src_ids"]) < set(down)     # лишний план 2 убран and p["object_id"] == 931
     assert p["caption"] == "Смотри до конца\n\n#роспись #муралы" and p["title"] == "Нарезка: Проход по готовой стене"
-    assert nf["kind"] == "pub" and nf["drive_id"] == "drvCUT" and "5 планов, 11 с" in nf["note"] and p["sound"] == "энергичный бит ~120 BPM"
+    assert nf["kind"] == "pub" and nf["drive_id"] == "drvCUT" and "4 планов, 9 с, оценка 7/10" in nf["note"] and p["sound"] == "энергичный бит ~120 BPM"
     m = mktclips._probe(str(tmp_path / nf["name"]))
-    assert (m["w"], m["h"]) == (1080, 1920) and 10.8 <= m["dur"] <= 11.2      # 4×2 + 3 с: склейки ровно по биту 120 BPM
+    assert (m["w"], m["h"]) == (1080, 1920) and 8.8 <= m["dur"] <= 9.2      # 3×2 + 3 с: склейки ровно по биту 120 BPM
     assert sent and "ждут «Утверждаю»" in sent[0]
     assert mktclips.cuts() == {"cuts": 0}                       # сегодня уже резали
     # «Утверждаю» HEAD — обычный путь: публикация TikTok утверждена, ляжет в черновики в свой день
@@ -160,7 +160,7 @@ def test_weak_not_shown(client, monkeypatch, tmp_path):
 
     def ai(kind, system, content, schema, mt=0):
         ids = [x["text"] for x in content if x["type"] == "text" and len(x["text"]) == 2]
-        return {"ok": False, "why": "нет логики"} if kind == "tiktok_check" else {
+        return {"score": 9, "drop": [], "logic": False, "why": "нет логики"} if kind == "tiktok_check" else {
             "usable": True, "shots": [{"id": i, "role": "финал" if i == ids[-1] else "деталь"} for i in ids]}
     monkeypatch.setattr(mktclips, "AI", ai)
     with db.pool.connection() as c:

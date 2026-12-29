@@ -51,6 +51,8 @@ FPS = 5                      # кадров в секунду на разбор 
 SAME = 0.62                  # картинки похожи сильнее — это повтор
 TRIES = 3                    # сборок одного ролика с замечаниями, потом — не показываем
 VER = 2                      # способ сборки; сменился — старые нарезки «на утверждении» снимаем
+SKIP_VER = 3                 # правила отбора; сменились — прошлые отказы не считаем
+PASS = 6                     # оценка зрителя из 10, с которой ролик показываем HEAD
 PER_RUN = 2                  # монтаж тяжёлый: не больше 2 нарезок за проход
 FONT = next((f for f in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf")
              if os.path.exists(f)), None)
@@ -72,7 +74,8 @@ CUT_SCHEMA = {"type": "object", "properties": {
                                           "required": ["id", "role"], "additionalProperties": False}}},
     "required": [*_TEXT, "story", "hook", "shots"], "additionalProperties": False}
 WHOLE_SCHEMA = {"type": "object", "properties": _TEXT, "required": list(_TEXT), "additionalProperties": False}
-CHECK_SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["ok", "why"],
+CHECK_SCHEMA = {"type": "object", "properties": {"drop": {"type": "array", "items": {"type": "integer"}}, "logic": {"type": "boolean"},
+                                                 "score": {"type": "integer"}, "why": {"type": "string"}}, "required": ["drop", "logic", "score", "why"],
                 "additionalProperties": False}
 _FIELDS = """title — 3–6 слов, что в ролике (для плана). caption и hashtags — по правилам подписи.
 sound — какой звук ставить: настроение и темп одной строкой (например «энергичный бит ~120 BPM, без слов»)."""
@@ -91,10 +94,14 @@ hook — текст на экран на первом плане, до 40 зна
 WHOLE_RULES = """Это кадры уже смонтированного ролика ARTGAME по порядку. usable=true — если его не стыдно выложить в TikTok: про роспись,
 есть начало и конец, резко и светло, нет дат, цен и акций, которые устарели.
 """ + _FIELDS
-CHECK_RULES = """Ты — придирчивый зритель TikTok и руководитель студии росписи. На картинках планы готового ролика по порядку (у каждого — начало
-и конец). ok=false, если: два плана выглядят одинаково или почти одинаково; непонятно, зачем планы идут в таком порядке; первый кадр
-скучный; последний — не готовая работа; что-то смазано, темно, случайно попало в кадр крупно (дверь, пол, мусор, спина).
-why — одной фразой, что именно не так и в каком плане (или что хорошо)."""
+CHECK_RULES = """Ты смотришь ролик студии росписи глазами зрителя TikTok. На картинках планы по порядку (у каждого — начало и конец).
+Это живая съёмка с объекта, не реклама: розетка, плинтус, бетонный пол, леса, край двери, люди за работой — нормально, не придирайся.
+Спокойный план, где начало и конец похожи, — тоже нормально.
+drop — номера планов, без которых ролик лучше: второй из двух с ОДНИМ И ТЕМ ЖЕ рисунком в том же ракурсе (общий вид и крупная деталь — разное;
+процесс и готовое — разное); смазанный или тёмный; тот, где рисунка почти не видно. Нет таких — пустой список.
+logic — если выкинуть drop, порядок понятен: цепляет, показывает работу или разные росписи и заканчивается готовой стеной.
+score — 1–10 за то, что останется: 10 — досмотрю и отправлю другу, 6 — не стыдно выложить, 3 — каша.
+why — одной фразой, что главное исправить (или что хорошо)."""
 
 
 def _get(conn, key, dflt=None):
@@ -446,7 +453,7 @@ def _tag(f: dict, k: str, dflt=None):
 def _no_skip(entity: str, col: str) -> str:
     """Недавно посмотрели и не вышло — месяц не тратим на это деньги снова."""
     return (f"NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.action='tiktok_cut_skip' AND a.entity='{entity}' AND a.entity_id={col}::text "
-            f"AND a.data->>'v'='{VER}' AND a.at > now() - interval '{OBJ_DAYS} days')")
+            f"AND a.data->>'v'='{SKIP_VER}' AND a.at > now() - interval '{OBJ_DAYS} days')")
 
 
 def projects(conn, n: int) -> list[list[dict]]:
@@ -518,7 +525,7 @@ def _slots(conn, today: date, n: int) -> list[date]:
 
 def _skip(eid: int, entity: str, why: str):
     with db.pool.connection() as conn:
-        db.audit(conn, None, "tiktok_cut_skip", entity, eid, {"why": (why or "")[:900], "v": VER})
+        db.audit(conn, None, "tiktok_cut_skip", entity, eid, {"why": (why or "")[:2000], "v": SKIP_VER})
 
 
 def _ask(kind: str, system: str, content: list, schema: dict) -> dict:
@@ -582,9 +589,11 @@ def cut_project(fs: list[dict], day: date, head: dict, notes: str = "") -> int |
                        ({"type": "text", "text": f"План {i}"}, _img(_jpg(w["path"], [w["t2"] + 0.1, w["t2"] + SHOT - 0.2])))]
                 chk = _ask("tiktok_check", CHECK_RULES, ask + [{"type": "text", "text": f"Задумка: {out.get('story')}. Текст на первом плане: "
                                                                                         f"{out.get('hook') or '—'}"}], CHECK_SCHEMA)
-                if chk.get("ok"):
+                left = [w for i, w in enumerate(shots, 1) if i not in (chk.get("drop") or [])]      # лишнее убираем сами, без пересборки
+                if chk.get("logic") and (chk.get("score") or 0) >= PASS and len(left) >= SHOTS[0] and len({w["src"] for w in left}) >= SRC[0]:
+                    shots = left
                     break
-                why = chk.get("why") or "слабо"
+                why = f"{chk.get('why') or 'слабо'} (оценка {chk.get('score')}, лишние планы: {chk.get('drop') or 'нет'})"
             ids = ", ".join(x.get("id", "") for x in out.get("shots") or [])
             log.append(f"{ids}: {why}")
             remark = ("Твои прошлые варианты и что в них не так:\n" + "\n".join(log) + f"\nИсправь именно это: замени или убери слабый план, "
@@ -596,7 +605,7 @@ def cut_project(fs: list[dict], day: date, head: dict, notes: str = "") -> int |
         RENDER(dst, cuts_, out.get("hook") or "")
         used = [fs[k] for k in dict.fromkeys(w["src"] for w in shots)]
         return _publish(dst, day, head, out, used, f"история из {len(used)} видео проекта: {len(shots)} планов, "
-                                                   f"{sum(c[2] for c in cuts_):.0f} с. {out.get('story') or ''}")
+                                                   f"{sum(c[2] for c in cuts_):.0f} с, оценка {chk['score']}/10. {out.get('story') or ''}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
