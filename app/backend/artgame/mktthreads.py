@@ -59,10 +59,10 @@ REPLY_SCHEMA = {"type": "object", "properties": {"kind": {"type": "string", "enu
     "draft": {"type": "string"}}, "required": ["kind", "draft"], "additionalProperties": False}
 
 VOICE = """Ты ведёшь Threads студии ARTGAME (роспись стен, Казахстан). Пишешь как живой человек из команды, который
-только что вернулся с объекта и рассказывает другу в курилке. Не как маркетолог и не как нейросеть.
+стоит у этой стены и показывает её другу. Не как маркетолог и не как нейросеть.
 
 КАК ЗВУЧИТ (HEAD 04.12: «живо и классно, не нейро»):
-- Одна мысль на пост. Конкретика вместо общих слов: что видели, что сказал заказчик, что пошло не так, запах краски, мороз −20 на лесах.
+- Одна мысль на пост. Конкретика вместо общих слов: деталь рисунка, цвет, что рядом со стеной, как на это смотрят люди.
 - Коротко. Часто 1–3 предложения хватает. Разговорные обороты, можно начать с «короче», «вчера», «честно».
 - Можно с юмором, самоиронией, лёгким спором. Можно закончить без вывода — просто оборвать мысль или задать настоящий вопрос.
 - Пиши от «мы» или от конкретного человека команды, если он есть в контексте.
@@ -76,6 +76,10 @@ VOICE = """Ты ведёшь Threads студии ARTGAME (роспись сте
 - Слова: уникальный, атмосфера, пространство оживает, история, вдохновение, трансформация, идеально, магия.
 - Двоеточие-интрига («Результат: …»), риторические вопросы подряд, эмодзи в начале.
 - Номера объектов («№1347») и внутренние названия — пиши как человек: «ТЦ в Караганде».
+НЕ ВЫДУМЫВАЙ ФАКТЫ. Пост читают клиенты, и это слова реальной студии. Случай с объекта, фраза заказчика, техника (кисть или печать),
+срок, погода, люди, город — только если это есть в контексте или прямо видно на фото. Нет такого факта — пиши наблюдение, мнение или вопрос:
+что видно на кадре, как это работает в помещении, о чём обычно спорят. Сочинённый «случай из жизни» — брак, даже если он живой и смешной.
+Загадку с «правильным ответом» задавай, только если ответ есть в контексте.
 Без хэштегов, максимум один эмодзи, и то редко. Никаких цен, скидок и сроков; цифры — только из контекста.
 
 Перед ответом перечитай каждый текст и выкинь всё, что звучит как реклама или как сгенерированное.
@@ -129,13 +133,13 @@ TAPI = tapi          # тесты подменяют
 WAIT = 30            # секунд между контейнером и публикацией (рекомендация Threads)
 
 
-def _ai(kind: str, system: str, user: str, schema: dict, max_tokens: int = 4000) -> dict:
+def _ai(kind: str, system: str, user: str | list, schema: dict, max_tokens: int = 4000) -> dict:
     from . import ai
     r = ai.client(timeout=600).messages.create(     # Fable думает дольше; всё в фоне (bgjob), экран не ждёт
         model=ai.model(kind), max_tokens=max_tokens, output_config={"format": {"type": "json_schema", "schema": schema}},
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": user}])
-    if r.stop_reason == "refusal":
-        raise RuntimeError("refusal")
+    if r.stop_reason != "end_turn":                 # refusal, max_tokens, schema_enforcement_failed — ответ неполный, не берём
+        raise RuntimeError(str(r.stop_reason))
     out = json.loads(next((b.text for b in r.content if b.type == "text"), "{}"))
     out["_usd"], out["_model"] = mktbudget.cost(r.model, r.usage), r.model
     return out
@@ -220,25 +224,69 @@ def write(conn, week: date, bank: list[dict] | None = None) -> list[dict]:
               "photos — номера Ф (только число): media photo — 1 кадр, carousel — 2–4 кадра ОДНОГО объекта. Пост пишется от фото: "
               "его тема — то, что на этих кадрах по описанию. Нельзя: эскиз, процесс, «слева/справа», другой объект или город, "
               "если этого нет на кадрах. Пост-мысль или вопрос с фото — кадр как настроение, в тексте не описывай того, чего на нём нет, "
-              "и объект не называй. Каждый кадр — один раз за неделю. video — готовый ролик объекта: objects — номер объекта "
+              "и объект не называй. Каждый кадр — один раз за неделю, один объект — только в одном посте недели (HEAD 29.12: «одинаковые фото, "
+              "такого не должно быть»). Вопрос «роспись или печать?» и угадайки по кадру — только если ответ точно есть в описании. video — готовый ролик объекта: objects — номер объекта "
               "(только если видео > 0), photos пусто. none — чистый текст, photos пусто (не больше трети постов). "
               "HEAD 04.12: называть наш объект — не больше одного поста из шести.", PLAN_SCHEMA, 32000)
     _rec(conn, "threads_plan", plan)
     posts = plan["posts"][:7 * per_day()]
-    def shown(p):
-        d = [by_id[i]["descr"] or "" for i in p.get("photos") or [] if i in by_id]
-        return f" | на фото: {'; '.join(d)}" if d else ""
-    lst = "\n".join(f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}{shown(p)}" for i, p in enumerate(posts))
-    txt = AI("threads_post", VOICE, ctx + f"\nНапиши тексты постов по плану (до {MAX} знаков каждый, n — номер). Если указано "
-             "«на фото» — текст только про то, что на этих кадрах.\nНа каждый пост сначала 3 по-настоящему разных черновика (drafts): "
-             "другой заход, другая деталь, другая длина. Потом выбери тот, что сильнее цепляет и меньше всего похож на рекламу и нейросеть, "
-             "доведи его и положи в text (HEAD 18.12: «чтобы сразу были классные варианты»):\n" + lst, TEXT_SCHEMA, 48000)
+    _fix_photos(posts, by_id)
+    from . import mktbeauty
+    pics = mktbeauty.images(conn, [i for p in posts for i in p["photos"]])     # автор видит сами кадры, а не пересказ (HEAD 29.12)
+    ask = (ctx + f"\nНапиши тексты постов по плану (до {MAX} знаков каждый, n — номер). У постов с фото кадры приложены: посмотри на них "
+           "и пиши только про то, что на них видно; несколько кадров — читатель листает их в этом же порядке. У постов без фото не ссылайся на кадр."
+           "\nНа каждый пост сначала 3 по-настоящему разных черновика (drafts): "
+           "другой заход, другая деталь, другая длина. Потом выбери тот, что сильнее цепляет и меньше всего похож на рекламу и нейросеть, "
+           "проверь, что в нём нет ни одного выдуманного факта, доведи его и положи в text (HEAD 18.12: «чтобы сразу были классные варианты»):\n")
+    content = [{"type": "text", "text": ask}]
+    for i, p in enumerate(posts):
+        d = [by_id[f]["descr"] or "" for f in p["photos"]]
+        content.append({"type": "text", "text": f"{i}. [{p['pillar']}] {p['topic']} — {p['angle']}" + (f" | на фото: {'; '.join(d)}" if d else " | без фото" if p["media"] == "none" else "")})
+        content += [mktbeauty.image_block(pics[f]) for f in p["photos"] if f in pics]
+    txt = AI("threads_post", VOICE, content, TEXT_SCHEMA, 48000)
     _rec(conn, "threads_post", txt)
     by = {t["n"]: t["text"].strip()[:MAX] for t in txt["texts"]}
     return [{**p, "text": by[i]} for i, p in enumerate(posts) if by.get(i)]
 
 
 WRITE = write
+
+
+def _fix_photos(posts: list[dict], by_id: dict):
+    """План → чистые кадры ДО текстов: только из банка, один объект на пост, объект и кадр — один раз за неделю (HEAD 29.12)."""
+    seen: set[int] = set()
+    for p in posts:
+        if p.get("media") not in ("photo", "carousel"):
+            p["photos"] = []
+            p.setdefault("media", "none")
+            continue
+        ids = [i for i in dict.fromkeys(p.get("photos") or []) if i in by_id and by_id[i]["object_id"] not in seen]
+        ids = [i for i in ids if by_id[i]["object_id"] == by_id[ids[0]]["object_id"]][:1 if p["media"] == "photo" else 4]
+        p["photos"] = ids
+        if ids:
+            seen.add(by_id[ids[0]]["object_id"])
+        else:
+            p["media"] = "none"
+
+
+REWRITE_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"], "additionalProperties": False}
+
+
+def rewrite(conn, text: str, why: str, fids: list[int]) -> str | None:
+    """Текст не совпал с фото — переписывает та же самая сильная модель, глядя на кадры (раньше правил Sonnet, выходило сухо). Не вышло — None."""
+    from . import mktbeauty
+    if not mktbudget.can(conn, "threads_fix"):
+        return None
+    pics = mktbeauty.images(conn, fids)
+    try:
+        out = AI("threads_post", VOICE, [mktbeauty.image_block(pics[i]) for i in fids if i in pics] + [{"type": "text", "text":
+                 f"Это кадры поста. Текст с ними не совпал: {why}\nТекст:\n{text}\n\nПерепиши под то, что видно на кадрах, до {MAX} знаков. "
+                 "Живость и заход сохрани, опись кадра («на белой стене… слева…») не делай."}], REWRITE_SCHEMA, 16000)
+    except Exception as e:  # noqa: BLE001
+        print("threads rewrite:", str(e)[:120])
+        return None
+    _rec(conn, "threads_post", out)
+    return (out.get("text") or "").strip()[:MAX] or None
 
 
 ARCHIVE_NICE = 4     # кадры из архива — только красивые по автометкам (из 5)
@@ -303,7 +351,7 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
         except Exception as e:  # noqa: BLE001
             _put(conn, "threads_run", {"at": datetime.now(timezone.utc), "ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"})
             return {"ok": False, "error": type(e).__name__}
-        ids, ready, used = [], [], set()
+        ids, ready, used, shown = [], [], set(), set()
         by_id = {x["id"]: x for x in bank}
         limit, per = per_day(), {}
         for p in posts:                                  # кадры поста и проверка «текст ↔ фото» — до записи, вне транзакции
@@ -317,20 +365,29 @@ def plan_week(today: date | None = None, by: int | None = None, redo: bool = Fal
             media, objs = p.get("media") or "none", p.get("objects") or []
             oid = None
             if media in ("photo", "carousel"):
-                fids = [i for i in dict.fromkeys(p.get("photos") or []) if i in by_id and i not in used]
+                fids = [i for i in dict.fromkeys(p.get("photos") or []) if i in by_id and by_id[i]["object_id"] not in shown]
                 if fids:
                     oid = by_id[fids[0]]["object_id"]
                     fids = [i for i in fids if by_id[i]["object_id"] == oid][:1 if media == "photo" else 4]   # один объект на пост
+                    shown.add(oid)                                          # и один пост на объект за неделю
             elif media == "video":
                 fids = pick_media(conn, objs, "video", used)
                 oid = objs[0] if fids else None
+                img = {x["id"]: x["object_id"] for x in conn.execute(
+                    "SELECT id, object_id FROM files WHERE id = ANY(%s) AND mime LIKE 'image/%%'", (fids,))}
+                if img:                                   # ролика не нашлось, взяли фото: правила те же, что у фото-поста
+                    media, oid = "photo", img[fids[0]]
+                    fids = [] if oid in shown else [i for i in fids if img.get(i) == oid]
+                    shown.add(oid)
             else:
                 fids = []
             text, note = p["text"], None
             if fids and media != "video":
                 chk = mktbeauty.CHECK(conn, text, fids)
-                if chk.get("match") is False and (chk.get("text") or "").strip():
-                    text, note = chk["text"].strip()[:MAX], "текст подогнан под фото"
+                if chk.get("match") is False:
+                    new = rewrite(conn, text, chk.get("why") or "", fids)
+                    if new:
+                        text, note = new, "текст подогнан под фото"
             used.update(fids)
             oid = oid if oid and conn.execute("SELECT 1 FROM objects WHERE id=%s", (oid,)).fetchone() else None
             ready.append((p, d, at, fids, oid, text, note))
