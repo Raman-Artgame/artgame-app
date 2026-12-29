@@ -2712,3 +2712,6 @@ body.web .partywrap { max-width: 760px; }
 .dgnums { margin-top: 10px; }
 .dgrow { display: grid; grid-template-columns: 1fr minmax(84px, auto) minmax(84px, auto); gap: 8px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line2); font-size: 14px; }
 .dgrow > :nth-child(n+2) { text-align: right; white-space: nowrap; } .dgrow.h { border: 0; color: var(--muted); font-size: 12px; }
+.pqtile { position: relative; display: grid; min-width: 0; } .pqtile .qtile { width: 100%; }
+.pqzoom { position: absolute; top: 4px; left: 4px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 17px; }
+.pqhint { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; } .pqhint p { flex: 1; } .pqhint button { flex: none; width: auto; min-height: 44px; }

@@ -206,10 +206,10 @@ def test_send_best(client, team, monkeypatch):
     vid = [put(f"v{i}", "video", "после", n, mime="video/mp4") for i, n in enumerate((4, 5))]
     reel = put("r", "reels", "после", 5, mime="video/mp4")
     assert client.post("/api/media/best", headers=hdr(3000)).status_code == 403
-    assert client.get("/api/media/best", headers=hdr(1000)).json() == {"status": "none"}
+    assert client.get("/api/media/best", headers=hdr(1000)).json() == {"status": "none", "items": [], "left": 0}
     j = client.post("/api/media/best", headers=hdr(1000)).json()
     r = j["result"]
-    assert j["status"] == "done" and (r["files"], r["objects"], r["failed"]) == (5, 1, 0) and {x["id"] for x in j["items"]} == set(r["ids"])
+    assert j["status"] == "done" and (r["files"], r["objects"], r["failed"]) == (5, 1, 0) and len(j["items"]) == 5
     with db.pool.connection() as c:
         st = {r["id"]: r["review"] for r in c.execute("SELECT id, review FROM files WHERE object_id=731").fetchall()}
         prod = c.execute("SELECT count(*) AS n FROM files WHERE object_id=731 AND prod_drive_id IS NOT NULL").fetchone()["n"]
@@ -234,6 +234,52 @@ def test_send_best(client, team, monkeypatch):
     assert r["failed"] == 1 and r["files"] >= 1
     with db.pool.connection() as c:
         assert c.execute("SELECT review FROM files WHERE id=%s", (more[0],)).fetchone()["review"] == "pending"
+
+
+def test_take_by_project(client, team, monkeypatch):
+    """HEAD 29.12: проект на экран, лучшее отмечено; отмеченное — в очередь, остальное — в отчёты; обрыв не теряет очередь."""
+    from artgame import bgjob, media
+    monkeypatch.setattr(bgjob, "SYNC", True)
+    FakeDrive.store["dz"] = {"parents": ["rep"], "size": "10", "mimeType": "image/jpeg", "data": b"x"}
+
+    def put(n, st="после", nice=5, mt="photo", shot="общий план"):
+        with db.pool.connection() as c:
+            return c.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags, review)
+                                VALUES (gen_random_uuid(), 731, 'media', %s, 'image/jpeg', 10, 'dz', %s, 'ready', %s, %s, 'pending') RETURNING id""",
+                             (n, team[3000], mt, Jsonb({"stage": st, "nice": nice, "shot": shot, "ok": True, "project": True}))).fetchone()["id"]
+    a, b, weak, before, reel = put("a"), put("b", shot="деталь"), put("w", nice=2), put("d", st="до"), put("r", mt="reels")
+    H = hdr(1000)
+    assert client.get("/api/media/best/plan", headers=hdr(3000)).status_code == 403
+    assert client.post("/api/media/best/take", json={"ok": [a]}, headers=hdr(3000)).status_code == 403
+    o, = client.get("/api/media/best/plan", headers=H).json()["objects"]
+    assert {x["id"]: x["pick"] for x in o["items"]} == {a: True, b: True, weak: False} and o["items"][-1]["id"] == weak
+    late = put("late", nice=3)
+    # выбор куратора отмечен и без автометки (видео смен), забракованный — нет, причина на плитке
+    with db.pool.connection() as c:
+        c.execute("UPDATE files SET ai_tags=NULL, review_note='Выбрал(а) куратор Анна' WHERE id=%s", (late,))
+        c.execute("""UPDATE files SET ai_tags=ai_tags || '{"ok":false,"issue":"вёдра в кадре"}', review_note='Выбрал(а) куратор Анна' WHERE id=%s""", (weak,))
+    o, = client.get("/api/media/best/plan", headers=H).json()["objects"]
+    assert {x["id"]: (x["pick"], x["doubt"]) for x in o["items"]} == {a: (True, None), b: (True, None), late: (True, None), weak: (False, "вёдра в кадре")}
+    # отправка не началась (сервер перезапустили): файл в очереди, из ленты ушёл, при старте уходит сам
+    run = media.run_queue
+    monkeypatch.setattr(media, "run_queue", lambda: None)
+    assert client.post("/api/media/best/take", json={"ok": [a, before, reel], "keep": [b, weak]}, headers=H).status_code == 200
+    ids = lambda: {x["id"] for o in client.get("/api/media/best/plan", headers=H).json()["objects"] for x in o["items"]}  # noqa: E731
+    assert ids() == {late}
+    assert client.get("/api/media/best", headers=H).json()["left"] == 1
+    assert {x["id"] for x in client.get("/api/media?scope=review", headers=H).json()["items"]} == {late, reel}
+    run()
+    with db.pool.connection() as c:
+        st = {r["id"]: r["review"] for r in c.execute("SELECT id, review FROM files WHERE object_id=731").fetchall()}
+    assert st == {a: "approved", b: "rejected", weak: "rejected", before: "pending", reel: "pending", late: "pending"}
+    monkeypatch.setattr(media, "run_queue", run)
+    j = client.get("/api/media/best", headers=H).json()
+    assert j["left"] == 0 and [x["id"] for x in j["items"]] == [a]
+    # Диск не отдал — файл снова в ленте
+    monkeypatch.setattr(media, "approve", lambda *k, **kw: (_ for _ in ()).throw(OSError("диск")))
+    client.post("/api/media/best/take", json={"ok": [late]}, headers=H)
+    assert client.get("/api/media/best", headers=H).json()["result"]["failed"] == 1 and ids() == {late}
+    assert client.post("/api/media/best/take", json={"ok": [late], "keep": [late]}, headers=H).status_code == 400
 
 
 def test_brand_videos_not_synced(client):
