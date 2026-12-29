@@ -26,11 +26,16 @@ def test_bot(client, monkeypatch):
     assert out[-1][0] == 2000 and "По слову «КАФЕ» пришла заявка" in out[-1][1]
     with db.pool.connection() as c:
         c.execute("INSERT INTO objects (id, title, city, done_on) VALUES (881, 'Школа', 'Астана', '2026-12-04') ON CONFLICT DO NOTHING")
+        head = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+        c.execute("INSERT INTO mkt_posts (title, channel, kind, plan_date, status, agent, author_id) "
+                  "VALUES ('Пост агента', 'threads', 'post', '2026-12-04', 'approved', 'threads', %s)", (head,))
     n0 = len(out)
     at = datetime(2026, 12, 4, 5, 0, tzinfo=timezone.utc)                       # 10:00 Астаны
     assert mktnotify.daily(at) >= 2
     texts = [t for _, t, _ in out[n0:]]
     assert any("Сегодня выходит: «Кафе до/после»" in t for t in texts) and any("№881 Школа" in t for t in texts)
+    assert not any("Пост агента" in t for t in texts)                             # HEAD 29.12: посты агентов выходят сами — не пишем
+    assert not any(tg == 1000 and "Сегодня выходит" in t for tg, t, _ in out[n0:])
     assert mktnotify.daily(at) == 0                                               # один раз в день
 
 

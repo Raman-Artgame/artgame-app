@@ -7,7 +7,7 @@
   • вышло (руками или само по Instagram) → автору;
   • по кодовому слову пришла заявка → автору публикации и руководителю отдела.
 Утром (notify, 9:00 Астаны), один раз в день:
-  • автору — что сегодня выходит из утверждённого;
+  • автору (кроме HEAD) — что сегодня выходит из утверждённого;
   • SMM и руководителю — сданные объекты для конвейера «объект → контент»;
   • МОП — «Попросим отзыв?» по сделкам, закрытым 2 дня назад (mktreview);
   • HEAD — когда бюджет ИИ маркетинга потрачен на 80 % (раз в месяц).
@@ -137,9 +137,11 @@ def daily(now: datetime | None = None) -> int:
     today, sent = now.date(), 0
     from . import mktbudget
     with db.pool.connection() as conn:
-        # 1. автору — что сегодня выходит
+        # 1. автору — что сегодня выходит. HEAD не пишем (29.12): он числится автором постов агентов (Threads, TikTok), они выходят сами;
+        #    невышедшее видно в «Маркетинге» → календарь («Просрочено»)
         due = conn.execute("""SELECT m.author_id, string_agg('«' || m.title || '»', ', ' ORDER BY m.id) AS t, count(*) AS n
-                              FROM mkt_posts m WHERE m.status='approved' AND m.plan_date=%s GROUP BY 1""", (today,)).fetchall()
+                              FROM mkt_posts m JOIN people a ON a.id=m.author_id
+                              WHERE m.status='approved' AND m.plan_date=%s AND a.role_code IS DISTINCT FROM 'head' GROUP BY 1""", (today,)).fetchall()
         for d in due:
             for x in _people(conn, "id=%s", (d["author_id"],)):
                 if _once(conn, x["id"], f"mkt_due:{today}"):
