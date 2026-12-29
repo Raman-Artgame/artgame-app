@@ -53,7 +53,7 @@ def media_list(scope: str = "mine", object_id: int | None = None, type: str | No
     elif scope == "review":
         if not head:
             raise HTTPException(403, "только HEAD")
-        cond, args = f"f.review='pending' AND NOT {NOT_READY}", []   # HEAD 14.12: «до» в ленту не идёт
+        cond, args = f"f.review='pending' AND NOT {NOT_READY} AND NOT {QUEUED}", []   # HEAD 14.12: «до» в ленту не идёт
         if object_id:   # HEAD 14.12: открывается проектом — файлы одного проекта
             cond, args = cond + " AND f.object_id=%s", [object_id]
     elif scope == "object" and object_id and type == "video":
@@ -170,54 +170,154 @@ def best_of(conn, oid: int) -> list[int]:
     return [r["id"] for r in pick + [r for r in rows if mtype(r) == "video"][:BEST_VIDEO]]
 
 
-def send_best(p: dict, step=lambda **kw: None) -> dict:
-    """Фоновая работа кнопки. Каждый файл — своей транзакцией: обрыв или сбой Диска не теряет уже отправленное."""
-    with db.pool.connection() as conn:
-        oids = [r["id"] for r in conn.execute("""SELECT DISTINCT object_id AS id FROM files WHERE kind IN ('media','photo') AND status='ready'
-                                                   AND review='pending' AND object_id > 0 ORDER BY 1 DESC""").fetchall()]
-    plan = []
-    for oid in oids:
+def pick_of(conn, oid: int) -> list[int]:
+    """Что отмечено галочкой: лучшее по автометке и выбор куратора ГИП (HEAD 29.12: 19 из 27 застрявших выбрал куратор, видео смен
+    автометка не смотрит). Забракованное автометкой не отмечаем — HEAD решит глазами."""
+    best = best_of(conn, oid)
+    cur = conn.execute(f"""SELECT f.id FROM files f WHERE f.object_id=%s AND f.kind IN ('media','photo') AND f.status='ready' AND f.review='pending' AND f.drive_id IS NOT NULL
+                             AND coalesce(f.media_type,'') <> 'reels' AND NOT {NOT_READY} AND f.review_note LIKE %s
+                             AND coalesce(f.ai_tags->>'ok','true')='true' AND coalesce(f.ai_tags->>'project','true')='true'
+                           ORDER BY (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id""", (oid, CURATOR + "%")).fetchall()
+    return best + [r["id"] for r in cur if r["id"] not in best]
+
+
+# Очередь отправки (HEAD 29.12: «утверждение продакшн опять неудобно»): HEAD листает проекты быстро, копия на Диске — до полуминуты
+# на файл. Отмеченное встаёт в очередь и сразу пропадает из ленты; работает один фоновый поток. Не скопировалось — файл снова в ленте.
+QUEUE = "prod_queue"
+QUEUED = f"f.id IN (SELECT (jsonb_array_elements(value::jsonb->'ids'))::bigint FROM mkt_settings WHERE key='{QUEUE}')"
+
+
+def _queue(conn, change=None) -> dict:
+    """{ids, by}. change(ids) → новый список; под замком строки — пишут и экран, и фоновый поток."""
+    import json
+    if change:
+        conn.execute("INSERT INTO mkt_settings (key, value) VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", (QUEUE, '{"ids": []}'))
+    r = conn.execute("SELECT value FROM mkt_settings WHERE key=%s" + (" FOR UPDATE" if change else ""), (QUEUE,)).fetchone()
+    q = json.loads(r["value"]) if r else {"ids": []}
+    if change:
+        q = {**q, "ids": change(q["ids"])}
+        conn.execute("UPDATE mkt_settings SET value=%s WHERE key=%s", (json.dumps(q), QUEUE))
+    return q
+
+
+def _enqueue(conn, p: dict, ids: list[int]) -> None:
+    import json
+    q = _queue(conn, lambda old: old + [i for i in ids if i not in old])
+    conn.execute("UPDATE mkt_settings SET value=%s WHERE key=%s", (json.dumps({**q, "by": p["id"]}), QUEUE))
+
+
+def send_queue(step=lambda **kw: None) -> dict:
+    """Фоновый поток. Каждый файл — своей транзакцией: обрыв или сбой Диска не теряет уже отправленное."""
+    sent, objs, bad = 0, set(), 0
+    while True:
         with db.pool.connection() as conn:
-            plan += [(oid, i) for i in best_of(conn, oid)]
-    sent, objs, bad = [], set(), 0
-    for n, (oid, i) in enumerate(plan, 1):
-        step(n=n, total=len(plan))
+            q = _queue(conn)
+        if not q["ids"]:
+            return {"files": sent, "objects": len(objs), "failed": bad}
+        i = q["ids"][0]
+        step(n=sent + bad + 1, total=sent + bad + len(q["ids"]))
         try:
             with db.pool.connection() as conn, conn.transaction():
                 f = conn.execute("SELECT * FROM files WHERE id=%s AND status='ready' AND review='pending' FOR UPDATE", (i,)).fetchone()
-                if not f:   # решили руками, пока шла отправка
-                    continue
-                approve(conn, f, p, via="best")
-            sent.append(i); objs.add(oid)
-        except Exception as ex:  # noqa: BLE001 — один файл не копируется: остальные идут дальше, он остаётся в ленте
+                if f:   # нет — решили руками, пока шла отправка
+                    approve(conn, f, {"id": q["by"]}, via="best")
+                    sent += 1; objs.add(f["object_id"])
+        except Exception as ex:  # noqa: BLE001 — один файл не копируется: остальные идут дальше, он возвращается в ленту
             bad += 1
             print(f"prod_best {i}: {getattr(ex, 'detail', ex)}")
-    return {"files": len(sent), "ids": sent, "objects": len(objs), "failed": bad}
+        with db.pool.connection() as conn, conn.transaction():
+            _queue(conn, lambda old: [x for x in old if x != i])
+
+
+def run_queue() -> dict | None:
+    """Запустить отправку, если есть что; уже идёт — она сама заберёт добавленное. Зовут экран и старт сервера (после выкладки)."""
+    from datetime import datetime, timezone
+
+    from . import bgjob
+    with db.pool.connection() as conn:
+        some = _queue(conn)["ids"]
+    if not some:
+        return bgjob.get(BEST_JOB)
+
+    def step(**kw):   # отметка времени каждый файл — долгая отправка не считается зависшей
+        bgjob._put(BEST_JOB, {"status": "running", "at": datetime.now(timezone.utc).isoformat(), **kw})
+    return bgjob.start(BEST_JOB, lambda: send_queue(step))
+
+
+def _head(p: dict, write: bool = True) -> None:
+    if p["role_code"] != "head" or (write and p.get("_view_as")):
+        raise HTTPException(403, "только HEAD")
 
 
 @router.post("/media/best")
 def media_best(p: dict = Depends(active)):
-    """HEAD: «Отправить лучшее в «Продакшн»» — сразу по всем проектам, в фоне (копии на Диске — до полуминуты на файл)."""
-    if p["role_code"] != "head" or p.get("_view_as"):
-        raise HTTPException(403, "только HEAD")
-    from datetime import datetime, timezone
-
-    from . import bgjob
-
-    def step(**kw):   # отметка времени каждый файл — долгая отправка не считается зависшей
-        bgjob._put(BEST_JOB, {"status": "running", "at": datetime.now(timezone.utc).isoformat(), **kw})
-    return _best_out(bgjob.start(BEST_JOB, lambda: send_best(p, step)))
+    """HEAD: «Отправить всё отмеченное сразу» — по всем проектам, без просмотра."""
+    _head(p)
+    with db.pool.connection() as conn, conn.transaction():
+        oids = [r["id"] for r in conn.execute(f"""SELECT DISTINCT f.object_id AS id FROM files f WHERE f.kind IN ('media','photo') AND f.status='ready'
+                                                   AND f.review='pending' AND f.object_id > 0 AND NOT {QUEUED} ORDER BY 1 DESC""").fetchall()]
+        _enqueue(conn, p, [i for oid in oids for i in pick_of(conn, oid)])
+    return _best_out(run_queue())
 
 
-def _best_out(j: dict) -> dict:
-    """Итог — с плитками: что ушло и ещё в «Продакшн» (возвращённое пропадает)."""
-    ids = (j.get("result") or {}).get("ids")
-    if ids:
-        with db.pool.connection() as conn:
-            rows = conn.execute("""SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS object_city FROM files f JOIN people pe ON pe.id=f.uploaded_by
-                                   JOIN objects o ON o.id=f.object_id WHERE f.id = ANY(%s) AND f.review='approved' ORDER BY f.object_id DESC, f.id""", (ids,)).fetchall()
-        j = {**j, "items": [_out(f) for f in rows]}
-    return j
+@router.get("/media/best/plan")
+def media_best_plan(p: dict = Depends(active)):
+    """Разбор по проектам: всё, что ждёт HEAD (без рилс — это оплата автору, решаются в списке), лучшее отмечено pick."""
+    _head(p, write=False)
+    with db.pool.connection() as conn:
+        rows = conn.execute(SQL.format(kinds="'media','photo'", limit=2000, order="f.object_id DESC, (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id",
+                                       cond=f"f.review='pending' AND f.object_id > 0 AND coalesce(f.media_type,'') <> 'reels' AND NOT {NOT_READY} AND NOT {QUEUED}")).fetchall()
+        by = {}
+        for f in rows:
+            by.setdefault(f["object_id"], []).append(f)
+        out = []
+        for oid, fs in by.items():
+            best = pick_of(conn, oid)
+            fs.sort(key=lambda f: best.index(f["id"]) if f["id"] in best else len(best))   # лучшее — первым
+            out.append({"id": oid, "title": fs[0]["object_title"], "city": fs[0]["object_city"], "items": [{**_out(f), "pick": f["id"] in best, "doubt": _doubt(f)} for f in fs]})
+    return {"objects": out}
+
+
+def _doubt(f: dict) -> str | None:
+    """Почему Claude не отметил кадр — коротко, на плитке."""
+    t = f.get("ai_tags") or {}
+    if t.get("project") is False:
+        return "похоже, не этот объект"
+    return (t.get("issue") or "есть замечание") if t.get("ok") is False else None
+
+
+class TakeIn(BaseModel):
+    ok: list[int] = Field(default=[], max_length=1000)     # в «Продакшн»
+    keep: list[int] = Field(default=[], max_length=1000)   # остальное показанное — в отчёты
+
+
+@router.post("/media/best/take")
+def media_best_take(b: TakeIn, p: dict = Depends(active)):
+    """Решение по проекту одним нажатием. Файлы, что пришли, пока HEAD смотрел, экран не присылает — они останутся в ленте."""
+    _head(p)
+    if set(b.ok) & set(b.keep):
+        raise HTTPException(400, "файл и там, и там")
+    if b.ok:
+        with db.pool.connection() as conn, conn.transaction():
+            ids = [r["id"] for r in conn.execute(f"""SELECT f.id FROM files f WHERE f.id = ANY(%s) AND f.kind IN ('media','photo') AND f.status='ready'
+                      AND f.review='pending' AND coalesce(f.media_type,'') <> 'reels' AND NOT {NOT_READY}""", (b.ok,)).fetchall()]
+            _enqueue(conn, p, [i for i in b.ok if i in ids])
+    if b.keep:
+        review_keep(KeepIn(ids=b.keep), p)
+    run_queue()
+    return {"ok": True}
+
+
+SENT = """SELECT 1 FROM audit_log a WHERE a.action='media_review' AND a.entity='files' AND a.entity_id=f.id::text
+          AND a.data->>'via'='best' AND a.at > now() - interval '7 days'"""
+
+
+def _best_out(j: dict | None) -> dict:
+    """Итог — с плитками: что ушло за неделю и ещё в «Продакшн» (возвращённое пропадает)."""
+    with db.pool.connection() as conn:
+        rows = conn.execute(SQL.format(kinds="'media','photo'", limit=600, order="f.reviewed_at DESC, f.id", cond=f"f.review='approved' AND EXISTS ({SENT})")).fetchall()
+        left = len(_queue(conn)["ids"])
+    return {**(j or {"status": "none"}), "items": [_out(f) for f in rows], "left": left}
 
 
 @router.post("/media/best/{file_id}/back")
@@ -225,11 +325,10 @@ def media_best_back(file_id: int, p: dict = Depends(active)):
     """Вернуть из «Продакшн» в отчёты: копия уходит в корзину Диска, оригинал на месте; Claude его больше не предложит."""
     if p["role_code"] != "head" or p.get("_view_as"):
         raise HTTPException(403, "только HEAD")
-    from . import bgjob
     from .closing import unprod
     with db.pool.connection() as conn, conn.transaction():
         f = conn.execute("SELECT * FROM files WHERE id=%s AND status='ready' FOR UPDATE", (file_id,)).fetchone()
-        if not f or file_id not in ((bgjob.get(BEST_JOB) or {}).get("result") or {}).get("ids", []):
+        if not f or not conn.execute(f"SELECT 1 FROM files f WHERE f.id=%s AND EXISTS ({SENT})", (file_id,)).fetchone():
             raise HTTPException(404, "нет такого файла")
         if f["review"] != "approved":   # второе нажатие
             return {"ok": True}
@@ -242,13 +341,8 @@ def media_best_back(file_id: int, p: dict = Depends(active)):
 
 @router.get("/media/best")
 def media_best_state(p: dict = Depends(active)):
-    if p["role_code"] != "head":
-        raise HTTPException(403, "только HEAD")
-    from . import bgjob
-    j = bgjob.get(BEST_JOB)
-    if j and j["status"] == "running" and not bgjob.running(j):
-        j = {"status": "error", "at": j["at"], "error": "Отправка прервалась. Нажми ещё раз: отправленное не повторится."}
-    return _best_out(j) if j else {"status": "none"}
+    _head(p, write=False)
+    return _best_out(run_queue())
 
 
 @router.get("/media/review/objects")
@@ -265,7 +359,7 @@ def review_objects(p: dict = Depends(active)):
                    count(*) FILTER (WHERE f.review_note='{AUTO_NOTE}') AS ai,
                    (array_agg(f.id ORDER BY (f.mime LIKE 'image/%%') DESC, (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id))[1] AS cover_id
                 FROM files f JOIN objects o ON o.id=f.object_id
-                WHERE f.kind IN ('media','photo') AND f.status='ready' AND f.review='pending' AND NOT {NOT_READY}
+                WHERE f.kind IN ('media','photo') AND f.status='ready' AND f.review='pending' AND NOT {NOT_READY} AND NOT {QUEUED}
                 GROUP BY f.object_id, o.title, o.city ORDER BY f.object_id DESC""").fetchall()
         covers = {r["id"]: r for r in conn.execute("SELECT * FROM files WHERE id = ANY(%s)", ([r["cover_id"] for r in rows],)).fetchall()}
     out = []

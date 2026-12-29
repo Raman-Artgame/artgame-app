@@ -22,7 +22,7 @@ export function QuickHome({ q, start, prod, onProd }) {
   return <div className="card qhome"><h2>Быстрая проверка</h2>
     {list.map(k => <button key={k} className="qrow" onClick={() => start(k)}><b>{QT[k]}</b>
       <span>{q[k].pack.length > 0 && <i className="ok">{q[k].pack.length} пачкой</i>}{q[k].look.length > 0 && <i className="why">{q[k].look.length} {byOne[k]}</i>}</span><em aria-hidden="true">›</em></button>)}
-    {prod > 0 && <button className="qrow" onClick={onProd}><b>В Продакшн</b><span><i className="ok">лучшее сразу</i><i className="why">ждут: {prod}</i></span><em aria-hidden="true">›</em></button>}
+    {prod > 0 && <button className="qrow" onClick={onProd}><b>В Продакшн</b><span><i className="ok">лучшее отмечено</i><i className="why">ждут: {prod}</i></span><em aria-hidden="true">›</em></button>}
   </div>
 }
 

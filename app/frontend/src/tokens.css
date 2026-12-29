@@ -2699,3 +2699,6 @@ body.web .partywrap { max-width: 760px; }
 .pbgrid .mthumb { width: 100%; height: auto; aspect-ratio: 4 / 3; }
 .pbgrid span.small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qrow > b { white-space: nowrap; }
+.pqtile { position: relative; display: grid; min-width: 0; } .pqtile .qtile { width: 100%; }
+.pqzoom { position: absolute; top: 4px; left: 4px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 17px; }
+.pqhint { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; } .pqhint p { flex: 1; } .pqhint button { flex: none; width: auto; min-height: 44px; }

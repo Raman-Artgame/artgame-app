@@ -27,6 +27,8 @@ async def lifespan(app: FastAPI):
     db.migrate(db.pool)
     from . import bgjob
     bgjob.interrupted()     # выкладка оборвала фоновую ИИ-работу — экран не должен «писать» её 10 минут
+    from . import media
+    media.run_queue()       # выкладка оборвала отправку в «Продакшн» — продолжаем сами
     yield
 
 

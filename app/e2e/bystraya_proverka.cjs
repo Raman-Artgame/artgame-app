@@ -1,5 +1,5 @@
 // HEAD 27.12: «в ускоренном формате утверждать смены», «в правки тоже бота», «одной кнопкой самое крутое — в Продакшн».
-// Пачка с одной оценкой → спорные по одной → «Вернуть» → правки с ботом → «Отправить лучшее» и возврат. Пустая база, API — e2e/fake_api.py.
+// Пачка с одной оценкой → спорные по одной → «Вернуть» → правки с ботом → разбор «В Продакшн» по проектам и возврат. Пустая база, API — e2e/fake_api.py.
 const { chromium } = require('playwright')
 const { execSync, execFileSync } = require('child_process')
 const assert = require('assert')
@@ -39,7 +39,7 @@ async function open(b, viewport) {
     ids[tg] = (await call(tg, '/register', { full_name: name })).id
     await call(1000, `/people/${ids[tg]}`, { role_code: role, zones: ['mural'] })
   }
-  psql("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе', 'Алматы', 'UC_AV00QK'), (732, 'Школа', 'Алматы', 'UC_AV00QK') ON CONFLICT (id) DO NOTHING")
+  psql("INSERT INTO objects (id, title, city, bitrix_stage) VALUES (731, 'Кафе', 'Алматы', 'UC_AV00QK'), (732, 'Школа', 'Алматы', 'UC_AV00QK'), (733, 'Паркинг', 'Алматы', 'UC_AV00QK') ON CONFLICT (id) DO NOTHING")
   const shift = async (n, hours) => {
     const u = uid(), t = Date.parse(day(n) + 'T04:00:00Z')
     await call(3000, '/shifts/start', { client_uid: u, object_id: 731, zone_code: 'mural', started_at: new Date(t).toISOString(), photo_before: JPG })
@@ -58,6 +58,12 @@ async function open(b, viewport) {
     psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, media_type, ai_tags, review)
       VALUES (gen_random_uuid(), ${o}, 'media', 'стена ${i}.png', 'image/png', 10, (SELECT drive_id FROM files WHERE drive_id IS NOT NULL ORDER BY id LIMIT 1), ${ids[3000]}, 'ready', 'photo',
       '${JSON.stringify({ stage: st, nice, shot, ok: true, project: true, desc: 'стена' })}', 'pending')`)
+
+  // выбор куратора: фото, видео без автометки (так застревало на test) и забракованное Claude
+  for (const [n, mime, tags] of [[5, 'image/png', null], [6, 'video/mp4', null], [7, 'image/png', { stage: 'после', nice: 3, shot: 'угол', ok: false, issue: 'вёдра в кадре', project: true }]])
+    psql(`INSERT INTO files (client_uid, object_id, kind, name, mime, size, drive_id, uploaded_by, status, ai_tags, review, review_note)
+      VALUES (gen_random_uuid(), 733, 'photo', 'стена ${n}.png', '${mime}', 10, (SELECT drive_id FROM files WHERE drive_id IS NOT NULL ORDER BY id LIMIT 1), ${ids[3000]}, 'ready',
+      ${tags ? `'${JSON.stringify(tags)}'` : 'NULL'}, 'pending', 'Выбрал(а) куратор Анна Жаркова')`)
 
   const b = await chromium.launch()
   const p = await open(b, { width: 390, height: 844 })
@@ -108,17 +114,48 @@ async function open(b, viewport) {
   await box.waitFor({ state: 'detached' })
   assert.equal(psql("SELECT string_agg(status, ',' ORDER BY id) FROM appeals"), 'rejected,submitted')
 
-  // 4. «Отправить лучшее»: ушли 3 сильных готовых, остальное в списке; одно вернули
-  const approved = () => +psql("SELECT count(*) FROM files WHERE review='approved'")
+  // 4. «В Продакшн» (HEAD 29.12: «опять не удобно»): проект на экран, лучшее и выбор куратора отмечены, остальное — в отчёты
+  const rv = () => psql("SELECT string_agg(name || '=' || review, ',' ORDER BY id) FROM files WHERE name LIKE 'стена%'")
   await p.locator('.revsec').getByRole('button', { name: /В Продакшн/ }).click()
-  await p.locator('.prodbest').waitFor(); await p.waitForTimeout(500); await snap(p, '7-prodakshn')
-  await p.getByRole('button', { name: /Отправить лучшее/ }).click()
-  await p.getByText('файлов 3, проектов 2').waitFor({ timeout: 20000 })
-  assert.equal(approved(), 3)
-  await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/bp-8-ushlo.png`, fullPage: true })
+  const card = p.locator('.prodbest')
+  await card.getByRole('button', { name: 'Разобрать по проектам · 3' }).waitFor()
+  await card.getByRole('button', { name: /Отправить все сразу · 5/ }).waitFor()
+  await p.waitForTimeout(500); await snap(p, '7-prodakshn')
+  await card.getByRole('button', { name: /Разобрать/ }).click()
+  await box.getByText('№733').waitFor()
+  await box.getByText('вёдра в кадре').waitFor()
+  await p.waitForTimeout(600); await snap(p, '8-proekt')
+  await box.getByRole('button', { name: /^Крупно/ }).first().click()
+  await p.getByRole('button', { name: '✓ Отмечено, снять' }).click()
+  await p.getByRole('button', { name: 'Отметить в «Продакшн»' }).waitFor()
+  await snap(p, '8b-krupno')
+  await p.locator('.viewer').getByRole('button', { name: 'Закрыть' }).click()
+  await box.getByRole('button', { name: 'В «Продакшн» · 1 из 3' }).click()
+  await box.getByText('№732').waitFor()
+  await box.getByRole('button', { name: 'Вернуть' }).click()          // передумал — галочки на месте, ничего не ушло
+  await box.getByText('№733').waitFor()
+  await p.waitForTimeout(5500)
+  assert.ok(!rv().includes('approved'), rv())
+  await box.getByRole('button', { name: 'В «Продакшн» · 1 из 3' }).click()
+  await box.getByRole('button', { name: 'Потом' }).click()            // 732 отложен
+  await box.getByText('№731').waitFor()
+  await box.getByRole('button', { name: 'В «Продакшн» · 2 из 3' }).click()
+  await box.getByText('Отложено проектов: 1').waitFor()
+  await snap(p, '8c-itog')
+  await box.locator('footer').getByRole('button', { name: 'Закрыть' }).click()
+  await box.waitFor({ state: 'detached' })
+  await card.getByRole('button', { name: 'Разобрать по проектам · 1' }).waitFor()
+  await card.getByText('Что ушло за неделю: 3').waitFor({ timeout: 20000 })
+  assert.equal(rv(), 'стена 0.png=approved,стена 1.png=approved,стена 2.png=rejected,стена 3.png=pending,стена 4.png=pending,стена 5.png=rejected,стена 6.png=approved,стена 7.png=rejected')
+  await card.getByText('Что ушло за неделю: 3').click()
+  await p.waitForTimeout(500); await p.screenshot({ path: `${shots}/bp-8d-ushlo.png`, fullPage: true })
   await p.locator('.pbgrid').getByRole('button', { name: /Вернуть/ }).first().click()
-  await p.getByText('Что ушло в прошлый раз: 2').waitFor()
-  assert.equal(approved(), 2)
+  await card.getByText('Что ушло за неделю: 2').waitFor()
+  // одной кнопкой — всё отмеченное, вторым нажатием
+  await card.getByRole('button', { name: /Отправить все сразу · 1/ }).click()
+  await card.getByRole('button', { name: /Точно отправить 1/ }).click()
+  await p.getByText('Всё разобрано.').waitFor({ timeout: 20000 })
+  assert.ok(rv().includes('стена 3.png=approved'))
 
   // Компьютер: тот же экран на всю ширину
   const w = await open(b, { width: 1440, height: 900 })
