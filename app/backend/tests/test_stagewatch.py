@@ -1,5 +1,4 @@
-"""Стадии двигаются только из приложения (HEAD 25.11): переход в Битриксе мимо приложения — МОП сводкой за проход,
-HEAD одной сводкой за день; первый проход только запоминает старые смены."""
+"""Стадии двигаются только из приложения (HEAD 25.11): переход в Битриксе мимо приложения — МОП сводкой за проход; первый проход только запоминает старые смены."""
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -41,6 +40,4 @@ def test_stage_outside(bxc, monkeypatch):
     with db.pool.connection() as conn:                               # журнал пишет текущую дату — подгоняем под «день» теста
         conn.execute("UPDATE audit_log SET at = %s WHERE action='stage_outside'", (ev,))
     sent.clear()
-    assert notify.stage_outside(ev) == 1                            # вечером HEAD — одна сводка только по новым
-    assert sent[0][0] == 1000 and "За день 2 смен" in sent[0][1] and "977" not in sent[0][1]
-    assert notify.stage_outside(noon.replace(hour=20, minute=30)) == 0   # раз в день
+    assert notify.stage_outside(ev) == 0 and sent == []             # вечером HEAD не пишем: счёт — в «Сводке недели» (29.12)

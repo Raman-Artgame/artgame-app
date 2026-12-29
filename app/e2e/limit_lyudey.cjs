@@ -75,6 +75,11 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
 
   // HEAD: на Пульте строка, одобряет — лимит вырос
   const head = await open(b, 1000)
+  // HEAD 29.12: на Пульте этих строк нет — они в «Ещё → Сводка недели», цифра запроса на «Ещё»
+  const svodka = async () => { await head.locator('nav button').last().click(); await head.locator('.sheetbox button', { hasText: 'Сводка' }).click(); await head.locator('.dghead').waitFor() }
+  await head.locator('.pulse-hero').waitFor()
+  assert.strictEqual(await head.locator('.qrow', { hasText: /Люди сверх лимита|Команда не набрана|Перерасход смен/ }).count(), 0, 'на Пульте лишнего нет')
+  await svodka()
   const row = head.locator('.qrow', { hasText: 'Люди сверх лимита: 1' })
   await row.click()
   const ask = head.locator('.crewask')
@@ -95,6 +100,7 @@ const post = async (id, path) => (await fetch(API + path, { method: 'POST', head
   sql(`INSERT INTO shifts (client_uid, person_id, object_id, zone_code, started_at, ended_at, status) SELECT gen_random_uuid(), ${ids[7911]}, 1700, 'mural', now() - (g || ' days')::interval, now() - (g || ' days')::interval + interval '10 hours', 'approved' FROM generate_series(1, 7) g`)   // HEAD 01.12: факт по часам — 7 × 10 ч = 7 смен
   head.on('dialog', d => d.accept())
   await fresh(head)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
+  await svodka()
   const orow = head.locator('.qrow', { hasText: 'Перерасход смен: 1' })
   await orow.click()
   const oc = head.locator('.crewask', { hasText: 'По норме' })

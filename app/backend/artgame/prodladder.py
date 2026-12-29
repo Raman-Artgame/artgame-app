@@ -222,9 +222,10 @@ def run(send, title, now: datetime | None = None) -> int:
             t = title({"id": o["id"], "title": o["title"]})
             step = max(due)   # пропущенные шаги не досылаем пачкой — только последний
             if not gips and step < 3:
-                # HEAD 01.12: куратора ГИП нет (или его нет в боте) — продакшн спросить не с кого: напоминаем МОП сделки и HEAD
-                who = conn.execute("""SELECT tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL AND (role_code='head'
-                                        OR bitrix_user_id = (SELECT mop_bx_id FROM objects WHERE id=%s))""", (o["id"],)).fetchall()
+                # HEAD 01.12: куратора ГИП нет (или его нет в боте) — продакшн спросить не с кого: напоминаем МОП сделки
+                # (HEAD — в «Сводке недели», 29.12)
+                who = conn.execute("""SELECT tg_id FROM people WHERE status='active' AND tg_id IS NOT NULL
+                                        AND bitrix_user_id = (SELECT mop_bx_id FROM objects WHERE id=%s)""", (o["id"],)).fetchall()
                 try:
                     for x in who:
                         send(x["tg_id"], f"📸 {t}: работы сданы, продакшна нет, а куратора ГИП на объекте нет — спросить не с кого. "
@@ -239,15 +240,9 @@ def run(send, title, now: datetime | None = None) -> int:
             if step == 3:
                 conn.execute("UPDATE objects SET prod_frozen_at=%s WHERE id=%s AND prod_frozen_at IS NULL", (now, o["id"]))
             try:
-                if step == 2:
-                    for x in conn.execute("SELECT tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
-                        send(x["tg_id"], f"📸 {t}: продакшна нет {h['head']:g} ч после сдачи. Куратор ГИП: "
-                                         + (", ".join(r["full_name"] for r in conn.execute("SELECT full_name FROM people WHERE id = ANY(%s)",
-                                                                                         ([g["id"] for g in gips],)).fetchall()) or "не назначен")
-                                         + (f". Через {h['freeze'] - h['head']:g} ч заморозим начисления за его смены на объекте." if h["freeze"] else "."))
                 nn = norm(conn, o["id"])
                 for g in gips:
-                    send(g["tg_id"], _msg(t, {0: 0, 1: 1, 2: 1, 3: 3}[step], h, nn))   # на шаге HEAD куратору — повтор
+                    send(g["tg_id"], _msg(t, {0: 0, 1: 1, 2: 1, 3: 3}[step], h, nn))   # на шаге HEAD (он видит объект в «Сводке недели») куратору — повтор
             except Exception as ex:  # noqa: BLE001
                 print(f"prod {o['id']}: telegram {ex}")
             for s in due:

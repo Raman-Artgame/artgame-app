@@ -8,13 +8,14 @@
   через mop.reply_min (30) — всем МОП.
 - Не больше hot.max_repeat (3) карточек человеку на одного ждущего клиента (HEAD 23.12: за 14 дней ушло 8099 карточек на
   95 диалогов — на шум перестали смотреть). После «Беру» и каждое утро счёт заново (24.12). Последняя карточка остаётся в чате.
-- Все получили свои три, а клиент так и ждёт — одно сообщение HEAD с кнопкой «Открыть диалог» (HEAD 23.12).
+- Клиент так и ждёт — HEAD видит его в одном списке за день, за час до конца работы МОП (evening, HEAD 29.12: «очень много
+  постоянных сообщений по каждому поводу»; с 23.12 по 29.12 было сообщение на каждого клиента).
 - «Беру» — МОП становится ответственным за лид/сделку в Битриксе (HEAD 03.12 «Да, делай»), у остальных карточка
   меняется на «Взял …», напоминания им прекращаются. Взял, но не ответил — через hot.snooze_min (15) снова ему.
 - «Через 15 мин» — карточка вернётся через hot.snooze_min.
 - Карточка закрывается, только когда человек ответил клиенту в Битриксе: «✅ Ответил … через N мин».
 - В приложении — красная полоса «Клиент ждёт» вверху «Сегодня» и Пульта (GET /api/hot).
-Сами карточки HEAD не получает (HEAD 02.12 «только мопам») — только это одно сообщение.
+Сами карточки HEAD не получает (HEAD 02.12 «только мопам») — только этот список.
 
 Ответственный за лид = кому линия по очереди отдала диалог (HEAD 04.12 «по очереди просто, без кнопок»). Пока человек
 не ответил клиенту, лид идёт за диалогом; ответили — не трогаем (hot_owner). Только свежие лиды (OWNER_DAYS).
@@ -42,6 +43,7 @@ DEF = {"bot.mop_nudge_min": 10, "mop.reply_min": 30, "hot.repeat_min": 10, "hot.
 MOP_ROLES = ("mop", "mop_vip")
 ASSIGN = True          # «Беру» ставит ответственного в Битриксе (HEAD 03.12, вариант «Да, делай»)
 OWNER = True           # ответственный за лид = получатель диалога по очереди (HEAD 04.12)
+EVENING_MAX = 10       # клиентов в вечернем списке HEAD
 OWNER_DAYS = 2         # старые лиды не трогаем
 AUTHOR = re.compile(r"автор:\s*Битрикс24\s*\(([^)]+)\)", re.I)
 
@@ -321,7 +323,6 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
         else:
             targets, every = [by_bx.get(w["bx_user"]) or mops[0]], _v(v, "hot.repeat_min")
         start = max(x for x in (w["opened_at"], _day0(v, now), w["taken_at"] if taker else None) if x)
-        silent = True                            # все получили свои карточки, и после последней прошёл ещё один срок
         for t in targets:
             c = conn.execute("SELECT max(sent_at) AS t, count(*) FILTER (WHERE sent_at >= %s) AS n FROM hot_cards "
                              "WHERE session_id=%s AND person_id=%s", (start, w["session_id"], t["id"])).fetchone()
@@ -334,40 +335,41 @@ def tick(conn, v: dict, now: datetime) -> list[str]:
             else:
                 due = last is None or (now - last).total_seconds() / 60 >= every
             snoozed = w["snooze_until"] and (last is None or last < w["snooze_until"])   # сам попросил напомнить — не в счёт
-            if not (due and spent):
-                silent = False
             if spent and not snoozed:
                 continue
             if due and _send(conn, w, t, now, taker=taker["full_name"] if taker else ""):
                 done.append(f"{w['session_id']}:{t['id']}")
-                silent = False
-        if silent and lit >= _v(v, "mop.reply_min") - _v(v, "bot.mop_nudge_min"):
-            done += _tell_head(conn, w, now, start, taker["full_name"] if taker else "")
     return done
 
 
-def _tell_head(conn, w: dict, now: datetime, start: datetime, taker: str) -> list[str]:
-    """Напоминания МОП кончились, клиент ждёт — одно сообщение HEAD на это ожидание в день (HEAD 23.12).
-    start — с какого момента считаем: после «Беру» заново, поэтому «взял и молчит» приходит отдельно (24.12).
-    Только самому HEAD (ARTGAME_HEAD_TG_ID): роль head есть и у других, 24.12 каждое сообщение ушло четверым."""
+def evening(now: datetime) -> int:
+    """Кому МОП так и не ответили — HEAD одним сообщением в день, за час до конца работы МОП: ещё можно успеть ответить сегодня.
+    Никто не ждёт — молчим. Только самому HEAD (ARTGAME_HEAD_TG_ID): роль head есть и у других."""
+    from . import notify
     from .config import settings
-    done = []
-    for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL "
-                          "AND (%s = 0 OR tg_id = %s)", (settings.head_tg_id, settings.head_tg_id)).fetchall():
-        if conn.execute("SELECT 1 FROM hot_cards WHERE session_id=%s AND person_id=%s AND sent_at >= %s",
-                        (w["session_id"], h["id"], start)).fetchone():
-            continue
-        text = card_text(w, now) + "\n" + (f"Взял(а) {html.escape(taker)}, но не ответил(а)." if taker else "Менеджерам напомнили, никто не взял.")
-        kw = {"reply_markup": {"inline_keyboard": [[{"text": "💬 Открыть диалог", "url": w["url"]}]]}} if w.get("url") else {}
-        try:
-            r = _call("sendMessage", chat_id=h["tg_id"], text=text, parse_mode="HTML", **kw)
-        except Exception as ex:  # noqa: BLE001
-            print("hot head:", str(ex)[:160])
-            continue
-        conn.execute("INSERT INTO hot_cards (session_id, person_id, tg_id, message_id, sent_at) VALUES (%s,%s,%s,%s,%s)",
-                     (w["session_id"], h["id"], h["tg_id"], (r or {}).get("message_id"), now))
-        done.append(f"{w['session_id']}:{h['id']}")
-    return done
+    from .salesbot import _hour, vals, work_time
+    v = vals()
+    with db.pool.connection() as conn:
+        now = now.astimezone(_tz())
+        if not settings.head_tg_id or not work_time(v, now) or now.hour + now.minute / 60 < _hour(v["mop.work_to"]) - 1:
+            return 0
+        h = conn.execute("SELECT id FROM people WHERE tg_id=%s AND status='active' AND role_code='head'", (settings.head_tg_id,)).fetchone()
+        rows = conn.execute("""SELECT w.*, pe.full_name AS taker FROM hot_waits w LEFT JOIN people pe ON pe.id=w.taken_by
+                               WHERE w.answered_at IS NULL AND w.opened_at <= %s ORDER BY w.since""",
+                            (now - timedelta(minutes=_v(v, "mop.reply_min")),)).fetchall()
+        key = f"hot_day:{now.date()}"
+        if not h or not rows or conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (h["id"], key)).fetchone():
+            return 0
+        lines = [f"🔥 <b>Клиенты без ответа: {len(rows)}</b>", "Менеджерам бот напоминал весь день."]
+        for w in rows[:EVENING_MAX]:
+            lines.append(f"• {html.escape(w['name'] or 'Клиент')} · {'лид' if w['entity'] == 'lead' else 'сделка'} № {w['entity_id']} — "
+                         f"{_ago((now - w['since']).total_seconds() / 60)}, " + (f"взял(а) {html.escape(w['taker'])}" if w["taker"] else "никто не взял"))
+        if len(rows) > EVENING_MAX:
+            lines.append(f"…и ещё {len(rows) - EVENING_MAX}")
+        kb = [[{"text": f"💬 {(w['name'] or 'Клиент')[:30]}", "url": w["url"]}] for w in rows[:EVENING_MAX] if w["url"]]
+        notify.SEND(settings.head_tg_id, "\n".join(lines), kb or None)
+        conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (h["id"], key))
+    return 1
 
 
 def run(conn, dialogs: list[dict], hists: dict, v: dict, now: datetime) -> dict:

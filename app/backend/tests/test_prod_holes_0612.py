@@ -108,13 +108,14 @@ def test_handover_without_done_repeats(client, team):  # noqa: F811
     assert prodnudge.handover_wait(_send, now) == 0
     assert prodnudge.handover_wait(_send, now + timedelta(hours=24)) == 1 and SEND[-1][0] == 3000 and "не отмечено" in SEND[-1][1]
     assert prodnudge.handover_wait(_send, now + timedelta(hours=30)) == 0                  # повтор — один раз
-    assert prodnudge.handover_wait(_send, now + timedelta(hours=48)) == 1 and SEND[-1][0] == 1000
+    n = len(SEND)
+    assert prodnudge.handover_wait(_send, now + timedelta(hours=48)) == 0 and len(SEND) == n   # HEAD — в «Сводке недели» (29.12)
     client.post("/api/objects/731/done", json={"day": _today()}, headers=hdr(3000))
     assert prodnudge.handover_wait(_send, now + timedelta(hours=100)) == 0
 
 
 def test_self_join_tells_curator_and_head_over_limit(client, team):  # noqa: F811
-    """Художник сам вышел на объект — куратору; людей больше лимита — и HEAD."""
+    """Художник сам вышел на объект — куратору."""
     with db.pool.connection() as c:
         c.execute("INSERT INTO kp_agreed (deal_id, total, data, agreed_by) VALUES (731, 1, %s, %s)", (Jsonb({"crew": 1}), team[3000]))
     client.post("/api/objects/731/gip", json={"person_id": team[3000]}, headers=hdr(1000))
@@ -122,7 +123,7 @@ def test_self_join_tells_curator_and_head_over_limit(client, team):  # noqa: F81
              "started_at": datetime.now(timezone.utc).isoformat(), "photo_before": JPEG}
     assert client.post("/api/shifts/start", json=start, headers=hdr(5000)).status_code == 200
     SEND.clear()
-    assert prodnudge.crew_self(_send) == 2
-    assert {tg for tg, _ in SEND} == {3000, 1000}
+    assert prodnudge.crew_self(_send) == 1
+    assert {tg for tg, _ in SEND} == {3000}   # HEAD — в «Сводке недели» (29.12)
     assert any(tg == 3000 and "P5000 сам вышел" in t and "в команде 2 из 1" in t for tg, t in SEND)
     assert prodnudge.crew_self(_send) == 0   # один раз

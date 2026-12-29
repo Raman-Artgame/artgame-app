@@ -24,6 +24,7 @@ import { Feedback } from './feedback.jsx'
 import { Chat, useUnread } from './dm.jsx'
 import { Pulse, ViewAsBar, ViewAsCard, usePulse } from './head.jsx'
 import { openCard, useWide } from './ui.jsx'
+import { Digest } from './digest.jsx'
 import { Study } from './study.jsx'
 import { ScriptBook } from './steplines.jsx'
 import './tokens.css'
@@ -177,7 +178,7 @@ function Main({ me, onMe, web, logout }) {
   useEffect(() => { try { sessionStorage.setItem(whereKey, JSON.stringify({ tab, lead: leadId })) } catch { /* */ } }, [tab, leadId])
   // Кнопка бота «№ 1745» (HEAD 28.11): /?go=deal:1745 открывает карточку сделки сразу
   useEffect(() => { const g = new URLSearchParams(location.search).get('go')
-    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt(:\d+)?|review|shift|chat|fin:pay|advpay|mine|people:kpd)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
+    if (g && /^(deal:\d+|fb:\d+|cand:\d+|project:\d+|xt(:\d+)?|review|shift|chat|fin:pay|advpay|mine|people:kpd|digest)$/.test(g)) { /* HEAD 01.12: и кнопки бота «Открыть проект», «Оценить», «Открыть смену», кандидат; 04.12 — «Открыть чат» */ go(g); try { history.replaceState(null, '', location.pathname) } catch { /* */ } }
     if (g === 'off') { setTab('mine'); setTimeout(() => document.getElementById('daysoff')?.scrollIntoView({ block: 'start' }), 600); try { history.replaceState(null, '', location.pathname) } catch { /* */ } } }, [])   // бот «Отметить выходные» (HEAD 01.12)
   const [toast, setToast] = useState('')
   const done = t => { setToast(t); setTab('mine'); setTimeout(() => setToast(''), 4000) }
@@ -192,7 +193,7 @@ function Main({ me, onMe, web, logout }) {
   const unread = useUnread(tab)   // «Диалог с HEAD» (09.11): цифра на вкладке «HEAD» / «Сообщения»
   // HEAD 08.12 «47 на Ещё»: у HEAD цифры только того, что ждёт его самого. Лиды и «Сегодня» — очередь МОП, у HEAD без цифры.
   const counts = { chat: unread, ...(t && !isHead ? { today: t.queue.hot.length + t.queue.today.length, leads: [...t.queue.hot, ...t.queue.today].filter(x => x.entity === 'lead').length } : {}),
-    ...(pulse ? { mkt: +(pulse.posts || 0), review: +pulse.review.shifts + +pulse.review.expenses + +(pulse.review.appeals || 0) + +(pulse.review.payments || 0), people: pulse.pending.length, closing: +(pulse.closing || 0) } : {}) }
+    ...(pulse ? { mkt: +(pulse.posts || 0), review: +pulse.review.shifts + +pulse.review.expenses + +(pulse.review.appeals || 0) + +(pulse.review.payments || 0), people: pulse.pending.length, closing: +(pulse.closing || 0), digest: (pulse.crew_more || []).length } : {}) }
   const mop = ['mop', 'mop_vip'].includes(me.role_code)
   const carp = me.role_code === 'carpenter'
   // HEAD 08.11 (вечер): у художников и печати всё внизу одной лентой, в таком порядке — Сбор · Смена · Расход · Продакшн ·
@@ -219,7 +220,7 @@ function Main({ me, onMe, web, logout }) {
     ...(PROD.has(role) || me.reels ? [['prod', 'Продакшн']] : []),
     ...(CHECKERS.has(me.role_code) ? [['review', 'Проверка']] : []),
     ...(KIT.has(role) ? [['kit', 'Сбор']] : []),
-    ...(role === 'head' ? [['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
+    ...(role === 'head' ? [['digest', 'Сводка'], ['mkt', 'Маркетинг'], ['design', 'Дизайн'], ['fin', 'Финансы'], ['tabel', 'Табель'], ['journal', 'Журнал'], ['scripts', 'Скрипты'], ['people', 'Команда'], ['closing', 'Закрытие'], ['chat', 'Чат']] : [['chat', 'Чат']])]
   // HEAD 09.12: «Команда» у руководителей среднего звена (Главные, Про, мастер печати, ведущий дизайнер, кураторы ГИП) — перед «Чатом»
   // «Задачи от HEAD» (HEAD 22.12): отдельный раздел у любого, кому HEAD включил галочку в «Команде»; стоит перед «Кабинетом»
   setXtName(me.xt_name)
@@ -232,7 +233,7 @@ function Main({ me, onMe, web, logout }) {
   // у HEAD это дубли Пульта и Сделок. В «Ещё» — по важности.
   const HEAD_FIRST = ['review', 'deals', 'projects', 'fin']   // HEAD 09.11: проекты — на главную, команда — в «Ещё»
   // HEAD 08.12: «Ещё» — две группы. Работа — где HEAD что-то решает; Справочники — посмотреть и найти.
-  const HEAD_WORK = ['chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel', 'game']
+  const HEAD_WORK = ['digest', 'chat', 'people', 'closing', 'mkt', 'design', 'prod', 'tabel', 'game']
   const HEAD_REF = ['tools', 'leads', 'cats', 'study', 'scripts', 'journal']
   const HEAD_MORE = [...HEAD_WORK, ...HEAD_REF]
   const groups = isHead ? [['Работа', HEAD_WORK], ['Справочники', HEAD_REF]] : null   // склад — в «Финансы → Закупки»; «Месяц» — в Пульте; «Место» и «Смотреть как» убраны (HEAD 09.11)
@@ -280,7 +281,7 @@ function Main({ me, onMe, web, logout }) {
         {guest && <GuestTerms />}</div>}
       {toast && <div className="toast">{toast}</div>}
       {unread > 0 && tab !== 'chat' && <button className="dmbar" onClick={() => go('chat')}>✉️ Новое сообщение в чате<span>Открыть ›</span></button>}
-      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> : tab === 'game' && me.game_on ? <Suspense fallback={<div className="card"><p className="muted">Загружаю игру…</p></div>}><Game me={me} /></Suspense> :
+      {tab === 'home' ? <Pulse me={me} pulse={pulse} go={go} /> : tab === 'digest' && isHead ? <Digest me={me} pulse={pulse} go={go} /> : tab === 'chat' ? <Chat head={isHead} /> : tab === 'viewas' ? <ViewAsCard /> : tab === 'game' && me.game_on ? <Suspense fallback={<div className="card"><p className="muted">Загружаю игру…</p></div>}><Game me={me} /></Suspense> :
         tab === 'people' && !isHead ? <LeadTeam me={me} ROLE={ROLE} /> : tab === 'people' ? <TeamTabs><People ROLE={ROLE} ZONE={ZONE} owner={!!me.owner} openViewAs={isHead ? () => setTab('viewas') : null} rulesOf={(r, pid) => DUTIES[r] ? <Duty d={DUTIES[r]} code={r} me={me} personId={pid} /> : null} /><TeamPath head fold /></TeamTabs> : tab === 'deals' ? <Deals key={(dealId || 0) + (dealTools || '')} initial={dealId} tools={dealTools} place={mopPlace} openProject={openProject} /> :
         tab === 'leads' ? (leadId ? <LeadCard key={leadId} id={leadId} back={() => setLeadId(null)} openDeal={openDeal} /> : <Leads openLead={openLead} openDeal={openDeal} openMonth={openMonth} />) :
         tab === 'today' ? <Today openDeal={openDeal} openLead={openLead} openMonth={openMonth} /> : tab === 'month' ? <Month openDeal={openDeal} /> :
@@ -495,6 +496,7 @@ const ICON = {
   people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20a7 7 0 0 1 14 0zm11 0a6 6 0 0 1 9 0',
   kit: 'M9 4h6l1 3h4v13H4V7h4zm-1 8 3 3 5-5', design: 'M12 3a9 9 0 1 0 0 18c1 0 1.5-.7 1.5-1.5 0-1-.8-1.4-.8-2.3 0-.9.7-1.6 1.6-1.6H17a4 4 0 0 0 4-4c0-4.7-4-8.6-9-8.6zM7.5 12h.01M10 7.5h.01M15 7.5h.01',
   home: 'M4 13a8 8 0 1 1 16 0M12 13l4-4M4 17h16',
+  digest: 'M5 20V10M12 20V4M19 20v-7',   // «Сводка недели» (HEAD 29.12)
   chat: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',   // «Диалог с HEAD» (09.11)
   viewas: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   pays: 'M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5zM9 7.5h6M9 10.5h6M12 10.5v6',   // «Оплаты» (HEAD 10.11): чек со знаком ₸

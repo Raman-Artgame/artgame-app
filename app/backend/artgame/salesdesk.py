@@ -81,7 +81,10 @@ def _bot_lost() -> dict:
 
 def _lost(ym: str) -> list[dict]:
     y, m = map(int, ym.split("-"))
-    t0, t1 = f"{y}-{m:02d}-01", (f"{y + 1}-01-01" if m == 12 else f"{y}-{m + 1:02d}-01")
+    return lost_between(f"{y}-{m:02d}-01", f"{y + 1}-01-01" if m == 12 else f"{y}-{m + 1:02d}-01")
+
+
+def lost_between(t0: str, t1: str) -> list[dict]:
     from .weekly import F_LOST, F_REASON
     rows = bx.read_all("crm.deal.list", {"filter": {"CATEGORY_ID": [0], "STAGE_SEMANTIC_ID": "F", ">=MOVED_TIME": t0, "<MOVED_TIME": t1},
                                          "select": ["ID", "TITLE", "MOVED_TIME", "OPPORTUNITY", "ASSIGNED_BY_ID", F_LOST, F_REASON]})

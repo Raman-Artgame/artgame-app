@@ -32,7 +32,8 @@ export function usePulse(on) {
   return p
 }
 
-export function Pulse({ me, pulse, go }) {
+// week (HEAD 29.12): только строки «Сводки недели» — то, что не решение дня; на самом Пульте их нет
+export function Pulse({ me, pulse, go, week }) {
   const wide = useWide()
   const p = pulse
   const [fin, setFin] = useState(null)
@@ -41,7 +42,7 @@ export function Pulse({ me, pulse, go }) {
   const [kpi, setKpi] = useState(null)
   const [open, setOpen] = useState(null)   // HEAD 10.11: каждая плитка «Деньги» раскрывает расшифровку
   const [det, setDet] = useState({})
-  const cl = useClosing(true)   // HEAD 12.11: сделки на закрытие и закрытые мимо паспорта — первыми
+  const cl = useClosing(!week)   // HEAD 12.11: сделки на закрытие и закрытые мимо паспорта — первыми
   const [spend, setSpend] = useState(null)   // «+ Расход» (HEAD 12.11): форма журнала денег прямо на Пульте
   const [spent, setSpent] = useState('')
   const [askOpen, setAskOpen] = useState(null)   // раскрытый список сделок в «Ждёт вашего решения»
@@ -63,7 +64,7 @@ export function Pulse({ me, pulse, go }) {
     if (open !== k && !['profit', 'lost'].includes(k) && !det[k])
       api(`/fin/kpi/${k}?ym=` + ym()).then(r => setDet(d => ({ ...d, [k]: r })), e => setDet(d => ({ ...d, [k]: { err: e.message } })))
   }
-  useEffect(() => { api('/fin/summary?ym=' + ym()).then(setFin, e => setFin({ err: e.message })); api('/fin/year').then(setYear, () => {})
+  useEffect(() => { if (week) return; api('/fin/summary?ym=' + ym()).then(setFin, e => setFin({ err: e.message })); api('/fin/year').then(setYear, () => {})
     api('/fin/kpi?ym=' + ym()).then(setKpi, () => {}); api('/bx/hints').then(setHints, () => {}) }, [])
   useEffect(() => { if (askOpen === 'bills' && !billD) api('/fin/dict').then(setBillD, e => setBillD({ err: e.message })) }, [askOpen])
   if (p === null) return <div className="card muted">Загрузка…</div>
@@ -96,17 +97,17 @@ export function Pulse({ me, pulse, go }) {
   const billSum = (p.bills || []).reduce((n, b) => n + (+b.amount || 0), 0), billLate = (p.bills || []).filter(b => b.status === 'overdue').length,
     billNoSum = (p.bills || []).filter(b => !b.amount).length
   const fbList = fb ?? p.feedback ?? [], fbNew = fbList.filter(f => f.status === 'new').length
-  const asks = [...closeAsks(cl),
+  const allAsks = [...closeAsks(cl),
     noFolder.length && { list: noFolder, t: `Нет папки на Диске: ${noFolder.length}`, s: 'приложение пробует снова каждые 10 минут · нажмите — список сделок', hot: true, red: true },
     p.advances?.length && { act: 'adv', t: `Просят аванс: ${p.advances.length}`, s: 'в пределах наработанного за месяц · одобрить или отказать здесь, выплатить — в ФОТ', hot: true },
     p.xtasks > 0 && { k: 'xt', t: `${xtName()}: ${p.xtasks}`, s: 'поставить сумму или принять готовое — блок ниже', hot: true },
     p.contracts?.length && { act: 'contracts', t: `Договоры на утверждение: ${p.contracts.length}`, s: 'открыть файл · «Утвердить» — ляжет в сделку, МОП отправит клиенту · «Вернуть» — с комментарием', hot: true },
     p.kp_sums?.length && { act: 'kpsum', t: `Сумма из КП — записать в сделку? ${p.kp_sums.length}`, s: 'в сделке 0 ₸, в файле КП есть итог · сама не пишется, решаете вы', hot: true },
-    p.crew_more?.length && { act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
-    p.no_crew?.length && { list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
-    p.shifts_over?.length && { act: 'over', t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем заложено в КП · нажмите: принять или спросить куратора ГИП', hot: true },
-    noSubs.length && { list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
-    noObj.length && { list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
+    p.crew_more?.length && { wk: 1, act: 'crew', t: `Люди сверх лимита: ${p.crew_more.length}`, s: 'куратор ГИП просит больше людей на объект · одобрить или отказать', hot: true },
+    p.no_crew?.length && { wk: 1, list: p.no_crew, t: `Команда не набрана: ${p.no_crew.length}`, s: 'объект в работе, людей на нём нет · куратору ГИП бот напоминает каждый день · нажмите — список', hot: true },
+    p.shifts_over?.length && { wk: 1, act: 'over', t: `Перерасход смен: ${p.shifts_over.length}`, s: 'отработано смен больше, чем заложено в КП · нажмите: принять или спросить куратора ГИП', hot: true },
+    noSubs.length && { wk: 1, list: noSubs, t: `Нет подпапок в папке сделки: ${noSubs.length}`, s: 'ДИЗАЙН, МЕДИА, ДОКУМЕНТЫ, ЧЕКИ · приложение пробует снова каждые 10 минут', hot: true, red: true },
+    noObj.length && { wk: 1, list: noObj, act: 'objects', t: `Сделки без «Объекта»: ${noObj.length}`, s: 'МОП каждое утро получает в бот список своих сделок, пока не впишет · нажмите — список и «Напомнить сейчас»' },
     r.shifts && { k: 'review:shifts', t: `Смены на утверждение: ${r.shifts}`, s: [r.rated_good ? `${r.rated_good} с оценкой 4–5★ — одним нажатием` : '',
       r.shifts_late ? `${r.shifts_late} дольше 2 суток` : ''].filter(Boolean).join(' · ') || 'в срок', hot: r.shifts_late },
     r.appeals && { k: 'review:appeals', t: `Обращения на правку: ${r.appeals}`, s: 'не внёс вовремя или ошибся — утвердить или отклонить' },
@@ -118,7 +119,7 @@ export function Pulse({ me, pulse, go }) {
       hot: billLate > 0 },
     p.hr?.trial_done?.length && { act: 'trial', t: `Пробный день оценён — реши: ${p.hr.trial_done.length}`, s: p.hr.trial_done.map(x => `${x.name.split(' ')[0]} — ${x.noshow ? 'не пришёл' : x.verdict}`).join(' · '), hot: true },
     p.hr?.guest_wait && { k: 'people:hr', t: `Гостевая неделя — реши: ${p.hr.guest_wait}`, s: 'Принять в команду, продлить или отказ. Не решишь 2 дня — продлится само', hot: true },
-    p.hr?.trial_late && { k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
+    p.hr?.trial_late && { wk: 1, k: 'people:hr', t: `Пробный день без оценки: ${p.hr.trial_late}`, s: 'Куратор ещё не оценил кандидата — напомни или смени оценщика', hot: true },
     p.hr?.co_new && { k: 'people:co', t: `Подрядчики от команды: ${p.hr.co_new}`, s: 'Команда → Подрядчики · проверь контакт и нажми «Подтвердить»' },
     // HEAD 03.12: «ждут ответа» видно и без новых анкет; собеседование без итога; принят, а в приложение не вошёл
     (p.hr?.new || p.hr?.waiting) && { k: 'people:hr', t: p.hr.new ? `Новые кандидаты: ${p.hr.new}` : `Кандидаты ждут ответа: ${p.hr.waiting}`, s: p.hr.waiting ? `${p.hr.waiting} ждут ответа дольше 2 дней` : 'Команда → Кандидаты · ответить за 2 дня', hot: !!p.hr.waiting },
@@ -136,6 +137,7 @@ export function Pulse({ me, pulse, go }) {
     p.adrep && { k: 'mkt:adrep', t: `Отчёты таргетолога: ${p.adrep}`, s: 'сверка с Meta и Битриксом — «Принято» или «Вернуть с вопросом»' },
     p.posts && { k: 'mkt', t: `Маркетинг на утверждение: ${p.posts}`, s: 'публикации и сценарии — «Утверждаю» или «Вернуть»' },
   ].filter(Boolean)
+  const asks = allAsks.filter(a => !!a.wk === !!week)
   const curating = r.curating ? `Ещё ${r.curating} ждут оценки куратора (до 24 ч), потом придут сюда` : ''
   const name = (me.full_name || '').split(' ')[0]
   const revN = r.shifts + r.expenses + (r.appeals || 0) + (r.payments || 0)
@@ -166,7 +168,7 @@ export function Pulse({ me, pulse, go }) {
       <LedgerForm d={spend} spend cancel={() => setSpend(null)} done={() => { setSpend(null); setSpent('Записано в «Деньги».') }} /></>
       : <><div className="seg"><button onClick={() => { setSpent(''); setSpend('project') }}>+ На проект</button><button className="ghost" onClick={openSpend}>+ Общий</button></div>
         <p className="small muted">{spent || 'На проект — доставка, такси, докупка: проект поиском, сумма, чек; сразу в затратах проекта. Общий — аренда, коммуналка, своя трата, чек в «06 РАСХОДЫ HEAD».'}</p></>}</div>
-  const asksC = asks.length > 0 && <div className="card"><h3>Ждёт вашего решения</h3>
+  const asksC = asks.length > 0 && <div className="card">{!week && <h3>Ждёт вашего решения</h3>}
       {asks.map((a, i) => <React.Fragment key={i}><div className={'qrow' + (a.red ? ' hot' : '')} onClick={() => a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb', 'adv'].includes(a.act) ? setAskOpen(askOpen === (a.act || a.t) ? null : (a.act || a.t)) : go(a.k)}>
         <div className="qmain"><b>{a.t}</b><div className={'small ' + (a.hot ? 'why' : 'muted')}>{a.s}</div></div><span className="muted">{a.list || ['crew', 'over', 'trial', 'kpsum', 'contracts', 'bills', 'fb', 'adv'].includes(a.act) ? (askOpen === (a.act || a.t) ? '▴' : '▾') : '›'}</span>
       </div>
@@ -320,6 +322,7 @@ export function Pulse({ me, pulse, go }) {
   const deskC = <><SalesDesk go={go} /><HeadXTasks /></>   // доп. задания (HEAD 05.12)
   // HEAD видит, кто ждёт; «Беру» — у МОП (HEAD 02.12 «только мопам»). HEAD 08.12 «это больше мопам нужно»: у HEAD — внизу Пульта одной свёрнутой строкой
   const hotC = <HotStrip canTake={false} fold onOpen={x => go((x.entity === 'lead' ? 'lead:' : 'deal:') + x.id)} />
+  if (week) return asksC || <div className="card muted">Людей хватает, перерасхода нет.</div>
   if (wide) return <>{heroC}
     <div className="desk"><div className="deskmain">{asksC}{deskC}{moneyC}</div><div className="deskside">{spendC}{dmC}{salesC}{todayC}{teamC}{hotC}</div></div></>
   // HEAD 01.12: на телефоне сначала «Ждёт вашего решения», кнопки расходов — ниже; рубрика продаж — сразу после решений (HEAD 28.11)

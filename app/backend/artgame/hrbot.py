@@ -357,9 +357,6 @@ def tick(conn, now: datetime | None = None) -> dict:
     from . import plan   # «План»: вечером «Завтра ты на…», в пятницу — пустая неделя (HEAD 22.12)
     if plan.tick(conn):
         n["plan"] = 1
-    from . import staffing   # «Нужны люди»: за сутки не набрали — HEAD
-    if staffing.tick(conn, now):
-        n["staff_late"] = 1
     # гость в приложении, пробная не начислена (HEAD 01.12 «на гостевой — выплачиваем»; так и для отката 01.12)
     from .hr import pay_trial
     for c in conn.execute("""SELECT c.id FROM candidates c LEFT JOIN fin_accruals a ON a.id=c.trial_acc

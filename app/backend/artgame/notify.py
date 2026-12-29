@@ -205,32 +205,10 @@ def head_recurring(now: datetime | None = None) -> int:
     return sent
 
 
-def head_approvals(now: datetime | None = None) -> int:
-    """Траты отдела продаж на одобрение (HEAD 20.11): не по одной, а одной строкой утром — сколько ждёт и на какую сумму."""
-    now = (now or datetime.now(timezone.utc)).astimezone(TZ)
-    if not DIGEST_HOUR <= now.hour < HOURS[1]:
-        return 0
-    key = f"approvals:{now.date().isoformat()}"
-    sent = 0
-    with db.pool.connection() as conn:
-        r = conn.execute("""SELECT count(*) AS n, coalesce(sum(amount),0) AS s, count(DISTINCT person_id) AS who FROM expenses
-                            WHERE zone_code='sales' AND status='submitted'""").fetchone()
-        if not r["n"]:
-            return 0
-        for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
-            if conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (h["id"], key)).fetchone():
-                continue
-            who = f" от {r['who']} сотрудников" if r["who"] > 1 else ""
-            try:
-                SEND(h["tg_id"], f"💳 Траты отдела продаж ждут одобрения: {r['n']} на {_fmt(float(r['s']))}"
-                                 f"{who}. Вкладка «Проверка».")
-            except Exception as ex:  # noqa: BLE001
-                print(f"head {h['id']}: telegram {ex}")
-                continue
-            conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (h["id"], key))
-            db.audit(conn, h["id"], "notify", data={"keys": [key], "n": r["n"]})
-            sent += 1
-    return sent
+def head_digest(now: datetime | None = None) -> int:
+    """«Сводка недели» HEAD (29.12): объекты и отдел продаж с рекомендациями — понедельник с 9:00 (digest)."""
+    from . import digest
+    return digest.remind(SEND, (now or datetime.now(timezone.utc)).astimezone(TZ))
 
 
 def design_wait_remind(now: datetime | None = None) -> int:
@@ -423,12 +401,9 @@ def app_bx_user() -> int | None:
     return int(m.group(1)) if m else None
 
 
-STAGE_HEAD_HOUR = 20   # HEAD — одна сводка за день вечером
-
-
 def stage_outside(now: datetime | None = None) -> int:
     """Стадии двигаются только из приложения (HEAD 25.11 «давай делаем»): сделку перевели в Битриксе руками или роботом —
-    событие в журнале, МОП сделки — одно сообщение со всеми своими сделками за проход, HEAD — одна сводка за день в 20:00.
+    событие в журнале, МОП сделки — одно сообщение со всеми своими сделками за проход. HEAD видит счёт в «Сводке недели» (29.12).
     Первый проход только запоминает, что уже было (25.11 рассылка ушла по старым сменам, по одной — HEAD попросил так не делать).
     Сделку не трогаем: вернуть стадию решает человек."""
     app_user = app_bx_user()
@@ -477,22 +452,6 @@ def stage_outside(now: datetime | None = None) -> int:
                     sent += 1
                 except Exception as ex:  # noqa: BLE001
                     print(f"stage outside mop {bxid}: telegram {ex}")
-        if now.hour >= STAGE_HEAD_HOUR:
-            key = f"stage_outside_day:{now.date().isoformat()}"
-            day = [dict(r["data"], id=r["entity_id"]) for r in conn.execute(
-                """SELECT entity_id, data FROM audit_log WHERE action='stage_outside' AND data ? 'mop' AND NOT coalesce((data->>'quiet')::bool, false)
-                   AND (at AT TIME ZONE 'Asia/Almaty')::date = %s ORDER BY id""", (now.date(),)).fetchall()]
-            for h in conn.execute("SELECT id, tg_id FROM people WHERE status='active' AND role_code='head' AND tg_id IS NOT NULL").fetchall():
-                if not day or conn.execute("SELECT 1 FROM notices WHERE person_id=%s AND key=%s", (h["id"], key)).fetchone():
-                    continue
-                try:
-                    SEND(h["tg_id"], f"↪️ За день {len(day)} смен стадий в Битриксе мимо приложения:\n"
-                         + "\n".join(line(x) for x in day[:15]) + (f"\n…и ещё {len(day) - 15}" if len(day) > 15 else ""))
-                except Exception as ex:  # noqa: BLE001
-                    print(f"stage outside head: telegram {ex}")
-                    continue
-                conn.execute("INSERT INTO notices (person_id, key) VALUES (%s, %s) ON CONFLICT DO NOTHING", (h["id"], key))
-                sent += 1
     return sent
 
 def main():
@@ -505,10 +464,15 @@ def main():
         print(f"recurring={head_recurring()}")
     except Exception as ex:  # noqa: BLE001 — не мешаем уведомлениям МОП
         print(f"recurring: {ex}")
-    try:
-        print(f"approvals={head_approvals()}")
+    try:   # HEAD 29.12: вместо сообщений по каждому поводу — «Сводка недели» по понедельникам
+        print(f"digest={head_digest()}")
     except Exception as ex:  # noqa: BLE001
-        print(f"approvals: {ex}")
+        print(f"digest: {ex}")
+    try:   # HEAD 29.12: клиенты без ответа — одним списком в конце дня
+        from . import hot
+        print(f"hot_evening={hot.evening(datetime.now(timezone.utc))}")
+    except Exception as ex:  # noqa: BLE001
+        print(f"hot_evening: {ex}")
     try:
         print(f"design_wait={design_wait_remind()}")
     except Exception as ex:  # noqa: BLE001
