@@ -22,15 +22,23 @@ SQL = """SELECT f.*, pe.full_name AS by, o.title AS object_title, o.city AS obje
 
 # HEAD 14.12: «в продакшн должны попадать только готовые фото, фото "до" не должны попадать». Не готовое — автометка
 # до / процесс / брак (нет автометки — «до» в имени файла), фото «до» смены (shifts.photo_before) и кадры стен с меткой before.
-NOT_READY = """(coalesce(f.ai_tags->>'stage', CASE WHEN f.name ~* '(^|[^а-яё])до([^а-яё]|$)' THEN 'до' END, '') IN ('до', 'процесс', 'брак')
+# HEAD 29.12 (Владимир Грузков, 1825: «загружаю, а оно слетает»): автометка приняла готовую роспись тонкими линиями за «процесс» и сняла
+# 23 файла из 24. Что человек сам загрузил в «Продакшн» или выбрал куратор (BY_HUMAN), ИИ больше не снимает и не прячет:
+# только сомнение на плитке, решает HEAD. Подбор самого Claude ИИ отсеивает, как раньше.
+AI_BAD = "coalesce(f.ai_tags->>'stage', '') IN ('до', 'процесс', 'брак')"
+BY_HUMAN = """(f.review='pending' AND ((f.kind='media' AND coalesce(f.review_note, '') NOT LIKE 'Предложил%%')
+    OR coalesce(f.review_note, '') LIKE 'Выбрал(а) куратор %%'))"""
+BEFORE = f"""((f.name ~* '(^|[^а-яё])до([^а-яё]|$)' AND (f.ai_tags->>'stage' IS NULL OR {AI_BAD}))
     OR EXISTS (SELECT 1 FROM shifts s WHERE s.photo_before=f.id)
     OR EXISTS (SELECT 1 FROM shift_photos x WHERE x.file_id=f.id AND x.tag='before')
-    OR EXISTS (SELECT 1 FROM shift_videos x WHERE x.file_id=f.id AND x.tag='before'))"""
+    OR EXISTS (SELECT 1 FROM shift_videos x WHERE x.file_id=f.id AND x.tag='before'))"""   # точно «до»: так снято в смене или так назван файл
+NOT_READY = f"({BEFORE} OR ({AI_BAD} AND NOT {BY_HUMAN}))"
 KEEP_NOTE = "Оставить в отчётах"
 
 
-def not_ready(conn, file_id: int) -> bool:
-    return bool(conn.execute(f"SELECT 1 FROM files f WHERE f.id=%s AND {NOT_READY}", (file_id,)).fetchone())
+def not_ready(conn, file_id: int, gip: bool = False) -> bool:
+    """gip — выбирает куратор ГИП объекта: метка ИИ ему не указ, нельзя только точное «до»."""
+    return bool(conn.execute(f"SELECT 1 FROM files f WHERE f.id=%s AND {BEFORE if gip else NOT_READY}", (file_id,)).fetchone())
 
 
 def mtype(f: dict) -> str:
@@ -175,7 +183,7 @@ def pick_of(conn, oid: int) -> list[int]:
     автометка не смотрит). Забракованное автометкой не отмечаем — HEAD решит глазами."""
     best = best_of(conn, oid)
     cur = conn.execute(f"""SELECT f.id FROM files f WHERE f.object_id=%s AND f.kind IN ('media','photo') AND f.status='ready' AND f.review='pending' AND f.drive_id IS NOT NULL
-                             AND coalesce(f.media_type,'') <> 'reels' AND NOT {NOT_READY} AND f.review_note LIKE %s
+                             AND coalesce(f.media_type,'') <> 'reels' AND NOT {NOT_READY} AND NOT {AI_BAD} AND f.review_note LIKE %s
                              AND coalesce(f.ai_tags->>'ok','true')='true' AND coalesce(f.ai_tags->>'project','true')='true'
                            ORDER BY (f.ai_tags->>'nice')::int DESC NULLS LAST, f.id""", (oid, CURATOR + "%")).fetchall()
     return best + [r["id"] for r in cur if r["id"] not in best]
@@ -283,6 +291,8 @@ def _doubt(f: dict) -> str | None:
     t = f.get("ai_tags") or {}
     if t.get("project") is False:
         return "похоже, не этот объект"
+    if t.get("stage") in ("до", "процесс"):
+        return f"ИИ думает, что это «{t['stage']}»"
     return (t.get("issue") or "есть замечание") if t.get("ok") is False else None
 
 
@@ -466,7 +476,7 @@ def to_prod(file_id: int, p: dict = Depends(active)):
         gip = db.is_gip(conn, f["object_id"], p["id"])
         if not (can_prod(p) or gip) or p.get("_view_as"):
             raise HTTPException(403, "предлагают в Продакшн Главный, Про, Мастер печати и куратор ГИП объекта")
-        if f["review"] is None and not_ready(conn, file_id):   # HEAD 14.12: в Продакшн только готовое
+        if f["review"] is None and not_ready(conn, file_id, gip):   # HEAD 14.12: в Продакшн только готовое
             raise HTTPException(409, "Фото «до» и процесс остаются в отчётах — в Продакшн только готовое")
         if f["review"] in ("approved", "rejected") or (f["review"] == "pending" and not (gip and f["kind"] == "photo")):   # возвращённое HEAD — не снова
             return {"ok": True, "review": f["review"]}
@@ -513,7 +523,7 @@ def report_pick(oid: int, p: dict = Depends(active)):
         rows = conn.execute(f"""SELECT f.*, pe.full_name AS by,
                  coalesce(v.wall, sp.wall, CASE WHEN s1.id IS NOT NULL THEN 1 END) AS wall,
                  coalesce(v.tag, sp.tag, CASE WHEN s1.photo_after=f.id THEN 'after' WHEN s1.id IS NOT NULL THEN 'before' END) AS tag,
-                 {NOT_READY} AS not_ready
+                 {BEFORE} AS not_ready
                FROM files f JOIN people pe ON pe.id=f.uploaded_by
                LEFT JOIN LATERAL (SELECT x.wall, x.tag FROM shift_videos x JOIN shifts s ON s.id=x.shift_id
                                   WHERE x.file_id=f.id AND s.status<>'cancelled' LIMIT 1) v ON true

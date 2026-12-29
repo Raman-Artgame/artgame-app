@@ -248,6 +248,8 @@ def test_take_by_project(client, team, monkeypatch):
                                 VALUES (gen_random_uuid(), 731, 'media', %s, 'image/jpeg', 10, 'dz', %s, 'ready', %s, %s, 'pending') RETURNING id""",
                              (n, team[3000], mt, Jsonb({"stage": st, "nice": nice, "shot": shot, "ok": True, "project": True}))).fetchone()["id"]
     a, b, weak, before, reel = put("a"), put("b", shot="деталь"), put("w", nice=2), put("d", st="до"), put("r", mt="reels")
+    with db.pool.connection() as c:   # 29.12: ИИ прячет «до» только из подбора самого Claude, загруженное человеком — видно HEAD
+        c.execute("UPDATE files SET review_note='Предложил Claude' WHERE id=%s", (before,))
     H = hdr(1000)
     assert client.get("/api/media/best/plan", headers=hdr(3000)).status_code == 403
     assert client.post("/api/media/best/take", json={"ok": [a]}, headers=hdr(3000)).status_code == 403
