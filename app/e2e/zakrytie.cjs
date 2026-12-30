@@ -302,6 +302,14 @@ async function closeStep(p) {
   // HEAD «Закрыть»: «Оплата получена» и «Окончание факт» в Битрикс, без денег в ленте; паспорт снимком, PDF в «ДОКУМЕНТЫ»
   await fresh(h)   // как при новом входе: раздел и карточка не восстанавливаются (HEAD 04.12)
   await h.locator('.qrow', { hasText: 'Ждут закрытия: 1' }).click()
+  // 30.12, № 525: первое «Закрыть» ещё не ответило, а второе пришло — не ошибка, а «уже закрыта», список обновился
+  await h.route('**/api/head/closing/1710/close', r => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ detail: 'сделка уже закрыта' }) }), { times: 1 })
+  const relist = h.waitForResponse(r => r.url().endsWith('/api/head/closing') && r.request().method() === 'GET')
+  await h.locator('.card', { hasText: 'Ждут решения · 1' }).locator('.qrow', { hasText: '№ 1710' }).getByRole('button', { name: 'Закрыть', exact: true }).click()
+  await h.locator('.toast', { hasText: '№ 1710 уже закрыта — второй раз нажимать не нужно.' }).waitFor()
+  await relist
+  await h.reload(); await h.waitForTimeout(500)
+  if (!(await h.locator('.card', { hasText: 'Ждут решения · 1' }).count())) await tab(h, 'Закрытие')
   await h.locator('.card', { hasText: 'Ждут решения · 1' }).locator('.qrow', { hasText: '№ 1710' }).getByRole('button', { name: 'Закрыть', exact: true }).click()
   await h.locator('.toast', { hasText: '№ 1710 закрыта: «Оплата получена», паспорт сохранён' }).waitFor()
   const closed = h.locator('.card', { has: h.locator('h3', { hasText: 'Закрытые' }) })

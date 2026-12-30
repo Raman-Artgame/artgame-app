@@ -12,6 +12,7 @@
 HEAD 12.11: закрыть — только когда выполнены все пункты; без Продакшн (фото или видео, утверждённые HEAD) — нельзя.
 """
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime
 from html import escape
 
@@ -583,8 +584,22 @@ def _people_of(conn, d: dict, o: dict) -> list[int]:
     return ids
 
 
+@contextmanager
+def _one_at_a_time(deal_id: int):
+    """Решение по сделке — по одному (30.12, № 525): «Закрыть» пишет в Битрикс несколько секунд, повторный запрос за это время
+    проходил проверку «уже закрыта» и падал UniqueViolation. Второй ждёт первого (воркеров два — замок в базе) и видит итог."""
+    with db.pool.connection() as conn, conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (7_550_000_000 + deal_id,))
+        yield
+
+
 @router.post("/head/closing/{deal_id}/close")
 def closing_close(deal_id: int, bg: BackgroundTasks, p: dict = Depends(require_head)):
+    with _one_at_a_time(deal_id):
+        return _close(deal_id, bg, p)
+
+
+def _close(deal_id: int, bg: BackgroundTasks, p: dict) -> dict:
     """«Закрыть» — только когда выполнены все пункты (HEAD 12.11, и для закрытой мимо паспорта тоже: иначе только «Вернуть»):
     сделка → «Оплата получена» (и «Окончание факт», если его нет), паспорт — снимком навсегда, PDF — в «ДОКУМЕНТЫ»,
     объект закрыт для смен и расходов, МОП и ГИП — сообщение. Закрытую мимо HEAD (уже в «Оплата получена») — только паспорт."""
@@ -642,6 +657,11 @@ def closing_close(deal_id: int, bg: BackgroundTasks, p: dict = Depends(require_h
 
 @router.post("/head/closing/{deal_id}/return")
 def closing_return(deal_id: int, b: DecideIn, bg: BackgroundTasks, p: dict = Depends(require_head)):
+    with _one_at_a_time(deal_id):
+        return _return(deal_id, b, bg, p)
+
+
+def _return(deal_id: int, b: DecideIn, bg: BackgroundTasks, p: dict) -> dict:
     """«Вернуть»: причина или отмеченные пункты; сделка остаётся на стадии (закрытую мимо паспорта — назад
     в «Оплата+закрывающие документы»), МОП и ГИП получают сообщение со списком в бот (HEAD 01.12: в «Чат» уведомления не пишем)."""
     reason = (b.reason or "").strip()

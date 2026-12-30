@@ -208,7 +208,7 @@ export function Passport({ id, back, onDecided }) {
   const bad = (p.checks || []).filter(x => !x.ok)
   const close = () => { setBusy('close'); setErr('')
     api(`/head/closing/${id}/close`, { method: 'POST' }).then(x => { setBusy(''); onDecided ? onDecided(x.bx === 'off' ? 'Закрыта в приложении, в Битрикс не записано.' : 'Сделка закрыта: «Оплата получена», паспорт сохранён, PDF — в «ДОКУМЕНТЫ».') : load() },
-      e => { setBusy(''); setErr(e.message) }) }
+      e => { setBusy(''); already(e) && onDecided ? onDecided(`№ ${id} уже закрыта — второй раз нажимать не нужно.`) : setErr(e.message) }) }
   // HEAD 01.12 «нажимаю на кнопку в Продакшн, а она ничего не делает»: копия на Диск идёт несколько секунд — кнопка сразу «Копирую…»,
   // а «✓ в Продакшне» ставится сразу после ответа, не дожидаясь перезагрузки паспорта
   const mark = (f, on) => setP(x => ({ ...x, photos: x.photos.map(y => y.id === f.id ? { ...y, prod: on } : y) }))
@@ -329,6 +329,9 @@ function ReturnSheet({ id, p, onClose, onDone }) {
   </Sheet>
 }
 
+// 30.12, № 525: повторное «Закрыть» по уже закрытой сделке — не ошибка, а обновить список
+const already = e => e.status === 409 && /уже закрыта/.test(e.message || '')
+
 // Вкладка HEAD «Закрытие»: заявки МОП, закрытые мимо паспорта, последние закрытые
 export function Closing({ initial }) {
   const [d, setD] = useState(null)
@@ -369,7 +372,7 @@ function SentRow({ x, open, onDecided }) {
   const stop = f => ev => { ev.stopPropagation(); f() }
   const close = () => { setBusy(true); setE('')
     api(`/head/closing/${x.deal_id}/close`, { method: 'POST' }).then(r => onDecided(r.bx === 'off' ? `№ ${x.deal_id} закрыта в приложении, в Битрикс не записано.` : `№ ${x.deal_id} закрыта: «Оплата получена», паспорт сохранён, PDF — в «ДОКУМЕНТЫ».`),
-      er => { setBusy(false); setE(er.message) }) }
+      er => already(er) ? onDecided(`№ ${x.deal_id} уже закрыта — второй раз нажимать не нужно.`) : (setBusy(false), setE(er.message))) }
   return <div className="qrow sentrow">
     <div className="qmain"><div className="sentopen" onClick={open} role="button"><b>№ {x.deal_id} · {cleanTitle(x.title, x.deal_id)}</b>
       <div className="small muted">{tg(x.amount)} · {x.sent_by || 'МОП'} · {dm(x.sent_at)}</div>

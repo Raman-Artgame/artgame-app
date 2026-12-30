@@ -177,6 +177,40 @@ def upsert(conn, deals: list[dict]) -> list[int]:
     return new
 
 
+def refresh(p, deals: list[dict], titled: list[int]) -> tuple[list[int], int, int]:
+    """Объекты из сделок, потом папки и эскизы с Диска. 30.12 (№ 525): всё шло одной транзакцией, и строки ВСЕХ объектов
+    были заняты, пока мы ходили на Диск, — «Закрыть» у HEAD ждало до 45 с. Теперь объекты пишутся сразу, Диск — по объекту."""
+    from .promo import sync_designs
+    with p.connection() as conn, conn.transaction():
+        if titled:
+            db.audit(conn, None, "deal_title_number", data={"deals": titled})
+        new = upsert(conn, deals)
+        if new:
+            db.audit(conn, None, "objects_sync", data={"new": new})
+    made = got = 0
+    with p.connection() as conn:
+        rows = conn.execute("SELECT * FROM objects WHERE status='active' AND id<>0 AND folders='{}'").fetchall()
+    for o in rows:
+        try:
+            with p.connection() as conn, conn.transaction():
+                drive.ensure_folders(conn, o)
+            made += 1
+        except Exception as ex:  # noqa: BLE001
+            print(f"folder {o['id']}: {ex}")
+    # эскизы из «ДИЗАЙН» сделки на Диске — для живой карточки (объекты в работе, не чаще раза в 30 мин)
+    with p.connection() as conn:
+        rows = conn.execute("""SELECT * FROM objects WHERE status='active' AND id<>0 AND drive_folder IS NOT NULL
+                               AND (design_synced_at IS NULL OR design_synced_at < now() - interval '30 minutes')
+                               ORDER BY (bitrix_stage=%s) DESC LIMIT 30""", (WORK,)).fetchall()
+    for o in rows:
+        try:
+            with p.connection() as conn, conn.transaction():
+                got += sync_designs(conn, o)
+        except Exception as ex:  # noqa: BLE001
+            print(f"designs {o['id']}: {ex}")
+    return new, made, got
+
+
 def main():
     p = db.open_pool()
     try:   # должность с даты (HEAD 22.12) — своей транзакцией, от остального не зависит
@@ -208,29 +242,7 @@ def main():
         return
     deals = fetch_deals()
     titled = number_titles(deals)
-    with p.connection() as conn:
-        if titled:
-            db.audit(conn, None, "deal_title_number", data={"deals": titled})
-        new = upsert(conn, deals)
-        made = 0
-        for o in conn.execute("SELECT * FROM objects WHERE status='active' AND id<>0 AND folders='{}'").fetchall():
-            try:
-                drive.ensure_folders(conn, o)
-                made += 1
-            except Exception as ex:
-                print(f"folder {o['id']}: {ex}")
-        # эскизы из «ДИЗАЙН» сделки на Диске — для живой карточки (объекты в работе, не чаще раза в 30 мин)
-        from .promo import sync_designs
-        got = 0
-        for o in conn.execute("""SELECT * FROM objects WHERE status='active' AND id<>0 AND drive_folder IS NOT NULL
-                                 AND (design_synced_at IS NULL OR design_synced_at < now() - interval '30 minutes')
-                                 ORDER BY (bitrix_stage=%s) DESC LIMIT 30""", (WORK,)).fetchall():
-            try:
-                got += sync_designs(conn, o)
-            except Exception as ex:
-                print(f"designs {o['id']}: {ex}")
-        if new:
-            db.audit(conn, None, "objects_sync", data={"new": new})
+    new, made, got = refresh(p, deals, titled)
     # сторож папок (HEAD 27.11): каждая открытая сделка обеих воронок — с папкой; сбой виден HEAD и МОП.
     # Своё соединение: ошибка сторожа не откатывает объекты, и наоборот.
     guard = {}

@@ -352,3 +352,62 @@ def test_via_no_docs_only_money_and_prod(client, monkeypatch):
     assert r.status_code == 200, r.text
     assert DEALS["1810"][bxw.F_END_FACT] == "2026-11-20" and DEALS["1810"]["STAGE_ID"] == "WON"
     assert client.post("/api/bx/deals/1810/via", json={"id": "1103"}, headers=hdr(1000)).status_code == 409    # закрыта — не меняем
+
+
+def test_close_twice_at_once(client, monkeypatch):
+    """30.12, № 525: второе «Закрыть», пока первое ещё пишет в Битрикс, — не UniqueViolation, а «уже закрыта»; запись в Битрикс одна."""
+    import threading
+    import time
+    ids, calls, sent, pdfs = setup(client, monkeypatch)
+    monkeypatch.setattr(drive, "save_income_receipt", lambda conn, name, data, deal_id: "drv-income")
+    assert client.post("/api/bx/deals/1700/payment", json={"client_uid": uid(), "amount": 1160000, "op_date": "2026-11-10", "account": "kaspi",
+                                                           "receipt": JPG}, headers=hdr(6000)).status_code == 200
+    chk = client.get("/api/fin/payments/check", headers=hdr(1000)).json()
+    for x in (chk.get("items") if isinstance(chk, dict) else chk):
+        assert client.post(f"/api/fin/ledger/{x['id']}/check", headers=hdr(1000)).status_code == 200
+    assert client.post("/api/objects/1700/done", json={"day": "2026-11-10"}, headers=hdr(3000)).status_code == 200
+    with db.pool.connection() as conn:
+        conn.execute("""INSERT INTO files (client_uid, object_id, kind, name, mime, drive_id, status, uploaded_by)
+                        VALUES (gen_random_uuid(), 1700, 'photo', 'после.jpg', 'image/jpeg', 'drv-ph', 'ready', %s)""", (ids[2000],))
+    r = client.post("/api/bx/deals/1700/close", headers=hdr(6000))
+    assert r.status_code == 200, r.text
+    calls.clear()
+    fast = bxw.CALL
+
+    def slow(method, params):
+        time.sleep(1)
+        return fast(method, params)
+
+    monkeypatch.setattr(bxw, "CALL", slow)
+    res = []
+    ts = [threading.Thread(target=lambda: res.append(client.post("/api/head/closing/1700/close", headers=hdr(1000)))) for _ in range(2)]
+    for t in ts:
+        t.start()
+        time.sleep(0.3)
+    for t in ts:
+        t.join()
+    assert sorted(r.status_code for r in res) == [200, 409], [r.text for r in res]
+    assert next(r for r in res if r.status_code == 409).json()["detail"] == "сделка уже закрыта"
+    assert len([1 for m, p in calls if m == "crm.deal.update"]) == 1 and len(pdfs) == 1
+    with db.pool.connection() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM deal_close WHERE deal_id=1700").fetchone()["n"] == 1
+
+
+def test_sync_does_not_hold_objects(client, monkeypatch):
+    """30.12, № 525: пока сверка объектов ходит на Диск, строки объектов свободны — «Закрыть» её не ждёт."""
+    from artgame import promo, sync_objects
+    setup(client, monkeypatch)
+    seen = []
+
+    def on_drive(conn, o, *a):   # «Диск»: другой запрос в это время меняет объект сделки
+        with db.pool.connection() as c, c.transaction():
+            c.execute("SET LOCAL lock_timeout='500ms'")
+            c.execute("UPDATE objects SET closed_at=now() WHERE id=1700")
+        seen.append(o["id"])
+        return 1
+
+    monkeypatch.setattr(drive, "ensure_folders", on_drive)
+    monkeypatch.setattr(promo, "sync_designs", on_drive)
+    deals = [{"ID": str(i), "TITLE": f"{i} · ШКОЛА — ШЫМКЕНТ", "STAGE_ID": "UC_BMKDS4", "CATEGORY_ID": "0"} for i in (1700, 1701)]
+    new, made, _ = sync_objects.refresh(db.pool, deals, [])
+    assert new == [1701] and made >= 1 and 1701 in seen
