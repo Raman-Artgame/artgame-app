@@ -102,7 +102,7 @@ def test_created_project_folder_marked_for_drive01(monkeypatch):
         posted.append(kw["json"])
         return httpx.Response(200, json={"id": "N%d" % len(posted)}, request=httpx.Request("POST", url))
     monkeypatch.setattr(drive.httpx, "post", post)
-    fid = d.project_folder({"id": 1709, "title": "Белый ветер", "city": "Астана"})
+    fid = d.project_folder({"id": 1709, "title": "Белый ветер", "city": "Астана", "created": "2026-11-22T10:00:00+05:00"})
     month, project = posted
     assert "appProperties" not in month                      # год/месяц — без метки
     assert project["name"] == "1709 · БЕЛЫЙ ВЕТЕР — АСТАНА" and fid == "N2"
