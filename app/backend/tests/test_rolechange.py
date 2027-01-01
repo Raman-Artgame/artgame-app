@@ -136,3 +136,27 @@ def test_head_changed_role_by_hand(client, team):  # noqa: F811
     assert _apply(date(2026, 11, 22)) == 1 and _apply(date(2026, 11, 22)) == 0
     r, k = _row(client, "2026-11", pid)
     assert k["piece"] == 11000 + 15000 and r["pay_rule"] == "month"
+
+
+def test_back_to_acting_pro(client, team):  # noqa: F811
+    """HEAD 01.01: Куаныш и Елизавета — и.о. Про до экзамена: права Про, ставка Главного; декабрь не меняется."""
+    _consts()
+    sql = (Path(__file__).parent.parent / "migrations/220_acting_pro.sql").read_text()
+    pid = _person(client, 7600, "Куанышбек Набибек", "lead_artist")
+    sql = sql.replace("(85,", f"({pid},").replace("2027-01-01", "2026-12-01")
+    _shift(client, 7600, "mural", 29)
+    _plan(pid, "lead_artist", "artist_pro", "2026-12-01")
+    _apply(date(2026, 12, 1))
+    assert _shift(client, 7600, "mural", date(2026, 12, 1))["role_code"] == "artist_pro"
+    for _ in range(2):   # повтор ничего не меняет
+        with db.pool.connection() as c:
+            c.execute(sql)
+    me = client.get("/api/me", headers=hdr(7600)).json()
+    assert me["role_code"] == "artist_pro" and me["acting"] and me["role_main"] == "lead_artist" and me["roles"] == ["lead_artist"]
+    assert _apply(date(2026, 12, 2)) == 0
+    assert _shift(client, 7600, "mural", date(2026, 12, 2))["role_code"] == "lead_artist"
+    _approve(pid)
+    assert _row(client, "2026-12", pid)[1]["piece"] == 40000 and _row(client, "2026-11", pid)[1]["piece"] == 20000
+    # экзамен сдан: HEAD ставит роль в «Команде» — «и.о.» снимается
+    r = client.post(f"/api/people/{pid}", json={"role_code": "artist_pro"}, headers=hdr(1000)).json()
+    assert r["role_code"] == "artist_pro" and r["acting_role"] is None
