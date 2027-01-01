@@ -109,9 +109,9 @@ def test_migration_219_restores_1825(client, team):  # noqa: F811
     assert o["prod_got_at"] and o["prod_due_at"] < o["prod_got_at"] and b["status"] == "recorded"
 
 
-def test_migration_220_restores_1775(client, team):  # noqa: F811
+def test_migration_221_restores_1775(client, team):  # noqa: F811
     from pathlib import Path
-    sql = (Path(__file__).parent.parent / "migrations/220_prod_1775_back.sql").read_text()
+    sql = (Path(__file__).parent.parent / "migrations/221_prod_1775_back.sql").read_text()
     with db.pool.connection() as c:
         c.execute("INSERT INTO objects (id, title, prod_due_at, prod_frozen_at) VALUES (1775, 'KFC', now(), now()) ON CONFLICT (id) DO NOTHING")
         c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, status, uploaded_by, media_type, review, review_note, reviewed_at)

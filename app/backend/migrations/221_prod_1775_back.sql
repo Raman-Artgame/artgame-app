@@ -8,7 +8,7 @@ BEGIN
    WHERE id = 14774 AND object_id = 1775 AND kind = 'media' AND status = 'ready'
      AND review = 'rejected' AND reviewed_by IS NULL AND review_note = 'Оставить в отчётах';
   GET DIAGNOSTICS n = ROW_COUNT;
-  IF n = 0 THEN RAISE NOTICE '220: снятого видео 14774 нет — пропуск'; RETURN; END IF;
+  IF n = 0 THEN RAISE NOTICE '221: снятого видео 14774 нет — пропуск'; RETURN; END IF;
   SELECT at, coalesce((data->>'hours')::numeric, 0) AS hours INTO a FROM audit_log
    WHERE action = 'prod_arrived' AND entity = 'objects' AND entity_id = '1775' ORDER BY at DESC LIMIT 1;
   IF a.at IS NOT NULL THEN
@@ -16,5 +16,5 @@ BEGIN
      WHERE id = 1775 AND prod_got_at IS NULL;
   END IF;
   INSERT INTO audit_log (person_id, action, entity, entity_id, data)
-  VALUES (NULL, 'prod_restore', 'objects', '1775', jsonb_build_object('files', n, 'why', 'миграция 220: сняла автометка'));
+  VALUES (NULL, 'prod_restore', 'objects', '1775', jsonb_build_object('files', n, 'why', 'миграция 221: сняла автометка'));
 END $$;
