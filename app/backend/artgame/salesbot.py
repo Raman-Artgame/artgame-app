@@ -326,7 +326,7 @@ def facts(msgs: list) -> dict:
                     f["city"] = nxt["text"].strip(" .!").title()
     f["service"] = next((s for k, s in SERVICES if k in low), "")
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:м2|м²|кв\.?\s*м|квадрат|метр\w* квадрат)", low) or \
-        re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м|метр)", low)
+        re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м\b|метр)", low)
     if m:
         f["area"] = round(float(m.group(1).replace(",", ".")) * (float(m.group(2).replace(",", ".")) if m.lastindex == 2 else 1), 1)
     m = re.search(r"(?:к|до)\s+(\d{1,2}[./]\d{1,2}|\d{1,2}\s+\w+бр\w*|нов\w+ год\w*|концу \w+|\w+ недел\w*)", low)
@@ -549,9 +549,8 @@ SCHEMA = {"type": "object", "additionalProperties": False,
 def transcript(p: dict, limit: int = 40) -> str:
     who = {"client": "Клиент", "out": "Менеджер", "bot": "Ассистент", "story": "Клиент"}
     lines = []
-    for m in p["msgs"][-limit:]:
-        if m["who"] == "system":
-            continue
+    # сначала убираем служебное, потом режем: «Обращение перенаправлено…» каждые 10 минут вытесняло весь разговор (лид 7351, 30.12)
+    for m in [m for m in p["msgs"] if m["who"] != "system"][-limit:]:
         t = m["text"] or ""
         if m["files"]:
             t = (t + " " + " ".join(f"[{k}]" for k in m["files"])).strip()

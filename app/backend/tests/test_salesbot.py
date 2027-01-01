@@ -668,3 +668,18 @@ def test_draft_for_applicant_has_own_link(client):
     p = sb.parse(hist([("client", "Вы нанимаете сотрудников?", t(30, 12))]))
     r = replydraft.smart(p, sb.facts(p["msgs"]), V, "instagram", t(30, 12, 5), "Анна", "lead", {"ID": "7401"})
     assert r["intent"] == "job" and "?job=art&src=instagram&lead=7401" in r["reply"]
+
+
+def test_transcript_survives_redirect_noise():
+    """Сотня «Обращение перенаправлено…» после разговора (лид 7351, 30.12) не вытесняет слова клиента."""
+    noise = [("system", "Обращение перенаправлено по правилам очереди", t(30, 12, i % 60)) for i in range(100)]
+    p = sb.parse(hist([("client", "Можно узнать подробнее?", t(30, 11))] + noise))
+    assert sb.transcript(p) == "Клиент: Можно узнать подробнее?"
+
+
+def test_picture_size_in_cm_is_not_a_big_object():
+    """«110*140 можно узнать цену» (лид 7417, 30.12) — картина в сантиметрах, а не 15 400 м²."""
+    def area(s):
+        return sb.facts(sb.parse(hist([("client", s, t(30, 12))]))["msgs"]).get("area")
+    assert not area("Вот такую картину 110*140 можно узнать цену за сколько будет?")
+    assert area("стена 3*5 м") == 15 and area("3 на 5 метров") == 15 and area("3х5м.") == 15

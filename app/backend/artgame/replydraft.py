@@ -88,9 +88,10 @@ def draft(p_user: dict, entity: str, eid: int, fresh: bool = False) -> dict:
         if chat_id:
             # Битрикс режет переписку на диалоги: без всей истории старый клиент выглядит новым (30.11 «топорно»)
             try:
-                j = bx.read("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}, fresh=True)
-                if isinstance(j, dict) and isinstance(j.get("result"), dict):
-                    p["msgs"] = replyctx.merge(replyctx.from_dialog(j["result"]), p["msgs"])
+                # листаем мимо «Обращение перенаправлено…»: одна страница в 50 сообщений бывает целиком служебной (лид 7351, 30.12)
+                old = salesbot._history(chat_id)
+                if old:
+                    p["msgs"] = replyctx.merge(old, p["msgs"])
                     p["_full"] = True   # salesbot.with_history второй раз не тянет
             except Exception as ex:  # noqa: BLE001 — нет истории чата: работаем по последнему диалогу
                 print("reply dialog:", str(ex)[:120])
