@@ -30,7 +30,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import bx, chats, constants, db, voice
+from . import bx, chats, constants, db, openline, voice
 from .config import settings
 from .price import FIX_DEF, LEVEL_DEF, PRINT_DEF
 
@@ -219,7 +219,14 @@ def parse(hist: dict) -> dict:
                      "mid": str((params.get("connectorMid") or [""])[0] or ""),
                      "audio": [int(i) for i in fids if str(i).isdigit() and int(i) in audio]})
     msgs.sort(key=lambda x: (x["at"] or datetime.min.replace(tzinfo=timezone.utc), x["id"]))
+    mark = False   # родной Instagram: комментарий — обычное сообщение, а что это комментарий, сказано в системной записи перед ним
+    for m in msgs:
+        if m["who"] == "system":
+            mark = mark or bool(openline.COMMENT.search(m["text"]))
+        elif m["who"] == "client":
+            m["comment"], mark = m["comment"] or mark, False
     name = next((u.get("name") for u in users.values() if u.get("connector")), "") or ""
+    name = "" if name.strip().lower() in ("гость", "guest") else name   # родной Instagram не отдаёт имя: «Здравствуйте, Гость!» не пишем
     return {"msgs": msgs, "wz": wz, "name": name.strip(), "chat_id": int(hist.get("chatId") or 0) or None, "audio": audio}
 
 
@@ -686,6 +693,7 @@ def wz_comment(wz: dict, text: str, ref: str) -> None:
 
 
 SEND_COMMENT = wz_comment   # тесты подменяют
+SEND_LINE = openline.send   # родной Instagram; тесты подменяют
 
 
 def comment_reply(text: str) -> str:
@@ -838,13 +846,17 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     """Один диалог: что сделали (для лога и тестов)."""
     from psycopg.types.json import Jsonb
 
-    from . import notify
+    from . import bxw, notify
     done = []
     ent_id = str((hist.get("chat") or {}).get(str(hist.get("chatId")), {}).get("entityId") or "")
     line = ent_id.split("|")[1] if ent_id.count("|") >= 2 else ""
     if line and line not in LINES:
         return done
     channel = LINES.get(line, "")
+    conn_ = openline.connector(hist)
+    native = conn_ == openline.NATIVE   # Instagram родным коннектором Битрикса — отвечаем через открытую линию, не через Ваззап
+    if conn_.startswith("fbinstagram") and not native:
+        return done   # комментарии к постам отдельным коннектором: бот в них не пишет
     p = parse(hist)
     # INSTAGRAM, только комментарии к постам (HEAD 08.12): в директ не пишем, отвечаем под комментарием смайликами по
     # контексту — один раз на комментарий. Полный ответ бота — только когда клиент сам написал в директ.
@@ -948,7 +960,17 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
 
     def client_send(text: str) -> bool:
         ok, err = False, None
-        if settings.wazzup_key and settings.salesbot_send and p["wz"]:
+        if native:
+            uid = (mop or {}).get("bitrix_user_id")
+            if not settings.salesbot_send or not bxw.enabled() or not uid or not p["chat_id"]:
+                err = "отправка выключена" if not settings.salesbot_send else "нет МОП или чата открытой линии"
+            else:
+                try:
+                    SEND_LINE(d["entity"], d["eid"], p["chat_id"], int(uid), text)
+                    ok = True
+                except Exception as ex:  # noqa: BLE001
+                    err = "Битрикс: " + str(ex)[:280]
+        elif settings.wazzup_key and settings.salesbot_send and p["wz"]:
             try:
                 SEND_CLIENT(p["wz"], text)
                 ok = True
@@ -959,6 +981,15 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         conn.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent, error) VALUES (%s,%s,%s,%s,%s)",
                      (d["sid"], now, text, ok, err))
         return ok
+
+    if native and mop:   # канал сообщает об отказе уже после отправки: МОП узнаёт, что ответ бота клиент не видел
+        lost = openline.undelivered(p["msgs"])
+        if lost and lost["who"] == "bot" and _once(conn, mop["id"], f"sb:lost:{d['sid']}:{lost['id']}"):
+            url = dialog_url(hist)
+            tg(mop["tg_id"], "⚠️ Instagram не доставил ответ бота — клиент его не видел, ответьте сами:\n" +
+               card(p, f, d["entity"], d["eid"], channel) + f"\n\n«{lost['text'][:500]}»",
+               [[{"text": "Открыть диалог", "url": url}]] if url else None)
+            done.append("lost")
 
     if not wait or not last_client:
         # клиент не ждёт. Утром — расклад МОП по диалогам, которые бот вёл ночью
@@ -1072,7 +1103,7 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             done.append("sent" if ok else "draft")
             if not ok and mop and _once(conn, mop["id"], f"sb:draft:{d['sid']}:{int(last_client.timestamp())}"):
                 tg(mop["tg_id"], "🤖 Бот ответил бы клиенту (ответ не ушёл: " +
-                   ("нет ключа Ваззапа" if not settings.wazzup_key else "ошибка отправки") + "):\n" +
+                   ("нет ключа Ваззапа" if not settings.wazzup_key and not native else "ошибка отправки") + "):\n" +
                    card(p, c["facts"], d["entity"], d["eid"], channel) + f"\n\n«{c['reply']}»")
         save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(c.get("handover")))
         if c.get("handover"):

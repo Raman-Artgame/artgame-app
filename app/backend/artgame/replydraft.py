@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import bx, bxw, db, leads, replyctx, salesbot, voice
+from . import bx, bxw, db, leads, openline, replyctx, salesbot, voice
 from .config import settings
 from .work import active
 
@@ -244,8 +244,7 @@ def api_send(entity: str, eid: int, body: SendIn, p: dict = Depends(active)):
         raise HTTPException(409, "HEAD ещё не связал вас с пользователем Битрикса (вкладка «Команда»)")
     err = None
     try:
-        bxw.CALL("imopenlines.crm.message.add", {"CRM_ENTITY_TYPE": entity, "CRM_ENTITY": eid, "USER_ID": uid,
-                                                 "CHAT_ID": chat_id, "MESSAGE": text})
+        openline.send(entity, eid, chat_id, int(uid), text)
     except Exception as ex:  # noqa: BLE001
         err = str(ex)[:300]
     with db.pool.connection() as conn:
