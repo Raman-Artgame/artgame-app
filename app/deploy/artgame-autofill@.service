@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: карточка лида и сделки из звонков и переписки (HEAD 03.12) (%i)
+
+[Service]
+Type=oneshot
+User=artgame-app
+WorkingDirectory=/srv/artgame-app/%i/backend
+EnvironmentFile=/etc/artgame-app/%i.env
+ExecStart=/srv/artgame-app/%i/venv/bin/python -m artgame.autofill
+TimeoutStartSec=540

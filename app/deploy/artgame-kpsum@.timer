@@ -1,0 +1,9 @@
+[Unit]
+Description=ARTGAME: сумма из файла КП раз в час (%i)
+
+[Timer]
+OnBootSec=9min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

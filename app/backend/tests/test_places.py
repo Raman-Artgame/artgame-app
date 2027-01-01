@@ -88,3 +88,35 @@ def test_db_board_values_and_download(placed):
     r = placed.get(u)
     assert r.content == b"%PDF-1" and "attachment" in r.headers["content-disposition"]
     assert pid
+
+
+def test_acting_opens_senior_place(placed):
+    """HEAD 22.11: у и.о. Главного (Ангелина) «Книга главного» была белым экраном — место видно в списке, а ссылка давала 403."""
+    ids = setup_people(placed)
+    placed.post(f"/api/people/{ids[2000]}", json={"acting_role": "print_master"}, headers=hdr(1000))
+    mine = {p["code"]: p["url"] for p in placed.get("/api/places", headers=hdr(2000)).json()}
+    assert set(mine) == {"art", "print"}
+    r = placed.get(mine["print"])
+    assert r.status_code == 200 and "секретный-текст-42" in r.text
+    # нет доступа — не пустой экран, а понятная страница
+    bad = placed.get(mine["art"].replace("/p/art/", "/p/dz/"))
+    assert bad.status_code == 403 and "Раздел не открылся" in bad.text and bad.headers["content-type"].startswith("text/html")
+
+
+def test_offline_list_and_kp_script(placed, tmp_path):
+    """Планшет без сети (HEAD 04.12): список файлов места для «Скачать для работы без сети»; на месте МОП — конструктор «Своё КП»."""
+    setup_people(placed)
+    art = placed.get("/api/places", headers=hdr(2000)).json()[0]["url"]
+    base = art.rsplit("/", 1)[0]
+    r = placed.get(base + "/_list").json()
+    assert r["files"] == ["img/a.jpg"] and r["bytes"] > 0
+    assert placed.get(base.replace("/p/art/", "/p/print/") + "/_list").status_code == 403
+    assert "/api/p/_kp.js" not in placed.get(art).text   # «Своё КП» — только у МОП
+    src = tmp_path / "src" / "mop"
+    src.mkdir(parents=True)
+    (src / "index.html").write_text("<html><head><title>mop</title></head><body><section id='kpgen'></section></body></html>")
+    pack_places.pack(src, "mop", KEY)
+    mop = next(p for p in placed.get("/api/places", headers=hdr(1000)).json() if p["code"] == "mop")
+    assert "/api/p/_kp.js" in placed.get(mop["url"]).text
+    js = placed.get("/api/p/_kp.js")
+    assert js.status_code == 200 and "Своё КП" in js.text

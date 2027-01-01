@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: подборка трендов по понедельникам в 07:00 по Астане (%i)
+
+[Timer]
+OnCalendar=Mon *-*-* 07:00:00 Asia/Almaty
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=ARTGAME: лёгкие копии видео раз в минуту (%i)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
