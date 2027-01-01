@@ -477,12 +477,34 @@ def _ready(cid: str, tries: int = 20):
     raise RuntimeError("Threads долго обрабатывает видео — попробую в следующий раз")
 
 
+LATE_FROM, LATE_TO = SLOTS[0], "21:00"     # опоздавшие — только днём
+LATE_GAP = 4                               # и не ближе стольких часов к другому посту
+
+
+def _due(conn, now: datetime) -> list[dict]:
+    """Что выпустить сейчас. Сегодняшние — в своё время. Опоздавшие (утверждены после даты плана) — по одному в день, старые первыми,
+    не впритык к другим: 29.12 HEAD утвердил четыре прошлых поста, и они вышли разом."""
+    sql = "SELECT id, caption, file_ids FROM mkt_posts WHERE channel='threads' AND status='approved' AND ext_id IS NULL AND pub_error IS NULL AND "
+    due = conn.execute(sql + "plan_date = %s AND coalesce(at_time, '00:00') <= %s ORDER BY at_time, id LIMIT 5",
+                       (now.date(), now.strftime("%H:%M"))).fetchall()
+    if due or not LATE_FROM <= now.strftime("%H:%M") <= LATE_TO:
+        return due
+    gap = timedelta(hours=LATE_GAP)
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if conn.execute("""SELECT 1 FROM mkt_posts WHERE channel='threads' AND (published_at > %s
+                       OR (published_at >= %s AND plan_date < %s)) LIMIT 1""", (now - gap, day, now.date())).fetchone():
+        return []
+    soon = (now + gap).strftime("%H:%M") if (now + gap).date() == now.date() else "23:59"
+    if conn.execute("SELECT 1 FROM mkt_posts WHERE channel='threads' AND status='approved' AND ext_id IS NULL AND pub_error IS NULL "
+                    "AND plan_date = %s AND at_time <= %s LIMIT 1", (now.date(), soon)).fetchone():
+        return []                                # скоро сегодняшний по плану — он важнее
+    return conn.execute(sql + "plan_date < %s ORDER BY plan_date, at_time, id LIMIT 1", (now.date(),)).fetchall()
+
+
 def publish(now: datetime | None = None) -> list[int]:
     now = (now or datetime.now(timezone.utc)).astimezone(TZ)
     with db.pool.connection() as conn:
-        due = conn.execute("""SELECT id, caption, file_ids FROM mkt_posts WHERE channel='threads' AND status='approved' AND ext_id IS NULL AND pub_error IS NULL
-                              AND (plan_date < %s OR (plan_date = %s AND coalesce(at_time, '00:00') <= %s)) ORDER BY plan_date, at_time, id LIMIT 5""",
-                           (now.date(), now.date(), now.strftime("%H:%M"))).fetchall()
+        due = _due(conn, now)
     if not due or TAPI is tapi and not has_token():
         return []
     made, done = [], []
