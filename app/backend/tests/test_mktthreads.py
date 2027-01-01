@@ -140,7 +140,8 @@ def test_connect_and_media(client, monkeypatch):
         return {"status": "FINISHED", "permalink": "https://www.threads.com/@artgame.kz/post/y"}
     monkeypatch.setattr(mktthreads, "TAPI", tapi)
     monkeypatch.setattr(mktthreads, "WAIT", 0)
-    assert len(mktthreads.publish()) == 1
+    noon = datetime.now(mktthreads.TZ).replace(hour=14, minute=0)          # опоздавший выходит днём
+    assert len(mktthreads.publish(noon)) == 1
     posts = [p for _, path, p in calls if path == "me/threads"]
     assert posts[0]["media_type"] == "IMAGE" and posts[0]["is_carousel_item"] == "true" and "/api/files/" in posts[0]["image_url"] and "sig=" in posts[0]["image_url"]
     assert posts[1]["media_type"] == "VIDEO" and posts[1]["video_url"].startswith("http")
@@ -341,3 +342,35 @@ def test_no_same_photos(client, monkeypatch, week0712):
     assert posts["Опять кафе"]["files"] == [] and posts["Опять кафе"]["caption"] == "Мысль"
     assert [k for k, _ in calls] == ["threads_plan", "threads_post", "threads_post"]
     assert sum(b["type"] == "image" for b in calls[1][1]) == 2 and "не фасад" in calls[2][1][-1]["text"]
+
+
+def test_late_posts_one_a_day(client):
+    """29.12 четыре поста, утверждённые после своей даты, вышли разом. Теперь опоздавшие — по одному в день, сегодняшние — в своё время."""
+    client.post("/api/register", json={"full_name": "Раман Холопов"}, headers=hdr(1000))
+    at = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=mktthreads.TZ)  # noqa: E731
+    with db.pool.connection() as c:
+        hid = c.execute("SELECT id FROM people WHERE tg_id=1000").fetchone()["id"]
+
+        def put(d, t):
+            return c.execute("""INSERT INTO mkt_posts (title, channel, kind, plan_date, at_time, caption, status, author_id)
+                                VALUES ('x', 'threads', 'post', %s, %s, 'x', 'approved', %s) RETURNING id""", (date(2026, 12, d), t, hid)).fetchone()["id"]
+
+        def due(now):
+            return [r["id"] for r in mktthreads._due(c, now)]
+
+        def out(pid, now):
+            c.execute("UPDATE mkt_posts SET status='published', ext_id='e', published_at=%s WHERE id=%s", (now, pid))
+        a, b, d_, today = put(21, "12:30"), put(25, "19:00"), put(26, "12:30"), put(29, "19:00")
+        assert due(at(29, 3)) == [] and due(at(29, 22)) == [today]       # ночью опоздавшие не выходят
+        assert due(at(29, 12, 40)) == [a]                                # старый первым и один
+        out(a, at(29, 12, 40))
+        assert due(at(29, 12, 50)) == [] and due(at(29, 18)) == []       # второй опоздавший сегодня — нет
+        assert due(at(29, 19)) == [today]
+        out(today, at(29, 19))
+        morning = put(30, "12:30")
+        assert due(at(30, 12, 30)) == [morning]                          # сначала сегодняшний
+        out(morning, at(30, 12, 30))
+        assert due(at(30, 15)) == [] and due(at(30, 16, 40)) == [b]      # опоздавший — через 4 часа
+        out(b, at(30, 16, 40))
+        put(31, "19:00")
+        assert due(at(31, 16)) == [] and due(at(31, 13)) == [d_]         # впритык к вечернему не ставим

@@ -359,6 +359,8 @@ def test_artamonov_account_until_year_end(client, monkeypatch):
     acc = {a["code"]: a for a in full["pay"]["accounts"]}
     assert acc["artamonov"]["title"] == "ИП Артамонов" and acc["artamonov"]["valid_until"] == "2026-12-31" and acc["kaspi"]["valid_until"] is None
     today = dm.datetime.now(dm.TZ).date()
+    with db.pool.connection() as c:              # срок настоящего счёта уже прошёл (31.12.2026) — «последний день» ставим сегодня
+        c.execute("UPDATE fin_accounts SET valid_until=%s WHERE code='artamonov'", (today,))
     pay = {"client_uid": uid(), "amount": 60000, "op_date": str(today), "account": "artamonov", "receipt": JPG}
     r = client.post("/api/bx/deals/1611/payment", json=pay, headers=hdr(6000))
     assert r.status_code == 200, r.text

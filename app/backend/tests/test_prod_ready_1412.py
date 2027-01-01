@@ -107,3 +107,20 @@ def test_migration_219_restores_1825(client, team):  # noqa: F811
         b = c.execute("SELECT status FROM prod_bonus WHERE object_id=1825").fetchone()
     assert r == {14894: "pending", 14895: "rejected"}   # решение человека не тронули
     assert o["prod_got_at"] and o["prod_due_at"] < o["prod_got_at"] and b["status"] == "recorded"
+
+
+def test_migration_221_restores_1775(client, team):  # noqa: F811
+    from pathlib import Path
+    sql = (Path(__file__).parent.parent / "migrations/221_prod_1775_back.sql").read_text()
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO objects (id, title, prod_due_at, prod_frozen_at) VALUES (1775, 'KFC', now(), now()) ON CONFLICT (id) DO NOTHING")
+        c.execute("""INSERT INTO files (id, client_uid, object_id, kind, name, mime, size, drive_id, status, uploaded_by, media_type, review, review_note, reviewed_at)
+                     VALUES (14774, %s, 1775, 'media', 'a.mov', 'video/quicktime', 5, 'd14774', 'ready', %s, 'video', 'rejected', 'Оставить в отчётах', now())""",
+                  (str(uuid.uuid4()), team[2000]))
+        c.execute("INSERT INTO audit_log (action, entity, entity_id, data) VALUES ('prod_arrived', 'objects', '1775', '{\"hours\": 72.1}')")
+        c.execute(sql)
+        c.execute(sql)
+        o = c.execute("SELECT prod_got_at, prod_due_at, prod_frozen_at FROM objects WHERE id=1775").fetchone()
+        assert c.execute("SELECT review FROM files WHERE id=14774").fetchone()["review"] == "pending"
+        assert c.execute("SELECT count(*) AS n FROM audit_log WHERE action='prod_restore' AND entity_id='1775'").fetchone()["n"] == 1
+    assert o["prod_got_at"] > o["prod_due_at"] and o["prod_frozen_at"] is None

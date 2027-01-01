@@ -2,7 +2,7 @@
 import uuid
 
 from conftest import hdr
-from test_dual_role import _shift
+from test_dual_role import _shift, past_day
 from test_files import JPEG
 from test_production import VALS, Copying, team  # noqa: F401
 
@@ -10,7 +10,7 @@ from artgame import db
 
 
 def test_weekly_payouts(client, team):  # noqa: F811
-    s = _shift(client, 2000, "mural", 3)                                                   # саппорт
+    s = _shift(client, 2000, "mural", past_day())                                                   # саппорт
     client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
     e = client.post("/api/expenses", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural", "category": "paint",
                                            "amount": 4500, "paid_by": "own"}, headers=hdr(5000)).json()   # художник, свои деньги
@@ -41,7 +41,7 @@ def test_weekly_payouts(client, team):  # noqa: F811
     client.post("/api/fin/weekly/pay", json={"client_uid": str(uuid.uuid4()), "payee_id": sup["payee_id"], "account": "kaspi",
                                              "op_date": w["monday"], "amount": sup["total"]}, headers=hdr(1000))
     assert client.get("/api/fin/weekly", headers=hdr(1000)).json()["rows"] == []
-    my = client.get("/api/fin/my?ym=2026-11", headers=hdr(2000)).json()
+    my = client.get(f"/api/fin/my?ym={past_day():%Y-%m}", headers=hdr(2000)).json()
     assert my["paid"] == VALS["pay.support.shift"] and my["left"] == 0
     with db.pool.connection() as c:
         assert c.execute("SELECT count(*) n FROM fin_accruals").fetchone()["n"] == 0   # расчёт онлайн, ничего не пишет
@@ -55,7 +55,7 @@ def test_trip_costs_and_receipt(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         c.execute("INSERT INTO constants_versions (checksum, values) VALUES (%s, %s)",
                   ("t2", Jsonb({k: {"value": str(v), "status": "Утверждено", "who": "head"} for k, v in {**VALS, "pay.trip_food": 3000}.items()})))
-    s = _shift(client, 2000, "mural", 3)
+    s = _shift(client, 2000, "mural", past_day())
     client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
     d = client.get("/api/objects/731/trip-costs", headers=hdr(3000)).json()
     assert d["can_edit"] and not d["on"] and [i["code"] for i in d["items"]][:2] == ["lodging", "trip_road"]
@@ -162,8 +162,9 @@ def test_kpi_tiles_detail(client, team, monkeypatch):
 
 def test_weekly_paid_earlier(client, team):  # noqa: F811
     """HEAD 20.11: в понедельник заплатили мимо приложения, потом добавились смены — вносим прошлую выплату, остаток — на следующий."""
+    was = str(past_day(25))                                     # выплата мимо приложения — в прошлом месяце
     for _ in range(2):
-        s = _shift(client, 2000, "mural", 3)
+        s = _shift(client, 2000, "mural", past_day())
         client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
     e1, e2 = [client.post("/api/expenses", json={"client_uid": str(uuid.uuid4()), "object_id": 731, "zone_code": "mural", "category": "paint",
                                                   "amount": a, "paid_by": "own"}, headers=hdr(5000)).json() for a in (3000, 1500)]
@@ -173,14 +174,14 @@ def test_weekly_paid_earlier(client, team):  # noqa: F811
     rows = {r["person_id"]: r for r in w["rows"]}
     sup, art = rows[team[2000]], rows[team[5000]]
     shift = VALS["pay.support.shift"]
-    body = {"client_uid": str(uuid.uuid4()), "payee_id": sup["payee_id"], "account": "kaspi", "op_date": "2026-11-16", "earlier": True}
+    body = {"client_uid": str(uuid.uuid4()), "payee_id": sup["payee_id"], "account": "kaspi", "op_date": was, "earlier": True}
     assert client.post("/api/fin/weekly/pay", json={**body, "amount": 2 * shift + 1}, headers=hdr(1000)).status_code == 409   # больше, чем к выплате
     assert client.post("/api/fin/weekly/pay", json={**body, "amount": shift}, headers=hdr(1000)).json()["paid"] == shift
     w = client.get("/api/fin/weekly", headers=hdr(1000)).json()
     assert next(r for r in w["rows"] if r["person_id"] == team[2000])["total"] == shift          # осталось за вторую смену
-    assert any("внесено позже" in (x["note"] or "") and str(x["op_date"]) == "2026-11-16" for x in w["paid"])
+    assert any("внесено позже" in (x["note"] or "") and str(x["op_date"]) == was for x in w["paid"])
     # не саппорт: только чеки целиком, от старых к новым
-    ab = {"client_uid": str(uuid.uuid4()), "payee_id": art["payee_id"], "account": "kaspi", "op_date": "2026-11-16", "earlier": True}
+    ab = {"client_uid": str(uuid.uuid4()), "payee_id": art["payee_id"], "account": "kaspi", "op_date": was, "earlier": True}
     r = client.post("/api/fin/weekly/pay", json={**ab, "amount": 2000}, headers=hdr(1000))
     assert r.status_code == 409 and "3 000" in r.json()["detail"]
     assert client.post("/api/fin/weekly/pay", json={**ab, "amount": 3000}, headers=hdr(1000)).json()["paid"] == 3000
