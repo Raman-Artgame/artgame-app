@@ -53,6 +53,11 @@ def test_crew_limit_and_more(client, team, monkeypatch):  # noqa: F811
     from datetime import date, timedelta   # не 3–4 ноября: перерасход смотрит смены за 30 дней (тест упал 04.12)
     _shift(client, 5000, "mural", date.today() - timedelta(days=3))
     _shift(client, 2000, "mural", date.today() - timedelta(days=2))
+    # отменённая смена — не работа: в перерасход не входит (HEAD 01.01.2027, YAKUZA 9,2 вместо 4,4)
+    _shift(client, 2000, "mural", date.today() - timedelta(days=4))
+    from artgame import db
+    with db.pool.connection() as conn:
+        conn.execute("UPDATE shifts SET status='cancelled' WHERE id=(SELECT max(id) FROM shifts WHERE object_id=731)")
     over = client.get("/api/head/pulse", headers=hdr(1000)).json()["shifts_over"]
     assert [x["id"] for x in over] == [731] and "смен 2 из 1" in over[0]["title"]
     assert client.get("/api/objects/731/crew", headers=hdr(3000)).json()["limit"]["shifts"] == {"norm": 1.0, "done": 2, "hours": 20.0, "per": 10.0, "over": True}

@@ -56,7 +56,7 @@ def state(conn, oid: int) -> dict:
     extra = conn.execute("SELECT coalesce(sum(n), 0) AS n FROM crew_more WHERE object_id=%s AND status='approved'", (oid,)).fetchone()["n"]
     used = conn.execute("""SELECT count(*) AS n FROM object_crew c JOIN people pe ON pe.id=c.person_id
                            WHERE c.object_id=%s AND pe.status='active'""", (oid,)).fetchone()["n"]
-    hours = float(conn.execute(f"SELECT coalesce(sum({HOURS.format(a='')}), 0) AS h FROM shifts WHERE object_id=%s AND status <> 'rejected'",
+    hours = float(conn.execute(f"SELECT coalesce(sum({HOURS.format(a='')}), 0) AS h FROM shifts WHERE object_id=%s AND status NOT IN ('rejected', 'cancelled')",
                                (oid,)).fetchone()["h"])
     per = shift_len(conn)
     done = as_shifts(hours, per)
@@ -124,7 +124,7 @@ def shifts_over(conn) -> list[dict]:
     """Объекты, где отработанных смен больше нормы (HEAD 30.11) — смены не блокируем; HEAD 01.12: принять или спросить куратора ГИП."""
     out, per = [], shift_len(conn)
     for o in conn.execute(f"""SELECT o.id, o.title, o.gip_person_id, o.gip2_person_id, coalesce(sum({HOURS.format(a='s.')}), 0) AS hours, a.asked_at
-                             FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status <> 'rejected'
+                             FROM objects o JOIN shifts s ON s.object_id=o.id AND s.status NOT IN ('rejected', 'cancelled')
                              LEFT JOIN shifts_over_ack a ON a.object_id=o.id
                              WHERE o.status='active' AND o.id > 0 AND a.accepted_at IS NULL GROUP BY o.id, o.title, a.asked_at
                              HAVING max(s.started_at) > now() - interval '30 days'""").fetchall():

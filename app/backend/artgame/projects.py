@@ -97,7 +97,7 @@ def projects(p: dict, fresh: bool = False) -> dict:
             per = shift_len(conn)
             for r in conn.execute(f"""SELECT object_id, count(*) AS n, coalesce(sum({HOURS.format(a='')}), 0) AS hours,
                                             coalesce(sum(area_m2), 0) AS m2, max(started_at) AS last
-                                     FROM shifts WHERE object_id = ANY(%s) AND status <> 'rejected' GROUP BY object_id""", (ids,)).fetchall():
+                                     FROM shifts WHERE object_id = ANY(%s) AND status NOT IN ('rejected', 'cancelled') GROUP BY object_id""", (ids,)).fetchall():
                 done[r["object_id"]] = r
             for r in conn.execute("""SELECT DISTINCT s.object_id, pe.full_name FROM shifts s JOIN people pe ON pe.id = s.person_id
                                      WHERE s.object_id = ANY(%s) AND s.status <> 'rejected' AND s.started_at > now() - interval '4 days'
