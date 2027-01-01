@@ -104,8 +104,19 @@ def story(text: str) -> tuple[bool, str] | None:
     return (not STORY_ASK.search(rest)), f"(ответ на сторис) {rest}".strip()
 
 
-JOB = re.compile(r"ваканси|ищу работу|ищете (?:художник|сотрудник|мастер)|возьмёте на работу|возьмете на работу|"
-                 r"требуются|нужны (?:художник|сотрудник)|хочу (?:у вас )?работать|резюме|портфолио.*работ|подработ", re.I)
+# Соискатель (лид 7401, 29.12: «Вы нанимаете сотрудников?» → «бот не понял ответ»). Здесь — только однозначные фразы; остальное
+# решает ИИ (job=true). «Нам нужны художники для кафе», «требуется роспись», «пришлите портфолио работ» — это клиент, не соискатель.
+_WHO = r"(?:художни|сотрудни|работни|мастер|люд(?:ей|и)|персонал|дизайнер|менеджер|оператор|помощни|маляр|саппорт|видеограф|монтаж[её]р)"
+JOB = re.compile(r"ваканси|ищу (?:работу|подработк)|резюме|подработк|стажиров|пройти практику|трудоустро|"
+                 r"(?:нанима|набира)(?:ете|ешь)|(?:вед[её]те|идёт|идет|открыт\w*|есть) (?:ли )?(?:у вас )?набор|"
+                 r"(?:ищете|бер[её]те|принимаете)(?: ли)?(?: вы)?(?: к себе)?(?: новых)? " + _WHO + r"|"
+                 r"(?:возьм[её]те|бер[её]те|принимаете|возьмите|примите)(?: ли)?(?: \w+){0,2} (?:на работу|в (?:вашу )?команду)|"
+                 r"(?:вам|у вас)(?: \w+){0,2} (?:нужны|требуются|не нужны)(?: ли)?(?: \w+)? " + _WHO + r"|"
+                 r"(?:нужны|требуются) ли(?: вам| у вас)?(?: \w+)? " + _WHO + r"|"
+                 r"(?:хочу|хотел\w*(?: бы)?|хотим|могу|можно|можем)(?: ли)?(?: мы| я)?(?: бы)? (?:у вас |к вам )(?:работать|поработать|устроиться|на работу)|"
+                 r"устроиться (?:к вам|на работу)|(?:хочу|хотел\w*(?: бы)?|можно)(?: \w+)? (?:к вам )?в (?:вашу )?команду|"
+                 r"есть (?:ли )?(?:у вас )?работа для|"
+                 r"жұмыс (?:іздеп|іздейм|керек пе|бар ма)|жумыс (?:издеп|издейм|бар ма)|жұмысқа (?:ал|орналас|тұр)|жумыска (?:ал|орналас|тур)", re.I)
 
 
 # ---------- значения и время ----------
@@ -315,7 +326,7 @@ def facts(msgs: list) -> dict:
                     f["city"] = nxt["text"].strip(" .!").title()
     f["service"] = next((s for k, s in SERVICES if k in low), "")
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:м2|м²|кв\.?\s*м|квадрат|метр\w* квадрат)", low) or \
-        re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м|метр)", low)
+        re.search(r"(\d+(?:[.,]\d+)?)\s*(?:на|x|х|×|\*)\s*(\d+(?:[.,]\d+)?)\s*(?:м\b|метр)", low)
     if m:
         f["area"] = round(float(m.group(1).replace(",", ".")) * (float(m.group(2).replace(",", ".")) if m.lastindex == 2 else 1), 1)
     m = re.search(r"(?:к|до)\s+(\d{1,2}[./]\d{1,2}|\d{1,2}\s+\w+бр\w*|нов\w+ год\w*|концу \w+|\w+ недел\w*)", low)
@@ -349,6 +360,14 @@ def job_kind(low: str) -> str:
 
 
 JOB_TITLE = {"art": "Художник", "print": "Печать", "design": "Дизайнер", "video": "Видео", "mop": "Продажи"}
+
+
+JOB_SENT = re.compile(r"[?&]job=\w+")   # анкета в переписке уже есть (бот или МОП)
+
+
+def job_text(link: str) -> str:
+    return ("Здравствуйте! Спасибо за интерес к работе в ARTGAME. Заполните, пожалуйста, анкету — 5–7 минут, с фото "
+            f"ваших работ: {link} Мы посмотрим и ответим в течение 2 дней.")
 
 
 def job_link(kind: str, channel: str, lead: int | None = None) -> str:
@@ -501,7 +520,7 @@ SYSTEM = """Ты — ассистент студии росписи ARTGAME (К�
 - Передай менеджеру (handover=true, ответ: «передал менеджеру, он ответит КОГДА», в next — короткий итог диалога), если: просят звонок или встречу, прислали пропущенный звонок; скидку, торг, «дорого» во второй раз, наличные, без НДС; договор, счёт, реквизиты, оплату, аванс, точную сумму; жалоба, перенос, претензия, гарантийный случай; клиент злится; нестандарт — фасад, высота больше 4 м, другой город, срок меньше 3 дней; крупный объект (от ~100 м² или бюджет от 1 млн); клиент СОГЛАСИЛСЯ на цену или эскиз («да», «устраивает», «давайте») — менеджер фиксирует шаг в тот же час; сложный рисунок на потолке; повторный клиент; вопрос не про наши услуги.
 - «Дорого» в первый раз — «На какую сумму рассчитываете? Подберём под бюджет» и варианты дешевле (печать на стене, меньше площадь, проще стиль, готовые рисунки по фикс-цене). Сумму не меняй.
 - Пропущенный звонок от клиента — «От вас был пропущенный звонок, подскажите, чем можем помочь?» и handover=true.
-- Если пишут про работу или вакансию — handover=false, job=true, ответ не пиши (его отправит система).
+- Человек сам хочет работать у нас («вы нанимаете?», «можем ли мы с другом присоединиться к вам», «я студент-художник, возьмёте?», практика, стажировка) — handover=false, job=true, ответ не пиши (анкету отправит система). Клиент, которому нужны наши художники («нужен художник расписать кафе», «пришлите портфолио»), и предложения партнёров, рекламы, поставщиков — job=false. Не уверен — job=false.
 - Вопрос необычный или сложный, в скриптах и правилах ответа нет, или ты не уверен — не выдумывай: handover=true, клиенту «передал менеджеру, он ответит КОГДА», в reason — почему, в next — что менеджеру ответить.
 - Не дезинформируй (HEAD 03.12: «по делу и не дезинформировал»): цены, сроки, условия, гарантию, адреса, что входит в работу и что мы умеем — говори ТОЛЬКО то, что есть в этих правилах, скриптах, шпаргалке и блоке «Сейчас». Чего там нет — не придумывай и не угадывай: handover=true, клиенту «уточню у менеджера, он ответит КОГДА», в reason — чего не хватило. Не обещай за менеджера (сроки, скидки, бесплатный эскиз, выезд). Отвечай на то, что клиент спросил, коротко, без воды.
 - Цифры (ЦЕНА, ВЫЕЗД) — ориентир, а не окончательная цена (HEAD 03.12: «значения использовать мягко»): всегда «от», «ориентировочно», «в среднем» и добавляй, что точную сумму менеджер посчитает после фото, размеров или замера — по факту она бывает другой (сложность рисунка, высота, поверхность, сроки). Не называй итоговую сумму и не складывай свои расчёты.
@@ -530,9 +549,8 @@ SCHEMA = {"type": "object", "additionalProperties": False,
 def transcript(p: dict, limit: int = 40) -> str:
     who = {"client": "Клиент", "out": "Менеджер", "bot": "Ассистент", "story": "Клиент"}
     lines = []
-    for m in p["msgs"][-limit:]:
-        if m["who"] == "system":
-            continue
+    # сначала убираем служебное, потом режем: «Обращение перенаправлено…» каждые 10 минут вытесняло весь разговор (лид 7351, 30.12)
+    for m in [m for m in p["msgs"] if m["who"] != "system"][-limit:]:
         t = m["text"] or ""
         if m["files"]:
             t = (t + " " + " ".join(f"[{k}]" for k in m["files"])).strip()
@@ -629,11 +647,12 @@ def compose(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str = "
     """→ {reply, handover, summary, next, facts, source}. ИИ, если есть ключ; иначе (или при сбое) — шаги скрипта.
     mop — имя менеджера: черновик от его имени (приложение, «Ответ клиенту»)."""
     first = not any(m["who"] in ("bot", "out") for m in p["msgs"])
-    if settings.anthropic_key:
+    # Лид без переписки (звонок, заявка с сайта): писать не о чем, пустое сообщение Claude отклоняет с ошибкой 400 (30.12)
+    if settings.anthropic_key and transcript(p).strip():
         try:
             j = ai_reply(with_history(p), f, v, channel, now, mop)
             ff = {**f, **{k: x for k, x in (j.get("facts") or {}).items() if x not in ("", 0, None, False)}}
-            if big(ff) and not j.get("handover"):   # правило 3.2 сильнее ИИ
+            if big(ff) and not j.get("handover") and not j.get("job"):   # правило 3.2 сильнее ИИ
                 raise RuntimeError("big")
             return {**j, "facts": ff, "source": "ai"}
         except Exception as ex:  # noqa: BLE001
@@ -890,12 +909,16 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
 
     hint_key = int(last_client.timestamp()) if last_client else 0
 
+    _made: list = []
+
     def compose_once() -> dict:
         """Ответ по диалогу один раз на каждое новое сообщение клиента: подсказки 10/30/120 мин берут готовый."""
         h = (st.get("hint") if st else None) or {}
         if h.get("w") == hint_key and isinstance(h.get("c"), dict):
             return h["c"]
-        return compose(p, f, v, channel, now)
+        if not _made:
+            _made.append(compose(p, f, v, channel, now))
+        return _made[0]
 
     def remember(c: dict) -> None:
         conn.execute("UPDATE salesbot_dialogs SET hint=%s WHERE session_id=%s", (Jsonb({"w": hint_key, "c": c}), d["sid"]))
@@ -954,27 +977,47 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     if st and st["stopped"] and last_mop and st["updated_at"] and last_mop > st["updated_at"]:
         st = {**dict(st), "stopped": False}   # МОП подключился после передачи — со следующей ночи бот снова помогает
 
-    # ВАКАНСИЯ — всегда сам (HEAD 30.11)
-    if f.get("job") and st and (st["facts"] or {}).get("job"):
-        return done   # соискателю анкета уже ушла
-    if f.get("job"):
+    # ВАКАНСИЯ — всегда сам (HEAD 30.11). Узнаём по фразам (facts.job), остальное — ИИ (ai_job), до передачи менеджеру.
+    def vacancy() -> list[str]:
         low = " ".join(m["text"].lower() for m in p["msgs"] if m["who"] == "client")
         kind = job_kind(low)
-        if fresh >= TYPING_SEC and not any(r["sent_at"] and r["sent_at"] >= last_client for r in mine):
-            text = ("Здравствуйте! Спасибо за интерес к работе в ARTGAME. Заполните, пожалуйста, анкету — 5–7 минут, с фото "
-                    f"ваших работ: {job_link(kind, channel, d['eid'] if d['entity'] == 'lead' else None)} Мы посмотрим и ответим в течение 2 дней.")
-            if not client_send(text) and mop and _once(conn, mop["id"], f"sb:job:{d['sid']}"):
-                tg(mop["tg_id"], f"👷 Соискатель {p['name'] or ''} ({channel}): анкета не ушла сама, отправьте ему:\n\n{text}")
-            col = ""
-            if d["entity"] == "lead":
-                try:
-                    col = lead_to_vacancy(d["eid"], p["name"], f.get("city", ""), kind)
-                except Exception as ex:  # noqa: BLE001
-                    print("salesbot vacancy:", ex)
-            save(facts={**f, "job": kind, "job_name": p["name"] or "", "job_at": now.isoformat()}, summary=f"соискатель ({JOB_TITLE.get(kind)}), анкета отправлена" +
-                 (f", лид в «{col}»" if col else ""), stopped=True)
-            done.append("vacancy")
+        given = any(m["who"] in ("out", "bot") and JOB_SENT.search(m["text"]) for m in p["msgs"])   # МОП уже дал анкету сам
+        if not given and (fresh < TYPING_SEC or any(r["sent_at"] and r["sent_at"] >= last_client for r in mine)):
+            return done
+        if not given:
+            text = job_text(job_link(kind, channel, d["eid"] if d["entity"] == "lead" else None))
+            # старое сообщение (до запуска или после простоя бота) — клиенту не пишем, текст отдаём МОП
+            ok = fresh <= FRESH_MIN * 60 and client_send(text)
+            if not ok and mop and _once(conn, mop["id"], f"sb:job:{d['sid']}"):
+                tg(mop["tg_id"], f"👷 Соискатель {p['name'] or ''} ({channel}), {'лид' if d['entity'] == 'lead' else 'сделка'} № {d['eid']}: "
+                                 f"анкета не ушла сама, отправьте ему:\n\n{text}")
+        col = ""
+        if d["entity"] == "lead" and not given:   # анкету дал МОП — колонку он выбирает сам
+            try:
+                col = lead_to_vacancy(d["eid"], p["name"], f.get("city", ""), kind)
+            except Exception as ex:  # noqa: BLE001
+                print("salesbot vacancy:", ex)
+        save(facts={**f, "job": kind, "job_name": p["name"] or "", "job_at": now.isoformat()}, summary=f"соискатель ({JOB_TITLE.get(kind)}), " +
+             ("анкету отправил МОП" if given else "анкета отправлена" if ok else "анкета — у МОП на отправку") +
+             (f", лид в «{col}»" if col else ""), stopped=True)
+        done.append("vacancy:given" if given else "vacancy" if ok else "vacancy:mop")
         return done
+
+    def ai_job() -> bool:
+        """Перед «передал менеджеру»: не соискатель ли это (ИИ, один раз на сообщение клиента). Только лиды, где человек ещё не писал."""
+        if not settings.anthropic_key or d["entity"] != "lead" or engaged():
+            return False
+        c = compose_once()
+        if c.get("job"):
+            return True
+        save()
+        remember(c)
+        return False
+
+    if st and (st["facts"] or {}).get("job"):
+        return done   # соискателю анкета уже ушла
+    if f.get("job"):
+        return vacancy()
 
     # Отказ или «спасибо, хорошо» — клиенту бот не пишет ни днём, ни ночью (Ануар 04.12). При отказе МОП — одна заметка.
     if refused(p["msgs"]):
@@ -1007,6 +1050,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
         if engaged():
             return done   # клиент в работе у человека — утром ответит он
         kind, why = triage(p, f)
+        if kind and ai_job():
+            return vacancy()
         if kind:
             text = (f"Спасибо! Ваш проект передаю руководителю, он свяжется с вами {next_open(v, now)}." if kind == "hot" else
                     f"Спасибо за вопрос! Передал его менеджеру, он ответит {next_open(v, now)}.")
@@ -1016,9 +1061,9 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=True)
             timeline(d["entity"], d["eid"], f"🤖 Бот передал диалог: {why}.")
             return done
-        c = compose(p, f, v, channel, now)
-        if c.get("job"):
-            return done   # следующий проход отправит анкету
+        c = compose_once()
+        if c.get("job") and d["entity"] == "lead":
+            return vacancy()
         if c.get("reply") and repeat(c["reply"], [r["text"] for r in mine]):
             done.append("repeat")
             return done
@@ -1038,6 +1083,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     if not mop:
         return done
     kind, why = triage(p, f)
+    if kind and fresh >= TYPING_SEC and not any(m["who"] == "out" for m in p["msgs"]) and ai_job():
+        return vacancy()
     if kind == "hot" and fresh >= TYPING_SEC and not any(m["who"] == "out" for m in p["msgs"]):
         if urgent(conn, d, p, f, hist, channel, kind, why, mop, heads, night=False):
             done.append("hot")
@@ -1063,6 +1110,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
             done.append(f"day:{kind}:{'sent' if ok else 'draft'}")
             return done
         c = compose_once()
+        if c.get("job") and d["entity"] == "lead":
+            return vacancy()
         if c.get("reply") and not c.get("job") and repeat(c["reply"], [r["text"] for r in mine]):
             done.append("day:repeat")
             return done
@@ -1116,6 +1165,8 @@ def handle(d: dict, hist: dict, v: dict, now: datetime, conn, by_bx: dict, heads
     for s in due[:-1]:   # пропущенные ступени не шлём вдогонку
         _once(conn, mop["id"], f"sb:{s}:{d['sid']}:{key_w}")
     c = compose_once()
+    if c.get("job") and d["entity"] == "lead" and not engaged():
+        return vacancy()
     save(facts=c["facts"], summary=c.get("summary") or "", next_step=c.get("next") or "", stopped=bool(st and st["stopped"]))
     remember(c)
     last = next((m["text"] for m in reversed(p["msgs"]) if m["who"] == "client" and m["text"]), "")
