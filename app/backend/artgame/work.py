@@ -1187,6 +1187,9 @@ def review(kind: str, item_id: int, d: Decision, p: dict = Depends(active)):
         if not ok:
             raise HTTPException(403, "cannot review")
         if t == "shifts":
+            from .shiftvideo import HOLD_MSG, held   # HEAD 01.01: обещал дослать видео — не утверждаем, пока не пришло или не отпустили
+            if d.approve and held(conn, item_id):
+                raise HTTPException(409, HOLD_MSG)
             head_rate(conn, t, item_id, ok["person_id"], d, p)
         status = "approved" if d.approve else "rejected"
         extra = ", payout_status = CASE WHEN paid_by='own' THEN 'to_pay' ELSE payout_status END" if t == "expenses" and d.approve else ""
@@ -1271,9 +1274,11 @@ def review_bulk(b: BulkIn, p: dict = Depends(active)):
         raise HTTPException(403, "утверждает HEAD")
     with db.pool.connection() as conn, conn.transaction():
         # HEAD 03.12: смены с ⚠ по фото — только по одной, глазами
-        rows = conn.execute("""UPDATE shifts SET status='approved', checked_by=%s, checked_at=now()
+        from .shiftvideo import HOLD_SQL
+        rows = conn.execute(f"""UPDATE shifts SET status='approved', checked_by=%s, checked_at=now()
                                WHERE status='submitted' AND cur_stars >= %s
                                  AND NOT EXISTS (SELECT 1 FROM shift_photo_checks c WHERE c.shift_id=shifts.id AND c.status='warn')
+                                 AND NOT {HOLD_SQL.format(s='shifts')}
                                RETURNING id""", (p["id"], b.min_stars)).fetchall()
         for r in rows:
             db.audit(conn, p["id"], "shift_approved", "shifts", r["id"], {"bulk": b.min_stars})

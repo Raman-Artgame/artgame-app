@@ -696,7 +696,8 @@ function LateVideo({ s }) {
     <VideoSnap value={vid} set={setVid} tag="after" optional title={`Снять видео «после» · от 8 с`} />
     <div className="seg">{hasVid(vid) && <button className="mini" onClick={send}>Отправить</button>}<a className="small" onClick={() => { setOpen(null); setVid(null) }}>Отмена</a></div>
   </div>
-  return <div className="small"><a className="linkbtn" onClick={() => setOpen(1)}>🎬 Дослать видео «после»</a>
+  return <div className="small">{s.video_hold && <div className="why">⏳ Ждём твоё видео «после» — без него смену не утвердят.</div>}
+    <a className="linkbtn" onClick={() => setOpen(1)}>🎬 Дослать видео «после»</a>
   </div>
 }
 
@@ -1085,7 +1086,7 @@ export function Review({ focus }) {
     </div>
   }
   const flagged = x => x.photo_check?.status === 'warn'   // HEAD 03.12: смены с ⚠ по фото — только по одной
-  const good = r.shifts.filter(x => x.cur_stars >= 4 && !flagged(x)).length
+  const good = r.shifts.filter(x => x.cur_stars >= 4 && !flagged(x) && !x.video_hold).length
   const bulk = () => confirm(`Утвердить ${good} смен с оценкой куратора 4–5★? Смены с ⚠ по фото — отдельно.`) &&
     api('/review/bulk', { method: 'POST', body: { min_stars: 4 } }).then(load, e => alert(e.message))
   const Item = ({ k, x, children }) => <div className="row">
@@ -1099,6 +1100,9 @@ export function Review({ focus }) {
       <More x={x} />
       {k === 'shift' && <ShiftVideos x={x} head={!cur} reload={load} />}
       {k === 'shift' && <PhotoCheck c={x.photo_check} />}
+      {k === 'shift' && x.video_hold && <div className="vhold small"><b className="why">⏳ Обещал дослать видео — ждём</b>
+        {!cur && <button className="mini ghost" onClick={() => confirm('Отпустить смену без видео? После этого её можно утвердить.') &&
+          api(`/shift/${x.id}/video-release`, { method: 'POST' }).then(load, e => alert(e.message))}>Отпустить без видео</button>}</div>}
       {k === 'expense' && <ReceiptCheck c={x.receipt_check} />}
       {cur ? null : <CurMark x={x} />}
       {!cur && k === 'shift' && !x.cur_at && <HeadStars path={`/shift/${x.id}/review`} need={x.need_stars} />}
@@ -1108,7 +1112,7 @@ export function Review({ focus }) {
       {k === 'expense' && <Moves moves={x.moves} />}
       {!cur && k === 'expense' && x.movable ? <MoveExpense path={`/expenses/${x.id}/move`} from={x.object_id} onMoved={load} /> : null}
       {cur && <RateBox path={`/${k}/${x.id}/rate`} stars={k === 'shift'} done={load} />}</div>
-    {!cur && <div className="seg"><button onClick={() => decide(`/${k}/${x.id}/review`, true, x.need_stars)}>✓</button><button className="ghost" onClick={() => decide(`/${k}/${x.id}/review`, false)}>✕</button></div>}
+    {!cur && <div className="seg">{!x.video_hold && <button onClick={() => decide(`/${k}/${x.id}/review`, true, x.need_stars)}>✓</button>}<button className="ghost" onClick={() => decide(`/${k}/${x.id}/review`, false)}>✕</button></div>}
   </div>
   // HEAD 08.12: расход — карточкой, а не сплошным текстом: сумма крупно, дата, чек кнопкой, проверка бота и куратора, решение
   const ExpCard = ({ x }) => {

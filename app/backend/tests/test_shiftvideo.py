@@ -296,3 +296,42 @@ def test_late_button_after_an_hour(client, team, monkeypatch):  # noqa: F811
     with db.pool.connection() as c:
         c.execute("UPDATE shifts SET submitted_at=now() - interval '61 minutes' WHERE id=%s", (sid,))
     assert seen() == (0, 0)
+
+
+def test_promised_video_holds_shift(client, team, monkeypatch):  # noqa: F811
+    """HEAD 01.01: «Дошлю сегодня» — смену не утвердить, пока видео не пришло или HEAD не отпустил."""
+    _setup(monkeypatch, OK)
+    later = "дошлю сегодня · приложение: попыток снять или выбрать видео не было"
+
+    def make(day, reason):
+        uid, sid = _start(client, 5000, day)
+        _finish(client, 5000, uid, day)
+        vid(uid, reason=reason)
+        with db.pool.connection() as c:   # куратор оценил — смена у HEAD, годится и для «утвердить все 4–5★»
+            c.execute("UPDATE shifts SET cur_at=now(), cur_stars=5 WHERE id=%s", (sid,))
+        return uid, sid
+
+    def vid(uid, **b):
+        assert client.post(f"/api/shifts/by-uid/{uid}/video", json={"client_uid": str(uuid.uuid4()), "tag": "after", **b}, headers=hdr(5000)).status_code == 200
+
+    row = lambda sid: {x["id"]: x for x in client.get("/api/review", headers=hdr(1000)).json()["shifts"]}[sid]
+    ok = lambda sid: client.post(f"/api/shift/{sid}/review", json={"approve": True, "stars": 5}, headers=hdr(1000))
+    uid, sid = make(3, later)
+    assert row(sid)["video_hold"] and row(sid)["quick"] is None
+    assert ok(sid).status_code == 409 and "Ждём видео" in ok(sid).json()["detail"]
+    client.post("/api/review/bulk", json={"min_stars": 4}, headers=hdr(1000))
+    assert client.post("/api/review/shifts/pack", json={"ids": [sid], "stars": 5}, headers=hdr(1000)).json()["approved"] == 0
+    mine = {x["id"]: x for x in client.get("/api/my", headers=hdr(5000)).json()["shifts"]}
+    assert mine[sid]["status"] == "submitted" and mine[sid]["video_hold"]
+    vid(uid, video=VID)   # видео пришло — держать нечего
+    assert not row(sid)["video_hold"] and ok(sid).status_code == 200
+    # HEAD отпускает сам; сотрудник — не может; отклонить можно и без видео
+    _, s2 = make(4, later)
+    assert client.post(f"/api/shift/{s2}/video-release", headers=hdr(5000)).status_code == 403
+    assert client.post(f"/api/shift/{s2}/video-release", headers=hdr(1000)).status_code == 200
+    assert not row(s2)["video_hold"] and row(s2)["videos"][0]["reason"].startswith("HEAD отпустил без видео")
+    assert ok(s2).status_code == 200
+    _, s3 = make(5, later)
+    assert client.post(f"/api/shift/{s3}/review", json={"approve": False, "reason": "нет видео"}, headers=hdr(1000)).status_code == 200
+    _, s4 = make(6, "Камера не работает")   # настоящая причина — не держим
+    assert not row(s4)["video_hold"] and ok(s4).status_code == 200

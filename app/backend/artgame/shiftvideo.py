@@ -213,7 +213,41 @@ def attach(conn, rows: list[dict]) -> None:
     for r in rows:
         r["videos"] = by.get(r["id"], [])
         r["video_wait"] = waiting(r, r["videos"])
+        after = [v for v in r["videos"] if v["tag"] == "after"]
+        r["video_hold"] = bool(r.get("status") == "submitted" and r.get("video_req") and r.get("kind") == "work" and not any(v["file_id"] for v in after)
+                               and any((v["reason"] or "").lower().startswith(LATER) for v in after))
         r["wall_photos"] = walls.get(r["id"], []) if ids else []
+
+
+# ---------- «Дошлю сегодня» (HEAD 01.01: «Да, придерживать») ----------
+# С 14.12 кнопку нажали 4 раза, видео не дослали ни разу. Смена с такой причиной не утверждается, пока видео не придёт или HEAD
+# не отпустит её сам. Отпустил — причина начинается с FREED, дальше смена как все (и вечерний бот о ней не напоминает).
+LATER = "дошлю сегодня"
+FREED = "HEAD отпустил без видео"
+HOLD_MSG = "Ждём видео «после»: сотрудник обещал дослать. Без видео — сначала «Отпустить без видео»"
+HOLD_SQL = f"""({{s}}.video_req AND {{s}}.kind='work'
+    AND EXISTS (SELECT 1 FROM shift_videos hv WHERE hv.shift_id={{s}}.id AND hv.tag='after' AND hv.file_id IS NULL AND lower(hv.reason) LIKE '{LATER}%%')
+    AND NOT EXISTS (SELECT 1 FROM shift_videos hv WHERE hv.shift_id={{s}}.id AND hv.tag='after' AND hv.file_id IS NOT NULL))"""
+
+
+def held(conn, sid: int) -> bool:
+    return conn.execute(f"SELECT {HOLD_SQL.format(s='s')} AS h FROM shifts s WHERE s.id=%s", (sid,)).fetchone()["h"]
+
+
+@router.post("/shift/{sid}/video-release")
+def video_release(sid: int, p: dict = Depends(require_head)):
+    """HEAD отпускает смену без обещанного видео: её снова можно утвердить."""
+    with db.pool.connection() as conn, conn.transaction():
+        s = conn.execute("SELECT id FROM shifts WHERE id=%s AND status='submitted' FOR UPDATE", (sid,)).fetchone()
+        if not s:
+            raise HTTPException(404, "Смены нет на проверке")
+        if held(conn, sid):
+            conn.execute("UPDATE shift_videos SET reason=left(%s || ' · ' || reason, 300) WHERE shift_id=%s AND tag='after' AND file_id IS NULL AND lower(reason) LIKE %s",
+                         (FREED, sid, LATER + "%"))
+            db.audit(conn, p["id"], "shift_video_release", "shifts", sid, {})
+            from . import photocheck
+            photocheck.redo(conn, sid)
+    return {"ok": True}
 
 
 def waiting(s: dict, videos: list[dict]) -> int:

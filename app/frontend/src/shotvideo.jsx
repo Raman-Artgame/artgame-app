@@ -102,8 +102,8 @@ function CamHelp({ pick }) {
 // HEAD 27.12: «Нет доступа к объекту» убрали — во всех 12 сменах с этой причиной было фото «после»
 const REASONS = ['Камера не работает', 'Стену закрыли — снимать нечего']
 export const LATER = 'дошлю сегодня'   // сервер вечером напомнит (notify → prodnudge.video_late)
-const FORGOT = /забы|не усп|потом|позже|лень|некогда|нет времени/i
-const FORGOT_MSG = '«Забыл» — не причина. Сними сейчас или нажми «Дошлю сегодня»: дошлёшь из «Кабинета», вечером бот напомнит.'
+const FORGOT = /забы|не усп|потом|позже|лень|некогда|нет времени|завтра|дошл/i
+const FORGOT_MSG = '«Забыл» — не причина. Сними сейчас или нажми «Дошлю сегодня»: дошлёшь из «Кабинета». Без видео смену не утвердят.'
 
 export function VideoSnap({ value, set, tag, ghost, optional, title }) {
   const [open, setOpen] = useState(false)
@@ -146,7 +146,7 @@ export function VideoSnap({ value, set, tag, ghost, optional, title }) {
     {value.wide && <p className="small why vwide">⚠ Видео горизонтальное — примем с пометкой. Лучше переснять: телефон вертикально.</p>}
     <div className="row small"><span>✓ Видео «{tag === 'after' ? 'после' : 'до'}» снято</span><a onClick={() => { URL.revokeObjectURL(value.url); set(null) }}>Переснять</a></div>
   </div>
-  if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>
+  if (value?.reason) return <div className="vsnap skip small"><span>⚠ Без видео: {value.reason}{value.reason.startsWith(LATER) && <b> Смену утвердят, только когда видео придёт.</b>}</span> <a onClick={() => set(null)}>Снять всё-таки</a></div>
   return <div className="vsnap">
     {canRecord() ? <button type="button" className={'vbtn' + (optional ? ' ghost' : '')} onClick={() => setOpen(true)}>🎬 {label}</button>
       : <label className={'btnlike vbtn' + (optional ? ' ghost' : '')}>🎬 {label}<input type="file" accept="video/*" capture="environment" hidden onChange={fromFile} /></label>}

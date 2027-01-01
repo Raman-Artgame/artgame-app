@@ -22,8 +22,8 @@ def _h(n: float) -> str:
 
 
 def split(x: dict, long_h: float) -> dict | None:
-    """Смена у HEAD → {pack, why: почему по одной, notes: мелкие пометки}. Ждёт куратора — None."""
-    if x["stage"] == "wait":
+    """Смена у HEAD → {pack, why: почему по одной, notes: мелкие пометки}. Ждёт куратора или обещанное видео — None."""
+    if x["stage"] == "wait" or x.get("video_hold"):
         return None
     why, notes = [], []
     pc = x.get("photo_check")

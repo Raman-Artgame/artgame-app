@@ -388,6 +388,10 @@ def decide(aid: int, d: Decision, bg: BackgroundTasks, p: dict = Depends(active)
                  a["submitted_at"], a["cur_by"], a["cur_at"], a["cur_ok"], a["cur_note"], p["id"], note, pay_ym, aid)).fetchone()["id"]
         elif a["kind"] == "shift_fix":
             s = conn.execute("SELECT * FROM shifts WHERE id=%s FOR UPDATE", (a["target_id"],)).fetchone()
+            if s["status"] == "submitted":   # HEAD 01.01: обещанное видео не пришло — смена не утверждается и через обращение
+                from .shiftvideo import HOLD_MSG, held
+                if held(conn, s["id"]):
+                    raise HTTPException(409, HOLD_MSG)
             if x.get("object_id") and x["object_id"] != s["object_id"]:   # не тот объект: смена и её фото — на верный (HEAD 21.12)
                 from .shiftmove import _move_files, move_shift
                 o, pics = move_shift(conn, p, s["id"], x["object_id"])
