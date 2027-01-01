@@ -587,3 +587,84 @@ def test_history_pages_through_queue_noise(monkeypatch):
     monkeypatch.setattr(sb.bx, "read", read)
     got = sb._history(1)
     assert len(got) == 79 and [m["text"] for m in got if m["who"] == "out"] == ["Пришлю расчёт"]
+
+
+@pytest.mark.parametrize("text,job", [
+    ("Вы нанимаете сотрудников?", True), ("Берёте на работу студентов?", True), ("Нужны ли вам художники?", True), ("жұмыс бар ма", True),
+    ("можно у вас поработать", True),
+    ("Нам нужны художники расписать кафе", False), ("Требуется роспись стены", False), ("Пришлите портфолио ваших работ", False),
+    ("Вы принимаете заказы?", False), ("когда можете начать работу", False), ("хотим с вами работать по объекту", False)])
+def test_job_regex(text, job):
+    assert bool(sb.JOB.search(text)) is job
+
+
+def _ai(monkeypatch, **out):
+    from artgame.config import settings
+    monkeypatch.setattr(settings, "anthropic_key", "k")
+    calls = []
+    monkeypatch.setattr(sb, "ai_reply", lambda *a, **k: calls.append(1) or {"reply": "", "handover": False, "job": False, "facts": {}, **out})
+    return calls
+
+
+@pytest.mark.parametrize("h,m", [(21, 52), (12, 2)])
+def test_job_question_gets_own_link(env, h, m):
+    """Лид 7401 (29.12): после вопроса бота о городе — «Вы нанимаете сотрудников?» → анкета с номером этого лида, а не «передал»."""
+    tgs, sent = env
+    q = "В каком городе объект?"
+    msgs = [("system", WZ, t(30, h, m - 2)), ("client", "Вы принимаете заказы?", t(30, h, m - 2)), ("mop", q, t(30, h, m - 2)),
+            ("client", "Вы нанимаете сотрудников?", t(30, h, m - 1))]
+    from artgame import db
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO salesbot_msgs (session_id, sent_at, text, sent) VALUES (8265, %s, %s, true)", (t(30, h, m - 2), q))
+    assert go(hist(msgs), t(30, h, m), eid=7401) == ["vacancy"]
+    assert len(sent) == 1 and "?job=art&src=wa&lead=7401" in sent[0][1]
+
+
+@pytest.mark.parametrize("h", [21, 12])
+def test_ai_recognizes_applicant_before_handover(env, monkeypatch, h):
+    """Фразы нет в списке, зато есть «университет» (крупный проект) — ИИ узнаёт соискателя, менеджеру не передаём."""
+    tgs, sent = env
+    calls = _ai(monkeypatch, job=True)
+    x = hist([("system", WZ, t(30, h)), ("client", "Мы студенты университета искусств, можем присоединиться к вам с другом?", t(30, h, 1))])
+    assert go(x, t(30, h, 3), eid=7401) == ["vacancy"]
+    assert "lead=7401" in sent[0][1] and len(sent) == 1 and len(calls) == 1
+    assert go(x, t(30, h, 5), eid=7401) == [] and len(sent) == 1 and not tgs
+
+
+def test_hot_client_ai_asked_once(env, monkeypatch):
+    """Обычный крупный клиент: ИИ спрашиваем один раз на сообщение, дальше — как раньше, срочно МОП."""
+    tgs, sent = env
+    calls = _ai(monkeypatch)
+    x = hist([("system", WZ, t(30, 12)), ("client", "Роспись школы, 3 корпуса", t(30, 12))])
+    assert go(x, t(30, 12, 2)) == ["hot"] and "Крупный клиент" in tgs[-1][1]
+    go(x, t(30, 12, 3)), go(x, t(30, 12, 4))
+    assert len(calls) == 1 and not sent
+
+
+def test_job_link_given_or_stale_is_not_sent(env):
+    """МОП уже дал анкету — вторую не шлём; старый вопрос — клиенту не пишем, готовый текст МОП."""
+    tgs, sent = env
+    ask = ("client", "Вы нанимаете сотрудников?", t(30, 12))
+    x = hist([("system", WZ, t(30, 12)), ask, ("mop", "Анкета: https://x/?job=art&src=wa&lead=7391", t(30, 12, 5)),
+              ("client", "Есть результаты?", t(30, 12, 9))])
+    assert go(x, t(30, 12, 11), eid=7401) == ["vacancy:given"] and not sent and not tgs
+    assert go(hist([("system", WZ, t(30, 12)), ask]), t(30, 15), sid=2, eid=7402) == ["vacancy:mop"]
+    assert not sent and tgs[-1][0] == 6000 and "lead=7402" in tgs[-1][1]
+
+
+def test_no_chat_no_ai_call(client, monkeypatch):
+    """Лид без переписки (30.12, 12:45 и 12:50): пустое сообщение в Claude не уходит (ошибка 400), черновик — по шагам скрипта."""
+    calls = _ai(monkeypatch)
+    for msgs in ([], [("system", "Начат новый диалог", t(30, 12))]):
+        p = {"msgs": [], "wz": None, "name": ""} if not msgs else sb.parse(hist(msgs))
+        c = sb.compose(p, sb.facts(p["msgs"]), V, "whatsapp", t(30, 12), mop="Анна")
+        assert c["source"] == "rules" and "В каком городе" in c["reply"]
+    assert not calls
+
+
+def test_draft_for_applicant_has_own_link(client):
+    """Черновик МОП в лиде соискателя — анкета с номером этого лида (30.12 ушла чужая: 7391 вместо 7401)."""
+    from artgame import replydraft
+    p = sb.parse(hist([("client", "Вы нанимаете сотрудников?", t(30, 12))]))
+    r = replydraft.smart(p, sb.facts(p["msgs"]), V, "instagram", t(30, 12, 5), "Анна", "lead", {"ID": "7401"})
+    assert r["intent"] == "job" and "?job=art&src=instagram&lead=7401" in r["reply"]

@@ -150,6 +150,12 @@ def smart(p: dict, f: dict, v: dict, channel: str, now: datetime, mop: str, enti
     ctx = {"entity": entity, "sum": s, "kp": entity == "deal" and float(s or 0) > 0,
            "stage": ent.get("STAGE_ID") if entity == "deal" else ""}
     r = replyctx.reply(u, ctx, p, f, v, channel, now, mop)
+    if r is not None and r["intent"] == "job" and entity == "lead" and str(ent.get("ID") or "").isdigit() \
+            and not any(m["who"] in ("out", "bot") and salesbot.JOB_SENT.search(m["text"]) for m in p["msgs"]):
+        # личная ссылка именно этого лида: 30.12 МОП скопировал анкету из чужого диалога (7391 вместо 7401)
+        low = " ".join(m["text"].lower() for m in p["msgs"] if m["who"] == "client")
+        r = {**r, "reply": salesbot.job_text(salesbot.job_link(salesbot.job_kind(low), channel, int(ent["ID"]))),
+             "next": "Это кандидат на работу, не клиент. Анкета — с личной ссылкой этого лида, из других диалогов не копируйте."}
     if r is not None and r["intent"] in ("question", "info") and settings.anthropic_key:
         try:   # вопрос не из списка — ИИ читает всю переписку и отвечает по сути
             j = salesbot.ai_reply(p, f, v, channel, now, mop)
