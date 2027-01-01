@@ -1,10 +1,16 @@
 """Две роли у одного человека (HEAD 08.11, «Оба способа»): «Я сейчас» + роль смены по объекту, ФОТ по ставке роли смены."""
 import uuid
+from datetime import date, timedelta
 
 from artgame import db
 from conftest import hdr
 from test_files import JPEG
 from test_production import VALS, Copying, team  # noqa: F401
+
+
+def past_day(n=3):
+    """n-е число прошлого месяца: смена точно уже прошла, а «К выплате» и авансы (прошлый и текущий месяц) её видят в любом месяце."""
+    return (date.today().replace(day=1) - timedelta(days=1)).replace(day=n)
 
 
 def _shift(client, tg, zone, day, role=None):

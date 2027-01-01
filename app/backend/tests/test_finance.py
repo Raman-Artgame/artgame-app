@@ -191,8 +191,8 @@ def test_export_rows(client, monkeypatch):
     ids = setup(client, monkeypatch)
     with db.pool.connection() as conn:   # трата художника на объект 731 — и в «Траты» (отдел), и в строку проекта
         cat = conn.execute("SELECT code FROM expense_categories WHERE article='project' AND active ORDER BY sort LIMIT 1").fetchone()["code"]
-        conn.execute("""INSERT INTO expenses (client_uid, person_id, object_id, zone_code, category, amount, status)
-                        VALUES (gen_random_uuid(), %s, 731, 'mural', %s, 5000, 'approved')""", (ids[2000], cat))
+        conn.execute("""INSERT INTO expenses (client_uid, person_id, object_id, zone_code, category, amount, status, created_at)
+                        VALUES (gen_random_uuid(), %s, 731, 'mural', %s, 5000, 'approved', '2026-11-10')""", (ids[2000], cat))
         conn.execute("""INSERT INTO fin_projects (year, row_no, deal_id, month, closed, title, revenue, origin)
                         VALUES (2026, 1000731, 731, 11, '2026-11-05', 'Кафе', 100000, 'bitrix')""")
     client.post("/api/fin/ledger", json={"client_uid": uid(), "op_date": "2026-11-01", "account": "kaspi", "amount": 1000,

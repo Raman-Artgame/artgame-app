@@ -4,14 +4,14 @@ import uuid
 from datetime import date
 
 from conftest import hdr
-from test_dual_role import _shift
+from test_dual_role import _shift, past_day
 from test_production import VALS, Copying, team  # noqa: F401
 
 from artgame import advances, db, notify
 
 
 def _month(client, team):  # noqa: F811
-    s = _shift(client, 2000, "mural", 3)                                         # саппорт, смена принята
+    s = _shift(client, 2000, "mural", past_day())                                         # саппорт, смена принята
     client.post(f"/api/shift/{s['id']}/review", json={"approve": True}, headers=hdr(1000))
     with db.pool.connection() as c:   # месяц смены — не зашиваем ноябрь (тесты гоняются в любой месяц)
         st = c.execute("SELECT (started_at AT TIME ZONE 'Asia/Almaty')::date AS d FROM shifts WHERE id=%s", (s["id"],)).fetchone()["d"]
